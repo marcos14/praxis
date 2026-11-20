@@ -1,0 +1,12 @@
+/data/
+/bin/
+/.env
+/playwright-report/
+/test-results/
+/node_modules/
+*.exe
+*.log
+*.db
+*.db-shm
+*.db-wal
+auth.json

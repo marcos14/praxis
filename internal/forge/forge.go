@@ -1,0 +1,217 @@
+package forge
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/junsoft/orquestrador-harness/internal/core"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+type Publisher interface {
+	Open(context.Context, core.Demand, []core.Run, string) (string, error)
+}
+type Client struct{ HTTP *http.Client }
+
+func New() *Client {
+	return &Client{HTTP: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirecionamento de API recusado") }}}
+}
+func Validate(p core.Product) error {
+	if p.ForgeURL != "" {
+		u, err := url.Parse(p.ForgeURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("URL do provedor deve ser HTTPS, sem credenciais ou parâmetros")
+		}
+	}
+	parts := strings.Split(p.Repository, "/")
+	if p.Provider == "github" && len(parts) != 2 {
+		return errors.New("GitHub: informe organização/repositório")
+	}
+	if p.Provider == "azure" && (p.ForgeURL == "" || len(parts) != 2) {
+		return errors.New("Azure: URL https://dev.azure.com/organização e projeto/repositório")
+	}
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." || strings.ContainsAny(p, "?#\\\r\n") {
+			return errors.New("identificador de repositório inválido")
+		}
+	}
+	return nil
+}
+func (c *Client) request(ctx context.Context, method, endpoint, provider, token string, body any, out any) error {
+	var data []byte
+	var err error
+	if body != nil {
+		data, err = json.Marshal(body)
+		if err != nil {
+			return err
+		}
+	}
+	r, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json")
+	switch provider {
+	case "gitlab":
+		r.Header.Set("PRIVATE-TOKEN", token)
+	case "azure":
+		r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(":"+token)))
+	default:
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
+	resp, err := c.HTTP.Do(r)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("API %s respondeu HTTP %d", provider, resp.StatusCode)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out)
+}
+func body(d core.Demand, runs []core.Run) string {
+	b := d.Description + "\n\nCritérios de aceite:\n" + d.Acceptance + "\n\nValidação independente\n\nCommit validado: " + d.CandidateSHA + "\nDestino verificado: " + d.TargetSHA + "\nDemanda: " + d.ID + "\n"
+	for _, r := range runs {
+		if r.Status == "passed" && r.OutputSHA == d.CandidateSHA && (r.Stage == core.Testing || r.Stage == core.Review) {
+			b += "\n- " + string(r.Stage) + " · " + r.Harness + " · agente " + r.AgentID
+			if r.Report != nil {
+				b += ": " + r.Report.Summary
+			}
+			for _, ch := range r.Checks {
+				b += "\n  - " + ch.Name + ": " + fmt.Sprint(ch.Passed) + " (" + ch.Command + ")"
+			}
+		}
+	}
+	return b + "\n\nAprovação humana e merge devem ser feitos no provedor. Este sistema não executa merge automático."
+}
+func (c *Client) Open(ctx context.Context, d core.Demand, runs []core.Run, token string) (string, error) {
+	if token == "" {
+		return "", errors.New("credencial Git/PR não cadastrada no produto")
+	}
+	if d.CandidateSHA == "" || d.CandidateSHA != d.TestedSHA || d.CandidateSHA != d.ReviewedSHA {
+		return "", errors.New("commit sem aceite independente")
+	}
+	p := d.Product
+	base := strings.TrimRight(p.ForgeURL, "/")
+	q := url.Values{}
+	var endpoint string
+	var payload any
+	switch p.Provider {
+	case "github":
+		if base == "" {
+			base = "https://api.github.com"
+		}
+		parts := strings.Split(p.Repository, "/")
+		if len(parts) != 2 {
+			return "", errors.New("repositório GitHub inválido")
+		}
+		endpoint = base + "/repos/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]) + "/pulls"
+		q.Set("state", "all")
+		q.Set("head", parts[0]+":"+d.Branch)
+		q.Set("base", p.TargetBranch)
+		var existing []struct {
+			URL string `json:"html_url"`
+		}
+		if err := c.request(ctx, "GET", endpoint+"?"+q.Encode(), p.Provider, token, nil, &existing); err != nil {
+			return "", err
+		}
+		if len(existing) > 0 {
+			return existing[0].URL, nil
+		}
+		payload = map[string]any{"title": d.Title, "body": body(d, runs), "head": d.Branch, "base": p.TargetBranch, "draft": false}
+		var result struct {
+			URL string `json:"html_url"`
+		}
+		if err := c.request(ctx, "POST", endpoint, p.Provider, token, payload, &result); err != nil {
+			return "", err
+		}
+		if result.URL == "" {
+			return "", errors.New("API não retornou URL do PR")
+		}
+		return result.URL, nil
+	case "gitlab":
+		if base == "" {
+			base = "https://gitlab.com"
+		}
+		endpoint = base + "/api/v4/projects/" + url.PathEscape(p.Repository) + "/merge_requests"
+		q.Set("scope", "all")
+		q.Set("state", "all")
+		q.Set("source_branch", d.Branch)
+		q.Set("target_branch", p.TargetBranch)
+		var existing []struct {
+			URL string `json:"web_url"`
+		}
+		if err := c.request(ctx, "GET", endpoint+"?"+q.Encode(), p.Provider, token, nil, &existing); err != nil {
+			return "", err
+		}
+		if len(existing) > 0 {
+			return existing[0].URL, nil
+		}
+		payload = map[string]any{"title": d.Title, "description": body(d, runs), "source_branch": d.Branch, "target_branch": p.TargetBranch, "remove_source_branch": true}
+		var result struct {
+			URL string `json:"web_url"`
+		}
+		if err := c.request(ctx, "POST", endpoint, p.Provider, token, payload, &result); err != nil {
+			return "", err
+		}
+		if result.URL == "" {
+			return "", errors.New("API não retornou URL do MR")
+		}
+		return result.URL, nil
+	case "azure":
+		parts := strings.Split(p.Repository, "/")
+		if len(parts) != 2 {
+			return "", errors.New("repositório Azure inválido")
+		}
+		endpoint = base + "/" + url.PathEscape(parts[0]) + "/_apis/git/repositories/" + url.PathEscape(parts[1]) + "/pullrequests"
+		q.Set("api-version", "7.1")
+		q.Set("searchCriteria.status", "all")
+		q.Set("searchCriteria.sourceRefName", "refs/heads/"+d.Branch)
+		q.Set("searchCriteria.targetRefName", "refs/heads/"+p.TargetBranch)
+		type PR struct {
+			ID    int `json:"pullRequestId"`
+			Links struct {
+				Web struct {
+					Href string `json:"href"`
+				} `json:"web"`
+			} `json:"_links"`
+		}
+		web := func(pull PR) string {
+			if pull.Links.Web.Href != "" {
+				return pull.Links.Web.Href
+			}
+			return fmt.Sprintf("%s/%s/_git/%s/pullrequest/%d", base, url.PathEscape(parts[0]), url.PathEscape(parts[1]), pull.ID)
+		}
+		var existing struct {
+			Value []PR `json:"value"`
+		}
+		if err := c.request(ctx, "GET", endpoint+"?"+q.Encode(), p.Provider, token, nil, &existing); err != nil {
+			return "", err
+		}
+		if len(existing.Value) > 0 {
+			return web(existing.Value[0]), nil
+		}
+		payload = map[string]any{"title": d.Title, "description": body(d, runs), "sourceRefName": "refs/heads/" + d.Branch, "targetRefName": "refs/heads/" + p.TargetBranch, "isDraft": false}
+		var result PR
+		if err := c.request(ctx, "POST", endpoint+"?api-version=7.1", p.Provider, token, payload, &result); err != nil {
+			return "", err
+		}
+		if result.ID == 0 {
+			return "", errors.New("API não retornou ID do PR")
+		}
+		return web(result), nil
+	}
+	return "", errors.New("provedor não suportado")
+}

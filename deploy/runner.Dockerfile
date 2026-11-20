@@ -1,0 +1,16 @@
+FROM golang:1.26-bookworm AS golang
+FROM node:24-bookworm-slim
+ARG CLAUDE_VERSION=2.1.327
+ARG CODEX_VERSION=0.163.0
+ARG PLAYWRIGHT_VERSION=1.58.2
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv curl tini && rm -rf /var/lib/apt/lists/*
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_VERSION} @openai/codex@${CODEX_VERSION} @playwright/test@${PLAYWRIGHT_VERSION}
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+RUN playwright install --with-deps chromium && chmod -R a+rX /opt/playwright
+COPY --from=golang /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:$PATH HOME=/home/agent NODE_PATH=/usr/local/lib/node_modules
+COPY deploy/adapter.mjs /opt/orchestrator/adapter.mjs
+RUN usermod -l agent -d /home/agent node && mkdir -p /home/agent && chown 1000:1000 /home/agent
+USER 1000:1000
+WORKDIR /workspace
+ENTRYPOINT ["node","/opt/orchestrator/adapter.mjs"]

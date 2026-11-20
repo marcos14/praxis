@@ -1,0 +1,128 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"github.com/junsoft/orquestrador-harness/internal/api"
+	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/orquestrador-harness/internal/engine"
+	"github.com/junsoft/orquestrador-harness/internal/forge"
+	"github.com/junsoft/orquestrador-harness/internal/gitops"
+	"github.com/junsoft/orquestrador-harness/internal/runner"
+	"github.com/junsoft/orquestrador-harness/internal/security"
+	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/orquestrador-harness/web"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+func main() {
+	if err := run(); err != nil {
+		slog.Error("orquestrador", "erro", err)
+		os.Exit(1)
+	}
+}
+func run() error {
+	root, err := filepath.Abs(env("ORCH_DATA_DIR", "data"))
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(root, 0700); err != nil {
+		return err
+	}
+	unlock, err := security.Lock(filepath.Join(root, "controller.lock"))
+	if err != nil {
+		return fmt.Errorf("outro controlador está usando esta pasta de dados: %w", err)
+	}
+	defer unlock()
+	s, err := store.Open(filepath.Join(root, "orquestrador.db"))
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	v, err := security.NewVault(s, root, os.Getenv("ORCH_MASTER_KEY"))
+	if err != nil {
+		return err
+	}
+	var count int
+	if err = s.DB.QueryRow("SELECT count(*) FROM tokens").Scan(&count); err != nil {
+		return err
+	}
+	if count == 0 {
+		value := env("ORCH_BOOTSTRAP_TOKEN", security.Token())
+		if len(value) < 24 {
+			return errors.New("ORCH_BOOTSTRAP_TOKEN deve ter ao menos 24 caracteres")
+		}
+		_, err = s.DB.Exec("INSERT INTO tokens(id,name,hash,role,created) VALUES(?,?,?,?,?)", core.ID(), "Administrador inicial", security.Hash(value), "admin", core.Now())
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(root, "bootstrap-token.txt")
+		if err = os.WriteFile(path, []byte(value+"\n"), 0600); err != nil {
+			return err
+		}
+		slog.Info("Acesso inicial criado. Leia a chave local e guarde-a em local seguro.", "arquivo", path)
+	}
+	instanceFile := filepath.Join(root, "instance")
+	b, err := os.ReadFile(instanceFile)
+	if errors.Is(err, os.ErrNotExist) {
+		b = []byte(core.ID()[:10])
+		err = os.WriteFile(instanceFile, b, 0600)
+	}
+	if err != nil {
+		return err
+	}
+	docker := &runner.Docker{Root: root, HostRoot: os.Getenv("ORCH_HOST_DATA_DIR"), Instance: strings.TrimSpace(string(b))}
+	e := engine.New(s, v, &gitops.Git{Root: root}, docker, forge.New(), root)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		for {
+			if err := e.Recover(ctx); err == nil {
+				e.Loop(ctx)
+				return
+			} else {
+				slog.Warn("Execução aguarda infraestrutura", "erro", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Second):
+			}
+		}
+	}()
+	address := env("ORCH_ADDR", "127.0.0.1:8095")
+	public := env("ORCH_PUBLIC_URL", "http://localhost:8095")
+	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler()}
+	server := &http.Server{Addr: address, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
+	errs := make(chan error, 1)
+	go func() { slog.Info("Interface disponível", "url", public); errs <- server.ListenAndServe() }()
+	select {
+	case err = <-errs:
+		stop()
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	server.Shutdown(shutdown)
+	<-workerDone
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

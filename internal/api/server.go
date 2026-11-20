@@ -1,0 +1,471 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/orquestrador-harness/internal/engine"
+	"github.com/junsoft/orquestrador-harness/internal/forge"
+	"github.com/junsoft/orquestrador-harness/internal/gitops"
+	"github.com/junsoft/orquestrador-harness/internal/security"
+	"github.com/junsoft/orquestrador-harness/internal/store"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Server struct {
+	Store     *store.Store
+	Vault     *security.Vault
+	Engine    *engine.Engine
+	PublicURL string
+	Web       http.Handler
+	loginMu   sync.Mutex
+	attempts  map[string][]time.Time
+}
+type authKey struct{}
+
+func respond(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+func problem(w http.ResponseWriter, status int, err error) {
+	respond(w, status, map[string]string{"error": security.Redact(err.Error())})
+}
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		problem(w, 400, errors.New("JSON inválido ou campos desconhecidos"))
+		return false
+	}
+	if err := d.Decode(&struct{}{}); err != io.EOF {
+		problem(w, 400, errors.New("envie apenas um objeto JSON"))
+		return false
+	}
+	return true
+}
+func who(r *http.Request) store.Token { return r.Context().Value(authKey{}).(store.Token) }
+func (s *Server) Handler() http.Handler {
+	s.attempts = map[string][]time.Time{}
+	m := http.NewServeMux()
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "ok"}) })
+	m.HandleFunc("POST /api/v1/session", s.login)
+	m.Handle("DELETE /api/v1/session", s.auth("", http.HandlerFunc(s.logout)))
+	m.Handle("GET /api/v1/me", s.auth("", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { respond(w, 200, who(r)) })))
+	m.Handle("GET /api/v1/products", s.auth("", http.HandlerFunc(s.products)))
+	m.Handle("POST /api/v1/products", s.auth("admin", http.HandlerFunc(s.saveProduct)))
+	m.Handle("PUT /api/v1/products/{id}", s.auth("admin", http.HandlerFunc(s.saveProduct)))
+	m.Handle("GET /api/v1/agents", s.auth("admin", http.HandlerFunc(s.agents)))
+	m.Handle("POST /api/v1/agents", s.auth("admin", http.HandlerFunc(s.saveAgent)))
+	m.Handle("PUT /api/v1/agents/{id}", s.auth("admin", http.HandlerFunc(s.saveAgent)))
+	m.Handle("GET /api/v1/demands", s.auth("", http.HandlerFunc(s.demands)))
+	m.Handle("POST /api/v1/demands", s.auth("write", http.HandlerFunc(s.createDemand)))
+	m.Handle("GET /api/v1/demands/{id}", s.auth("", http.HandlerFunc(s.demand)))
+	m.Handle("GET /api/v1/runs/{id}/artifacts", s.auth("", http.HandlerFunc(s.artifacts)))
+	m.Handle("GET /api/v1/runs/{id}/artifacts/{path...}", s.auth("", http.HandlerFunc(s.artifact)))
+	m.Handle("POST /api/v1/demands/{id}/{action}", s.auth("write", http.HandlerFunc(s.control)))
+	m.Handle("GET /api/v1/tokens", s.auth("admin", http.HandlerFunc(s.tokens)))
+	m.Handle("POST /api/v1/tokens", s.auth("admin", http.HandlerFunc(s.createToken)))
+	m.Handle("DELETE /api/v1/tokens/{id}", s.auth("admin", http.HandlerFunc(s.deleteToken)))
+	m.Handle("GET /api/v1/system", s.auth("admin", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		respond(w, 200, map[string]any{"harnesses": []string{"claude", "codex"}, "stages": core.AgentStages, "version": "0.1.0", "execution": "docker", "approval": "pull_request_only"})
+	})))
+	m.Handle("/api/", http.NotFoundHandler())
+	m.Handle("/", s.Web)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Origin") != "" {
+			origin, err := url.Parse(r.Header.Get("Origin"))
+			allowed := r.Header.Get("Origin") == strings.TrimRight(s.PublicURL, "/")
+			if err == nil && origin.Host == r.Host && (origin.Scheme == "http" || origin.Scheme == "https") {
+				allowed = true
+			}
+			if !allowed {
+				problem(w, 403, errors.New("origem não autorizada"))
+				return
+			}
+		}
+		m.ServeHTTP(w, r)
+	})
+}
+func (s *Server) auth(role string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		value := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		session := false
+		if value == "" {
+			if c, err := r.Cookie("oh_session"); err == nil {
+				value = c.Value
+				session = true
+			}
+		}
+		if value == "" {
+			problem(w, 401, errors.New("autenticação necessária"))
+			return
+		}
+		t, err := s.Store.Token(security.Hash(value), session)
+		if err != nil {
+			problem(w, 401, errors.New("acesso expirado ou inválido"))
+			return
+		}
+		if (role == "admin" && t.Role != "admin") || (role == "write" && t.Role == "viewer") {
+			problem(w, 403, errors.New("seu acesso não permite esta ação"))
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authKey{}, t)))
+	})
+}
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	now := time.Now()
+	s.loginMu.Lock()
+	recent := []time.Time{}
+	for _, t := range s.attempts[ip] {
+		if now.Sub(t) < 5*time.Minute {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= 10 {
+		s.loginMu.Unlock()
+		problem(w, 429, errors.New("aguarde alguns minutos antes de tentar novamente"))
+		return
+	}
+	s.attempts[ip] = append(recent, now)
+	s.loginMu.Unlock()
+	var in struct {
+		Token string `json:"token"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	t, err := s.Store.Token(security.Hash(in.Token), false)
+	if err != nil {
+		problem(w, 401, errors.New("chave de acesso inválida"))
+		return
+	}
+	s.loginMu.Lock()
+	delete(s.attempts, ip)
+	s.loginMu.Unlock()
+	value := security.Token()
+	_, err = s.Store.DB.Exec("INSERT INTO sessions(hash,token_id,expires) VALUES(?,?,?)", security.Hash(value), t.ID, time.Now().Add(12*time.Hour).UTC().Format(time.RFC3339))
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: "oh_session", Value: value, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(s.PublicURL, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: 43200})
+	respond(w, 200, t)
+}
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie("oh_session"); err == nil {
+		s.Store.DB.Exec("DELETE FROM sessions WHERE hash=?", security.Hash(c.Value))
+	}
+	http.SetCookie(w, &http.Cookie{Name: "oh_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	respond(w, 200, map[string]bool{"ok": true})
+}
+func (s *Server) products(w http.ResponseWriter, r *http.Request) {
+	ps, err := store.List[core.Product](s.Store, "product")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	if who(r).Role != "admin" {
+		out := []map[string]any{}
+		for _, p := range ps {
+			if p.Enabled {
+				out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "enabled": p.Enabled})
+			}
+		}
+		respond(w, 200, out)
+		return
+	}
+	respond(w, 200, ps)
+}
+func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		core.Product
+		Credential string `json:"credential"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	p := in.Product
+	p.ID = r.PathValue("id")
+	p.CredentialID = ""
+	p.CreatedAt = core.Now()
+	if p.ID != "" {
+		var old core.Product
+		if err := s.Store.Get("product", p.ID, &old); err != nil {
+			problem(w, 404, errors.New("produto não encontrado"))
+			return
+		}
+		p.CreatedAt = old.CreatedAt
+		p.CredentialID = old.CredentialID
+		if p.RepoURL != old.RepoURL {
+			problem(w, 400, errors.New("repositório é imutável; cadastre outro produto para trocar a origem"))
+			return
+		}
+	} else {
+		p.ID = core.ID()
+	}
+	for _, err := range []error{core.ValidateProduct(&p), gitops.ValidateRepo(p.RepoURL), gitops.ValidateBranch(p.BaseBranch), gitops.ValidateBranch(p.TargetBranch), forge.Validate(p)} {
+		if err != nil {
+			problem(w, 400, err)
+			return
+		}
+	}
+	if in.Credential != "" {
+		id, err := s.Vault.Put(p.CredentialID, in.Credential)
+		if err != nil {
+			problem(w, 500, err)
+			return
+		}
+		p.CredentialID = id
+	}
+	if err := s.Store.Put("product", p.ID, p); err != nil {
+		problem(w, 500, err)
+		return
+	}
+	s.Store.Event("", "product_saved", who(r).Name+" · "+p.Name)
+	respond(w, 200, p)
+}
+func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
+	as, err := store.List[core.Agent](s.Store, "agent")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	out := []map[string]any{}
+	for _, a := range as {
+		var m map[string]any
+		json.Unmarshal([]byte(core.JSON(a)), &m)
+		m["busy"] = s.Engine.Busy(a.ID)
+		out = append(out, m)
+	}
+	respond(w, 200, out)
+}
+func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		core.Agent
+		Credential string `json:"credential"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	a := in.Agent
+	a.ID = r.PathValue("id")
+	a.CreatedAt = core.Now()
+	a.CredentialID = ""
+	a.LastError = ""
+	a.CooldownUntil = ""
+	existing := a.ID != ""
+	if !existing {
+		a.ID = core.ID()
+	}
+	if err := core.ValidateAgent(a); err != nil {
+		problem(w, 400, err)
+		return
+	}
+	if in.Credential != "" && a.AuthMode == "codex_auth_json" {
+		var data map[string]json.RawMessage
+		if json.Unmarshal([]byte(in.Credential), &data) != nil || data["tokens"] == nil {
+			problem(w, 400, errors.New("importe o auth.json completo gerado pelo login do Codex; não use o código temporário de dispositivo"))
+			return
+		}
+	}
+	status := http.StatusInternalServerError
+	err := s.Engine.UpdateAgent(a.ID, func() error {
+		if existing {
+			var old core.Agent
+			if err := s.Store.Get("agent", a.ID, &old); err != nil {
+				status = http.StatusNotFound
+				return errors.New("agente não encontrado")
+			}
+			a.CreatedAt = old.CreatedAt
+			if a.Harness == old.Harness && a.AuthMode == old.AuthMode {
+				a.CredentialID = old.CredentialID
+			}
+		}
+		if in.Credential != "" {
+			id, err := s.Vault.Put(a.CredentialID, in.Credential)
+			if err != nil {
+				return err
+			}
+			a.CredentialID = id
+		}
+		if a.Enabled && a.CredentialID == "" {
+			status = http.StatusBadRequest
+			return errors.New("cadastre uma credencial para ativar o agente")
+		}
+		return s.Store.Put("agent", a.ID, a)
+	})
+	if err != nil {
+		if errors.Is(err, engine.ErrAgentBusy) {
+			status = http.StatusConflict
+		}
+		problem(w, status, err)
+		return
+	}
+	s.Store.Event("", "agent_saved", who(r).Name+" · "+a.Name)
+	respond(w, 200, a)
+}
+func (s *Server) demands(w http.ResponseWriter, r *http.Request) {
+	ds, err := store.List[core.Demand](s.Store, "demand")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	respond(w, 200, ds)
+}
+func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ProductID    string                `json:"product_id"`
+		Title        string                `json:"title"`
+		Description  string                `json:"description"`
+		Acceptance   string                `json:"acceptance"`
+		StageHarness map[core.Stage]string `json:"stage_harness"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Title = strings.TrimSpace(in.Title)
+	in.Description = strings.TrimSpace(in.Description)
+	if in.Title == "" || in.Description == "" || len(in.Title) > 180 || len(in.Description) > 80000 {
+		problem(w, 400, errors.New("informe título (até 180 caracteres) e descrição (até 80.000 caracteres)"))
+		return
+	}
+	if err := core.Routing(in.StageHarness); err != nil {
+		problem(w, 400, err)
+		return
+	}
+	var p core.Product
+	if err := s.Store.Get("product", in.ProductID, &p); err != nil || !p.Enabled {
+		problem(w, 400, errors.New("produto não encontrado ou inativo"))
+		return
+	}
+	routing := map[core.Stage]string{}
+	for _, st := range core.AgentStages {
+		routing[st] = p.StageHarness[st]
+		if h, ok := in.StageHarness[st]; ok {
+			routing[st] = h
+		}
+	}
+	d := core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: in.Title, Description: in.Description, Acceptance: in.Acceptance, StageHarness: routing, Status: "queued", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), UpdatedAt: core.Now(), RequestedBy: who(r).Name, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}}
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) > 200 {
+		problem(w, 400, errors.New("Idempotency-Key excede 200 caracteres"))
+		return
+	}
+	if key != "" {
+		key = who(r).ID + ":" + key
+	}
+	d, reused, err := s.Store.CreateDemand(d, key, security.Hash(core.JSON(in)))
+	if err != nil {
+		if errors.Is(err, store.ErrIdempotency) {
+			problem(w, 409, err)
+		} else {
+			problem(w, 500, err)
+		}
+		return
+	}
+	status := 201
+	if reused {
+		status = 200
+	} else {
+		s.Store.Event(d.ID, "created", "Demanda recebida de "+who(r).Name)
+	}
+	respond(w, status, d)
+}
+func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
+	var d core.Demand
+	if err := s.Store.Get("demand", r.PathValue("id"), &d); err != nil {
+		problem(w, 404, errors.New("demanda não encontrada"))
+		return
+	}
+	runs, err := s.Store.Runs(d.ID)
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	events, err := s.Store.Events(d.ID, after)
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	respond(w, 200, map[string]any{"demand": d, "runs": runs, "events": events})
+}
+func (s *Server) control(w http.ResponseWriter, r *http.Request) {
+	if err := s.Engine.Control(r.PathValue("id"), r.PathValue("action")); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			problem(w, 404, errors.New("demanda não encontrada"))
+		} else {
+			problem(w, 409, err)
+		}
+		return
+	}
+	respond(w, 200, map[string]bool{"ok": true})
+}
+func (s *Server) tokens(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Store.DB.Query("SELECT id,name,role,created FROM tokens ORDER BY created DESC")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	defer rows.Close()
+	out := []store.Token{}
+	for rows.Next() {
+		var t store.Token
+		rows.Scan(&t.ID, &t.Name, &t.Role, &t.Created)
+		out = append(out, t)
+	}
+	respond(w, 200, out)
+}
+func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name string `json:"name"`
+		Role string `json:"role"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Name == "" || !core.Contains([]string{"admin", "requester", "viewer"}, in.Role) {
+		problem(w, 400, errors.New("nome e papel válidos são obrigatórios"))
+		return
+	}
+	t := store.Token{ID: core.ID(), Name: in.Name, Role: in.Role, Created: core.Now()}
+	value := security.Token()
+	_, err := s.Store.DB.Exec("INSERT INTO tokens(id,name,hash,role,created) VALUES(?,?,?,?,?)", t.ID, t.Name, security.Hash(value), t.Role, t.Created)
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	respond(w, 201, map[string]any{"token": value, "access": t})
+}
+func (s *Server) deleteToken(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == who(r).ID {
+		problem(w, 409, errors.New("não revogue o acesso que está usando"))
+		return
+	}
+	_, err := s.Store.DB.Exec("DELETE FROM tokens WHERE id=?", id)
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	respond(w, 200, map[string]bool{"ok": true})
+}

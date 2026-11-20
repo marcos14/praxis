@@ -1,0 +1,31 @@
+name: orquestrador-harness
+services:
+  controller:
+    build:
+      context: .
+      dockerfile: deploy/controller.Dockerfile
+    image: orquestrador-controller:local
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${ORCH_BIND:-127.0.0.1}:${ORCH_PORT:-8095}:8095"
+    environment:
+      ORCH_DATA_DIR: /data
+      ORCH_HOST_DATA_DIR: ${ORCH_HOST_DATA_DIR:?Defina ORCH_HOST_DATA_DIR com o caminho absoluto de data}
+      ORCH_PUBLIC_URL: ${ORCH_PUBLIC_URL:-http://localhost:8095}
+    volumes:
+      - "${ORCH_HOST_DATA_DIR:?Defina ORCH_HOST_DATA_DIR com o caminho absoluto de data}:/data"
+      - /var/run/docker.sock:/var/run/docker.sock
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8095/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+  runner-image:
+    profiles: ["build"]
+    build:
+      context: .
+      dockerfile: deploy/runner.Dockerfile
+    image: orquestrador-runner:local
+    entrypoint: ["/bin/true"]

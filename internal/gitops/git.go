@@ -1,0 +1,328 @@
+package gitops
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/orquestrador-harness/internal/security"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+type Git struct {
+	Root string
+	mu   sync.Mutex
+}
+
+func Environment() []string {
+	keys := []string{"PATH", "Path", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG", "SSL_CERT_FILE"}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, k := range keys {
+		u := strings.ToUpper(k)
+		if seen[u] {
+			continue
+		}
+		if v := os.Getenv(k); v != "" {
+			out = append(out, k+"="+v)
+			seen[u] = true
+		}
+	}
+	return append(out, "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+}
+func Run(ctx context.Context, dir, token, repo string, input []byte, args ...string) ([]byte, error) {
+	base := []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "commit.gpgSign=false", "-c", "user.name=Harness Orchestrator", "-c", "user.email=harness@localhost", "-c", "core.longpaths=true"}
+	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
+	cmd.Dir = dir
+	cmd.Env = Environment()
+	if token != "" && strings.HasPrefix(repo, "https://") {
+		u, err := url.Parse(repo)
+		if err != nil {
+			return nil, err
+		}
+		header := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("oauth2:"+token))
+		if strings.Contains(u.Host, "dev.azure.com") {
+			header = "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(":"+token))
+		}
+		cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http."+u.Scheme+"://"+u.Host+"/.extraHeader", "GIT_CONFIG_VALUE_0="+header, "GIT_CONFIG_KEY_1=credential.helper", "GIT_CONFIG_VALUE_1=")
+	}
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %s", args[0], security.Redact(strings.TrimSpace(stderr.String()), token))
+	}
+	return out, nil
+}
+func ValidateBranch(branch string) error {
+	if branch == "" || strings.HasPrefix(branch, "-") || strings.ContainsAny(branch, "\r\n") {
+		return errors.New("branch inválida")
+	}
+	_, err := Run(context.Background(), "", "", "", nil, "check-ref-format", "--branch", branch)
+	return err
+}
+func ValidateRepo(repo string) error {
+	if strings.HasPrefix(repo, "-") || strings.ContainsAny(repo, "\n\r\x00") {
+		return errors.New("repositório inválido")
+	}
+	u, err := url.Parse(repo)
+	if err == nil && u.User != nil {
+		return errors.New("não coloque credenciais na URL; use o campo de credencial")
+	}
+	if strings.HasPrefix(repo, "http://") {
+		return errors.New("use HTTPS para repositórios remotos")
+	}
+	return nil
+}
+func (g *Git) repo(p core.Product) string {
+	// Existing demands keep their original repository even after a product edit.
+	digest := sha256.Sum256([]byte(p.RepoURL))
+	return filepath.Join(g.Root, "repos", fmt.Sprintf("%s-%x", p.ID, digest[:8]))
+}
+func (g *Git) fetch(ctx context.Context, p core.Product, token string) (string, error) {
+	dir := g.repo(p)
+	if _, err := os.Stat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
+		if err = os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
+			return "", err
+		}
+		if _, err = Run(ctx, "", token, p.RepoURL, nil, "clone", "--no-local", "--no-checkout", "--", p.RepoURL, dir); err != nil {
+			return "", err
+		}
+	}
+	_, err := Run(ctx, dir, token, p.RepoURL, nil, "fetch", "--prune", "origin", "+refs/heads/"+p.BaseBranch+":refs/remotes/origin/"+p.BaseBranch, "+refs/heads/"+p.TargetBranch+":refs/remotes/origin/"+p.TargetBranch)
+	return dir, err
+}
+func Head(ctx context.Context, dir string) (string, error) {
+	b, err := Run(ctx, dir, "", "", nil, "rev-parse", "HEAD")
+	return strings.TrimSpace(string(b)), err
+}
+func (g *Git) Prepare(ctx context.Context, d *core.Demand, token string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	dir, err := g.fetch(ctx, d.Product, token)
+	if err != nil {
+		return err
+	}
+	base, err := Run(ctx, dir, "", "", nil, "rev-parse", "refs/remotes/origin/"+d.Product.BaseBranch)
+	if err != nil {
+		return err
+	}
+	target, err := Run(ctx, dir, "", "", nil, "rev-parse", "refs/remotes/origin/"+d.Product.TargetBranch)
+	if err != nil {
+		return err
+	}
+	d.BaseSHA = strings.TrimSpace(string(base))
+	d.TargetSHA = strings.TrimSpace(string(target))
+	d.Workspace = filepath.Join(g.Root, "worktrees", d.ID)
+	d.Branch = "codex/demand-" + d.ID
+	if err = os.MkdirAll(filepath.Dir(d.Workspace), 0700); err != nil {
+		return err
+	}
+	// A crash after worktree creation can resume the same owned directory and branch.
+	if _, err = os.Stat(filepath.Join(d.Workspace, ".git")); errors.Is(err, os.ErrNotExist) {
+		if _, err = Run(ctx, dir, "", "", nil, "worktree", "add", "-b", d.Branch, d.Workspace, d.BaseSHA); err != nil {
+			return err
+		}
+	}
+	d.CandidateSHA, err = Head(ctx, d.Workspace)
+	return err
+}
+func (g *Git) Target(ctx context.Context, d core.Demand, token string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	dir, err := g.fetch(ctx, d.Product, token)
+	if err != nil {
+		return "", err
+	}
+	b, err := Run(ctx, dir, "", "", nil, "rev-parse", "refs/remotes/origin/"+d.Product.TargetBranch)
+	return strings.TrimSpace(string(b)), err
+}
+func (g *Git) MergeTarget(ctx context.Context, d *core.Demand, sha string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, err := Run(ctx, d.Workspace, "", "", nil, "merge", "--no-edit", sha)
+	if err != nil {
+		Run(ctx, d.Workspace, "", "", nil, "merge", "--abort")
+		return fmt.Errorf("conflito ao atualizar branch destino: %w", err)
+	}
+	d.TargetSHA = sha
+	d.CandidateSHA, err = Head(ctx, d.Workspace)
+	d.TestedSHA = ""
+	d.ReviewedSHA = ""
+	return err
+}
+func Snapshot(ctx context.Context, workspace, sha, dest string) (string, error) {
+	tree, err := Run(ctx, workspace, "", "", nil, "ls-tree", "-rz", sha)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range strings.Split(string(tree), "\x00") {
+		if strings.HasPrefix(entry, "160000 ") {
+			return "", errors.New("submódulos não são suportados no snapshot")
+		}
+	}
+	if err := os.MkdirAll(dest, 0777); err != nil {
+		return "", err
+	}
+	b, err := Run(ctx, workspace, "", "", nil, "archive", "--format=tar", sha)
+	if err != nil {
+		return "", err
+	}
+	tr := tar.NewReader(bytes.NewReader(b))
+	for {
+		h, e := tr.Next()
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			return "", e
+		}
+		clean := filepath.Clean(filepath.FromSlash(h.Name))
+		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
+			return "", errors.New("caminho inválido no snapshot")
+		}
+		file := filepath.Join(dest, clean)
+		switch h.Typeflag {
+		case tar.TypeXGlobalHeader, tar.TypeXHeader:
+			continue
+		case tar.TypeDir:
+			if err = os.MkdirAll(file, 0777); err != nil {
+				return "", err
+			}
+		case tar.TypeReg:
+			if err = os.MkdirAll(filepath.Dir(file), 0777); err != nil {
+				return "", err
+			}
+			f, e := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_EXCL, os.FileMode(h.Mode)|0666)
+			if e != nil {
+				return "", e
+			}
+			_, e = io.Copy(f, tr)
+			f.Close()
+			if e != nil {
+				return "", e
+			}
+		default:
+			return "", fmt.Errorf("snapshot contém link ou tipo não suportado: %s", h.Name)
+		}
+	}
+	if _, err = Run(ctx, dest, "", "", nil, "init", "--initial-branch=stage"); err != nil {
+		return "", err
+	}
+	if _, err = Run(ctx, dest, "", "", nil, "add", "-A"); err != nil {
+		return "", err
+	}
+	if _, err = Run(ctx, dest, "", "", nil, "commit", "--allow-empty", "-m", "Snapshot do produto"); err != nil {
+		return "", err
+	}
+	// Linux controller runs as root; stage uid 1000 must be able to update this disposable checkout.
+	err = filepath.Walk(dest, func(p string, i os.FileInfo, e error) error {
+		if e != nil {
+			return e
+		}
+		if i.IsDir() {
+			return os.Chmod(p, 0777)
+		}
+		return os.Chmod(p, i.Mode()|0666)
+	})
+	if err != nil {
+		return "", err
+	}
+	return Head(ctx, dest)
+}
+func Changes(ctx context.Context, dir, baseline string) ([]byte, []string, error) {
+	// A harness can edit its disposable .git. Never execute hooks, filters or
+	// fsmonitor from that configuration on the controller.
+	if err := filepath.Walk(filepath.Join(dir, ".git"), func(p string, i os.FileInfo, e error) error {
+		if e != nil {
+			return e
+		}
+		if i.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("link não permitido na entrega: %s", p)
+		}
+		return nil
+	}); err != nil {
+		return nil, nil, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfilemode = false\n"), 0600); err != nil {
+		return nil, nil, err
+	}
+	if _, err := Run(ctx, dir, "", "", nil, "add", "-A"); err != nil {
+		return nil, nil, err
+	}
+	index, err := Run(ctx, dir, "", "", nil, "ls-files", "--stage", "-z")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, entry := range strings.Split(string(index), "\x00") {
+		if strings.HasPrefix(entry, "120000 ") || strings.HasPrefix(entry, "160000 ") {
+			return nil, nil, errors.New("links e submódulos não são permitidos na entrega versionada")
+		}
+	}
+	b, err := Run(ctx, dir, "", "", nil, "diff", "--cached", "--name-only", "-z", baseline)
+	if err != nil {
+		return nil, nil, err
+	}
+	files := []string{}
+	for _, f := range strings.Split(string(b), "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	patch, err := Run(ctx, dir, "", "", nil, "diff", "--cached", "--binary", baseline)
+	if len(patch) > 20<<20 {
+		return nil, nil, errors.New("alteração excede 20 MB; arquivos gerados não devem entrar no código")
+	}
+	return patch, files, err
+}
+func (g *Git) Apply(ctx context.Context, d *core.Demand, patch []byte, message string) error {
+	if len(patch) == 0 {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	sha, err := Head(ctx, d.Workspace)
+	if err != nil {
+		return err
+	}
+	if sha != d.CandidateSHA {
+		return errors.New("worktree mudou fora do controlador")
+	}
+	if _, err = Run(ctx, d.Workspace, "", "", patch, "apply", "--index", "--whitespace=nowarn", "-"); err != nil {
+		return err
+	}
+	if _, err = Run(ctx, d.Workspace, "", "", nil, "commit", "-m", message); err != nil {
+		return err
+	}
+	d.CandidateSHA, err = Head(ctx, d.Workspace)
+	d.TestedSHA = ""
+	d.ReviewedSHA = ""
+	return err
+}
+func (g *Git) Push(ctx context.Context, d core.Demand, token string) error {
+	if d.Branch != "codex/demand-"+d.ID {
+		return errors.New("branch fora do escopo da demanda")
+	}
+	sha, err := Head(ctx, d.Workspace)
+	if err != nil {
+		return err
+	}
+	if sha != d.CandidateSHA || sha != d.TestedSHA || sha != d.ReviewedSHA {
+		return errors.New("commit atual não possui testes e revisão aprovados")
+	}
+	_, err = Run(ctx, d.Workspace, token, d.Product.RepoURL, nil, "push", "origin", sha+":refs/heads/"+d.Branch)
+	return err
+}

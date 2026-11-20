@@ -1,0 +1,312 @@
+package core
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"path"
+	"strings"
+	"time"
+)
+
+type Stage string
+
+const (
+	Analysis    Stage = "analysis"
+	Development Stage = "development"
+	Testing     Stage = "testing"
+	Review      Stage = "review"
+	Publish     Stage = "publish"
+)
+
+var AgentStages = []Stage{Analysis, Development, Testing, Review}
+
+func ID() string {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+func Now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+func IsStage(s Stage) bool {
+	for _, v := range AgentStages {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+type Check struct {
+	Name           string `json:"name"`
+	Kind           string `json:"kind"`
+	Command        string `json:"command"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+}
+type Product struct {
+	ID                  string           `json:"id"`
+	Name                string           `json:"name"`
+	Description         string           `json:"description"`
+	RepoURL             string           `json:"repo_url"`
+	BaseBranch          string           `json:"base_branch"`
+	TargetBranch        string           `json:"target_branch"`
+	Provider            string           `json:"provider"`
+	ForgeURL            string           `json:"forge_url"`
+	Repository          string           `json:"repository"`
+	CredentialID        string           `json:"credential_id,omitempty"`
+	RunnerImage         string           `json:"runner_image"`
+	Instructions        string           `json:"instructions"`
+	StageHarness        map[Stage]string `json:"stage_harness"`
+	Checks              []Check          `json:"checks"`
+	TestPatterns        []string         `json:"test_patterns"`
+	MaxConcurrent       int              `json:"max_concurrent"`
+	MaxIterations       int              `json:"max_iterations"`
+	StageTimeoutMinutes int              `json:"stage_timeout_minutes"`
+	Enabled             bool             `json:"enabled"`
+	CreatedAt           string           `json:"created_at"`
+}
+type Agent struct {
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Harness       string  `json:"harness"`
+	Model         string  `json:"model"`
+	Roles         []Stage `json:"roles"`
+	AuthMode      string  `json:"auth_mode"`
+	CredentialID  string  `json:"credential_id,omitempty"`
+	Enabled       bool    `json:"enabled"`
+	CooldownUntil string  `json:"cooldown_until,omitempty"`
+	LastError     string  `json:"last_error,omitempty"`
+	CreatedAt     string  `json:"created_at"`
+}
+type Demand struct {
+	ID           string           `json:"id"`
+	ProductID    string           `json:"product_id"`
+	Product      Product          `json:"product"`
+	Title        string           `json:"title"`
+	Description  string           `json:"description"`
+	Acceptance   string           `json:"acceptance"`
+	StageHarness map[Stage]string `json:"stage_harness"`
+	Status       string           `json:"status"`
+	Stage        Stage            `json:"stage"`
+	Iteration    int              `json:"iteration"`
+	Branch       string           `json:"branch"`
+	BaseSHA      string           `json:"base_sha,omitempty"`
+	TargetSHA    string           `json:"target_sha,omitempty"`
+	CandidateSHA string           `json:"candidate_sha,omitempty"`
+	TestedSHA    string           `json:"tested_sha,omitempty"`
+	ReviewedSHA  string           `json:"reviewed_sha,omitempty"`
+	Workspace    string           `json:"workspace,omitempty"`
+	PRURL        string           `json:"pr_url,omitempty"`
+	Error        string           `json:"error,omitempty"`
+	Feedback     []string         `json:"feedback"`
+	Authors      []string         `json:"authors"`
+	Testers      []string         `json:"testers"`
+	Reviewers    []string         `json:"reviewers"`
+	CreatedAt    string           `json:"created_at"`
+	UpdatedAt    string           `json:"updated_at"`
+	RequestedBy  string           `json:"requested_by"`
+}
+type Evidence struct {
+	Criterion string `json:"criterion"`
+	Action    string `json:"action"`
+	Result    string `json:"result"`
+	Artifact  string `json:"artifact"`
+}
+type TestEvidence struct {
+	Name    string `json:"name"`
+	Command string `json:"command"`
+	Status  string `json:"status"`
+}
+type Report struct {
+	Verdict     string         `json:"verdict"`
+	Summary     string         `json:"summary"`
+	Plan        []string       `json:"plan"`
+	Assumptions []string       `json:"assumptions"`
+	Findings    []string       `json:"findings"`
+	Evidence    []Evidence     `json:"evidence"`
+	Tests       []TestEvidence `json:"tests"`
+}
+type CheckResult struct {
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	Command    string `json:"command"`
+	Passed     bool   `json:"passed"`
+	Output     string `json:"output"`
+	DurationMS int64  `json:"duration_ms"`
+}
+type Run struct {
+	ID         string        `json:"id"`
+	DemandID   string        `json:"demand_id"`
+	Stage      Stage         `json:"stage"`
+	AgentID    string        `json:"agent_id"`
+	Harness    string        `json:"harness"`
+	Iteration  int           `json:"iteration"`
+	Status     string        `json:"status"`
+	InputSHA   string        `json:"input_sha"`
+	OutputSHA  string        `json:"output_sha,omitempty"`
+	Report     *Report       `json:"report,omitempty"`
+	Checks     []CheckResult `json:"checks"`
+	Error      string        `json:"error,omitempty"`
+	StartedAt  string        `json:"started_at"`
+	FinishedAt string        `json:"finished_at,omitempty"`
+}
+type Event struct {
+	ID        int64  `json:"id"`
+	DemandID  string `json:"demand_id"`
+	Kind      string `json:"kind"`
+	Message   string `json:"message"`
+	CreatedAt string `json:"created_at"`
+}
+
+func Contains(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+func Add(xs []string, s string) []string {
+	if !Contains(xs, s) {
+		return append(xs, s)
+	}
+	return xs
+}
+func Routing(m map[Stage]string) error {
+	for s, h := range m {
+		if !IsStage(s) || (h != "" && h != "random" && h != "claude" && h != "codex") {
+			return errors.New("etapa ou harness inválido")
+		}
+	}
+	return nil
+}
+func ValidateProduct(p *Product) error {
+	p.Name = strings.TrimSpace(p.Name)
+	if p.Name == "" || p.RepoURL == "" || p.BaseBranch == "" || p.TargetBranch == "" {
+		return errors.New("nome, repositório e branches são obrigatórios")
+	}
+	if p.Provider != "github" && p.Provider != "gitlab" && p.Provider != "azure" {
+		return errors.New("provedor deve ser github, gitlab ou azure")
+	}
+	if p.Repository == "" {
+		return errors.New("identificador do repositório no provedor é obrigatório")
+	}
+	if p.RunnerImage == "" {
+		p.RunnerImage = "orquestrador-runner:local"
+	}
+	if p.MaxConcurrent == 0 {
+		p.MaxConcurrent = 2
+	}
+	if p.MaxConcurrent < 1 || p.MaxConcurrent > 16 {
+		return errors.New("concorrência deve estar entre 1 e 16")
+	}
+	if p.MaxIterations == 0 {
+		p.MaxIterations = 3
+	}
+	if p.MaxIterations < 1 || p.MaxIterations > 10 {
+		return errors.New("limite de ciclos deve estar entre 1 e 10")
+	}
+	if p.StageTimeoutMinutes == 0 {
+		p.StageTimeoutMinutes = 45
+	}
+	if p.StageTimeoutMinutes < 1 || p.StageTimeoutMinutes > 240 {
+		return errors.New("timeout deve estar entre 1 e 240 minutos")
+	}
+	if len(p.Checks) == 0 {
+		return errors.New("cadastre pelo menos um comando de verificação obrigatório")
+	}
+	names := map[string]bool{}
+	for i, c := range p.Checks {
+		if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Command) == "" || names[c.Name] {
+			return errors.New("verificações precisam de nome único e comando")
+		}
+		if !Contains([]string{"unit", "api", "browser", "build", "integration"}, c.Kind) {
+			return errors.New("tipo de verificação inválido")
+		}
+		names[c.Name] = true
+		if c.TimeoutSeconds == 0 {
+			p.Checks[i].TimeoutSeconds = 600
+		} else if c.TimeoutSeconds < 1 || c.TimeoutSeconds > 7200 {
+			return errors.New("timeout da verificação inválido")
+		}
+	}
+	if len(p.TestPatterns) == 0 {
+		p.TestPatterns = []string{"tests/**", "test/**", "**/*_test.go", "**/*.test.*", "**/*.spec.*"}
+	}
+	for _, pattern := range p.TestPatterns {
+		if strings.Contains(pattern, "..") || strings.HasPrefix(pattern, "/") || strings.Contains(pattern, "\\") {
+			return errors.New("padrão de teste inválido")
+		}
+	}
+	return Routing(p.StageHarness)
+}
+func ValidateAgent(a Agent) error {
+	if strings.TrimSpace(a.Name) == "" || !Contains([]string{"claude", "codex"}, a.Harness) {
+		return errors.New("nome e harness válidos são obrigatórios")
+	}
+	if len(a.Roles) == 0 {
+		return errors.New("selecione ao menos uma função")
+	}
+	for _, r := range a.Roles {
+		if !IsStage(r) {
+			return errors.New("função inválida")
+		}
+	}
+	if a.Harness == "claude" && !Contains([]string{"claude_oauth", "api_key"}, a.AuthMode) {
+		return errors.New("Claude requer token OAuth ou chave API")
+	}
+	if a.Harness == "codex" && !Contains([]string{"codex_auth_json", "api_key"}, a.AuthMode) {
+		return errors.New("Codex requer auth.json ou chave API")
+	}
+	return nil
+}
+func ValidateReport(s Stage, r Report) error {
+	if !Contains([]string{"passed", "changes_requested", "blocked"}, r.Verdict) || strings.TrimSpace(r.Summary) == "" {
+		return errors.New("parecer ausente ou inválido")
+	}
+	if r.Verdict == "passed" {
+		if s == Analysis && len(r.Plan) == 0 {
+			return errors.New("análise sem plano")
+		}
+		if (s == Testing || s == Review) && len(r.Evidence) == 0 {
+			return errors.New("aprovação sem evidências")
+		}
+		if s == Testing && len(r.Tests) == 0 {
+			return errors.New("teste sem comandos executados")
+		}
+		for _, e := range r.Evidence {
+			if e.Criterion == "" || e.Action == "" || e.Result == "" {
+				return errors.New("evidência incompleta")
+			}
+		}
+		for _, t := range r.Tests {
+			if t.Command == "" || t.Status != "passed" {
+				return errors.New("aprovação contém teste ausente, pulado ou falho")
+			}
+		}
+	}
+	return nil
+}
+func TestPath(patterns []string, file string) bool {
+	file = strings.ReplaceAll(file, "\\", "/")
+	if strings.HasPrefix(file, "/") || strings.Contains(file, "..") {
+		return false
+	}
+	for _, p := range patterns {
+		if strings.HasSuffix(p, "/**") && strings.HasPrefix(file, strings.TrimSuffix(p, "**")) {
+			return true
+		}
+		if strings.HasPrefix(p, "**/") {
+			if ok, _ := path.Match(strings.TrimPrefix(p, "**/"), path.Base(file)); ok {
+				return true
+			}
+		}
+		if ok, _ := path.Match(p, file); ok {
+			return true
+		}
+	}
+	return false
+}
+func JSON(v any) string { b, _ := json.Marshal(v); return string(b) }

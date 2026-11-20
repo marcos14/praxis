@@ -1,0 +1,281 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/orquestrador-harness/internal/gitops"
+	"github.com/junsoft/orquestrador-harness/internal/runner"
+	"github.com/junsoft/orquestrador-harness/internal/security"
+	"github.com/junsoft/orquestrador-harness/internal/store"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type fakeRunner struct {
+	failCheck, modifyProduction bool
+	prompts                     map[core.Stage]string
+}
+
+func stageAgent(a core.Agent, s core.Stage) core.Agent {
+	if s == core.Testing {
+		a.ID = "independent-tester"
+	}
+	if s == core.Review {
+		a.ID = "independent-reviewer"
+	}
+	return a
+}
+
+func (f *fakeRunner) Recover(context.Context) error { return nil }
+func (f *fakeRunner) Execute(_ context.Context, r runner.Request) (runner.Result, error) {
+	if f.prompts == nil {
+		f.prompts = map[core.Stage]string{}
+	}
+	f.prompts[r.Run.Stage] = r.Prompt
+	report := core.Report{Verdict: "passed", Summary: "verified", Plan: []string{"implementation-secret"}, Evidence: []core.Evidence{{Criterion: "C1", Action: "execute test", Result: "passed"}}, Tests: []core.TestEvidence{{Name: "unit", Command: "node --test", Status: "passed"}}}
+	switch r.Run.Stage {
+	case core.Development:
+		os.WriteFile(filepath.Join(r.Workspace, "feature.txt"), []byte("feature implemented\n"), 0644)
+	case core.Testing:
+		file := "feature_test.go"
+		if f.modifyProduction {
+			file = "production.go"
+		}
+		os.WriteFile(filepath.Join(r.Workspace, file), []byte("independent tests\n"), 0644)
+	}
+	return runner.Result{Report: report}, nil
+}
+func (f *fakeRunner) Check(_ context.Context, _ core.Demand, _ string, c core.Check) (core.CheckResult, error) {
+	if f.failCheck {
+		return core.CheckResult{Name: c.Name, Command: c.Command, Passed: false, Output: "regression"}, errors.New("failed")
+	}
+	return core.CheckResult{Name: c.Name, Command: c.Command, Passed: true}, nil
+}
+
+type fakePublisher struct{ calls int }
+
+func (f *fakePublisher) Open(context.Context, core.Demand, []core.Run, string) (string, error) {
+	f.calls++
+	return "https://forge.test/pr/1", nil
+}
+func fixture(t *testing.T) (*Engine, *core.Demand, core.Agent, *fakeRunner, *fakePublisher) {
+	t.Helper()
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	os.MkdirAll(source, 0700)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if _, err := gitops.Run(context.Background(), dir, "", "", nil, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(source, "init", "--initial-branch=main")
+	os.WriteFile(filepath.Join(source, "README.md"), []byte("test product\n"), 0644)
+	git(source, "add", ".")
+	git(source, "commit", "-m", "initial")
+	remote := filepath.Join(root, "remote.git")
+	git("", "clone", "--bare", source, remote)
+	data := filepath.Join(root, "data")
+	s, err := store.Open(filepath.Join(data, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	v, err := security.NewVault(s, data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := v.Put("", "test-secret-not-real")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := core.Product{ID: core.ID(), Name: "Test", RepoURL: remote, BaseBranch: "main", TargetBranch: "main", Provider: "github", Repository: "org/repo", RunnerImage: "orquestrador-runner:test", MaxConcurrent: 2, MaxIterations: 3, StageTimeoutMinutes: 5, Checks: []core.Check{{Name: "unit", Kind: "unit", Command: "node --test", TimeoutSeconds: 60}}, TestPatterns: []string{"**/*_test.go", "**/*.test.*"}, Enabled: true}
+	s.Put("product", p.ID, p)
+	d := &core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: "Original demand", Description: "Independent original specification", Status: "running", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), StageHarness: map[core.Stage]string{}}
+	s.Put("demand", d.ID, d)
+	a := core.Agent{ID: core.ID(), Name: "Test agent", Harness: "claude", AuthMode: "claude_oauth", CredentialID: secret, Enabled: true, Roles: core.AgentStages}
+	f := &fakeRunner{}
+	pub := &fakePublisher{}
+	e := New(s, v, &gitops.Git{Root: data}, f, pub, data)
+	return e, d, a, f, pub
+}
+func TestPipelineRequiresIndependentGatesAndPublishesSameCommit(t *testing.T) {
+	e, d, a, f, pub := fixture(t)
+	ctx := context.Background()
+	for _, stage := range []core.Stage{core.Analysis, core.Development, core.Testing, core.Review, core.Publish} {
+		if d.Stage != stage {
+			t.Fatal(d.Stage, stage)
+		}
+		if err := e.Step(ctx, d, stageAgent(a, d.Stage)); err != nil {
+			t.Fatal(stage, err)
+		}
+		e.Store.Put("demand", d.ID, d)
+	}
+	if d.Status != "pr_open" || pub.calls != 1 || d.TestedSHA != d.ReviewedSHA {
+		t.Fatal(*d)
+	}
+	for _, stage := range []core.Stage{core.Testing, core.Review} {
+		if strings.Contains(f.prompts[stage], "implementation-secret") {
+			t.Fatal("biased context", stage)
+		}
+	}
+	b, err := gitops.Run(ctx, "", "", "", nil, "--git-dir="+d.Product.RepoURL, "rev-parse", "refs/heads/"+d.Branch)
+	if err != nil || strings.TrimSpace(string(b)) != d.TestedSHA {
+		t.Fatal("pushed wrong commit", err)
+	}
+}
+
+func TestBusyAccountCannotRotateCredentialsDuringExecution(t *testing.T) {
+	e, _, a, _, _ := fixture(t)
+	e.active["running-demand"] = active{agent: a.ID}
+	called := false
+	err := e.UpdateAgent(a.ID, func() error { called = true; return nil })
+	if !errors.Is(err, ErrAgentBusy) || called {
+		t.Fatal("busy account was changed", err)
+	}
+	delete(e.active, "running-demand")
+	if err = e.UpdateAgent(a.ID, func() error { called = true; return nil }); err != nil || !called {
+		t.Fatal("idle account could not be changed", err)
+	}
+}
+
+func TestRepositoryChangeDoesNotRedirectExistingDemands(t *testing.T) {
+	e, first, _, _, _ := fixture(t)
+	ctx := context.Background()
+	if err := e.Git.Prepare(ctx, first, ""); err != nil {
+		t.Fatal(err)
+	}
+	secondRemote := filepath.Join(t.TempDir(), "second.git")
+	if _, err := gitops.Run(ctx, "", "", "", nil, "clone", "--bare", first.Product.RepoURL, secondRemote); err != nil {
+		t.Fatal(err)
+	}
+	second := *first
+	second.ID = core.ID()
+	second.Product.RepoURL = secondRemote
+	second.Workspace = ""
+	if err := e.Git.Prepare(ctx, &second, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []*core.Demand{first, &second} {
+		b, err := gitops.Run(ctx, d.Workspace, "", "", nil, "remote", "get-url", "origin")
+		if err != nil || filepath.Clean(strings.TrimSpace(string(b))) != filepath.Clean(d.Product.RepoURL) {
+			t.Fatal("demand repository changed", string(b), d.Product.RepoURL, err)
+		}
+	}
+}
+func TestFailedGateReturnsToDevelopmentAndNeverPublishes(t *testing.T) {
+	e, d, a, f, pub := fixture(t)
+	for i := 0; i < 2; i++ {
+		if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.failCheck = true
+	if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {
+		t.Fatal(err)
+	}
+	if d.Stage != core.Development || d.Iteration != 2 || d.TestedSHA != "" || pub.calls != 0 {
+		t.Fatal(*d)
+	}
+}
+func TestTesterCannotModifyProduction(t *testing.T) {
+	e, d, a, f, _ := fixture(t)
+	for i := 0; i < 2; i++ {
+		if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.modifyProduction = true
+	if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err == nil {
+		t.Fatal("production modification accepted")
+	}
+	if _, err := os.Stat(filepath.Join(d.Workspace, "production.go")); !os.IsNotExist(err) {
+		t.Fatal("production file reached canonical worktree")
+	}
+}
+func TestAgentIndependenceAndHarnessRouting(t *testing.T) {
+	d := core.Demand{Stage: core.Testing, Authors: []string{"dev"}, Reviewers: []string{"review"}, StageHarness: map[core.Stage]string{core.Testing: "codex"}}
+	agents := []core.Agent{}
+	for _, id := range []string{"dev", "review", "test", "busy"} {
+		agents = append(agents, core.Agent{ID: id, Harness: "codex", Enabled: true, CredentialID: "secret", Roles: core.AgentStages})
+	}
+	for i := 0; i < 100; i++ {
+		a, ok := Choose(agents, d, map[string]bool{"busy": true})
+		if !ok || a.ID != "test" {
+			t.Fatal("independence violated", a)
+		}
+	}
+	d.StageHarness[core.Testing] = "claude"
+	if _, ok := Choose(agents, d, nil); ok {
+		t.Fatal("ignored routing")
+	}
+}
+
+func TestSchedulerPreservesSpecialistAndReusesAuthorOnRework(t *testing.T) {
+	account := func(id string, roles ...core.Stage) core.Agent {
+		return core.Agent{ID: id, Harness: "claude", Roles: roles, Enabled: true, CredentialID: "secret"}
+	}
+	agents := []core.Agent{
+		account("review-specialist", core.Development, core.Review),
+		account("developer", core.Development),
+		account("tester", core.Testing),
+	}
+	d := core.Demand{Stage: core.Development}
+	for i := 0; i < 50; i++ {
+		a, ok := Choose(agents, d, nil)
+		if !ok || a.ID != "developer" {
+			t.Fatal("development consumed the only possible reviewer", a, ok)
+		}
+	}
+	agents = append(agents, account("new-developer", core.Development))
+	d.Authors = []string{"developer"}
+	for i := 0; i < 50; i++ {
+		a, ok := Choose(agents, d, nil)
+		if !ok || a.ID != "developer" {
+			t.Fatal("rework unnecessarily consumed another identity", a, ok)
+		}
+	}
+}
+func TestPublicationInvalidatedWhenTargetAdvances(t *testing.T) {
+	e, d, a, _, pub := fixture(t)
+	ctx := context.Background()
+	for i := 0; i < 4; i++ {
+		if err := e.Step(ctx, d, stageAgent(a, d.Stage)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := filepath.Join(filepath.Dir(e.Root), "source")
+	os.WriteFile(filepath.Join(source, "other.txt"), []byte("new target change\n"), 0644)
+	for _, args := range [][]string{{"add", "."}, {"commit", "-m", "other demand"}, {"push", d.Product.RepoURL, "main"}} {
+		if _, err := gitops.Run(ctx, source, "", "", nil, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.Step(ctx, d, stageAgent(a, d.Stage)); err != nil {
+		t.Fatal(err)
+	}
+	if pub.calls != 0 || d.TestedSHA != "" || d.ReviewedSHA != "" || d.Stage != core.Development {
+		t.Fatal("stale approval published")
+	}
+}
+func TestSeparateWorktreesSameProduct(t *testing.T) {
+	e, d, _, _, _ := fixture(t)
+	other := *d
+	other.ID = core.ID()
+	if err := e.Git.Prepare(context.Background(), d, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Git.Prepare(context.Background(), &other, ""); err != nil {
+		t.Fatal(err)
+	}
+	if d.Workspace == other.Workspace || d.Branch == other.Branch {
+		t.Fatal("shared worktree")
+	}
+	os.WriteFile(filepath.Join(d.Workspace, "isolated.txt"), []byte("one demand only"), 0644)
+	if _, err := os.Stat(filepath.Join(other.Workspace, "isolated.txt")); !os.IsNotExist(err) {
+		t.Fatal("worktree leaked")
+	}
+}

@@ -1,0 +1,53 @@
+# Orquestrador Harness
+
+Projeto independente da StackPonno, do Runner de Suporte e do Praxis. Nunca alterar esses
+projetos ou suas credenciais como efeito colateral de trabalho aqui.
+
+## Objetivo
+Receber demandas de negócio pela web/API e conduzir análise, desenvolvimento, testes
+independentes e revisão final, em sessões novas, até abrir PR/MR. O humano decide o merge.
+
+## Arquitetura
+Go 1.26, SQLite com WAL, API HTTP e frontend sem build embutido no binário.
+Um controlador por diretório de dados; concorrência dentro desse controlador.
+Docker é obrigatório para executar código de produtos e harnesses. Os containers de
+etapa não recebem socket Docker, credenciais Git, banco do controlador ou outros agentes.
+Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histórico.
+
+## Invariantes
+- Pedido original é imutável. Produto e roteamento são congelados na criação da demanda.
+- Testador recebe pedido original + snapshot; não recebe plano ou conversa de desenvolvimento.
+- Desenvolvedor, testador e revisor final têm identidades distintas por demanda.
+- Sorteio ocorre entre harnesses elegíveis e depois entre contas disponíveis.
+- Apenas o controlador cria commits na worktree canônica, faz push e abre PR/MR.
+- Nenhum merge automático. Publicação exige gates e pareceres sobre o mesmo commit.
+- Segredos são AES-GCM em repouso, nunca retornados pela API, nem enviados no prompt.
+- Falta de agente, credencial, teste ou evidência não equivale a aprovação.
+- Novos adaptadores implementam o contrato do runner; não aceitar comando arbitrário do solicitante.
+- Testes podem acrescentar arquivos somente nos padrões administrados do produto.
+
+## Desenvolvimento
+Comandos: go test ./... ; go vet ./... ; go build ./cmd/orquestrador.
+Frontend: node --check web/app.js. Docker: docker compose config --quiet.
+Teste real do pipeline usa harness falso explícito em imagem de teste, sem simular aprovação
+em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem necessidade.
+
+## Decisões
+1. 2026-11-20: reaproveitar os padrões de fila, adaptação de CLI, worktrees e credenciais
+   dos projetos de referência; implementação independente, sem importar dependências deles.
+2. Isolamento reduz compartilhamento de contexto; não é promessa de ausência absoluta de
+   viés. Testes determinísticos e evidências complementam os pareceres dos modelos.
+3. Codex aceita sessão auth.json renovável ou API key. Código de dispositivo é temporário
+   para login, não uma credencial permanente. Claude aceita setup-token ou API key.
+4. SQLite atende uma instalação com controlador único. Distribuição entre servidores
+   exigirá leases/fencing distribuídos e um armazenamento central antes de escalar.
+5. A UI separa abertura de demandas (linguagem de negócio) de administração técnica.
+6. Clones são separados por produto e URL do repositório. Editar um produto nunca
+   redireciona as worktrees de demandas existentes para outro remote.
+7. Reserva de conta e edição de credencial compartilham a mesma trava. Evidências
+   só podem ser baixadas por acesso autenticado, sem seguir links do filesystem.
+8. O sorteio preserva uma atribuição viável de três identidades independentes;
+   retrabalho prefere a identidade anterior para não esgotar o time sem necessidade.
+9. Links versionados e submódulos são recusados. Dependências ignoradas pelo Git,
+   incluindo links em node_modules/.bin, podem existir no ambiente descartável.
+   Após interrupção abrupta, a recuperação remove credenciais temporárias abandonadas.
