@@ -95,6 +95,7 @@ Gates e teste independente precisam desafiar as hipóteses da implementação.
 | /out | parecer e evidências |
 | /auth | credencial da conta, apagada após uso |
 | /home/agent e /tmp | tmpfs descartado ao encerrar |
+| /opt/orchestrator/navegador (leitura) | ferramenta `navegar` de testes de navegação web, entregue a cada execução (também nos gates) |
 
 Sem socket Docker, banco, credencial Git ou diretórios de outras contas.
 O CLI precisa acessar sua própria credencial; não há promessa de escondê-la do processo
@@ -360,6 +361,92 @@ flowchart LR
   novas e sem mudar a CSP: o quadro chega por fetch e vira imagem com createImageBitmap.
 - **Canal ssh:** a tela continua disponível, mas com ORCH_VM_CHANNEL=ssh o trabalho roda
   na sessão 0 e não aparece na área de trabalho.
+
+## Testes de navegação web (produtos Linux)
+
+O equivalente web do robo: o comando `navegar` (deploy/navegador) roda as suítes Playwright
+do produto com a configuração da plataforma, que produz o mesmo contrato de evidência, e o
+navegador pode ser acompanhado ao vivo no painel com a mesma tela somente leitura das VMs.
+
+~~~mermaid
+flowchart LR
+    S[Suítes Playwright do produto] --> N[navegar executar]
+    P[playwright.config do produto] -->|herdado| C[plataforma.config.cjs]
+    N --> C
+    C --> PW[Playwright + Chromium da imagem]
+    PW --> R[relator.cjs: andamento, prints, casos]
+    PW --> E[ORCH_EVIDENCE: xunit, relatorio/, prints/, resumo]
+    PW -->|ORCH_TELA=1| X[Xvnc :99, só 127.0.0.1 do container]
+    X -->|docker exec ponte.cjs: RFB por stdin/stdout| SC[runner.Screen]
+    SC -->|JPEG| UI[painel: Ver tela]
+~~~
+
+- **Imagem x entrega:** a imagem do runner traz o que é pesado e muda pouco: Node,
+  `@playwright/test` global (1.58.2), Chromium com as bibliotecas do sistema, Xvnc
+  (tigervnc-standalone-server, cerca de 5 MB) e o lançador `/usr/local/bin/navegar`, que só
+  executa `node /opt/orchestrator/navegador/navegar.mjs`. A ferramenta (comando,
+  configuração, reporter, resumo, conferência, ponte VNC e guia) é embutida no binário
+  (deploy.Navegador), gravada a cada execução ao lado do run e montada somente leitura em
+  `/opt/orchestrator/navegador` em todos os containers de produto Linux, etapas e gates, com
+  ORCH_NAVEGADOR. Evoluir a ferramenta não exige imagem nova, como o robo e o adaptador nas
+  VMs. A cópia é apagada ao fim do container. O adaptador das etapas Linux continua vindo da
+  imagem.
+- **Configuração:** `plataforma.config.cjs` carrega a configuração do produto (TypeScript e
+  ES modules incluídos, pelo carregador do próprio Playwright) e `configuracao.cjs` mantém
+  tudo dela (pasta de testes, projetos, webServer, baseURL, tempos, tentativas, workers),
+  resolvendo seus caminhos relativos contra a pasta dela, e impõe relatórios (reporter da
+  plataforma, junit, html), pastas de saída em /tmp, `screenshot: on`, `trace` e `video`
+  `retain-on-failure`, também em cada projeto. Sem configuração do produto, a pasta das
+  suítes e o webServer vêm das opções (`--servidor`, `--url`). O `@playwright/test` que roda é
+  o do produto quando ele o instalou (as suítes importam o mesmo módulo), senão o da imagem.
+- **Evidência:** mesmo contrato e mesmo formato de resumo do robo (resumo.json com
+  ferramenta, situacao, codigo_saida, casos, duracao_s, pasta, casos_detalhe com prints,
+  prints, relatorio, xunit; resumo.txt com as mesmas linhas). Volume: um print por caso (o
+  estado final) e um por falha; prints de casos aprovados limitados a 20 por execução
+  (`--prints`), e os excedentes são retirados também do relatório HTML (o reporter da
+  plataforma remove o anexo antes de o reporter HTML montar o relatório); trace e vídeo só
+  de falhas; saída bruta do Playwright em /tmp, apagada no fim. Na execução de exemplo (6
+  casos, 1 falha): 7 prints, 2,4 MB no total, dos quais 1,4 MB é o visualizador de trace que
+  o relatório HTML inclui.
+- **Andamento:** o reporter imprime caso, cada ação e asserção do teste (sem o trabalho
+  interno das fixtures), conferências, prints e o resultado com a mensagem útil do erro
+  (Expected/Received), em linhas `[navegar] …` que chegam ao painel pelo mesmo stream dos
+  gates. Valores digitados em campos cujo localizador parece senha aparecem como `***`.
+- **Tela ao vivo, só para assistir:** em produtos com gate de Navegação, Docker.Execute e
+  Docker.Check (nos gates browser) registram a tela no runner.ScreenHub (source "browser") e
+  definem ORCH_TELA=1. O `navegar` então inicia o Xvnc (`:99`, 1280×800, RFB na porta 5900
+  só de 127.0.0.1 do container, sem senha, com `AcceptKeyEvents=0`,
+  `AcceptPointerEvents=0`, `AcceptCutText=0`, `SendCutText=0`, `AcceptSetDesktopSize=0`) e
+  roda o Chromium com janela nele. O controlador é o único cliente: a conexão é um
+  `docker exec -i <container> node /opt/orchestrator/navegador/ponte.cjs`, que repassa
+  stdin/stdout para 127.0.0.1:5900 dentro do container, e do lado do controlador vira um
+  net.Conn para o mesmo cliente VNC das VMs (que só pede pixels). Nenhuma porta é publicada
+  e nenhuma rede é compartilhada, então o mesmo caminho vale para o controlador nativo no
+  Windows e para o controlador em container (pelo socket Docker que ele já usa). Somente
+  leitura em duas camadas: o cliente não tem mensagem de entrada, e o servidor recusa
+  teclado, mouse, área de transferência e mudança de resolução de qualquer cliente. Antes de
+  o `navegar` abrir a tela, o painel mostra "Aguardando o navegador"; entre execuções do
+  `navegar` fica a última imagem; no fim, "o container foi descartado". Um segundo `navegar`
+  simultâneo no mesmo container roda sem janela. As rotas, o modal e as regras de acesso são
+  os da tela da VM.
+- **Container:** o endurecimento não mudou (uid 1000, raiz somente leitura, sem
+  capabilities, no-new-privileges, limites de PIDs, memória e CPU): o Xvnc roda como uid
+  1000 com o socket X e as chaves compiladas em /tmp (tmpfs). O que mudou: uma montagem
+  somente leitura a mais (a ferramenta) e as variáveis ORCH_NAVEGADOR, ORCH_TELA (produtos
+  web) e, nas etapas, ORCH_EVIDENCE=/out/navegar. O controlador passa a executar
+  `docker exec` no container do run, com o mesmo usuário e sem privilégios novos.
+- **Versões e módulos:** sem `@playwright/test` no produto, as suítes usam o da imagem: em
+  CommonJS e TypeScript compilado pelo Playwright pelo NODE_PATH da imagem; em ES modules
+  por um gancho de resolução (resolver.mjs, via NODE_OPTIONS=--import) que só atua quando
+  `@playwright/test` não é encontrado. Com outra versão instalada no produto, o `navegar`
+  baixa o Chromium dessa versão para `node_modules/.cache/navegar-navegadores` (ignorado pelo
+  Git como node_modules e reaproveitado pelos comandos seguintes do mesmo gate; /tmp é
+  noexec), com rede e cerca de 600 MB; manter a versão da imagem evita isso.
+- **Limites:** só Chromium. Evidências
+  compactadas ou binárias (trace.zip, relatório HTML, que embute os dados compactados,
+  vídeo e prints) não passam pelo mascaramento do ambiente de teste, que só trata texto; o
+  andamento e os arquivos de texto passam. Na tela ao vivo, o balão de tradução do Chromium
+  pode aparecer sobre a página (as capturas são só da página).
 
 ## Quadro e agendamento
 

@@ -27,6 +27,11 @@ function action(command,output){
 }
 let prompt='';
 for await (const chunk of process.stdin) prompt+=chunk;
+// Inputs of the later phases, when the stage has them: listed in the activity, where the
+// Docker tests look for them (attachment, repository guidance, Claude skills, test environment).
+const inputs=['/input/anexos','/input/configuracao',(process.env.CLAUDE_CONFIG_DIR||'/nonexistent')+'/skills'].filter(p=>fs.existsSync(p));
+if(inputs.length)action('ls -R '+inputs.join(' '),execFileSync('ls',['-R',...inputs]).toString());
+for(const name of Object.keys(process.env).filter(k=>k.startsWith('FIXTURE_')).sort())action('echo $'+name,process.env[name]);
 const report={verdict:'passed',summary:'Fixture verificou o comportamento solicitado.',plan:[],assumptions:[],findings:[],evidence:[],tests:[]};
 if(req.stage==='analysis')report.plan=['Implementar soma e testar entradas positivas e negativas.'];
 if(req.stage==='development'){
@@ -43,6 +48,13 @@ if(req.stage==='testing'){
   fs.writeFileSync('/workspace/independent.test.cjs',"const {test}=require('node:test');const assert=require('node:assert/strict');const {sum}=require('./sum.cjs');test('negativos e zero',()=>{assert.equal(sum(-2,2),0);assert.equal(sum(0,0),0)});\n");
   action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
   report.tests=[{name:'Node unit tests',command:'node --test',status:'passed'}];
+  // A web product (playwright.config.js): the tester also runs passing navigation cases with the
+  // platform tool, whose evidence goes to /out/navegar.
+  if(fs.existsSync('/workspace/playwright.config.js')){
+    const cmd=['executar','--grep','abre|inclui','--lento','400'];
+    action('navegar '+cmd.join(' '),execFileSync('navegar',cmd,{cwd:'/workspace'}).toString());
+    report.tests.push({name:'Navegação web',command:'navegar '+cmd.join(' '),status:'passed'});
+  }
   report.evidence=[{criterion:'Somar números',action:'node --test: positivos, negativos e zero',result:'Todos os testes passaram',artifact:''}];
 }
 if(req.stage==='review'){

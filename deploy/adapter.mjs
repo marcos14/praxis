@@ -290,6 +290,9 @@ const flushErr = lines(child.stderr, line => {
   stderrTail = (stderrTail + line + '\n').slice(-1500);
 });
 child.on('error', e => {console.error(e.message);emit({kind: 'error', title: 'Falha ao iniciar ' + req.harness + ': ' + e.message});process.exitCode=1;});
+// A CLI that exits before reading the prompt breaks the pipe; its exit code and stderr,
+// reported on close, explain why. Without this handler the adapter would crash instead.
+child.stdin.on('error', () => {});
 child.stdin.end(prompt);
 child.on('close', code => {
   flushOut();

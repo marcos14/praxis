@@ -171,6 +171,9 @@ em andamento também aparece ao vivo no detalhe da demanda. É só observação:
 telas altera a execução. Qualquer papel, inclusive viewer, enxerga essas telas.
 Em produtos Windows, **Ver tela** mostra também a área de trabalho da VM em andamento,
 só para assistir (veja "Tela da VM no painel" em Produtos Windows).
+Em produtos web (Linux com verificação de Navegação), **Ver tela** mostra o navegador dos
+testes de navegação, também só para assistir (veja "Testes de navegação web" em Verificações
+do produto).
 
 Cada execução grava, enquanto roda, run.log (saída bruta do harness, para diagnóstico) e
 activity.jsonl (ações normalizadas, iguais para Claude e Codex) em data/runs/ID.
@@ -310,6 +313,52 @@ A imagem padrão contém Node 24, Go 1.26, Python 3 e Playwright/Chromium.
 deploy/runner-java.Dockerfile exemplifica Java/Maven. Imagens próprias precisam preservar
 Node, o adaptador /opt/orchestrator/adapter.mjs e usuário uid 1000.
 Cada produto precisa de ambiente de teste configurado; não há conexão automática a produção.
+
+### Testes de navegação web (navegar)
+
+Para produtos web em Linux, a plataforma traz o comando `navegar` (deploy/navegador, com o
+[guia para agentes](deploy/navegador/GUIA.md)): roda as suítes **Playwright** do produto com
+uma configuração da plataforma que produz o contrato de evidência (o mesmo do `robo` dos
+produtos Windows) e mostra o navegador ao vivo no painel. Um gate de navegação usa o tipo
+**Navegação** (browser):
+
+~~~sh
+# Produto com playwright.config.* na raiz (herdado: pasta de testes, webServer, baseURL...)
+npm ci && navegar executar
+# Produto sem configuração do Playwright: pasta das suítes, servidor e endereço
+navegar executar --servidor "node servidor.js" --url http://127.0.0.1:3000 testes/navegacao
+~~~
+
+- **Configuração do produto:** o `navegar` herda o `playwright.config.*` da pasta atual (ou
+  `--config`) sem exigir mudança nas suítes nem na configuração; a plataforma troca só
+  relatórios, pastas de saída, prints, trace e vídeo. Opções do Playwright passam direto
+  (`--grep`, `--project`, `--retries`). Para reproduzir fora do `navegar`, `navegar config`
+  mostra a configuração da plataforma e as variáveis que ela lê.
+- **Servidor da aplicação:** sobe e desce pelo `webServer` do Playwright (na configuração do
+  produto ou com `--servidor`/`--url`); nada fica rodando entre comandos do gate.
+- **Evidências** em ORCH_EVIDENCE (que o controlador recolhe para `gates/NN-nome/`):
+  `xunit.xml`, `relatorio/index.html` (relatório HTML do Playwright, com trace e vídeo das
+  falhas), `prints/` (um print do estado final de cada caso e um em toda falha, com `FALHA`
+  no nome), `resumo.json` e `resumo.txt`, no mesmo formato do robo. Volume contido: até 20
+  prints de casos aprovados (`--prints N`; acima disso saem também do relatório), todos os
+  de falhas, trace e vídeo só de falhas. Nas etapas de agente, as evidências vão para
+  `/out/navegar` e viram arquivos da execução. Conferências intermediárias com print:
+  `conferir(page, 'nome')` (veja o guia).
+- **Andamento:** uma linha por caso, ação e conferência (`-> Caso`, `ok`/`FALHOU`,
+  `<- APROVADO/REPROVADO`), ao vivo no painel; resumo no fim; código de saída diferente de
+  zero se algum caso falhou ou se nada foi executado.
+- **Tela ao vivo:** nos produtos com gate de Navegação, as etapas e esses gates ganham o botão
+  **Ver tela**; quando o `navegar` roda, o Chromium abre com janela numa tela virtual do
+  container e o painel a mostra, só para assistir (mesmo modal e mesma garantia das VMs
+  Windows). `--lento 300` deixa uma pausa entre ações para demonstrações; `--sem-tela` roda
+  sem janela.
+- **Imagem e entrega:** a imagem padrão traz Node, `@playwright/test` 1.58.2, Chromium e o
+  Xvnc; o controlador entrega a ferramenta a cada execução (somente leitura em
+  `/opt/orchestrator/navegador`), então ela evolui sem imagem nova. Se o produto instalar o
+  próprio `@playwright/test`, o `navegar` usa o dele; prefira a versão da imagem, porque com
+  outra o Chromium daquela versão é baixado na execução (rede, cerca de 600 MB em
+  node_modules/.cache). Firefox e WebKit não estão na imagem. Imagens próprias de produto precisam do
+  Playwright, do Chromium e do lançador `navegar` (veja deploy/runner.Dockerfile).
 
 ## Produtos Windows
 
@@ -600,6 +649,20 @@ docker build -f deploy/runner.Dockerfile -t orquestrador-runner:local .
 docker build -f test/runner.Dockerfile -t orquestrador-runner:test .
 $env:ORCH_DOCKER_TEST='1'
 go test -v ./internal/engine -run TestDockerPipeline -count=1
+# Inclui TestDockerPipelineInputs: anexo, .orquestrador e skills, ambiente de teste
+# mascarado e evidências de gate, em containers reais.
+
+# Gate de Navegação real (navegar + Playwright + tela ao vivo) no produto web de exemplo
+# (internal/runner/testdata/web); $env:ORCH_DOCKER_TEST_EVIDENCE='<pasta>' guarda evidências
+# e quadros da tela:
+go test -v ./internal/runner -run TestDockerBrowserGate -count=1
+# Testes do navegar sem navegador (configuração, resumo, limite de prints):
+node --test deploy/navegador/tests/navegador.test.cjs
+# Tela do navegador no painel: controlador de teste (API, painel, motor e containers reais;
+# etapas com o harness falso da imagem de teste) em ORCH_ADDR, e o navegador do teste:
+$env:ORCH_SCREEN_BROWSER_REAL='1'; $env:ORCH_DATA_DIR='<pasta nova>'; $env:ORCH_ADDR='127.0.0.1:18100'
+go test -v ./internal/api -run TestScreenRealBrowser -count=1 -timeout 30m
+$env:NODE_PATH='<pasta>\node_modules'; node test/screen-web.cjs $env:ORCH_DATA_DIR http://127.0.0.1:18100 <capturas>
 ~~~
 
 go test também roda o adaptador com node sobre saídas gravadas de Claude (stream-json) e

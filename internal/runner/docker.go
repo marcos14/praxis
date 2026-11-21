@@ -43,7 +43,10 @@ type Executor interface {
 	Check(ctx context.Context, demand core.Demand, workspace string, check core.Check, live io.Writer) (core.CheckResult, error)
 	Recover(context.Context) error
 }
-type Docker struct{ Root, HostRoot, Instance string }
+type Docker struct {
+	Root, HostRoot, Instance string
+	Screens                  *ScreenHub // live browser screens of Linux containers (navegador.go); nil: none
+}
 
 func (d *Docker) host(p string) (string, error) {
 	p, err := filepath.Abs(p)
@@ -127,11 +130,24 @@ func (d *Docker) container(ctx context.Context, name, image string, mounts map[s
 }
 func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	r.testEnv = TestEnvFrom(ctx)
+	r.Prompt += navegadorNote
 	root := filepath.Join(d.Root, "runs", r.Run.ID)
 	in, out, auth, err := stage(root, r)
 	defer os.RemoveAll(auth)
 	if err != nil {
 		return Result{}, err
+	}
+	// The web navigation tool (navegador.go), written for this run; its evidence goes to /out.
+	kit := filepath.Join(root, "navegador")
+	defer os.RemoveAll(kit)
+	if err = writeNavegador(kit); err != nil {
+		return Result{}, err
+	}
+	name := "oh-" + d.Instance + "-" + r.Run.ID
+	env := []string{"ORCH_NAVEGADOR=" + navegadorMount, "ORCH_EVIDENCE=/out/navegar"}
+	if webProduct(r.Demand.Product) {
+		env = append(env, "ORCH_TELA=1")
+		defer d.browserScreen(name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
 	}
 	for _, p := range []string{in, out, auth} {
 		if err := accessible(p); err != nil {
@@ -142,7 +158,7 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	err = d.container(ctx, "oh-"+d.Instance+"-"+r.Run.ID, r.Demand.Product.RunnerImage, map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth}, nil, r.testEnv, []string{"node", "/opt/orchestrator/adapter.mjs"}, "", stream)
+	err = d.container(ctx, name, r.Demand.Product.RunnerImage, map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth, navegadorMount + ":ro": kit}, env, r.testEnv, []string{"node", "/opt/orchestrator/adapter.mjs"}, "", stream)
 	return collect(root, out, auth, stream, err, r)
 }
 func (d *Docker) Check(ctx context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
@@ -154,7 +170,20 @@ func (d *Docker) Check(ctx context.Context, demand core.Demand, workspace string
 	// environment of the product is passed and masked.
 	env := TestEnvFrom(ctx)
 	stream := NewStream(env.Values(), live)
-	err := d.container(ctx, "oh-"+d.Instance+"-check-"+core.ID(), demand.Product.RunnerImage, map[string]string{"/workspace": workspace}, []string{"ORCH_EVIDENCE=/workspace/" + core.EvidenceDir}, env, []string{"/bin/sh", "-lc", c.Command}, "", stream)
+	id := core.ID()
+	name := "oh-" + d.Instance + "-check-" + id
+	// The web navigation tool (navegador.go) and, in a navigation gate, its live screen.
+	kit := filepath.Join(filepath.Dir(workspace), "navegador-"+id)
+	defer os.RemoveAll(kit)
+	vars := []string{"ORCH_EVIDENCE=/workspace/" + core.EvidenceDir, "ORCH_NAVEGADOR=" + navegadorMount}
+	if c.Kind == "browser" {
+		vars = append(vars, "ORCH_TELA=1")
+		defer d.browserScreen(name, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
+	}
+	err := writeNavegador(kit)
+	if err == nil {
+		err = d.container(ctx, name, demand.Product.RunnerImage, map[string]string{"/workspace": workspace, navegadorMount + ":ro": kit}, vars, env, []string{"/bin/sh", "-lc", c.Command}, "", stream)
+	}
 	stream.Close()
 	r := core.CheckResult{Name: c.Name, Kind: c.Kind, Command: c.Command, Passed: err == nil, Output: stream.Tail(16000), DurationMS: time.Since(start).Milliseconds()}
 	if err != nil {

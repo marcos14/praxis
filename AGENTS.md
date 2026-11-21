@@ -135,3 +135,20 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     controle da VM, apagado ao final), mascarado como credencial, lido do cadastro atual
     (rotação sem recriar demandas). Próxima fase: o kit do ERP (skill do time de QA e
     palavras-chave do produto migradas para o repositório dele).
+20. 2026-11-21: testes de navegação web em produtos Linux. Ferramenta da plataforma
+    `navegar` (deploy/navegador): roda as suítes Playwright do produto com uma configuração
+    da plataforma que herda o playwright.config do produto (sem exigir mudança nas suítes nem
+    na configuração) e impõe só relatórios, saídas, prints, trace e vídeo; mesmo contrato de
+    evidência e mesmo formato de resumo do robo. Volume: print do estado final de cada caso e
+    de toda falha, no máximo 20 de casos aprovados por execução (excedentes saem também do
+    relatório HTML), trace e vídeo só de falhas. A imagem do runner traz o pesado (Node,
+    @playwright/test, Chromium, Xvnc e um lançador estável); a ferramenta é embutida no
+    controlador e montada somente leitura em /opt/orchestrator/navegador em todo container
+    Linux, etapas e gates, a cada execução, como o robo nas VMs. Tela ao vivo nos produtos
+    com gate de Navegação: o navegar roda o Chromium com janela num Xvnc que escuta só em
+    127.0.0.1 do container e recusa entrada de qualquer cliente; o controlador é o único
+    cliente, por `docker exec` de uma ponte stdin/stdout, com o mesmo cliente VNC somente
+    leitura, rotas e modal das VMs. Descartadas a porta publicada em 127.0.0.1 e a rede
+    compartilhada (a rede das VMs exporia SSH e VNC delas aos containers de produto): o exec
+    vale igual nos modos nativo e Docker, sem porta nem rede. O endurecimento do container
+    não mudou.

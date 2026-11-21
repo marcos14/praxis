@@ -208,6 +208,55 @@ registra a tela pelo mesmo caminho, coberto por teste Go); várias pessoas assis
 tempo e várias VMs assistidas; Safari e Firefox (só Chrome); rede lenta ou acesso remoto
 por proxy TLS; uma demanda real conduzida por agentes reais.
 
+## Caminho Docker de produtos Linux (2026-11-21)
+
+Primeira execução nesta máquina (Windows 11, Docker Desktop/WSL2, controlador nativo), com
+as imagens construídas do zero.
+
+| Verificação | Resultado |
+|---|---|
+| Build de deploy/runner.Dockerfile | Aprovado: 3 min 20 s do zero; 4,2 GB em disco, 1,30 GB de conteúdo. A camada nova do Xvnc tem 4,8 MB (reconstrução em 22 s) |
+| Build de test/runner.Dockerfile | Aprovado depois da correção abaixo (CRLF) |
+| Build de deploy/controller.Dockerfile | Falhava desde o robo (a imagem não copiava deploy/robo, que o binário embute); corrigido, 29 s, 243 MB |
+| TestDockerPipeline (quatro etapas, adaptadores Claude stream-json e Codex --json, gate, push) | Falhava; aprovado depois das correções (7 a 11 s) |
+| TestDockerPipelineInputs, novo: anexo em /input/anexos nas quatro etapas, .orquestrador em /input/configuracao e no prompt, skills em CLAUDE_CONFIG_DIR/skills nas etapas Claude, ambiente de teste entregue como variável e mascarado em run.log, activity.jsonl, prompt, saída e arquivos de evidência do gate, evidência do gate movida para gates/NN-nome | Aprovado em containers reais (8,7 a 12,6 s) |
+
+Corrigido: (1) test/fake-cli.mjs chegava à imagem com CRLF (checkout com core.autocrlf=true)
+e o shebang `node\r` não existia; a imagem de teste agora remove os CR. (2) O adaptador
+quebrava com EPIPE quando a CLI saía antes de ler o prompt, escondendo o motivo; agora o
+erro de escrita no stdin é ignorado e o fechamento informa código e stderr da CLI.
+(3) deploy/controller.Dockerfile passou a copiar deploy/robo e deploy/navegador.
+
+## Testes de navegação web com Playwright (2026-11-21)
+
+Produto de exemplo internal/runner/testdata/web: cadastro de clientes em Node sem
+dependências, com playwright.config.js próprio (webServer, baseURL, workers) e uma suíte de
+6 casos, um deles propositalmente falho. Container real com o endurecimento de sempre.
+
+| Verificação | Resultado |
+|---|---|
+| TestDockerBrowserGate: gate do tipo Navegação com `navegar executar --lento 300` no container real | Aprovado em três rodadas, 16 s cada (6 casos, 15 s de Playwright) |
+| Casos e falha | 5 aprovados, 1 reprovado com a mensagem útil (`Expected: "Total: 99 cliente(s)"`, `Received: "Total: 1 cliente(s)"`), print `06-caso-propositalmente-falho-FALHA.png` não vazio, `failures="1"` no xunit, código de saída 1, gate reprovado |
+| Evidências recolhidas como artefatos (gates/01-navegacao) | 36 arquivos, 2,4 MB: 7 prints (6 finais + 1 conferência), xunit.xml, resumo.json e resumo.txt no formato do robo, relatorio/index.html com trace (61 KB) e vídeo (22 KB) da falha; 1,4 MB é o visualizador de trace do relatório |
+| Limite de prints (`--prints 2`) | 2 prints de aprovados + o da falha em prints/ e no relatório HTML; aviso de 4 prints fora; relatório íntegro (a primeira versão quebrava o reporter HTML ao remover o anexo; corrigido retirando-o também do passo) |
+| Andamento ao vivo | Linhas `[navegar]` por caso, ação, conferência e resultado chegando durante o gate (a primeira mais de 5 s antes do fim) |
+| Tela ao vivo pelo cliente VNC do controlador (docker exec + ponte) | 42 a 43 quadros 1280×800 do Chromium com a aplicação; tela some da lista com o container |
+| Painel: TestScreenRealBrowser + test/screen-web.cjs (API, painel, motor e containers reais; etapas com o harness falso da imagem de teste; Chrome headless com a chave viewer) | Aprovado em duas rodadas (48 a 57 s). "Ver tela" na etapa de testes (o testador falso roda `navegar` com evidência em /out/navegar) e no gate; modal "Tela do navegador", "Somente visualização: teclado e mouse não chegam ao navegador"; 46 a 47 quadros; POST e PUT em /screens/{id}/frame: 404; fim: "A execução terminou e o container foi descartado"; nenhum erro de script; nenhum container deixado |
+| Somente leitura no servidor (dois Xvnc no mesmo container, Chromium com janela contando eventos, test/rawvnc.cjs direto no VNC) | Com as opções do navegar: 0 teclas de 7 enviadas, texto vazio. Controle positivo sem as opções: 7 teclas, texto "entrada". O clique não foi contado nem no controle positivo, então a recusa do ponteiro não ficou demonstrada por este teste |
+| Modo Docker do controlador: ponte executada de dentro da imagem do controlador pelo socket Docker | `RFB 003.008` recebido; nenhuma porta publicada no container (`Ports: map[]`) |
+| Configuração TypeScript do produto (export default, suíte .ts com import) | Aprovado |
+| Produto ES module ("type":"module") sem node_modules | Falhava (`Cannot find package '@playwright/test'`); aprovado com o gancho resolver.mjs |
+| Produto com @playwright/test 1.57.0 instalado (imagem tem 1.58.2) | Primeira tentativa falhou (Chromium baixado em /tmp, que é noexec); aprovado com o download em node_modules/.cache: 85 s e cerca de 600 MB na primeira execução, reaproveitado na seguinte |
+| Recursos de um gate (6 casos, --lento 300) | Com tela: até 700 MiB e cerca de 150 PIDs (limite 256); sem tela: até 580 MiB e cerca de 110 PIDs |
+| Testes sem Docker | `node --test deploy/navegador/tests/navegador.test.cjs` (mescla da configuração, formato do resumo, limite de prints, mascaramento de senha no andamento) e testes Go de entrega e detecção de produto web, dentro de go test |
+
+Não verificado: controlador inteiro em Docker conduzindo uma demanda (só a ponte foi testada
+de dentro da imagem do controlador) e test/controller.ps1; host Linux (permissões dos
+arquivos entregues no bind mount); agentes reais (Claude, Codex) usando o navegar; vários
+espectadores e várias telas ao mesmo tempo; suítes com vários workers ou projetos com tela
+(uma janela por worker, sobrepostas; PIDs perto do limite); Firefox e WebKit (não estão na
+imagem); produto real com login e banco de teste.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

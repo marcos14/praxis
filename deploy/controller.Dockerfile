@@ -4,6 +4,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY deploy/embed.go deploy/adapter.mjs ./deploy/
+COPY deploy/robo ./deploy/robo
+COPY deploy/navegador ./deploy/navegador
 COPY internal ./internal
 COPY web ./web
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/orquestrador ./cmd/orquestrador

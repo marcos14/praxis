@@ -54,6 +54,9 @@ type ScreenInfo struct {
 	RunID     string `json:"run_id,omitempty"`
 	Gate      string `json:"gate,omitempty"`
 	StartedAt string `json:"started_at"`
+	// Source is "browser" for the browser of a Linux container (navegador.go); empty for a
+	// Windows VM.
+	Source string `json:"source,omitempty"`
 }
 
 // ScreenHub lists the screens of the VMs in progress. A nil hub has no screens.

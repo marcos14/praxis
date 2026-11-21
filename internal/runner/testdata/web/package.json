@@ -1,0 +1,8 @@
+{
+  "name": "exemplo-web",
+  "private": true,
+  "description": "Produto web de exemplo do teste de navegação da plataforma",
+  "scripts": {
+    "start": "node servidor.js"
+  }
+}

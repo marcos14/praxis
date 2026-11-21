@@ -13,3 +13,11 @@ var Adapter []byte
 //
 //go:embed all:robo
 var Robo embed.FS
+
+// Navegador is the web navigation test tool of Linux products (folder navegador: the navegar
+// command, the platform Playwright configuration and reporter, the live screen bridge and the
+// guide), mounted read-only in every Linux container. Node, @playwright/test, Chromium and
+// Xvnc come from the runner image.
+//
+//go:embed navegador
+var Navegador embed.FS

@@ -582,29 +582,35 @@ async function livePoll(){
 // Screen of a Windows VM in progress (stage or gate), for watching only. The controller holds
 // the only VNC connection and serves JPEG frames; nothing typed or clicked here reaches the VM.
 const screenView={seq:0,ctrl:null};
+// The same viewer shows the browser of a web product's Linux container (source "browser").
+const screenTexts={
+  vm:{title:'Tela da VM Windows',hint:'Ver a área de trabalho da VM, somente visualização',aria:'Área de trabalho da VM, somente visualização',connecting:'Conectando à tela da VM…',only:'Somente visualização: teclado e mouse não chegam à VM',reconnecting:'Reconectando à tela da VM…',starting:'A VM está inicializando. A área de trabalho aparece assim que o Windows começar a desenhar a tela.',gone:'A execução terminou e a VM foi descartada. Acima, a última imagem recebida.',goneEmpty:'Esta execução já terminou e a VM foi descartada.'},
+  browser:{title:'Tela do navegador',hint:'Ver o navegador dos testes de navegação, somente visualização',aria:'Navegador dos testes de navegação, somente visualização',connecting:'Conectando à tela do navegador…',only:'Somente visualização: teclado e mouse não chegam ao navegador',reconnecting:'Reconectando à tela do navegador…',starting:'Aguardando o navegador: a imagem aparece quando um teste de navegação (navegar) começar nesta execução.',gone:'A execução terminou e o container foi descartado. Acima, a última imagem recebida.',goneEmpty:'Esta execução já terminou e o container foi descartado.'},
+};
 function screenButton(s,title){
-  return s?`<button type="button" class="btn small screen-btn" data-screen="${esc(s.id)}" data-screen-title="${esc(title)}" title="Ver a área de trabalho da VM, somente visualização">${icon('monitor')}Ver tela</button>`:'';
+  return s?`<button type="button" class="btn small screen-btn" data-screen="${esc(s.id)}" data-screen-source="${esc(s.source||'')}" data-screen-title="${esc(title)}" title="${esc(screenTexts[s.source==='browser'?'browser':'vm'].hint)}">${icon('monitor')}Ver tela</button>`:'';
 }
 // Capture phase: the button lives inside clickable cards (agent, board), which must not open.
 document.addEventListener('click',e=>{
   const b=e.target.closest?.('[data-screen]');if(!b)return;
   e.preventDefault();e.stopPropagation();
-  const card=live.card;openScreen(b.dataset.screen,b.dataset.screenTitle,card?()=>openCard(card):null);
+  const card=live.card;openScreen(b.dataset.screen,b.dataset.screenTitle,card?()=>openCard(card):null,b.dataset.screenSource);
 },true);
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.closest?.('[data-screen]'))e.stopPropagation();},true);
 function stopScreen(){screenView.seq++;screenView.ctrl?.abort();screenView.ctrl=null;}
-function openScreen(id,title,back){
+function openScreen(id,title,back,source){
   stopScreen();live.viewing=null;live.card=null;
-  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Tela da VM Windows</h2><p>${esc(title||'Execução em andamento')}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body screen-body"><div class="screen-frame"><canvas id="screen-canvas" width="1280" height="800" role="img" aria-label="Área de trabalho da VM, somente visualização"></canvas><div class="screen-state" id="screen-state" role="status">Conectando à tela da VM…</div></div></div><div class="modal-foot screen-foot"><span class="screen-only">${icon('eye')}Somente visualização: teclado e mouse não chegam à VM</span><span class="screen-live" id="screen-live"></span>${back?`<button class="btn" type="button" id="screen-back">${icon('back')}Voltar ao card</button>`:''}<button class="btn" type="button" data-dismiss>Fechar</button></div>`;
+  const tx=screenTexts[source==='browser'?'browser':'vm'];
+  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">${esc(tx.title)}</h2><p>${esc(title||'Execução em andamento')}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body screen-body"><div class="screen-frame"><canvas id="screen-canvas" width="1280" height="800" role="img" aria-label="${esc(tx.aria)}"></canvas><div class="screen-state" id="screen-state" role="status">${esc(tx.connecting)}</div></div></div><div class="modal-foot screen-foot"><span class="screen-only">${icon('eye')}${esc(tx.only)}</span><span class="screen-live" id="screen-live"></span>${back?`<button class="btn" type="button" id="screen-back">${icon('back')}Voltar ao card</button>`:''}<button class="btn" type="button" data-dismiss>Fechar</button></div>`;
   $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
   if(back)$('#screen-back').onclick=()=>{stopScreen();back();};
   modal.onclose=()=>{stopScreen();modal.onclose=null;};
   if(!modal.open)modal.showModal();
-  pullScreen(id,screenView.seq);
+  pullScreen(id,screenView.seq,tx);
 }
 // Long polling: the server holds each request up to ~2 s waiting for a change, so a still
 // desktop costs little and a change shows up at once.
-async function pullScreen(id,seq){
+async function pullScreen(id,seq,tx=screenTexts.vm){
   const alive=()=>screenView.seq===seq&&modal.open&&$('#screen-canvas');
   const say=(text,tone='')=>{const el=$('#screen-state');if(el){el.textContent=text;el.className='screen-state'+(tone?' '+tone:'');el.hidden=!text;}};
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -625,9 +631,9 @@ async function pullScreen(id,seq){
       }catch{if(!alive())return;say('Imagem da tela ilegível. Tentando novamente…','warn');await pause(2000);}
       await pause(150);
     }else if(res.status===204){$('#screen-live').innerHTML=`<i class="live-dot"></i>Ao vivo · sem mudanças desde ${esc(clock(new Date()))}`;}
-    else if(res.status===202){say(shown?'Reconectando à tela da VM…':'A VM está inicializando. A área de trabalho aparece assim que o Windows começar a desenhar a tela.');await pause(1500);}
+    else if(res.status===202){say(shown?tx.reconnecting:tx.starting);await pause(1500);}
     else if(res.status===404){
-      say(shown?'A execução terminou e a VM foi descartada. Acima, a última imagem recebida.':'Esta execução já terminou e a VM foi descartada.','ended');
+      say(shown?tx.gone:tx.goneEmpty,'ended');
       $('#screen-canvas').classList.add('ended');$('#screen-live').textContent='Encerrada';return;
     }else if(res.status===401){modal.close();state.user=null;loginView();return;}
     else{say('Não foi possível obter a tela agora. Tentando novamente…','warn');await pause(3000);}
