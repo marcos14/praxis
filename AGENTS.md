@@ -16,7 +16,8 @@ Produtos Windows usam uma VM descartável por etapa, com as mesmas restrições 
 Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histórico.
 
 ## Invariantes
-- Pedido original é imutável. Produto e roteamento são congelados na criação da demanda.
+- Pedido original é imutável depois que um agente assume a demanda; antes disso (Backlog),
+  humanos podem editá-lo, sob a mesma trava do agendamento. Produto é congelado na criação.
 - Testador recebe pedido original + snapshot; não recebe plano ou conversa de desenvolvimento.
 - Desenvolvedor, testador e revisor final têm identidades distintas por demanda.
 - Sorteio ocorre entre harnesses elegíveis e depois entre contas disponíveis.
@@ -72,3 +73,14 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     fica em todas as imagens como canal antigo selecionável e como supervisão: em falha
     do canal de sessão, diagnóstico por SSH vai mascarado para o log. Nunca reexecutar a
     etapa pelo SSH automaticamente; trocar de canal é configuração explícita.
+15. 2026-11-21: quadro de demandas. A coluna é derivada só no backend (core.Column) a
+    partir de etapa e status; o painel não arrasta cards. Agendamento (engine.Before):
+    prioridade primeiro em qualquer coluna, depois da direita para a esquerda (publicação,
+    homologação, teste, desenvolvimento, análise iniciada, backlog), depois a mais antiga;
+    elegibilidade, independência, reserva de equipe e limites continuam iguais e valem
+    também para quem tem prioridade. Pausada nunca entra na fila. Edição do pedido só no
+    Backlog (started_at vazio), com verificação e gravação sob a trava do motor. Ações
+    humanas gravam o nome do acesso no evento. "Mais ciclos" altera só o snapshot da
+    demanda. No painel, analysis = "Análise de produto" e review = "Homologação";
+    identificadores e prompts não mudam. Planejado, não implementado: a análise de produto
+    enriquecer a demanda com pesquisa de mercado além do código.

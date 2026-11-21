@@ -33,7 +33,9 @@ Uma conta por execução simultânea.
 
 - Product: origem, branches, provedor, checks, limites, imagem e instruções.
 - Agent: conta, harness, funções, modelo e referência de credencial.
-- Demand: pedido imutável, snapshot do produto, etapa, ciclo, worktree e hashes.
+- Demand: pedido (editável só no Backlog), snapshot do produto, etapa, ciclo, worktree e
+  hashes; priority, started_at (primeira reserva de agente) e cycle_limit (parada pelo
+  limite de ciclos, com os achados pendentes em feedback).
 - Run: identidade, etapa, commit de entrada/saída, parecer e resultados dos gates.
   Em disco (data/runs/ID): run.log e activity.jsonl, gravados durante a execução.
 - Event: trilha cronológica.
@@ -191,6 +193,44 @@ flowchart LR
 - **Consulta:** polling curto, compatível com o WriteTimeout de 30 s do servidor; sem
   conexões longas. As rotas são somente leitura.
 
+## Quadro e agendamento
+
+- **Coluna:** core.Column(demanda) é a única regra; GET /api/v1/board e
+  GET /api/v1/demands/{id} devolvem o resultado e o painel só desenha.
+
+| Situação | Coluna |
+|---|---|
+| started_at vazio, sem worktree, etapa analysis (qualquer status menos running) | Backlog |
+| analysis iniciada (inclusive falha ou pausa) | Análise de produto |
+| development / testing / review na fila, aguardando conta ou pausada | Aguardando desenvolvimento / teste / homologação |
+| development / testing / review em execução ou com falha | Desenvolvendo / Testando / Homologando |
+| limite de ciclos atingido | Aguardando desenvolvimento |
+| publish (na fila, em execução ou com falha) | Homologando |
+| pr_open | Pronto |
+| cancelled | Canceladas (fora do fluxo) |
+
+- **Atenção:** calculada na mesma rota a partir do estado: limite de ciclos, publicação
+  que falhou, falha de etapa, produto inativo e "sem conta" (aguardando conta e nenhuma
+  combinação possível mesmo com todas as contas livres e fora de pausa, engine.Staffable).
+  Aguardar uma conta ocupada não é problema e não gera atenção.
+- **Ordem do Tick (engine.Queue/Before):** prioridade; depois publicação > homologação >
+  teste > desenvolvimento > análise iniciada > backlog; depois created_at e ID. Para cada
+  demanda nessa ordem valem os mesmos filtros de antes (limite global, do produto e de
+  VMs; Choose com elegibilidade, independência e teamPossible). Se a demanda prioritária
+  não pode usar a conta livre, a seguinte pode. Não há otimização global de alocação: a
+  escolha aleatória entre contas elegíveis continua por demanda.
+- **Backlog atômico:** o Tick grava started_at no mesmo Put que reserva o agente, sob
+  e.mu. EditBacklog verifica core.InBacklog e grava sob a mesma trava; a cópia entregue
+  ao executor é sempre a persistida naquele momento.
+- **Campos humanos durante a execução:** o executor grava sua cópia da demanda ao fim da
+  etapa; antes disso copia da versão atual os campos que humanos mudam com a etapa em
+  andamento (priority), para não desfazer a ação.
+- **Eventos:** ações humanas usam os tipos control, priority, edited e cycles, com o nome
+  do acesso autenticado na mensagem, como product_saved e created já faziam. O limite de
+  ciclos gera cycle_limit.
+- **Mais ciclos:** altera max_iterations apenas no snapshot do produto guardado na
+  demanda e reaproveita o mesmo caminho de retrabalho (ciclo + 1, etapa development).
+
 ## Referências inspecionadas
 
 Runner_Suporte_OnPremisse: execução claude -p, token da assinatura, ambiente filtrado,
@@ -225,6 +265,11 @@ Precisam ser resolvidas antes de abrir o sistema a solicitantes de áreas difere
   comandos executados, caminhos de arquivos, mensagens dos agentes e trechos de saída de
   comandos e gates (com segredos mascarados), de qualquer produto.
 
+- **Quadro visível a qualquer papel de leitura.** GET /api/v1/board atende o viewer:
+  títulos, solicitantes, nomes dos agentes e motivos de falha (mascarados) de todos os
+  produtos. As ações do quadro seguem as rotas de controle: qualquer requester age sobre
+  qualquer demanda.
+
 Correção prevista: escopo por produto no token, filtro de demandas e controles por
 solicitante para o papel requester, e projeção reduzida do produto fora do admin.
 
@@ -245,6 +290,9 @@ Não aceitar comando shell arbitrário do autor da demanda.
 Múltiplos servidores exigem leases com fencing, fila transacional, coordenação
 de credenciais renováveis e armazenamento compartilhado de artefatos.
 Não basta apontar duas instâncias ao mesmo SQLite.
+
+Planejado e ainda não implementado: a etapa "Análise de produto" deverá enriquecer a
+demanda com pesquisa de mercado, além da inspeção do código.
 
 Extensões futuras: homologação por demanda com serviços auxiliares, resolução
 de conflitos em sandbox, custo, webhooks assinados, escopo por produto e estado do PR.

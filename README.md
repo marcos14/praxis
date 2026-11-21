@@ -43,7 +43,8 @@ controladores sobre a mesma pasta: existe uma trava do sistema operacional.
    distribuir desenvolvimento, testes e revisão sem reaproveitar o autor.
 3. **Integrações:** crie acessos com papel requester para negócio e integrações.
 4. **Demandas:** descreva a necessidade e o aceite. O fluxo começa automaticamente
-   quando há conta elegível e capacidade no produto.
+   quando há conta elegível e capacidade no produto, a menos que a demanda seja criada
+   **em espera** (campo paused); nesse caso alguém a libera depois, no Quadro.
 
 | Provedor | URL de instância/API | Identificador |
 |---|---|---|
@@ -94,8 +95,12 @@ Referências oficiais verificadas:
 
 ## Fluxo de entrega
 
-1. **Análise:** interpreta o pedido, inspeciona o produto e registra plano e suposições.
-   Não exige aprovação humana do plano.
+No painel, a etapa analysis aparece como **Análise de produto** e a etapa review
+(revisão final) como **Homologação**. Identificadores da API e prompts não mudam.
+
+1. **Análise de produto:** interpreta o pedido, inspeciona o produto e registra plano e
+   suposições. Não exige aprovação humana do plano. *Planejado, ainda não implementado:*
+   enriquecer a demanda com pesquisa de mercado, além da leitura do código.
 2. **Desenvolvimento:** recebe pedido, plano e correções; implementa e testa.
    O controlador aplica o patch e cria o commit na worktree.
 3. **Testes independentes:** outra identidade recebe pedido original, contexto
@@ -103,8 +108,8 @@ Referências oficiais verificadas:
    do desenvolvedor. Pode acrescentar testes nos padrões configurados.
 4. **Gates determinísticos:** comandos do produto rodam em containers sem credenciais
    de harness, no commit que inclui os testes independentes.
-5. **Revisão final:** terceira identidade, sessão nova, pedido original e código/diff.
-   Confere requisitos e riscos sem as conclusões do desenvolvedor.
+5. **Homologação (revisão final):** terceira identidade, sessão nova, pedido original e
+   código/diff. Confere requisitos e riscos sem as conclusões do desenvolvedor.
 6. **Publicação:** confere hashes, atualiza o destino, faz push somente da branch
    da demanda e cria PR/MR. Repetir publicação consulta o PR existente.
 
@@ -120,6 +125,39 @@ A preferência de etapa é respeitada; se não existir conta independente elegí
 a demanda aguarda. Quota esgotada coloca a conta em pausa de 15 minutos.
 Antes do sorteio, o coordenador preserva uma combinação possível de três identidades
 independentes. Em retrabalho, prefere a identidade já atribuída àquela função.
+
+**Ordem de atendimento.** Quando contas ou vagas de execução são disputadas, o motor
+atende primeiro as demandas com **prioridade**, em qualquer coluna; depois, da direita
+para a esquerda no quadro (publicação, homologação, teste, desenvolvimento, análise já
+iniciada e, por último, o backlog), para terminar o que começou antes de iniciar o novo;
+em empate, a mais antiga. A prioridade nunca dispensa as regras de elegibilidade e
+independência: se a única conta livre não pode assumir a demanda prioritária (por ter
+desenvolvido o código, por exemplo), ela vai para a próxima demanda que pode assumir.
+Demandas pausadas nunca são pegas.
+
+## Quadro
+
+A tela **Quadro** mostra as demandas em colunas: Backlog, Análise de produto, Aguardando
+desenvolvimento, Desenvolvendo, Aguardando teste, Testando (testes independentes e gates),
+Aguardando homologação, Homologando e Pronto (PR/MR aberto; a aprovação continua no
+provedor). As colunas são estados conduzidos pelo motor, calculados no backend a partir
+da etapa e da situação; não há arrastar e soltar.
+
+Cada card mostra título, produto, ciclo, quem está com ele agora e há quanto tempo (ao
+vivo), quem fez cada etapa anterior e as tags **Prioridade**, **Pausada** e de atenção.
+Retrabalho devolvido por teste ou homologação volta para "Aguardando desenvolvimento".
+Cards com problema ficam na coluna onde pararam, com o motivo: falha de etapa, publicação
+que falhou, sem conta elegível, produto inativo; limite de ciclos aparece em "Aguardando
+desenvolvimento", que é para onde a demanda volta se ganhar mais ciclos. Canceladas saem
+do fluxo e aparecem com o filtro "Mostrar canceladas".
+
+Ao abrir um card: pedido, ações e a linha do tempo completa (criação, cada etapa com quem,
+quando, duração, veredito e resumo, gates, devoluções com o motivo, ações humanas com o
+nome de quem agiu e erros). De cada etapa é possível abrir a atividade da execução.
+Ações (requester e admin; viewer só acompanha): priorizar ou remover prioridade, pausar,
+liberar/retomar, editar o pedido enquanto estiver no Backlog, permitir mais ciclos quando
+a demanda parou pelo limite (só para aquela demanda) e cancelar. Para passar uma demanda
+a um desenvolvedor humano, cancele-a: a branch e os artefatos ficam preservados.
 
 ## Acompanhamento ao vivo
 
@@ -258,12 +296,31 @@ Content-Type: application/json
     "development": "claude",
     "testing": "codex",
     "review": "random"
-  }
+  },
+  "paused": false,
+  "priority": false
 }
 ~~~
 
 Resposta 201; repetição idempotente responde 200 com o mesmo ID.
 Mesma chave com outro conteúdo responde 409. Chaves são isoladas por acesso de integração.
+paused e priority são opcionais (padrão false). Com "paused": true a demanda nasce em
+espera e nenhum agente a assume até alguém chamar retry. Com "priority": true ela passa
+à frente das demandas sem prioridade.
+
+Enquanto nenhum agente assumiu a demanda (coluna Backlog), o pedido pode ser alterado;
+depois disso a rota responde 409:
+
+~~~http
+PUT /api/v1/demands/{id}
+Content-Type: application/json
+
+{"title": "…", "description": "…", "acceptance": "…", "stage_harness": {"development": "codex"}}
+~~~
+
+Quando a demanda parou por "Limite de ciclos atingido", POST /api/v1/demands/{id}/cycles
+com {"additional": 2} (1 a 10) a devolve ao desenvolvimento com os achados pendentes;
+o novo limite vale só para ela. Nesse estado, retry é recusado.
 
 | Método | Rota | Uso |
 |---|---|---|
@@ -275,13 +332,18 @@ Mesma chave com outro conteúdo responde 409. Chaves são isoladas por acesso de
 | GET / POST | /api/v1/agents | Listar / cadastrar conta |
 | PUT | /api/v1/agents/{id} | Atualizar conta ou rotacionar credencial |
 | GET / POST | /api/v1/demands | Listar / abrir demanda |
-| GET | /api/v1/demands/{id} | Pedido, execuções, gates e eventos |
+| GET | /api/v1/demands/{id} | Pedido, coluna do quadro, execuções, gates e eventos |
+| PUT | /api/v1/demands/{id} | Editar o pedido enquanto está no Backlog (requester/admin) |
+| GET | /api/v1/board | Quadro: colunas, cards (dono atual, etapas anteriores, tags, motivo de atenção, ações permitidas) e nomes dos agentes |
 | GET | /api/v1/runs/{id}/artifacts | Lista de evidências para download |
 | GET | /api/v1/runs/{id}/artifacts/{arquivo} | Baixar evidência autenticada |
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
-| POST | /api/v1/demands/{id}/pause | Pausar e preservar artefatos |
-| POST | /api/v1/demands/{id}/retry | Retomar com nova sessão |
+| POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |
+| POST | /api/v1/demands/{id}/retry | Liberar demanda pausada ou retomar com nova sessão |
+| POST | /api/v1/demands/{id}/prioritize | Ligar a prioridade |
+| POST | /api/v1/demands/{id}/deprioritize | Desligar a prioridade |
+| POST | /api/v1/demands/{id}/cycles | Permitir mais ciclos após o limite ({"additional": N}) |
 | POST | /api/v1/demands/{id}/cancel | Cancelar sem apagar entregas |
 | GET / POST | /api/v1/tokens | Administrar acessos; segredo mostrado uma vez |
 | DELETE | /api/v1/tokens/{id} | Revogar token e suas sessões |

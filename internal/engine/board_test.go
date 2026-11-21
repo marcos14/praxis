@@ -195,6 +195,8 @@ func TestBacklogEditIsAtomicWithTheScheduler(t *testing.T) {
 		go func() { defer wg.Done(); e.Tick(context.Background()) }()
 		go func() {
 			defer wg.Done()
+			// Staggered so some rounds edit before the reservation and others after it.
+			time.Sleep(time.Duration(i*i) * time.Millisecond)
 			_, editErr = e.EditBacklog("race", "requester", func(d *core.Demand) ([]string, error) {
 				d.Title = "after"
 				return []string{"título"}, nil
@@ -213,6 +215,7 @@ func TestBacklogEditIsAtomicWithTheScheduler(t *testing.T) {
 		case editErr != nil && !errors.Is(editErr, ErrNotBacklog):
 			t.Fatal(i, editErr)
 		}
+		t.Logf("round %d: edit error=%v, agent received %q", i, editErr, pr.titles[0])
 		saved := load(t, e, "race")
 		if saved.Title != pr.titles[0] {
 			t.Fatal(i, "stored request differs from the one executed", saved.Title)
