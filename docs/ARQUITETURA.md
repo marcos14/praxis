@@ -31,13 +31,15 @@ Uma conta por execução simultânea.
 
 ## Modelo
 
-- Product: origem, branches, provedor, checks, limites, imagem e instruções.
+- Product: origem, branches, provedor, checks, limites, imagem, instruções e nomes do
+  ambiente de teste (valores no cofre, em test_env_id).
 - Agent: conta, harness, funções, modelo e referência de credencial.
 - Demand: pedido (editável só no Backlog), snapshot do produto, etapa, ciclo, worktree e
   hashes; priority, started_at (primeira reserva de agente) e cycle_limit (parada pelo
   limite de ciclos, com os achados pendentes em feedback); attachment (descrição do zip
   de apoio: nome, tamanhos, lista de arquivos, sha256, autor; o zip fica no disco).
-- Run: identidade, etapa, commit de entrada/saída, parecer e resultados dos gates.
+- Run: identidade, etapa, commit de entrada/saída, parecer, resultados dos gates e a
+  origem da orientação do repositório (guidance: commit, destino ou não, skills, avisos).
   Em disco (data/runs/ID): run.log e activity.jsonl, gravados durante a execução.
 - Event: trilha cronológica.
 - secrets: AES-256-GCM, com ID como AAD.
@@ -61,7 +63,9 @@ independente.
 
 Cada snapshot é um novo repositório de um commit, sem remote, histórico ou sessões
 anteriores. Relatórios ficam fora do código. Instruções versionadas do produto
-continuam disponíveis por serem convenções do projeto.
+continuam disponíveis por serem convenções do projeto. A orientação da pasta
+`.orquestrador` segue o commit candidato em análise e desenvolvimento e o commit de
+destino em testes e homologação (veja "Configuração do produto no repositório").
 
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.
@@ -87,7 +91,7 @@ Gates e teste independente precisam desafiar as hipóteses da implementação.
 | Montagem no runner | Conteúdo |
 |---|---|
 | /workspace | snapshot da etapa |
-| /input (leitura) | pedido, schema, configuração, diff permitido e anexo extraído (/input/anexos) |
+| /input (leitura) | pedido, schema, configuração, diff permitido, anexo extraído (/input/anexos) e orientação do repositório (/input/configuracao) |
 | /out | parecer e evidências |
 | /auth | credencial da conta, apagada após uso |
 | /home/agent e /tmp | tmpfs descartado ao encerrar |
@@ -211,10 +215,64 @@ flowchart LR
 - **Prompt:** no canal session, o prompt das etapas apresenta o robo, o guia e a pasta de
   evidências, e pede que testes de navegação o usem em vez de automação improvisada.
 
-Próxima fase, não implementada: a pasta de configuração do produto dentro do repositório
-do produto (instruções, skills e kit de testes do produto, lidos pela plataforma) e o kit
-específico do ERP (login, abertura de telas por código, Firebird, rastro de telemetria),
-construído sobre este núcleo.
+A pasta de configuração do produto no repositório está descrita abaixo. Próxima fase,
+não implementada: o kit específico do ERP (login, abertura de telas por código, Firebird,
+rastro de telemetria), construído sobre este núcleo, com a skill do time de QA e as
+palavras-chave do produto migradas para o repositório dele.
+
+## Configuração do produto no repositório
+
+Regra: o que orienta e ajuda fica no repositório do produto (core.ConfigDir =
+`.orquestrador`: `instrucoes.md`, `skills/<nome>/SKILL.md` e arquivos de apoio,
+`ambiente-teste.env` só com nomes e descrições); o que fiscaliza (gates, padrões de
+teste, limites, infraestrutura) e o que é segredo (valores do ambiente de teste) fica no
+cadastro do produto. O kit de testes é código comum do repositório.
+
+~~~mermaid
+flowchart LR
+    G[(Worktree da demanda)] -->|git ls-tree + cat-file| R[repoconfig.Read]
+    R -->|análise e desenvolvimento: candidate_sha| C1[Config]
+    R -->|testes e homologação: target_sha| C2[Config]
+    C1 & C2 --> I[input/configuracao + skills-claude]
+    C1 & C2 --> P[Prompt: ORIENTAÇÃO DO REPOSITÓRIO]
+    V[(Cofre: ambiente de teste)] -->|cadastro atual| E[runner.TestEnv no contexto]
+    E --> X[Etapa e gates: variáveis de ambiente]
+    E --> M[Lista de segredos mascarados]
+~~~
+
+- **Commit por etapa (repoconfig.Source):** análise e desenvolvimento leem o commit
+  candidato (o snapshot da etapa, com o que o desenvolvedor mudou em ciclos anteriores);
+  testes e homologação leem o commit de destino da demanda (target_sha, atualizado quando
+  a publicação integra o destino), nunca o candidato. Assim uma instrução escrita na
+  demanda não orienta quem a fiscaliza: ela entra no diff, é revisada e só vale depois do
+  merge. O código de teste (kit, suítes) vale do candidato, como qualquer código. A cópia da
+  pasta que existe no workspace do testador é código em teste; o prompt diz isso.
+- **Leitura:** pelo Git na worktree canônica, sem olhar arquivos de workspace. Só arquivos
+  regulares (100644/100755); links, submódulos, nomes que o Windows não cria, arquivos acima
+  de 256 KB e o que passar de 200 arquivos ou 2 MB ficam de fora com aviso. Instruções,
+  SKILL.md e ambiente-teste.env precisam ser texto UTF-8. Pasta ausente: nada muda.
+  A execução registra a origem (core.Run.Guidance) e a linha do tempo recebe um evento.
+- **Entrega independente de harness:** runner.stageConfig copia a pasta para
+  input/configuracao (montagem somente leitura no container; cópia local na VM, como os
+  anexos) e runner.GuidanceSection acrescenta ao prompt instruções (até 24 KB), skills
+  (nome, descrição do cabeçalho, caminho) e o ambiente de teste (só nomes). Para Claude
+  Code, as skills vão também para input/skills-claude, com o cabeçalho reduzido a name e
+  description (repoconfig.NativeSkill: nada de allowed-tools, hooks ou model), e o
+  adaptador as copia para CLAUDE_CONFIG_DIR/skills (skills pessoais; a documentação do
+  Claude Code diz que todo caminho de ~/.claude passa para CLAUDE_CONFIG_DIR) e acrescenta
+  `Skill` a --allowedTools. Para o Codex, a documentação não confirma o carregamento de
+  skills pelo `codex exec` (as skills de usuário ficam em $HOME/.agents/skills, não em
+  CODEX_HOME), então fica só arquivos e prompt.
+- **Ambiente de teste:** cadastrado em Product.TestEnv (nomes) e um segredo JSON no cofre
+  (TestEnvID). O motor lê o segredo do cadastro atual (não do snapshot), como a rotação da
+  credencial Git, e o passa pelo contexto (runner.WithTestEnv) para Execute e Check, sem
+  mudar o contrato do Executor. Docker: `--env NOME` com o valor no ambiente do cliente
+  docker. VM: testenv.txt na pasta de controle da execução, lido por `for /f` linha inteira
+  no run.cmd antes do trabalho (valores com %, ^, &, aspas e "=" chegam intactos; quebra de
+  linha é recusada no cadastro) e apagado com a pasta. Os valores entram nos segredos do
+  Stream (run.log, atividade, saída ao vivo e final dos gates), no parecer, nos arquivos
+  de texto da saída da etapa e nas evidências de texto dos gates; envInPatch recusa
+  entregas com um valor de 8 caracteres ou mais.
 
 ## Atividade ao vivo
 

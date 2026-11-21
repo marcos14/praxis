@@ -757,7 +757,20 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 	if err != nil {
 		return err
 	}
-	res, err := e.Runner.Execute(ctx, runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: runner.Prompt(*d, d.Stage, analysis), Patch: diff, Attachment: core.AttachmentPath(e.Root, *d)})
+	guidance, err := e.guidance(ctx, d)
+	if err != nil {
+		return err
+	}
+	r.Guidance = guidance.Guidance()
+	e.Store.Put("run", r.ID, r)
+	env, err := e.testEnv(d)
+	if err != nil {
+		return err
+	}
+	// The stage and, in testing, the gates receive the test environment through the context.
+	ctx = runner.WithTestEnv(ctx, env)
+	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names())
+	res, err := e.Runner.Execute(ctx, runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance})
 	if res.RefreshedCredential != "" {
 		if _, saveErr := e.Vault.Put(a.CredentialID, res.RefreshedCredential); saveErr != nil {
 			return saveErr
@@ -780,6 +793,9 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 		if len(value) > 12 && strings.Contains(string(patch), value) {
 			return errors.New("a entrega contém uma credencial de execução; alteração recusada")
 		}
+	}
+	if err = envInPatch(patch, env); err != nil {
+		return err
 	}
 	if d.Stage == core.Analysis || d.Stage == core.Review {
 		if len(files) > 0 {
@@ -830,6 +846,7 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 			cr, checkErr := e.Runner.Check(ctx, *d, gateDir, check, g.output)
 			e.setGate(d.ID, nil)
 			keepEvidence(&cr, gateDir, filepath.Join(e.Root, "runs", r.ID, "output"), i+1)
+			redactGate(&cr, filepath.Join(e.Root, "runs", r.ID, "output"), env)
 			r.Checks = append(r.Checks, cr)
 			e.Store.Event(d.ID, "check", check.Name+": "+fmt.Sprint(cr.Passed))
 			if checkErr != nil || !cr.Passed {

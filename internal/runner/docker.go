@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/security"
+	"github.com/junsoft/orquestrador-harness/internal/repoconfig"
 	"io"
 	"os"
 	"os/exec"
@@ -26,6 +26,11 @@ type Request struct {
 	// Attachment is the demand's support zip (core.AttachmentPath), extracted read-only
 	// into input/anexos; empty when the demand has none.
 	Attachment string
+	// Config is the repository guidance (core.ConfigDir) of the commit this stage follows,
+	// copied read-only into input/configuracao; nil or empty when there is none.
+	Config *repoconfig.Config
+	// testEnv is the product's test environment, taken from the context by Execute.
+	testEnv TestEnv
 }
 type Result struct {
 	Report              core.Report
@@ -69,7 +74,7 @@ func accessible(dir string) error {
 		return nil
 	})
 }
-func (d *Docker) container(ctx context.Context, name, image string, mounts map[string]string, env []string, args []string, input string, out io.Writer) error {
+func (d *Docker) container(ctx context.Context, name, image string, mounts map[string]string, env []string, secret TestEnv, args []string, input string, out io.Writer) error {
 	create := []string{"create", "--name", name, "--label", "orquestrador.instance=" + d.Instance, "--init", "--user", "1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256", "--memory=4g", "--cpus=2", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=1g", "--tmpfs", "/home/agent:rw,nosuid,uid=1000,gid=1000,mode=0700,size=512m", "--workdir", "/workspace", "-i", "--env", "HOME=/home/agent", "--env", "GIT_CONFIG_COUNT=1", "--env", "GIT_CONFIG_KEY_0=safe.directory", "--env", "GIT_CONFIG_VALUE_0=/workspace"}
 	for target, source := range mounts {
 		host, err := d.host(source)
@@ -85,9 +90,20 @@ func (d *Docker) container(ctx context.Context, name, image string, mounts map[s
 	for _, e := range env {
 		create = append(create, "--env", e)
 	}
+	// Secret variables go by name only: docker takes each value from its own environment,
+	// so no value appears in a command line or in a file.
+	for _, name := range secret.Names() {
+		create = append(create, "--env", name)
+	}
 	create = append(create, "--entrypoint", args[0], image)
 	create = append(create, args[1:]...)
 	cmd := exec.CommandContext(ctx, "docker", create...)
+	if len(secret) > 0 {
+		cmd.Env = os.Environ()
+		for _, name := range secret.Names() {
+			cmd.Env = append(cmd.Env, name+"="+secret[name])
+		}
+	}
 	created, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("criação do container: %s", strings.TrimSpace(string(created)))
@@ -110,6 +126,7 @@ func (d *Docker) container(ctx context.Context, name, image string, mounts map[s
 	return nil
 }
 func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
+	r.testEnv = TestEnvFrom(ctx)
 	root := filepath.Join(d.Root, "runs", r.Run.ID)
 	in, out, auth, err := stage(root, r)
 	defer os.RemoveAll(auth)
@@ -121,11 +138,11 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 			return Result{}, err
 		}
 	}
-	stream, err := newRunStream(root, security.CredentialValues(r.Credential))
+	stream, err := newRunStream(root, r.secrets())
 	if err != nil {
 		return Result{}, err
 	}
-	err = d.container(ctx, "oh-"+d.Instance+"-"+r.Run.ID, r.Demand.Product.RunnerImage, map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth}, nil, []string{"node", "/opt/orchestrator/adapter.mjs"}, "", stream)
+	err = d.container(ctx, "oh-"+d.Instance+"-"+r.Run.ID, r.Demand.Product.RunnerImage, map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth}, nil, r.testEnv, []string{"node", "/opt/orchestrator/adapter.mjs"}, "", stream)
 	return collect(root, out, auth, stream, err, r)
 }
 func (d *Docker) Check(ctx context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
@@ -133,9 +150,11 @@ func (d *Docker) Check(ctx context.Context, demand core.Demand, workspace string
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.TimeoutSeconds)*time.Second)
 	defer cancel()
 	// Gates receive no run credential: the generic secret patterns still apply. Evidence
-	// files go to ORCH_EVIDENCE, which the engine moves to the run's artifacts.
-	stream := NewStream(nil, live)
-	err := d.container(ctx, "oh-"+d.Instance+"-check-"+core.ID(), demand.Product.RunnerImage, map[string]string{"/workspace": workspace}, []string{"ORCH_EVIDENCE=/workspace/" + core.EvidenceDir}, []string{"/bin/sh", "-lc", c.Command}, "", stream)
+	// files go to ORCH_EVIDENCE, which the engine moves to the run's artifacts. The test
+	// environment of the product is passed and masked.
+	env := TestEnvFrom(ctx)
+	stream := NewStream(env.Values(), live)
+	err := d.container(ctx, "oh-"+d.Instance+"-check-"+core.ID(), demand.Product.RunnerImage, map[string]string{"/workspace": workspace}, []string{"ORCH_EVIDENCE=/workspace/" + core.EvidenceDir}, env, []string{"/bin/sh", "-lc", c.Command}, "", stream)
 	stream.Close()
 	r := core.CheckResult{Name: c.Name, Kind: c.Kind, Command: c.Command, Passed: err == nil, Output: stream.Tail(16000), DurationMS: time.Since(start).Milliseconds()}
 	if err != nil {

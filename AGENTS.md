@@ -96,7 +96,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     workspace); o controlador move para output/gates/NN-nome da execução e acrescenta o
     resumo.txt à saída do gate se faltar. Gates de interface usam o tipo browser
     (Navegação). Próxima fase: pasta de configuração do produto no repositório (instruções,
-    skills, kit de testes) e o kit específico do ERP.
+    skills, kit de testes; feita na decisão 19) e o kit específico do ERP.
 17. 2026-11-21: anexo da demanda. Um zip opcional de material de apoio (logs, prints,
     exemplos, protótipos) faz parte do pedido: mesma regra de edição (só no Backlog, sob a
     trava do motor, evento com o autor) e entregue às quatro etapas de agente, nunca aos
@@ -118,3 +118,20 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     execução (pendência de acesso). Sem dependências novas e sem mudar a CSP. Além das
     rotas de anexo, só essa estende os próprios prazos, depois da autenticação, para cobrir
     a espera de até 2 s.
+19. 2026-11-21: configuração do produto no repositório. O que orienta e ajuda fica na pasta
+    `.orquestrador` do repositório do produto (instrucoes.md, skills/<nome>/SKILL.md com
+    arquivos de apoio, ambiente-teste.env só com nomes e descrições); o que fiscaliza (gates,
+    padrões de teste, limites, infraestrutura) e o que é segredo fica no cadastro. O kit de
+    testes é código comum do repositório. O campo de instruções do cadastro continua como
+    complemento. Regra de confiança: análise e desenvolvimento seguem a pasta do commit
+    candidato; testes e homologação seguem a do commit de destino da demanda, nunca a do
+    candidato (uma mudança na pasta só orienta quem fiscaliza depois de mesclada). Lida pelo
+    Git (nunca do workspace), com limites; entregue em input/configuracao e numa seção do
+    prompt que nunca redefine etapa, permissões ou regras. No Claude Code as skills também
+    vão para CLAUDE_CONFIG_DIR/skills com cabeçalho reduzido a name e description (ferramenta
+    Skill liberada); no Codex, só arquivos e prompt (carregamento pelo exec não confirmado
+    na documentação). Ambiente de teste: nome → valor no cofre, somente escrita, entregue
+    como variável de ambiente às etapas e aos gates (docker --env NOME; arquivo na pasta de
+    controle da VM, apagado ao final), mascarado como credencial, lido do cadastro atual
+    (rotação sem recriar demandas). Próxima fase: o kit do ERP (skill do time de QA e
+    palavras-chave do produto migradas para o repositório dele).

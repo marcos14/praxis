@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/junsoft/orquestrador-harness/deploy"
 	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/security"
 	"golang.org/x/crypto/ssh"
 	"io"
 	"net"
@@ -98,6 +97,9 @@ func guestScript(evidence, body string) []byte {
 		`set "ORCH_ROBO=C:\w\robo"`,
 		`set "PATH=C:\w\robo;%PATH%"`,
 		`set "ORCH_EVIDENCE=` + evidence + `"`,
+		// The product's test environment (TestEnv.guestFile), read whole-line so values keep
+		// leading "=" and special characters; FOR values are not expanded again by cmd.
+		`if exist %S%\testenv.txt for /f "usebackq delims=" %%L in ("%S%\testenv.txt") do set "%%L"`,
 		`cd /d C:\w\workspace`,
 		body,
 		"set RC=%ERRORLEVEL%",
@@ -577,6 +579,7 @@ func diagnosed(parent context.Context, s sessionChannel, out io.Writer, err erro
 }
 
 func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
+	r.testEnv = TestEnvFrom(ctx)
 	r.Prompt += windowsSessionNote(w.Channel == ChannelSession)
 	root := filepath.Join(w.Root, "runs", r.Run.ID)
 	in, out, auth, err := stage(root, r)
@@ -597,8 +600,11 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 	if err = writeRobo(control); err != nil {
 		return Result{}, err
 	}
+	if err = writeTestEnv(control, r.testEnv); err != nil {
+		return Result{}, err
+	}
 	share := Share{Root: control, Mounts: map[string]string{"workspace": r.Workspace, "input:ro": in, "output": out, "auth": auth}}
-	stream, err := newRunStream(root, security.CredentialValues(r.Credential))
+	stream, err := newRunStream(root, r.secrets())
 	if err != nil {
 		return Result{}, err
 	}
@@ -625,8 +631,11 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 		if err == nil {
 			err = writeRobo(control)
 		}
+		if err == nil {
+			err = writeTestEnv(control, TestEnvFrom(ctx))
+		}
 	}
-	stream := NewStream(nil, live)
+	stream := NewStream(TestEnvFrom(ctx).Values(), live)
 	if err == nil {
 		defer w.watchScreen("oh-"+w.Instance+"-vm-check-"+id, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
 		err = w.run(ctx, "oh-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}}, time.Duration(c.TimeoutSeconds)*time.Second, stream)
@@ -654,6 +663,15 @@ func (w *WinVM) Recover(context.Context) error {
 		}
 	}
 	return os.RemoveAll(filepath.Join(w.Root, "vms"))
+}
+
+// writeTestEnv puts the test environment in the control directory of one VM execution,
+// which is removed when it ends (and on recovery); nothing is written without variables.
+func writeTestEnv(control string, env TestEnv) error {
+	if len(env) == 0 {
+		return nil
+	}
+	return os.WriteFile(filepath.Join(control, "testenv.txt"), env.guestFile(), 0600)
 }
 
 // Router sends each product to the executor of its platform.

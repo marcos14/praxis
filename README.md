@@ -177,6 +177,119 @@ activity.jsonl (ações normalizadas, iguais para Claude e Codex) em data/runs/I
 Segredos são mascarados linha a linha antes da gravação. Execuções anteriores a esta
 versão não têm linha do tempo.
 
+## Configuração do produto no repositório (.orquestrador)
+
+A plataforma atende produtos diferentes (ERP em Delphi, Gourmet, futuramente C# e web).
+A regra é: **o que orienta e ajuda fica numa pasta dentro do repositório do produto; o que
+fiscaliza e o que é segredo fica na plataforma.** Assim as instruções e skills são
+versionadas junto com o código, passam por revisão no PR, podem ser criadas e ajustadas
+por pessoas e agentes durante o desenvolvimento, e o cadastro no painel fica menor.
+
+| No repositório (`.orquestrador/`) | Na plataforma (cadastro do produto) |
+|---|---|
+| Instruções do produto (`instrucoes.md`) | Verificações obrigatórias (gates) |
+| Skills: roteiros, referências e scripts (`skills/<nome>/`) | Padrões de arquivos que o testador pode alterar |
+| Descrição do ambiente de teste, só nomes (`ambiente-teste.env`) | Valores do ambiente de teste (cofre) |
+| Kit de testes: suítes e palavras-chave (pasta comum, ex.: `testes/robo/`) | Imagem, VM, branches, credencial Git, limites |
+
+O campo **Instruções do produto** do cadastro continua valendo, como complemento curto.
+
+Exemplo (o mesmo em internal/repoconfig/testdata/exemplo, usado nos testes):
+
+~~~text
+.orquestrador/
+├── instrucoes.md              instruções para todas as etapas
+├── ambiente-teste.env         variáveis do ambiente de teste: nomes e descrições, sem valores
+└── skills/
+    ├── teste-de-tela/
+    │   ├── SKILL.md           cabeçalho com name e description + roteiro
+    │   └── roteiro.md         arquivo de apoio
+    └── consulta-banco/
+        ├── SKILL.md
+        └── scripts/consulta.ps1
+testes/robo/                   kit de testes do produto: código comum do repositório
+~~~
+
+Um SKILL.md tem um cabeçalho com `name` (igual ao nome da pasta: minúsculas, números e
+hífen) e `description` (quando usar a skill); o corpo é o roteiro:
+
+~~~markdown
+---
+name: teste-de-tela
+description: Roteiro para testar uma tela do Exemplo com o robô (login, abertura da tela, evidências). Use ao criar ou executar testes de navegação.
+---
+
+# Teste de tela do Exemplo
+
+1. Leia `roteiro.md` desta pasta antes de escrever a suíte.
+2. Crie a suíte em `testes/robo/suites/` usando as palavras-chave de
+   `testes/robo/recursos/exemplo.resource`.
+3. Rode `robo executar testes/robo/suites/<suite>.robot` e cite os prints como evidência.
+4. As credenciais do banco vêm de `%EXEMPLO_BANCO_USUARIO%` e `%EXEMPLO_BANCO_SENHA%`.
+~~~
+
+O `ambiente-teste.env` segue o formato .env, com os valores vazios; os comentários logo
+acima de cada nome são a descrição que os agentes recebem:
+
+~~~text
+# Usuário e senha do banco de testes.
+EXEMPLO_BANCO_USUARIO=
+EXEMPLO_BANCO_SENHA=
+~~~
+
+**Regra de confiança.** Instruções e skills são texto que os agentes obedecem. Se quem
+desenvolve uma demanda pudesse escrever uma instrução lida pelo testador ou pelo
+homologador da mesma demanda, poderia influenciar quem deve fiscalizá-lo. Por isso:
+
+- **Análise e desenvolvimento** seguem a pasta do commit em que estão trabalhando,
+  inclusive o que o desenvolvedor alterou em ciclos anteriores.
+- **Testes e homologação** seguem a pasta da **branch de destino** (o commit de destino da
+  demanda), nunca a do commit em validação. Uma mudança na pasta feita na demanda aparece
+  no diff, é revisada como código e só passa a orientar testes e homologação depois de
+  mesclada pelo humano.
+- O kit de testes (suítes, palavras-chave) vale do commit em validação, como qualquer
+  código: os gates o executam.
+- Em todas as etapas, a pasta nunca redefine a etapa, as permissões, as verificações
+  obrigatórias nem as regras da plataforma; o prompt diz isso aos agentes.
+
+**Como chega aos agentes.** O controlador lê a pasta direto do Git, no commit certo (nunca
+do workspace), e a copia para `input/configuracao` (`/input/configuracao` no container,
+`C:\w\input\configuracao` na VM), fora do workspace e somente para consulta. O prompt
+ganha a seção "ORIENTAÇÃO DO REPOSITÓRIO": o commit de origem (e, em testes e homologação,
+que é a versão da branch de destino), as instruções (até 24 KB; o arquivo completo fica na
+pasta) e a lista de skills com descrição e caminho do SKILL.md. No Claude Code, as skills
+também são instaladas como skills pessoais da sessão (em `CLAUDE_CONFIG_DIR/skills`, com
+a ferramenta `Skill` liberada); o cabeçalho é reduzido a `name` e `description`, então uma
+skill não concede ferramentas, hooks ou permissões. No Codex, só arquivos e prompt.
+Limites: 200 arquivos, 256 KB por arquivo, 2 MB no total; links, nomes que o Windows não
+aceita e o que passar do limite ficam de fora com aviso (no prompt e na linha do tempo),
+sem impedir a etapa. Sem a pasta, nada muda. O detalhe da demanda mostra, em cada
+execução, de qual commit veio a orientação.
+
+**Ambiente de teste (segredos).** No cadastro do produto, a seção "Ambiente de teste"
+guarda variáveis nome → valor. O valor só é escrito (vai para o cofre, como as demais
+credenciais); as consultas devolvem só os nomes, e só ao administrador. As variáveis
+chegam como variáveis de ambiente às quatro etapas de agente e aos gates do produto, nos
+dois executores: no container, `docker create --env NOME` com o valor no ambiente do
+próprio cliente docker (nunca na linha de comando); na VM, um arquivo na pasta de controle
+da execução, lido pelo script da VM e apagado ao final (e na recuperação). Os valores
+entram na lista de segredos mascarados em run.log, atividade ao vivo, saída e evidências
+de texto dos gates, arquivos de texto da pasta de saída e parecer; uma entrega que contenha
+um valor (de 8 caracteres ou mais) é recusada. O prompt lista só os nomes, com a descrição
+do `ambiente-teste.env`, e aponta os descritos no repositório que não estão cadastrados.
+As variáveis valem do **cadastro atual** do produto, não do snapshot da demanda: trocar
+uma senha ou incluir uma variável vale para a próxima etapa, sem recriar demandas. Nomes
+de sistema e da plataforma são recusados (PATH, HOME, TEMP, `ORCH_*`, `CLAUDE*`, `GIT_*`
+etc.). Limites: valores com até 4 caracteres não são mascarados; prints e outros arquivos
+binários não são inspecionados; o robô não deve registrar senhas no log (use as variáveis
+sem imprimi-las).
+
+**Kit de testes do produto.** Suítes, palavras-chave e recursos de teste do produto são
+código comum do repositório (por exemplo `testes/robo/`), cobertos pelos padrões de teste
+do cadastro e executados pelos gates. As skills da pasta apontam para eles. Próxima fase:
+o kit do ERP (migrar a skill do time de QA e as palavras-chave específicas do produto para
+a pasta do repositório dele).
+
 ## Verificações do produto
 
 | Tipo | Exemplo de comando |
@@ -448,6 +561,11 @@ Produto e agente recebem o campo credential somente nas escritas. Consultas devo
 apenas a referência no cofre. Vazio em atualização preserva o valor anterior.
 Configuração do produto afeta novas demandas; as existentes conservam seu snapshot.
 A rotação do segredo referenciado continua possível.
+Ambiente de teste do produto: `test_env` é a lista completa de nomes (ausente mantém a
+atual; `[]` remove todas) e `test_env_values` traz só valores novos ou trocados
+(`{"NOME": "valor"}`, somente escrita); um nome listado sem valor mantém o atual. As
+consultas devolvem `test_env` (nomes) e `test_env_id` (referência no cofre). As
+variáveis valem do cadastro atual também para demandas existentes.
 
 ## Operação
 

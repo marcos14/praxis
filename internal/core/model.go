@@ -74,6 +74,10 @@ type Product struct {
 	StageTimeoutMinutes int              `json:"stage_timeout_minutes"`
 	Enabled             bool             `json:"enabled"`
 	CreatedAt           string           `json:"created_at"`
+	// TestEnv lists the names of the test environment variables; the values are one secret
+	// (a JSON object) in the vault under TestEnvID and are never returned.
+	TestEnv   []string `json:"test_env"`
+	TestEnvID string   `json:"test_env_id,omitempty"`
 }
 type Agent struct {
 	ID            string  `json:"id"`
@@ -177,6 +181,8 @@ type Run struct {
 	Error      string        `json:"error,omitempty"`
 	StartedAt  string        `json:"started_at"`
 	FinishedAt string        `json:"finished_at,omitempty"`
+	// Guidance is the commit the repository guidance (ConfigDir) of this run came from.
+	Guidance *Guidance `json:"guidance,omitempty"`
 }
 type Event struct {
 	ID        int64  `json:"id"`

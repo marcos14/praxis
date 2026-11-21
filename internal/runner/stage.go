@@ -41,8 +41,16 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 			return
 		}
 	}
-	err = stageAttachment(in, r)
+	if err = stageAttachment(in, r); err != nil {
+		return
+	}
+	err = stageConfig(in, r)
 	return
+}
+
+// secrets are the values masked in everything a run leaves: credential and test environment.
+func (r Request) secrets() []string {
+	return append(security.CredentialValues(r.Credential), r.testEnv.Values()...)
 }
 
 // stageAttachment extracts the demand's attachment into input/anexos: reference
@@ -66,8 +74,11 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	var result Result
 	// The extracted attachment is a copy: the zip stays in the data directory.
 	os.RemoveAll(filepath.Join(root, "input", core.AttachmentsDir))
+	// So is the repository guidance: the run records the commit it came from.
+	os.RemoveAll(filepath.Join(root, "input", core.ConfigInputDir))
+	os.RemoveAll(filepath.Join(root, "input", claudeSkillsDir))
 	streamErr := stream.Close()
-	secrets := security.CredentialValues(r.Credential)
+	secrets := r.secrets()
 	if r.Agent.AuthMode == "codex_auth_json" {
 		if p, e := security.SafeFile(auth, "codex/auth.json"); e == nil {
 			if info, e := os.Stat(p); e == nil && info.Size() <= 1<<20 {
@@ -83,6 +94,12 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	}
 	if e := finalRedact(root, secrets); e != nil {
 		return result, e
+	}
+	if len(r.testEnv) > 0 {
+		// Artifacts of the stage (robot logs, notes) may echo a test environment value.
+		if e := RedactFiles(out, nil, secrets); e != nil {
+			return result, e
+		}
 	}
 	if runErr != nil {
 		return result, fmt.Errorf("%w: %s", runErr, security.Redact(stream.Tail(3000), secrets...))

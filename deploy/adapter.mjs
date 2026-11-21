@@ -25,13 +25,20 @@ if (req.auth_mode !== 'codex_auth_json') {
 }
 let args;
 if (req.harness === 'claude') {
-  env.CLAUDE_CONFIG_DIR = win ? 'C:\\w\\claude' : '/home/agent/.claude';
+  // ORCH_CLAUDE_CONFIG_DIR exists only for the adapter tests.
+  env.CLAUDE_CONFIG_DIR = process.env.ORCH_CLAUDE_CONFIG_DIR || (win ? 'C:\\w\\claude' : '/home/agent/.claude');
+  // Repository skills (.orquestrador/skills of the commit this stage follows) are also offered
+  // as Claude Code personal skills, which live under CLAUDE_CONFIG_DIR/skills. The controller
+  // prepared them with a header reduced to name and description: no tools or hooks of their own.
+  const skills = path.join(dir.input, 'skills-claude');
+  const skillTool = fs.existsSync(skills) ? ',Skill' : '';
+  if (skillTool) fs.cpSync(skills, path.join(env.CLAUDE_CONFIG_DIR, 'skills'), {recursive: true});
   // stream-json emits one event per line while the agent works; with -p it requires --verbose.
   // The last line is the result event, which carries structured_output.
   args = ['-p', '--output-format', 'stream-json', '--verbose', '--json-schema', schema,
     '--no-session-persistence', '--permission-mode', 'dontAsk',
     // On Windows the shell tool of Claude Code is PowerShell; Bash exists only through Git Bash.
-    '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep' + (win ? ',PowerShell' : ''),
+    '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep' + (win ? ',PowerShell' : '') + skillTool,
     '--setting-sources', 'user', '--strict-mcp-config', '--mcp-config', path.join(dir.input, 'mcp.json')];
 } else if (req.harness === 'codex') {
   env.CODEX_HOME = path.join(dir.auth, 'codex');

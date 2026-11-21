@@ -214,7 +214,8 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		core.Product
-		Credential string `json:"credential"`
+		Credential    string            `json:"credential"`
+		TestEnvValues map[string]string `json:"test_env_values"` // write-only; see saveTestEnv
 	}
 	if !decode(w, r, &in) {
 		return
@@ -223,8 +224,8 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	p.ID = r.PathValue("id")
 	p.CredentialID = ""
 	p.CreatedAt = core.Now()
+	var old core.Product
 	if p.ID != "" {
-		var old core.Product
 		if err := s.Store.Get("product", p.ID, &old); err != nil {
 			problem(w, 404, errors.New("produto não encontrado"))
 			return
@@ -243,6 +244,10 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, err)
 			return
 		}
+	}
+	if status, err := s.saveTestEnv(&p, old, in.TestEnvValues); err != nil {
+		problem(w, status, err)
+		return
 	}
 	if in.Credential != "" {
 		id, err := s.Vault.Put(p.CredentialID, in.Credential)
