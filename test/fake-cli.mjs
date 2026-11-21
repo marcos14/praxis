@@ -8,22 +8,45 @@ const args=process.argv.slice(2);
 const emit=event=>console.log(JSON.stringify(event));
 if(req.harness==='claude'){
   for(const flag of ['stream-json','--verbose','--json-schema'])if(!args.includes(flag))throw new Error('adapter did not pass '+flag);
+  if(!args[args.indexOf('--allowedTools')+1].split(',').includes('Agent'))throw new Error('adapter did not allow the Agent tool');
   emit({type:'system',subtype:'init',cwd:'/workspace',session_id:'fixture',tools:['Bash','Read','Edit','Write'],model:'fixture'});
 }else{
   if(!args.includes('--json'))throw new Error('adapter did not pass --json');
+  if(!args.includes('features.multi_agent=true'))throw new Error('adapter did not enable subagents');
   emit({type:'thread.started',thread_id:'fixture'});
   emit({type:'turn.started'});
 }
 let step=0;
-function action(command,output){
+// parent: the delegation of the subagent doing the action. Claude streams it with
+// parent_tool_use_id; Codex exec does not stream a subagent's actions at all.
+function action(command,output,parent=null){
   const id='fixture_'+(++step);
   if(req.harness==='claude'){
-    emit({type:'assistant',message:{role:'assistant',content:[{type:'tool_use',id,name:'Bash',input:{command,description:'fixture'}}]},parent_tool_use_id:null,session_id:'fixture'});
-    emit({type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:id,content:output,is_error:false}]},parent_tool_use_id:null,session_id:'fixture'});
-  }else{
+    emit({type:'assistant',message:{role:'assistant',content:[{type:'tool_use',id,name:'Bash',input:{command,description:'fixture'}}]},parent_tool_use_id:parent,session_id:'fixture'});
+    emit({type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:id,content:output,is_error:false}]},parent_tool_use_id:parent,session_id:'fixture'});
+  }else if(!parent){
     emit({type:'item.started',item:{id,type:'command_execution',command:`/bin/bash -lc '${command}'`,aggregated_output:'',exit_code:null,status:'in_progress'}});
     emit({type:'item.completed',item:{id,type:'command_execution',command:`/bin/bash -lc '${command}'`,aggregated_output:output,exit_code:0,status:'completed'}});
   }
+}
+// FAKE_PAUSA_MS (a product test variable) slows the subagents down, for watching them live.
+const pause=()=>new Promise(r=>setTimeout(r,Number(process.env.FAKE_PAUSA_MS)||0));
+// One subagent per plan phase: the Agent tool (Claude) or spawn_agent and wait (Codex).
+async function subagent(title,work){
+  const id='fixture_agent_'+(++step),thread='thread_'+id;
+  if(req.harness==='claude'){
+    emit({type:'assistant',message:{role:'assistant',content:[{type:'tool_use',id,name:'Agent',input:{description:title,prompt:title+': execute somente esta fase.',subagent_type:'general-purpose'}}]},parent_tool_use_id:null,session_id:'fixture'});
+    emit({type:'user',message:{role:'user',content:[{type:'text',text:title+': execute somente esta fase.'}]},parent_tool_use_id:id,session_id:'fixture'});
+  }else{
+    const call={id,type:'collab_tool_call',tool:'spawn_agent',sender_thread_id:'fixture',receiver_thread_ids:[],prompt:title+'\nExecute somente esta fase.',agents_states:{},status:'in_progress'};
+    emit({type:'item.started',item:call});
+    emit({type:'item.completed',item:{...call,receiver_thread_ids:[thread],agents_states:{[thread]:{status:'running',message:null}},status:'completed'}});
+  }
+  await pause();
+  const summary=await work(id);
+  await pause();
+  if(req.harness==='claude')emit({type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:id,content:[{type:'text',text:summary},{type:'text',text:'agentId: '+id}]}]},parent_tool_use_id:null,session_id:'fixture'});
+  else emit({type:'item.completed',item:{id:id+'_wait',type:'collab_tool_call',tool:'wait',sender_thread_id:'fixture',receiver_thread_ids:[thread],prompt:null,agents_states:{[thread]:{status:'completed',message:summary}},status:'completed'}});
 }
 let prompt='';
 for await (const chunk of process.stdin) prompt+=chunk;
@@ -33,14 +56,20 @@ const inputs=['/input/anexos','/input/configuracao',(process.env.CLAUDE_CONFIG_D
 if(inputs.length)action('ls -R '+inputs.join(' '),execFileSync('ls',['-R',...inputs]).toString());
 for(const name of Object.keys(process.env).filter(k=>k.startsWith('FIXTURE_')).sort())action('echo $'+name,process.env[name]);
 const report={verdict:'passed',summary:'Fixture verificou o comportamento solicitado.',plan:[],assumptions:[],findings:[],evidence:[],tests:[]};
-if(req.stage==='analysis')report.plan=['Implementar soma e testar entradas positivas e negativas.'];
+// A plan in two phases: the development prompt then asks for one subagent per phase.
+if(req.stage==='analysis')report.plan=['Fase 1 - Soma: Implementar soma e testar entradas positivas e negativas em sum.cjs; independente; pronta quando sum(2,3) for 5.','Fase 2 - Testes: teste unitário em unit.test.cjs; depende da fase 1; pronta quando node --test passar.'];
 if(req.stage==='development'){
   fs.writeFileSync('/workspace/.gitignore','node_modules/\n');
   fs.mkdirSync('/workspace/node_modules/.bin',{recursive:true});
   fs.writeFileSync('/workspace/node_modules/dependency.cjs','// ignored dependency\n');
   fs.symlinkSync('../dependency.cjs','/workspace/node_modules/.bin/dependency');
-  fs.writeFileSync('/workspace/sum.cjs','exports.sum = (a,b) => a+b;\n');
-  fs.writeFileSync('/workspace/unit.test.cjs',"const {test}=require('node:test');const assert=require('node:assert/strict');const {sum}=require('./sum.cjs');test('soma',()=>assert.equal(sum(2,3),5));\n");
+  const sum=()=>fs.writeFileSync('/workspace/sum.cjs','exports.sum = (a,b) => a+b;\n');
+  const unit=()=>fs.writeFileSync('/workspace/unit.test.cjs',"const {test}=require('node:test');const assert=require('node:assert/strict');const {sum}=require('./sum.cjs');test('soma',()=>assert.equal(sum(2,3),5));\n");
+  if(prompt.includes('EXECUÇÃO EM FASES')){
+    await subagent('Fase 1 - Soma',async id=>{sum();action('node -e "console.log(require(\'./sum.cjs\').sum(2,3))"',execFileSync('node',['-e',"console.log(require('./sum.cjs').sum(2,3))"],{cwd:'/workspace'}).toString(),id);return 'Fase 1 concluída: sum.cjs criado; sum(2,3) = 5.';});
+    await subagent('Fase 2 - Testes',async id=>{unit();await pause();action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString(),id);return 'Fase 2 concluída: unit.test.cjs passou.';});
+  }else{sum();unit();}
+  // The stage agent verifies the integrated result itself.
   action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
 }
 if(req.stage==='testing'){

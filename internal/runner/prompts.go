@@ -43,8 +43,10 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 	switch stage {
 	case core.Analysis:
 		base += "\nAnalise o pedido e o código. Produza plano de implementação, critérios verificáveis e suposições. Não implemente. Não peça aprovação de plano. Se viável, verdict=passed."
+		base += phasedPlanNote
 	case core.Development:
 		base += "\nImplemente a demanda completa, incluindo testes unitários. Execute testes disponíveis. Não salve conversas, plano ou relatórios de coordenação no código. Não altere configurações de CI para enfraquecer verificações."
+		base += phasedDevelopmentNote(d, analysis)
 		if analysis != nil {
 			base += "\nPLANO DA ANÁLISE\n" + core.JSON(analysis)
 		}
@@ -57,6 +59,32 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 		base += "\nFaça a revisão final independente do pedido contra o código entregue. Confira correção funcional, regressões, segurança, manutenção e cobertura. Não recebe conversas nem justificativas do implementador. O diff consolidado está em " + patch + ". Inspecione código e evidências diretamente. Não altere arquivos. Uma falha material pede changes_requested; impossibilidade de comprovar pede blocked. A aprovação é vinculada ao commit, não à opinião de outro agente."
 	}
 	return base
+}
+
+// phasedPlanNote asks the analysis for a plan in self-contained phases (one item of plan per
+// phase), sized by the real work: a small change is a single phase.
+const phasedPlanNote = "\n\nPLANO EM FASES\nDivida o plano em fases, cada uma com uma separação lógica (por exemplo: dados, regra de negócio, interface, integração), na ordem de execução. Cada item de plan é uma fase autocontida, que um desenvolvedor dedicado consegue executar recebendo só aquele item: comece por \"Fase N - nome curto:\" e informe o objetivo, os arquivos e áreas envolvidos, de quais fases anteriores ela depende (ou que é independente) e como verificar que ficou pronta (comandos, testes ou comportamento observável). Decida a quantidade de fases pelo tamanho real do trabalho, sem dividir artificialmente: uma mudança pequena ou localizada é uma fase única."
+
+// phasedDevelopmentNote tells the developer how to run the plan: a plan with several phases is
+// orchestrated with one subagent per phase (inside this same stage, account and machine); a
+// single phase is done directly. Without a plan nothing changes.
+func phasedDevelopmentNote(d core.Demand, analysis *core.Report) string {
+	if analysis == nil {
+		return ""
+	}
+	if len(analysis.Plan) <= 1 {
+		return "\nO plano da análise tem uma fase só: execute-a diretamente, sem delegar a subagentes."
+	}
+	note := fmt.Sprintf("\n\nEXECUÇÃO EM FASES\nO plano da análise tem %d fases. Execute fase a fase, cada fase em um agente dedicado (subagente) que recebe apenas o contexto necessário daquela fase: o texto da fase, os arquivos e áreas envolvidos, o que as fases anteriores de que ela depende entregaram (decisões, interfaces, nomes) e como verificar que ficou pronta; não repasse o pedido inteiro, a análise nem esta conversa quando não forem necessários. Você é o orquestrador e continua sendo o único responsável pelo resultado: decide a ordem, acompanha, integra e testa. Fases independentes podem rodar em paralelo; fases dependentes rodam em ordem, cada uma só depois de a anterior estar validada. Identifique cada subagente pelo nome da fase (por exemplo, \"Fase 2 - Interface\") na descrição da tarefa e no início da instrução: é assim que ele aparece no painel de acompanhamento. Os subagentes trabalham nesta mesma pasta, sem cópia isolada nem execução remota, seguem as mesmas regras desta etapa e devolvem um resumo do que mudaram e do que verificaram; aguarde cada um terminar e confira o resultado antes de seguir. Ao final, rode você mesmo as verificações obrigatórias do produto e os testes, e confirme que o conjunto está íntegro e funcional antes de entregar o parecer; em tests, liste as verificações que você rodou depois de integrar as fases. Se o seu ambiente não oferecer subagentes, execute fase a fase você mesmo, validando cada fase antes da seguinte.", len(analysis.Plan))
+	if len(d.Feedback) > 0 {
+		note += " Neste retrabalho, faça diretamente as correções pontuais, sem subagentes; delegue por fase só as correções que exigirem mudanças amplas."
+	}
+	if d.Product.Windows() {
+		note += " A VM tem uma única área de trabalho: subagentes podem editar e compilar, mas programas com janela e testes de tela (robo) rodam um por vez, conduzidos por você, nunca por subagentes em paralelo."
+	} else {
+		note += " O container é um só e seus servidores e portas de teste são compartilhados: testes que sobem servidor ou usam porta (inclusive navegar) rodam um por vez, conduzidos por você, nunca por subagentes em paralelo."
+	}
+	return note
 }
 
 // windowsSessionNote tells the agent whether the Windows session has a desktop.

@@ -459,7 +459,8 @@ function phrase(e){
   switch(e.kind){
     case 'command':return (e.state==='started'?'executando ':e.state==='failed'?'falhou ao executar ':'executou ')+t;
     case 'file':{const v=fileVerbs[e.op]||['usando','usou','usar'];return (e.state==='started'?v[0]:e.state==='failed'?'não conseguiu '+v[2]:v[1])+' '+t;}
-    case 'tool':return /^(TodoWrite|Plano)$/.test(e.name)?'atualizou o '+t:toolVerbs[e.name]?toolVerbs[e.name]+' '+t:'usou '+(e.name||'uma ferramenta')+(t?' · '+t:'');
+    case 'tool':if(e.name==='Agent')return ({started:'subagente trabalhando: ',done:'subagente concluiu: ',failed:'subagente falhou: '}[e.state]||'subagente: ')+t;
+      return /^(TodoWrite|Plano)$/.test(e.name)?'atualizou o '+t:toolVerbs[e.name]?toolVerbs[e.name]+' '+t:'usou '+(e.name||'uma ferramenta')+(t?' · '+t:'');
     case 'result':return 'concluiu a etapa'+(statusNames[e.op]?` (${statusNames[e.op].toLowerCase()})`:'')+(t?': '+t:'');
     case 'error':return 'erro: '+t;
     default:return t;
@@ -470,11 +471,13 @@ function agentCard(a){
   const label={working:'Trabalhando',preparing:'Preparando',idle:'Disponível',paused:'Em pausa',disabled:'Inativo'}[a.state]||a.state;
   const gate=busy&&live.team.gates.find(g=>g.demand_id===a.demand?.id);
   const last=gate?{kind:'gate',state:'started',title:`rodando a verificação automática “${gate.name}”`}:a.last;
-  const action=last?phrase(last):a.state==='preparing'?'preparando a cópia isolada do código':'iniciando a sessão';
+  const action=last?(last.subagent?(last.subagent_title||'subagente')+' · ':'')+phrase(last):a.state==='preparing'?'preparando a cópia isolada do código':'iniciando a sessão';
+  // Subagents of the stage (one per plan phase) still running, as of the last event.
+  const subs=!gate&&a.last?.subagents?`<div class="team-subs"><i class="live-dot"></i>${a.last.subagents} subagente${a.last.subagents>1?'s':''} em execução</div>`:'';
   const open=a.run_id?` role="button" tabindex="0" data-run="${esc(a.run_id)}" aria-label="Abrir a atividade de ${esc(a.name)}"`:'';
   const rest=a.state==='paused'?`Pausa por limite de uso até ${esc(clock(a.cooldown_until))}.`:a.state==='disabled'?'Conta inativa no cadastro.':`Pronto para: ${(a.roles||[]).map(r=>stageNames[r]).join(', ')}.`;
   return `<article class="team-card ${esc(a.state)}"${open}><div class="team-top"><span class="team-avatar ${esc(a.harness)}">${esc(initials(a.name))}</span><div class="team-who"><strong>${esc(a.name)}</strong><span>${esc(harnessNames[a.harness]||a.harness)} · ${esc(a.model||'modelo padrão')}</span></div><span class="team-state"><i class="live-dot"></i>${label}</span></div>`+
-    (busy?`<div class="team-demand">${esc(a.demand?.title||'Demanda')}</div><div class="team-meta">${esc(stageNames[a.stage]||a.stage||'')} · ${esc(a.demand?.product||'')} · há <span data-since="${esc(a.started_at)}"></span></div><div class="team-action ${esc(last?.kind||'')} ${last?.state==='started'?'running':''}"><span class="act-icon">${icon(kindIcons[last?.kind]||'clock')}</span><p>${esc(action)}</p>${a.last&&!gate?`<time data-ago="${esc(a.last.ts)}"></time>`:''}</div>${screenButton(a.screen,`${a.name} · ${gate?`verificação “${gate.name}”`:stageNames[a.stage]||a.stage||''} · ${a.demand?.title||''}`)}${a.run_id?'<span class="team-open">Acompanhar ao vivo →</span>':''}`
+    (busy?`<div class="team-demand">${esc(a.demand?.title||'Demanda')}</div><div class="team-meta">${esc(stageNames[a.stage]||a.stage||'')} · ${esc(a.demand?.product||'')} · há <span data-since="${esc(a.started_at)}"></span></div>${subs}<div class="team-action ${esc(last?.kind||'')} ${last?.state==='started'?'running':''}"><span class="act-icon">${icon(last?.name==='Agent'?'team':kindIcons[last?.kind]||'clock')}</span><p>${esc(action)}</p>${a.last&&!gate?`<time data-ago="${esc(a.last.ts)}"></time>`:''}</div>${screenButton(a.screen,`${a.name} · ${gate?`verificação “${gate.name}”`:stageNames[a.stage]||a.stage||''} · ${a.demand?.title||''}`)}${a.run_id?'<span class="team-open">Acompanhar ao vivo →</span>':''}`
       :`<p class="team-rest">${rest}</p>${a.note&&a.state!=='idle'?`<p class="team-rest muted">${esc(a.note)}</p>`:''}`)+`</article>`;
 }
 function gateCard(g){
@@ -486,7 +489,8 @@ function teamBoard(){
   if(!t)return `<section class="panel"><div class="empty"><p>Carregando o time…</p></div></section>`;
   if(!t.agents.length)return `<section class="panel"><div class="empty"><div class="empty-icon">${icon('team')}</div><h3>Nenhum agente cadastrado.</h3><p>${admin()?'Cadastre as contas em “Agentes” para montar o time.':'O administrador ainda não cadastrou as contas do time.'}</p></div></section>`;
   const n=s=>t.agents.filter(a=>a.state===s).length;
-  return `<div class="team-summary"><span class="team-pill working"><i class="live-dot"></i>${n('working')+n('preparing')} trabalhando</span><span class="team-pill">${n('idle')} disponível(is)</span>${n('paused')?`<span class="team-pill paused">${n('paused')} em pausa</span>`:''}${n('disabled')?`<span class="team-pill">${n('disabled')} inativo(s)</span>`:''}${t.gates.length?`<span class="team-pill working">${t.gates.length} verificação(ões) rodando</span>`:''}</div><div class="team-grid">${t.agents.map(agentCard).join('')}</div>${t.gates.length?`<h2 class="team-section">Verificações automáticas em execução</h2><div class="team-grid">${t.gates.map(gateCard).join('')}</div>`:''}<p class="team-foot">Atualização automática a cada 2 segundos. Esta tela só acompanha: nada nela altera as execuções.</p>`;
+  const subs=t.agents.reduce((sum,a)=>sum+(a.state==='working'&&a.last?.subagents||0),0);
+  return `<div class="team-summary"><span class="team-pill working"><i class="live-dot"></i>${n('working')+n('preparing')} trabalhando</span>${subs?`<span class="team-pill working">${subs} subagente(s) em execução</span>`:''}<span class="team-pill">${n('idle')} disponível(is)</span>${n('paused')?`<span class="team-pill paused">${n('paused')} em pausa</span>`:''}${n('disabled')?`<span class="team-pill">${n('disabled')} inativo(s)</span>`:''}${t.gates.length?`<span class="team-pill working">${t.gates.length} verificação(ões) rodando</span>`:''}</div><div class="team-grid">${t.agents.map(agentCard).join('')}</div>${t.gates.length?`<h2 class="team-section">Verificações automáticas em execução</h2><div class="team-grid">${t.gates.map(gateCard).join('')}</div>`:''}<p class="team-foot">Atualização automática a cada 2 segundos. Esta tela só acompanha: nada nela altera as execuções.</p>`;
 }
 function bindTeam(){
   $$('[data-run]').forEach(el=>{el.onclick=()=>openActivity(el.dataset.run);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openActivity(el.dataset.run)}}});
@@ -526,10 +530,32 @@ function pullActivity(id){
     return c;
   })().finally(()=>{c.inflight=null}));
 }
-function activityItem(e){
+function activityItem(e,nested=''){
   const tone=e.kind==='error'||e.state==='failed'?'failed':e.state==='started'?'running':e.kind==='result'?(e.op==='passed'?'ok':'warn'):'';
   const exit=e.exit!=null&&e.exit!==0?` <span class="act-exit">código ${esc(e.exit)}</span>`:'';
-  return `<li class="act ${esc(e.kind)} ${tone}" data-key="${esc(e.key)}"><span class="act-icon">${icon(kindIcons[e.kind]||'info')}</span><div class="act-main"><p>${esc(phrase(e))}${exit}</p>${e.detail?`<details><summary>${e.kind==='command'?'Saída do comando':e.kind==='text'?'Mensagem completa':'Detalhes'}</summary><pre>${esc(e.detail)}</pre></details>`:''}</div><time>${esc(clock(e.ts))}</time></li>`;
+  const group=e.kind==='tool'&&e.name==='Agent';
+  const summary=group?(e.state==='started'?'Instrução do subagente':'Resultado do subagente'):e.kind==='command'?'Saída do comando':e.kind==='text'?'Mensagem completa':'Detalhes';
+  return `<li class="act ${esc(e.kind)} ${tone}${group?' group':''}" data-key="${esc(e.key)}"><span class="act-icon">${icon(group?'team':kindIcons[e.kind]||'info')}</span><div class="act-main"><p>${esc(phrase(e))}${exit}</p>${e.detail?`<details><summary>${summary}</summary><pre>${esc(e.detail)}</pre></details>`:''}${nested}</div><time>${esc(clock(e.ts))}</time></li>`;
+}
+// The actions of a subagent are nested under the delegation that started it (its ref is the
+// events' subagent field); without that event in view, a header is made from subagent_title.
+function activityTree(items){
+  const top=[],groups={};
+  for(const e of items){
+    const node={e,children:[]};
+    let parent=top;
+    if(e.subagent){
+      let g=groups[e.subagent];
+      if(!g){g=groups[e.subagent]={e:{kind:'tool',name:'Agent',title:e.subagent_title||'subagente',key:'g'+e.subagent,ts:e.ts},children:[]};top.push(g);}
+      parent=g.children;
+    }
+    parent.push(node);
+    if(e.kind==='tool'&&e.name==='Agent'&&e.ref&&!groups[e.ref])groups[e.ref]=node;
+  }
+  return top;
+}
+function activityNode(n){
+  return activityItem(n.e,n.children.length?`<p class="act-count">${n.children.length} ação(ões) do subagente</p><ol class="activity act-sub">${n.children.map(activityNode).join('')}</ol>`:'');
 }
 function drawActivity(box,c){
   if(!c||box.dataset.version===String(c.version))return;
@@ -537,8 +563,8 @@ function drawActivity(box,c){
   const open=new Set($$('details[open]',box).map(d=>d.closest('li')?.dataset.key));
   const shown=c.items.slice(-400);
   box.innerHTML=(c.items.length>shown.length?`<p class="act-note">Mostrando as últimas ${shown.length} de ${c.items.length} ações. O registro completo fica no run.log da execução.</p>`:'')+
-    (shown.length?`<ol class="activity">${shown.map(activityItem).join('')}</ol>`:`<p class="act-note">${c.finished?'Nenhuma atividade registrada para esta execução (execuções anteriores a esta versão não têm linha do tempo).':'Aguardando a primeira ação do agente…'}</p>`);
-  $$('li[data-key]',box).forEach(li=>{if(open.has(li.dataset.key))$('details',li)?.setAttribute('open','')});
+    (shown.length?`<ol class="activity">${activityTree(shown).map(activityNode).join('')}</ol>`:`<p class="act-note">${c.finished?'Nenhuma atividade registrada para esta execução (execuções anteriores a esta versão não têm linha do tempo).':'Aguardando a primeira ação do agente…'}</p>`);
+  $$('li[data-key]',box).forEach(li=>{if(open.has(li.dataset.key))$(':scope>.act-main>details',li)?.setAttribute('open','')});
   box.dataset.version=String(c.version);
   scroller.scrollTop=c.stick?scroller.scrollHeight:c.scroll;
   scroller.onscroll=()=>{c.scroll=scroller.scrollTop;c.stick=scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-30;};

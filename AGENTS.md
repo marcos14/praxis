@@ -152,3 +152,22 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     compartilhada (a rede das VMs exporia SSH e VNC delas aos containers de produto): o exec
     vale igual nos modos nativo e Docker, sem porta nem rede. O endurecimento do container
     não mudou.
+21. 2026-11-21: plano em fases e desenvolvimento com subagentes. A análise divide o plano em
+    fases com separação lógica, uma por item de plan (objetivo, arquivos, dependência, como
+    verificar), na quantidade que o trabalho pede; trabalho pequeno é uma fase. Com mais de
+    uma fase, o desenvolvedor executa fase a fase, cada uma num subagente com só o contexto
+    dela (independentes em paralelo, dependentes em ordem), integra, roda as verificações e
+    responde sozinho pelo parecer; com fase única ou correção pontual de retrabalho, executa
+    direto; sem subagentes no harness, fase a fase validando cada uma. Testes de tela na VM
+    e servidores/portas no container, um por vez, conduzidos pelo desenvolvedor. Subagentes
+    são internos à etapa (mesma conta, máquina e snapshot): schema do parecer, ValidateReport,
+    sorteio e independência não mudam. Claude Code: ferramenta Agent em --allowedTools com
+    dontAsk (herdado pelos subagentes), em primeiro plano (CLAUDE_CODE_DISABLE_BACKGROUND_TASKS,
+    que também desliga Bash em segundo plano; um -p descarta subagente de fundo após 10 min
+    ocioso), sem fork (copiaria a conversa inteira), sem aninhamento e com o texto deles no
+    stream. Codex: multi_agent já é padrão no exec e fica explícito; o exec --json só mostra
+    as chamadas spawn_agent/wait (collab_tool_call), não as ações dos subagentes, então o
+    painel mostra delegação e resultado, sem o passo a passo. Atividade: campos opcionais
+    subagent, subagent_title e subagents; o painel agrupa por delegação e o Time mostra os
+    subagentes em execução. Custo: subagentes consomem mais tokens da conta (contexto
+    próprio por fase, resumo de volta); por isso não se força divisão em demanda pequena.

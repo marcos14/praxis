@@ -61,6 +61,15 @@ versionadas, preservando dados e snapshots das demandas.
 O anexo do solicitante faz parte do pedido: as quatro etapas o recebem, inclusive o teste
 independente.
 
+O plano da análise sai em fases autocontidas (um item de plan por fase; trabalho pequeno é
+uma fase). Com mais de uma fase, o prompt do desenvolvimento manda orquestrar: um subagente
+por fase, só com o contexto daquela fase, e o desenvolvedor integra, roda as verificações e
+responde pelo parecer; com uma fase, executa direto (runner.phasedDevelopmentNote). Os
+subagentes são internos à etapa: mesma conta, mesmo container ou VM, mesmo snapshot e as
+mesmas restrições. Para o motor continua sendo uma execução de um agente; a tabela acima, o
+sorteio e a independência entre desenvolvedor, testador e revisor não mudam, e o schema do
+parecer e core.ValidateReport também não.
+
 Cada snapshot é um novo repositório de um commit, sem remote, histórico ou sessões
 anteriores. Relatórios ficam fora do código. Instruções versionadas do produto
 continuam disponíveis por serem convenções do projeto. A orientação da pasta
@@ -294,6 +303,18 @@ flowchart LR
   state (started, done, failed), op (read, edit, create, write, delete; no result, o
   veredito), name (ferramenta), exit e ref (o mesmo ref atualiza a ação iniciada).
   O esquema está documentado no próprio deploy/adapter.mjs.
+- **Subagentes:** campos opcionais, ausentes nas ações do agente da etapa. A delegação é um
+  evento tool com name Agent, cujo ref identifica o subagente; fica started enquanto ele
+  roda e termina done/failed com o resultado devolvido em detail. As ações do subagente
+  trazem subagent (o ref da delegação) e subagent_title (a descrição da tarefa, em geral a
+  fase do plano); todo evento traz subagents, a quantidade de subagentes em execução
+  depois dele (ausente quando zero). No Claude, o adaptador segue o parent_tool_use_id das
+  mensagens do stream-json; no Codex, o codex exec --json mostra só as chamadas
+  collab_tool_call do agente da etapa (spawn_agent abre a delegação; wait, send_input e
+  close_agent informam o estado de cada thread), não as ações dos subagentes. O painel
+  aninha as ações sob a delegação (sem a delegação à vista, monta o cabeçalho com
+  subagent_title) e o cartão do Time usa o subagents do último evento, sem ler o arquivo
+  inteiro.
 - **Transporte:** o stdout já chega em tempo real nos dois executores (docker start -a,
   sessão SSH da VM ou arquivos do canal de sessão lidos a cada segundo). stdout e stderr
   têm buffers de linha separados, porque são copiados em paralelo.

@@ -33,12 +33,19 @@ if (req.harness === 'claude') {
   const skills = path.join(dir.input, 'skills-claude');
   const skillTool = fs.existsSync(skills) ? ',Skill' : '';
   if (skillTool) fs.cpSync(skills, path.join(env.CLAUDE_CONFIG_DIR, 'skills'), {recursive: true});
+  // Subagents (Agent tool) for the phases of the plan. They inherit the permission mode and the
+  // allowed tools below. Foreground only: a print run would wait at most 10 idle minutes for a
+  // background subagent and then drop it. No forks (a fork copies this whole conversation; a
+  // phase gets only its own context), no nesting, and their tool calls and text reach stdout
+  // with parent_tool_use_id (see fromClaude).
+  Object.assign(env, {CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', CLAUDE_CODE_FORK_SUBAGENT: '0',
+    CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1', CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1'});
   // stream-json emits one event per line while the agent works; with -p it requires --verbose.
   // The last line is the result event, which carries structured_output.
   args = ['-p', '--output-format', 'stream-json', '--verbose', '--json-schema', schema,
     '--no-session-persistence', '--permission-mode', 'dontAsk',
     // On Windows the shell tool of Claude Code is PowerShell; Bash exists only through Git Bash.
-    '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep' + (win ? ',PowerShell' : '') + skillTool,
+    '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep' + (win ? ',PowerShell' : '') + ',Agent' + skillTool,
     '--setting-sources', 'user', '--strict-mcp-config', '--mcp-config', path.join(dir.input, 'mcp.json')];
 } else if (req.harness === 'codex') {
   env.CODEX_HOME = path.join(dir.auth, 'codex');
@@ -46,6 +53,9 @@ if (req.harness === 'claude') {
   args = ['exec', '--json', '--ephemeral', '--ignore-user-config',
     '--sandbox', 'danger-full-access', '-c', 'approval_policy="never"',
     '-c', 'cli_auth_credentials_store="file"',
+    // Subagents (spawn_agent): on by default; explicit so a changed default does not drop them.
+    // They inherit the sandbox and approval policy above.
+    '-c', 'features.multi_agent=true',
     '--output-schema', path.join(dir.input, 'schema.json'), '-o', report, '-'];
 } else { throw new Error('Harness não suportado'); }
 if (req.model) args.splice(args.length - (req.harness === 'codex' ? 1 : 0), 0, '--model', req.model);
@@ -82,6 +92,15 @@ function command(name) {
 //   name    tool name                           (tool)
 //   exit    exit code, when the harness reports it (command)
 //   ref     harness id of the action: a later event with the same ref updates it
+//
+// Subagents (optional fields; absent for the agent of the stage). A delegation is a tool
+// event with name "Agent" whose ref identifies the subagent; it stays started while the
+// subagent runs and ends done/failed with the subagent's report as detail.
+//   subagent        ref of the delegation whose subagent did this action
+//   subagent_title  name of that subagent (the task description, usually the plan phase)
+//   subagents       subagents still running after this event
+// Claude streams the subagent's own actions (parent_tool_use_id); Codex exec streams only
+// the delegation (collab_tool_call: spawn_agent, then wait reports each one's result).
 // ---------------------------------------------------------------------------
 const MARK = '@@orch-activity ';
 const TITLE = 300, DETAIL = 2000;
@@ -97,8 +116,10 @@ const oneLine = text => String(text ?? '').replace(/\s+/g, ' ').trim();
 function emit(ev) {
   const out = {ts: new Date().toISOString(), kind: ev.kind, title: head(oneLine(ev.title), TITLE)};
   if (ev.detail) out.detail = ev.detail.length > DETAIL + 100 ? head(ev.detail, DETAIL) : ev.detail;
-  for (const k of ['state', 'op', 'name', 'ref']) if (ev[k]) out[k] = String(ev[k]);
+  for (const k of ['state', 'op', 'name', 'ref', 'subagent']) if (ev[k]) out[k] = String(ev[k]);
+  if (ev.subagent_title) out.subagent_title = head(oneLine(ev.subagent_title), 200);
   if (Number.isInteger(ev.exit)) out.exit = ev.exit;
+  if (running.size) out.subagents = running.size;
   process.stdout.write(MARK + JSON.stringify(out) + '\n');
 }
 // Paths inside the snapshot are shown relative to it.
@@ -166,6 +187,9 @@ function unwrap(cmd) {
 }
 const fileTools = {Read: 'read', Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit', Write: 'write'};
 const pending = new Map(); // Claude tool_use id -> event, to complete it with the tool_result
+const running = new Set(); // refs of the delegations whose subagent is still running
+const subagents = new Map(); // delegation ref (Claude) or thread id (Codex) -> {ref, title}
+const firstLine = text => String(text ?? '').trim().split('\n')[0].trim();
 let claudeResult = null, codexFailed = false;
 function blockText(content) {
   if (typeof content === 'string') return content;
@@ -176,6 +200,8 @@ function claudeTool(block) {
   const input = block.input || {};
   const name = block.name || '';
   if (name === 'StructuredOutput') return null; // the report arrives again in the result event
+  // Named Task before Claude Code 2.1.63.
+  if (name === 'Agent' || name === 'Task') return {kind: 'tool', name: 'Agent', title: input.description || head(firstLine(input.prompt), 120) || 'subagente', detail: String(input.prompt ?? ''), state: 'started'};
   if (name === 'Bash' || name === 'PowerShell') return {kind: 'command', title: input.command, detail: input.description, state: 'started'};
   if (fileTools[name]) return {kind: 'file', op: fileTools[name], title: rel(input.file_path || input.notebook_path), state: 'started'};
   const arg = input.pattern ? input.pattern + (input.path ? ' em ' + rel(input.path) : '')
@@ -189,33 +215,44 @@ function claudeTool(block) {
 function fromClaude(e) {
   if (e.type === 'system' && e.subtype === 'init') return emit({kind: 'info', title: 'Sessão Claude Code iniciada' + (e.model ? ' · ' + e.model : '')});
   if (e.type === 'system' && e.subtype === 'api_retry') return emit({kind: 'info', title: `Nova tentativa da API (${e.attempt}/${e.max_retries}): ${e.error || e.error_status || ''}`});
+  // Messages of a subagent carry the id of the Agent tool_use that started it.
+  const parent = e.parent_tool_use_id;
+  const scope = parent ? {subagent: parent, subagent_title: subagents.get(parent)?.title || 'subagente'} : {};
   if (e.type === 'assistant') {
     for (const block of e.message?.content || []) {
-      if (block.type === 'text' && block.text?.trim()) emit({kind: 'text', title: block.text, detail: block.text.length > 120 ? block.text : ''});
+      if (block.type === 'text' && block.text?.trim()) emit({kind: 'text', title: block.text, detail: block.text.length > 120 ? block.text : '', ...scope});
       if (block.type !== 'tool_use') continue;
       const ev = claudeTool(block);
       if (!ev) continue;
-      ev.ref = block.id;
+      Object.assign(ev, scope, {ref: block.id});
       if (ev.state === 'started') pending.set(block.id, ev);
+      if (ev.name === 'Agent') {
+        subagents.set(block.id, {ref: block.id, title: ev.title});
+        running.add(block.id);
+      }
       emit(ev);
     }
     return;
   }
   if (e.type === 'user') {
+    // The first message of a subagent is its prompt (text), already shown on the delegation.
     for (const block of Array.isArray(e.message?.content) ? e.message.content : []) {
       if (block.type !== 'tool_result') continue;
       const ev = pending.get(block.tool_use_id);
       if (!ev) continue;
       pending.delete(block.tool_use_id);
+      running.delete(block.tool_use_id);
       const output = blockText(block.content);
-      // Successful reads and searches do not need a second line; commands show their output.
-      if (ev.kind === 'command' || block.is_error) emit({...ev, state: block.is_error ? 'failed' : 'done', detail: tailText(output, DETAIL)});
+      // Successful reads and searches do not need a second line; commands show their output
+      // and a delegation shows the subagent's report.
+      if (ev.kind === 'command' || ev.name === 'Agent' || block.is_error) emit({...ev, state: block.is_error ? 'failed' : 'done', detail: tailText(output, DETAIL)});
       else emit({...ev, state: 'done', detail: ''});
     }
     return;
   }
   if (e.type === 'result') {
     claudeResult = e;
+    running.clear();
     const r = e.structured_output;
     const stats = [e.duration_ms ? `duração ${Math.round(e.duration_ms / 1000)} s` : '', e.num_turns ? `${e.num_turns} turnos` : '', typeof e.total_cost_usd === 'number' ? `custo estimado US$ ${e.total_cost_usd.toFixed(2)}` : ''].filter(Boolean).join(' · ');
     if (!e.is_error && r) emit({kind: 'result', op: r.verdict, title: r.summary, detail: stats});
@@ -256,8 +293,51 @@ function fromCodex(e) {
       const items = item.items || [];
       return emit({kind: 'tool', name: 'Plano', title: `plano: ${items.filter(t => t.completed).length} de ${items.length} itens concluídos`, detail: items.map(t => (t.completed ? '[x] ' : '[ ] ') + t.text).join('\n'), state: 'done', ref: item.id});
     }
+    case 'collab_tool_call':
+      return codexCollab(item, started);
     case 'error':
       return emit({kind: 'error', title: item.message});
+  }
+}
+// Codex subagents. exec --json shows the calls of the stage agent to its collaboration tools,
+// not the subagents' own actions: spawn_agent starts the delegation (receiver_thread_ids names
+// the new thread), and wait, send_input or close_agent report each thread's state; a final
+// state ends the delegation with the subagent's last message.
+function codexCollab(item, started) {
+  const states = Object.entries(item.agents_states || {});
+  if (item.tool === 'spawn_agent') {
+    const title = head(firstLine(item.prompt), 120) || 'subagente';
+    if (started) {
+      running.add(item.id);
+      subagents.set(item.id, {ref: item.id, title});
+      return emit({kind: 'tool', name: 'Agent', title, detail: item.prompt || '', state: 'started', ref: item.id});
+    }
+    const threads = item.receiver_thread_ids?.length ? item.receiver_thread_ids : states.map(([thread]) => thread);
+    for (const thread of threads) subagents.set(thread, {ref: item.id, title});
+    // The prompt may arrive only with the completed call.
+    if (item.status !== 'failed' && title !== subagents.get(item.id)?.title) {
+      running.add(item.id);
+      emit({kind: 'tool', name: 'Agent', title, detail: item.prompt || '', state: 'started', ref: item.id});
+    }
+    if (item.status === 'failed') {
+      running.delete(item.id);
+      emit({kind: 'tool', name: 'Agent', title, state: 'failed', ref: item.id, detail: states.map(([, s]) => s?.message).filter(Boolean).join('\n')});
+    }
+    return;
+  }
+  if (started) {
+    if (item.tool !== 'send_input') return;
+    for (const thread of item.receiver_thread_ids || []) {
+      const s = subagents.get(thread);
+      if (s) emit({kind: 'info', title: 'nova instrução: ' + firstLine(item.prompt), detail: item.prompt || '', subagent: s.ref, subagent_title: s.title});
+    }
+    return;
+  }
+  for (const [thread, state] of states) {
+    const s = subagents.get(thread);
+    if (!s || !running.has(s.ref) || !['completed', 'errored', 'shutdown', 'interrupted', 'not_found'].includes(state?.status)) continue;
+    running.delete(s.ref);
+    emit({kind: 'tool', name: 'Agent', title: s.title, state: state.status === 'completed' ? 'done' : 'failed', ref: s.ref, detail: tailText(state.message || '', DETAIL)});
   }
 }
 function normalize(line) {
@@ -310,6 +390,7 @@ child.on('close', code => {
     } else {
       if (codexFailed) throw new Error('Codex reportou falha');
       const r = JSON.parse(fs.readFileSync(report,'utf8'));
+      running.clear();
       emit({kind: 'result', op: r.verdict, title: r.summary});
     }
   } catch(e) {

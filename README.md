@@ -66,6 +66,13 @@ execução dessa conta. Também aceita chave API Anthropic, com cobrança própr
 O adaptador não usa --bare, pois esse modo não utiliza o token de assinatura.
 A saída é --output-format stream-json (com --verbose, exigido nesse modo): um evento por
 linha enquanto o agente trabalha; o parecer vem do structured_output do evento final.
+Subagentes (fases do plano): a ferramenta Agent fica liberada em --allowedTools, com o
+mesmo --permission-mode dontAsk, que os subagentes herdam (o que pediria permissão é
+negado, nunca fica esperando). O adaptador os mantém em primeiro plano
+(CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1, o que também desliga comandos Bash em segundo
+plano), sem forks da conversa (CLAUDE_CODE_FORK_SUBAGENT=0), sem aninhamento
+(CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1) e com o texto deles no stream
+(CLAUDE_CODE_FORWARD_SUBAGENT_TEXT=1).
 
 **Codex:** suporta login por dispositivo. O código temporário mostrado no login **não**
 é o segredo que deve ser cadastrado. Use um perfil dedicado, conclua o login e importe
@@ -83,6 +90,9 @@ O arquivo contém uma sessão renovável. Cada execução recebe uma cópia temp
 a versão renovada retorna criptografada ao cofre e a cópia temporária é removida.
 Há no máximo uma execução por agente, inclusive para proteger a renovação.
 Também é possível cadastrar uma chave OpenAI API.
+Subagentes do Codex (spawn_agent) vêm ligados por padrão no codex exec (recurso
+multi_agent, estável); o adaptador passa -c features.multi_agent=true para não depender
+do padrão. Eles herdam o sandbox e a política de aprovação da execução.
 
 Não importe pastas inteiras de configuração ou histórico. Não cole credenciais na
 demanda nem no Git. Cadastre cada conta real uma única vez.
@@ -92,6 +102,8 @@ Referências oficiais verificadas:
 - [Claude: execução programática](https://code.claude.com/docs/en/headless)
 - [Codex: autenticação](https://learn.chatgpt.com/docs/auth)
 - [Codex: execução programática](https://learn.chatgpt.com/docs/non-interactive-mode)
+- [Claude: subagentes](https://code.claude.com/docs/en/sub-agents) e
+  [Codex: subagentes](https://learn.chatgpt.com/docs/agent-configuration/subagents)
 
 ## Fluxo de entrega
 
@@ -99,9 +111,20 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
 (revisão final) como **Homologação**. Identificadores da API e prompts não mudam.
 
 1. **Análise de produto:** interpreta o pedido, inspeciona o produto e registra plano e
-   suposições. Não exige aprovação humana do plano. *Planejado, ainda não implementado:*
+   suposições. Não exige aprovação humana do plano. O plano sai **em fases**, cada uma com
+   uma separação lógica e autocontida (objetivo, arquivos e áreas, dependência de fases
+   anteriores e como verificar que ficou pronta); a quantidade segue o tamanho real do
+   trabalho, e uma mudança pequena é uma fase única. *Planejado, ainda não implementado:*
    enriquecer a demanda com pesquisa de mercado, além da leitura do código.
 2. **Desenvolvimento:** recebe pedido, plano e correções; implementa e testa.
+   Com plano de várias fases, o desenvolvedor **orquestra**: cada fase vai a um subagente
+   dedicado que recebe só o contexto daquela fase (fases independentes em paralelo,
+   dependentes em ordem), e o desenvolvedor integra, roda as verificações obrigatórias e
+   responde sozinho pelo parecer. Com fase única, ou em correções pontuais de retrabalho,
+   executa direto. Na VM Windows a área de trabalho é uma só (testes de tela um por vez,
+   conduzidos pelo desenvolvedor); no container, o mesmo vale para servidores e portas de
+   teste. Os subagentes rodam dentro da etapa, com a mesma conta e a mesma máquina: para a
+   plataforma continua sendo uma etapa de um agente. Consomem mais tokens da conta.
    O controlador aplica o patch e cria o commit na worktree.
 3. **Testes independentes:** outra identidade recebe pedido original, contexto
    administrado do produto e snapshot do código. Sem conversa, plano ou justificativas
@@ -169,6 +192,12 @@ como as verificações automáticas em execução, com as últimas linhas da sa�
 cartão mostra a linha do tempo daquela execução, atualizada a cada 2 segundos; a execução
 em andamento também aparece ao vivo no detalhe da demanda. É só observação: nada nessas
 telas altera a execução. Qualquer papel, inclusive viewer, enxerga essas telas.
+Quando o desenvolvedor delega fases a subagentes, o cartão indica quantos estão em execução
+e de qual fase é a ação atual ("Fase 1 - Dados · editou …"); na linha do tempo, as ações
+de cada subagente ficam agrupadas e recuadas sob a delegação ("subagente trabalhando:
+Fase 1 - Dados"), com a instrução da fase e, ao final, o resultado devolvido. No Claude Code
+aparecem as ações do próprio subagente; no Codex, só a delegação e o resultado (o codex exec
+não transmite as ações dos subagentes).
 Em produtos Windows, **Ver tela** mostra também a área de trabalho da VM em andamento,
 só para assistir (veja "Tela da VM no painel" em Produtos Windows).
 Em produtos web (Linux com verificação de Navegação), **Ver tela** mostra o navegador dos
@@ -667,6 +696,12 @@ $env:NODE_PATH='<pasta>\node_modules'; node test/screen-web.cjs $env:ORCH_DATA_D
 
 go test também roda o adaptador com node sobre saídas gravadas de Claude (stream-json) e
 Codex (internal/runner/testdata), com uma CLI falsa; sem node, esses testes são pulados.
+As saídas com subagentes (claude-subagents.jsonl e codex-subagents.jsonl) foram montadas a
+partir do formato documentado (stream-json com parent_tool_use_id; collab_tool_call do codex
+exec), não gravadas de uma execução real. A CLI falsa da imagem de teste devolve um plano de
+duas fases na análise e, no desenvolvimento, delega cada fase a um subagente nos dois
+formatos; com a variável de ambiente de teste FAKE_PAUSA_MS (milissegundos) no produto, os
+subagentes demoram o bastante para serem acompanhados ao vivo no painel.
 
 Somente a imagem de teste troca as CLIs por fixtures determinísticas. O teste passa
 pelos adaptadores reais, executa node --test, faz push em Git temporário e confere

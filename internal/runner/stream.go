@@ -42,6 +42,12 @@ type Activity struct {
 	Name   string `json:"name,omitempty"`
 	Exit   *int   `json:"exit,omitempty"`
 	Ref    string `json:"ref,omitempty"`
+	// Subagent is the ref of the delegation that started the subagent that did this action
+	// (empty for the agent of the stage); SubagentTitle names it, usually by plan phase.
+	// Subagents counts the subagents still running after this event.
+	Subagent      string `json:"subagent,omitempty"`
+	SubagentTitle string `json:"subagent_title,omitempty"`
+	Subagents     int    `json:"subagents,omitempty"`
 }
 
 var (
@@ -267,6 +273,9 @@ func sanitize(a Activity, secrets []string) Activity {
 	a.Detail = clean(a.Detail, detailLimit)
 	a.Name = clean(a.Name, 100)
 	a.Ref = clean(a.Ref, 100)
+	a.Subagent = clean(a.Subagent, 100)
+	a.SubagentTitle = clean(strings.Join(strings.Fields(a.SubagentTitle), " "), 200)
+	a.Subagents = min(max(a.Subagents, 0), 1000)
 	if !activityStates[a.State] {
 		a.State = ""
 	}
