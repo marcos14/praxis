@@ -3,7 +3,6 @@ package runner
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/junsoft/orquestrador-harness/internal/core"
@@ -125,90 +124,19 @@ func (d *Docker) container(ctx context.Context, name, image string, mounts map[s
 	return buf.String(), nil
 }
 func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
-	var result Result
 	root := filepath.Join(d.Root, "runs", r.Run.ID)
-	in := filepath.Join(root, "input")
-	out := filepath.Join(root, "output")
-	auth := filepath.Join(root, "auth")
-	for _, p := range []string{in, out, auth} {
-		if err := os.MkdirAll(p, 0700); err != nil {
-			return result, err
-		}
-	}
+	in, out, auth, err := stage(root, r)
 	defer os.RemoveAll(auth)
-	files := map[string][]byte{
-		filepath.Join(in, "prompt.txt"):   []byte(r.Prompt),
-		filepath.Join(in, "schema.json"):  []byte(ReportSchema),
-		filepath.Join(in, "change.patch"): r.Patch,
-		filepath.Join(in, "mcp.json"):     []byte(`{"mcpServers":{}}`),
-		filepath.Join(in, "request.json"): []byte(core.JSON(map[string]string{"harness": r.Agent.Harness, "model": r.Agent.Model, "auth_mode": r.Agent.AuthMode, "stage": string(r.Run.Stage)})),
-	}
-	for p, b := range files {
-		if err := os.WriteFile(p, b, 0600); err != nil {
-			return result, err
-		}
-	}
-	if r.Agent.AuthMode == "codex_auth_json" {
-		if err := os.MkdirAll(filepath.Join(auth, "codex"), 0700); err != nil {
-			return result, err
-		}
-		if err := os.WriteFile(filepath.Join(auth, "codex", "auth.json"), []byte(r.Credential), 0600); err != nil {
-			return result, err
-		}
-	} else {
-		if err := os.WriteFile(filepath.Join(auth, "credential.json"), []byte(core.JSON(map[string]string{"value": r.Credential})), 0600); err != nil {
-			return result, err
-		}
+	if err != nil {
+		return Result{}, err
 	}
 	for _, p := range []string{in, out, auth} {
 		if err := accessible(p); err != nil {
-			return result, err
+			return Result{}, err
 		}
 	}
 	log, err := d.container(ctx, "oh-"+d.Instance+"-"+r.Run.ID, r.Demand.Product.RunnerImage, map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth}, []string{"node", "/opt/orchestrator/adapter.mjs"}, "")
-	secrets := security.CredentialValues(r.Credential)
-	if r.Agent.AuthMode == "codex_auth_json" {
-		if p, e := security.SafeFile(auth, "codex/auth.json"); e == nil {
-			if info, e := os.Stat(p); e == nil && info.Size() <= 1<<20 {
-				if b, e := os.ReadFile(p); e == nil && json.Valid(b) {
-					result.RefreshedCredential = string(b)
-					secrets = append(secrets, security.CredentialValues(string(b))...)
-				}
-			}
-		}
-	}
-	if e := os.WriteFile(filepath.Join(root, "run.log"), []byte(security.Redact(log, secrets...)), 0600); e != nil {
-		return result, e
-	}
-	if err != nil {
-		return result, fmt.Errorf("%w: %s", err, security.Redact(tail(log, 3000), secrets...))
-	}
-	reportFile, err := security.SafeFile(out, "report.json")
-	if err != nil {
-		return result, errors.New("parecer ausente ou fora da pasta de artefatos")
-	}
-	info, err := os.Stat(reportFile)
-	if err != nil || info.Size() > 1<<20 {
-		return result, errors.New("parecer ausente ou excede limite")
-	}
-	b, err := os.ReadFile(reportFile)
-	if err != nil {
-		return result, errors.New("harness não produziu parecer estruturado")
-	}
-	if len(b) > 1<<20 {
-		return result, errors.New("parecer excede limite")
-	}
-	if err = json.Unmarshal(b, &result.Report); err != nil {
-		return result, fmt.Errorf("parecer JSON inválido: %w", err)
-	}
-	clean := security.Redact(core.JSON(result.Report), secrets...)
-	if err = json.Unmarshal([]byte(clean), &result.Report); err != nil {
-		return result, errors.New("parecer contém credencial ou formato inválido")
-	}
-	if err = os.WriteFile(filepath.Join(out, "report.json"), []byte(clean), 0600); err != nil {
-		return result, err
-	}
-	return result, core.ValidateReport(r.Run.Stage, result.Report)
+	return collect(root, out, auth, log, err, r)
 }
 func (d *Docker) Check(ctx context.Context, demand core.Demand, workspace string, c core.Check) (core.CheckResult, error) {
 	start := time.Now()

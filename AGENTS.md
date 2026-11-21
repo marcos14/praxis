@@ -12,6 +12,7 @@ Go 1.26, SQLite com WAL, API HTTP e frontend sem build embutido no binário.
 Um controlador por diretório de dados; concorrência dentro desse controlador.
 Docker é obrigatório para executar código de produtos e harnesses. Os containers de
 etapa não recebem socket Docker, credenciais Git, banco do controlador ou outros agentes.
+Produtos Windows usam uma VM descartável por etapa, com as mesmas restrições de dados.
 Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histórico.
 
 ## Invariantes
@@ -51,3 +52,10 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
 9. Links versionados e submódulos são recusados. Dependências ignoradas pelo Git,
    incluindo links em node_modules/.bin, podem existir no ambiente descartável.
    Após interrupção abrupta, a recuperação remove credenciais temporárias abandonadas.
+10. Produtos Windows rodam em VM descartável por etapa e por gate (runner.WinVM), com
+    disco de sobreposição sobre uma imagem pronta. Uma VM fixa por produto foi descartada:
+    não paraleliza e guardaria sessão e credencial entre etapas. A senha SSH é a do
+    template, aceita enquanto as VMs só são alcançáveis a partir do host (POC).
+11. Saída de compilação não versionada fica fora da entrega em produtos Windows por
+    exclusão no snapshot (gitops.WindowsBuildOutput), sem depender do .gitignore do produto.
+12. Verificações de produtos Windows rodam pelo cmd; PowerShell é chamado pelo comando.

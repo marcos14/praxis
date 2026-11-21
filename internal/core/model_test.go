@@ -30,3 +30,27 @@ func TestTestPaths(t *testing.T) {
 		}
 	}
 }
+func TestProductPlatform(t *testing.T) {
+	base := Product{Name: "P", RepoURL: "https://example.test/r.git", BaseBranch: "main", TargetBranch: "main", Provider: "github", Repository: "o/r", Checks: []Check{{Name: "build", Kind: "build", Command: "msbuild"}}}
+	p := base
+	p.VMImage = "ignored"
+	if err := ValidateProduct(&p); err != nil || p.Platform != "linux" || p.VMImage != "" || p.Windows() {
+		t.Fatal("linux must stay the default", p.Platform, p.VMImage, err)
+	}
+	for _, image := range []string{"", "../outra", "Com Espaco", "a;rm -rf"} {
+		p = base
+		p.Platform, p.VMImage = "windows", image
+		if ValidateProduct(&p) == nil {
+			t.Fatal("accepted VM image", image)
+		}
+	}
+	p = base
+	p.Platform, p.VMImage = "windows", "windows11_delphi_12.3"
+	if err := ValidateProduct(&p); err != nil || !p.Windows() {
+		t.Fatal(err)
+	}
+	p.Platform = "macos"
+	if ValidateProduct(&p) == nil {
+		t.Fatal("accepted unknown platform")
+	}
+}

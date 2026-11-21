@@ -140,6 +140,61 @@ deploy/runner-java.Dockerfile exemplifica Java/Maven. Imagens próprias precisam
 Node, o adaptador /opt/orchestrator/adapter.mjs e usuário uid 1000.
 Cada produto precisa de ambiente de teste configurado; não há conexão automática a produção.
 
+## Produtos Windows
+
+Para código que só compila e testa em Windows (Delphi, por exemplo), o produto usa a
+plataforma **Windows (VM descartável)**. Cada etapa e cada verificação sobem uma VM
+nova a partir de uma imagem pronta e a destroem ao terminar. O disco da VM é uma
+sobreposição sobre a imagem: ocupa só o que a etapa grava e some com ela.
+
+**1. Criar a imagem** (uma vez por toolchain), em deploy/windows:
+
+~~~powershell
+.\start.ps1 -Template delphi -Name delphi-12        # instala o Windows
+# Na VM: instale e ative o Delphi e o que mais o build exigir.
+# Na VM, como administrador: \\host.lan\Data\prepare-runner.cmd
+.\start.ps1 -Name delphi-12 -SaveImage delphi-12   # desliga e salva a imagem
+~~~
+
+prepare-runner.cmd instala servidor SSH, Node, Git, Claude Code e Codex, desliga a
+conversão de fim de linha do Git e a atualização automática. A pasta das imagens é
+IMAGES_DIR em deploy/windows/config.env.
+
+-SaveImage grava o disco já compactado (qemu-img convert -c): blocos vazios são
+descartados e o restante é comprimido. `.\start.ps1 -CompactImage <imagem>` recompacta
+uma imagem antiga; o original só é trocado depois de conferido. As duas operações
+produzem um disco único, mesmo quando a origem é uma sobreposição sobre outra imagem.
+
+**2. Apontar o controlador** para a mesma pasta, em .env (Docker) ou no ambiente:
+
+~~~
+ORCH_VM_IMAGES_DIR=D:/Windows_vm
+~~~
+
+**3. Cadastrar o produto** com plataforma Windows e o nome da imagem (delphi-12).
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| ORCH_VM_IMAGES_DIR | vazio (desativado) | Pasta das imagens, como o daemon Docker a enxerga |
+| ORCH_MAX_VMS | 2 | Demandas Windows simultâneas; cada VM usa a RAM/CPU do template |
+| ORCH_VM_USER / ORCH_VM_PASSWORD | Docker / admin | Usuário do Windows criado pelo template |
+| ORCH_VM_NETWORK | vazio | Rede Docker entre controlador e VMs; o compose já define |
+| ORCH_VM_CONTAINER_IMAGE | dockurr/windows | Imagem do container que hospeda a VM |
+
+As verificações do produto são executadas pelo **cmd**, dentro de C:\w\workspace,
+como um arquivo .cmd: várias linhas são aceitas e o código de saída decide o gate.
+Exemplo Delphi: `call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild App.dproj /t:Build /p:Config=Release`.
+Para PowerShell, chame `powershell -NoProfile -File build.ps1`.
+
+Saída de compilação não versionada (.dcu, .exe, .dll, Win32/, Win64/, __history/ e
+similares) nunca entra na entrega, mesmo sem .gitignore no produto. Arquivos já
+versionados continuam valendo: alterá-los entra no patch normalmente.
+
+Requisitos e limites: virtualização (KVM) no host Docker; a VM tem saída de rede e o
+agente é administrador dentro dela; a senha do Windows é a do template, alcançável
+somente a partir do host. Cada verificação sobe a sua VM (cerca de 20 a 35 segundos
+de boot no teste inicial). Licenças do Windows e do toolchain são do operador.
+
 ## API
 
 Autenticação: Authorization: Bearer CHAVE. Papéis: admin, requester e viewer.
@@ -231,6 +286,12 @@ pelos adaptadores reais, executa node --test, faz push em Git temporário e conf
 o contrato de publicação. As APIs GitHub/GitLab/Azure têm testes HTTP locais.
 Chamadas pagas a modelos e PRs reais dependem das contas configuradas.
 
+~~~powershell
+# VMs Windows reais, sem consumo de contas. Requer uma imagem preparada.
+$env:ORCH_WINVM_TEST='1'; $env:ORCH_VM_IMAGES_DIR='D:/Windows_vm'; $env:ORCH_VM_TEST_IMAGE='win11-runner'
+go test -v ./internal/runner -run TestWindowsVMReal -count=1 -timeout 30m
+~~~
+
 test/web.cjs valida login, cadastro de produto/agente, abertura/cancelamento de demanda,
 API autenticada e viewport móvel contra uma instância de teste em :18095.
 Não execute contra uma instância de trabalho: ele cria dados sintéticos.
@@ -242,6 +303,7 @@ e runner:test construídas. Remove seu container ao terminar e mantém evidênci
 
 ## Escopo e limites
 
+Plataformas de execução: container Linux e VM Windows descartável.
 Implementados: **Claude Code e Codex**. O contrato runner.Executor e o adaptador de
 container permitem acrescentar harnesses; não existe suporte automático a qualquer CLI.
 Ver [arquitetura](docs/ARQUITETURA.md).
@@ -252,5 +314,7 @@ depende da cobertura de testes do produto e das políticas de CI e merge no prov
 
 Limites atuais: controlador único; sem SSO, webhooks de saída, orçamento monetário por
 fornecedor ou acompanhamento após merge; sem Docker Compose arbitrário dentro do runner.
+Controle de acesso ainda é de POC: papéis globais, sem escopo por produto ou por
+solicitante; ver "Pendências de controle de acesso" na [arquitetura](docs/ARQUITETURA.md).
 Snapshots recusam symlinks/submódulos nesta versão. Conflitos de merge bloqueiam
 a publicação com causa explícita, sem resolução destrutiva.

@@ -13,9 +13,14 @@ services:
       ORCH_DATA_DIR: /data
       ORCH_HOST_DATA_DIR: ${ORCH_HOST_DATA_DIR:?Defina ORCH_HOST_DATA_DIR com o caminho absoluto de data}
       ORCH_PUBLIC_URL: ${ORCH_PUBLIC_URL:-http://localhost:8095}
+      # Produtos Windows: pasta das imagens prontas de VM, no host. Vazio desativa.
+      ORCH_VM_IMAGES_DIR: ${ORCH_VM_IMAGES_DIR:-}
+      ORCH_VM_NETWORK: orquestrador-vms
+      ORCH_MAX_VMS: ${ORCH_MAX_VMS:-2}
     volumes:
       - "${ORCH_HOST_DATA_DIR:?Defina ORCH_HOST_DATA_DIR com o caminho absoluto de data}:/data"
       - /var/run/docker.sock:/var/run/docker.sock
+    networks: [default, vms]
     stop_grace_period: 45s
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:8095/healthz"]
@@ -29,3 +34,7 @@ services:
       dockerfile: deploy/runner.Dockerfile
     image: orquestrador-runner:local
     entrypoint: ["/bin/true"]
+networks:
+  # O controlador alcança o SSH das VMs Windows por esta rede; nada é publicado no host.
+  vms:
+    name: orquestrador-vms

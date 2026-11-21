@@ -1,0 +1,8 @@
+Coloque aqui os instaladores (ex.: ISO/setup do Delphi da versao desejada).
+Eles serao copiados para a pasta "Instaladores" na Area de Trabalho da VM.
+
+Fluxo sugerido:
+  1. .\start.ps1 -Template delphi -Name delphi-xe7
+  2. Na VM, instale e ative o Delphi, componentes, etc.
+  3. .\start.ps1 -Name delphi-xe7 -SaveImage delphi-xe7
+  4. Novas maquinas ja prontas: .\start.ps1 -Image delphi-xe7 -Name cliente-x

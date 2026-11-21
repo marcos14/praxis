@@ -21,6 +21,7 @@ import (
 
 type active struct {
 	agent, product string
+	windows        bool
 	cancel         context.CancelFunc
 }
 type Engine struct {
@@ -31,13 +32,14 @@ type Engine struct {
 	Publisher     forge.Publisher
 	Root          string
 	MaxConcurrent int
+	MaxVMs        int // simultaneous demands on Windows products; each one boots a VM per stage
 	mu            sync.Mutex
 	active        map[string]active
 	wg            sync.WaitGroup
 }
 
 func New(s *store.Store, v *security.Vault, g *gitops.Git, r runner.Executor, p forge.Publisher, root string) *Engine {
-	return &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: 4, active: map[string]active{}}
+	return &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: 4, MaxVMs: 2, active: map[string]active{}}
 }
 func Eligible(a core.Agent, d core.Demand, busy map[string]bool) bool {
 	if !a.Enabled || a.CredentialID == "" || busy[a.ID] {
@@ -245,14 +247,17 @@ func (e *Engine) Tick(ctx context.Context) {
 			continue
 		}
 		busy := map[string]bool{}
-		count := 0
+		count, vms := 0, 0
 		for _, a := range e.active {
 			busy[a.agent] = true
 			if a.product == d.ProductID {
 				count++
 			}
+			if a.windows {
+				vms++
+			}
 		}
-		if count >= d.Product.MaxConcurrent {
+		if count >= d.Product.MaxConcurrent || (d.Product.Windows() && vms >= e.MaxVMs) {
 			continue
 		}
 		var agent core.Agent
@@ -271,7 +276,7 @@ func (e *Engine) Tick(ctx context.Context) {
 			}
 		}
 		runCtx, cancel := context.WithCancel(ctx)
-		e.active[d.ID] = active{agent: agent.ID, product: d.ProductID, cancel: cancel}
+		e.active[d.ID] = active{agent: agent.ID, product: d.ProductID, windows: d.Product.Windows(), cancel: cancel}
 		d.Status = "running"
 		d.Error = ""
 		d.UpdatedAt = core.Now()
@@ -389,6 +394,15 @@ func (e *Engine) Control(id, action string) error {
 	}
 	return e.Store.Event(id, "control", action)
 }
+// Windows builds leave compiler output next to the sources. Untracked build output
+// never enters a delivery, even when the product has no .gitignore for it.
+func (e *Engine) snapshot(ctx context.Context, d *core.Demand, dest string) (string, error) {
+	sha, err := gitops.Snapshot(ctx, d.Workspace, d.CandidateSHA, dest)
+	if err == nil && d.Product.Windows() {
+		err = gitops.Exclude(dest, gitops.WindowsBuildOutput)
+	}
+	return sha, err
+}
 func (e *Engine) rework(d *core.Demand, feedback []string) {
 	d.Feedback = feedback
 	d.TestedSHA = ""
@@ -487,7 +501,7 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 		}
 	}()
 	workspace := filepath.Join(e.Root, "runs", r.ID, "workspace")
-	baseline, err := gitops.Snapshot(ctx, d.Workspace, d.CandidateSHA, workspace)
+	baseline, err := e.snapshot(ctx, d, workspace)
 	if err != nil {
 		return err
 	}
@@ -574,7 +588,7 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 		d.Stage = core.Testing
 	case core.Testing:
 		gateDir := filepath.Join(e.Root, "runs", r.ID, "gates")
-		gateBase, err := gitops.Snapshot(ctx, d.Workspace, d.CandidateSHA, gateDir)
+		gateBase, err := e.snapshot(ctx, d, gateDir)
 		if err != nil {
 			return err
 		}

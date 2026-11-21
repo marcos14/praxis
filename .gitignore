@@ -10,3 +10,8 @@
 *.db-shm
 *.db-wal
 auth.json
+
+# VMs Windows: discos, imagens e pasta compartilhada ficam fora do Git
+/deploy/windows/instances/
+/deploy/windows/images/
+/deploy/windows/shared/

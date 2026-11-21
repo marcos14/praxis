@@ -25,3 +25,21 @@ func TestIndependentContexts(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptDescribesThePlatformOfTheProduct(t *testing.T) {
+	d := core.Demand{Title: "t", Description: "d"}
+	linux := Prompt(d, core.Review, nil)
+	if !strings.Contains(linux, "Você está em /workspace") || !strings.Contains(linux, "/input/change.patch") || strings.Contains(linux, "Windows") {
+		t.Fatal(linux)
+	}
+	d.Product.Platform = "windows"
+	windows := Prompt(d, core.Review, nil)
+	for _, want := range []string{`C:\w\workspace`, `C:\w\input\change.patch`, `C:\w\out`, "Windows descartável"} {
+		if !strings.Contains(windows, want) {
+			t.Fatal("missing", want, windows)
+		}
+	}
+	if strings.Contains(windows, "/workspace") || strings.Contains(windows, "/input/") {
+		t.Fatal("linux paths in windows prompt")
+	}
+}

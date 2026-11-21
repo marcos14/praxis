@@ -279,3 +279,57 @@ func TestSeparateWorktreesSameProduct(t *testing.T) {
 		t.Fatal("worktree leaked")
 	}
 }
+
+type buildOutputRunner struct{ *fakeRunner }
+
+func (b buildOutputRunner) Execute(ctx context.Context, r runner.Request) (runner.Result, error) {
+	if r.Run.Stage == core.Development {
+		os.MkdirAll(filepath.Join(r.Workspace, "Win32", "Debug"), 0755)
+		os.WriteFile(filepath.Join(r.Workspace, "Win32", "Debug", "App.exe"), []byte("binary"), 0644)
+		os.WriteFile(filepath.Join(r.Workspace, "Unit1.dcu"), []byte("compiled"), 0644)
+	}
+	return b.fakeRunner.Execute(ctx, r)
+}
+
+func TestWindowsBuildOutputStaysOutOfDelivery(t *testing.T) {
+	e, d, a, f, _ := fixture(t)
+	e.Runner = buildOutputRunner{f}
+	d.Product.Platform, d.Product.VMImage = "windows", "win11-delphi"
+	for i := 0; i < 2; i++ {
+		if err := e.Step(context.Background(), d, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := gitops.Run(context.Background(), d.Workspace, "", "", nil, "ls-files")
+	if err != nil || !strings.Contains(string(files), "feature.txt") {
+		t.Fatal(string(files), err)
+	}
+	if strings.Contains(string(files), "App.exe") || strings.Contains(string(files), "Unit1.dcu") {
+		t.Fatal("build output entered the delivery: " + string(files))
+	}
+}
+
+func TestWindowsDemandsRespectVMCapacity(t *testing.T) {
+	e, d, a, _, _ := fixture(t)
+	e.MaxVMs = 1
+	d.Product.Platform, d.Product.VMImage = "windows", "win11-delphi"
+	d.Status = "queued"
+	e.Store.Put("demand", d.ID, d)
+	e.Store.Put("agent", a.ID, a)
+	e.active["other"] = active{agent: "someone", product: "another-product", windows: true, cancel: func() {}}
+	e.Tick(context.Background())
+	if _, started := e.active[d.ID]; started {
+		t.Fatal("started a second VM beyond capacity")
+	}
+	delete(e.active, "other")
+	e.Tick(context.Background())
+	e.mu.Lock()
+	_, started := e.active[d.ID]
+	e.mu.Unlock()
+	e.wg.Wait()
+	var saved core.Demand
+	e.Store.Get("demand", d.ID, &saved)
+	if !started && saved.Stage == core.Analysis && saved.Status == "queued" {
+		t.Fatal("demand did not start once capacity was free")
+	}
+}

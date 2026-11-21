@@ -1,0 +1,31 @@
+# Nao use "docker compose up" direto: use .\start.ps1, que define as variaveis abaixo.
+services:
+  windows:
+    image: dockurr/windows
+    container_name: win-${INSTANCE:?use .\start.ps1}
+    environment:
+      VERSION: ${VERSION:-11}
+      RAM_SIZE: ${RAM_SIZE:-4G}
+      CPU_CORES: ${CPU_CORES:-2}
+      DISK_SIZE: ${DISK_SIZE:-64G}
+      DISK_FMT: ${DISK_FMT:-qcow2}
+      USERNAME: ${WIN_USER:-Docker}
+      PASSWORD: ${WIN_PASS:-admin}
+      LANGUAGE: ${LANGUAGE:-Portuguese}
+      REGION: ${REGION:-pt-BR}
+      KEYBOARD: ${KEYBOARD:-pt-BR}
+    devices:
+      - /dev/kvm
+      - /dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - ${WEB_PORT:-8006}:8006
+      - ${RDP_PORT:-3389}:3389/tcp
+      - ${RDP_PORT:-3389}:3389/udp
+    volumes:
+      - ${STORAGE_DIR:?use .\start.ps1}:/storage
+      - ${OEM_DIR:?use .\start.ps1}:/oem
+      - ./shared:/data
+    restart: unless-stopped
+    stop_grace_period: 2m

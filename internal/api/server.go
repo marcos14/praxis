@@ -78,7 +78,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/tokens", s.auth("admin", http.HandlerFunc(s.createToken)))
 	m.Handle("DELETE /api/v1/tokens/{id}", s.auth("admin", http.HandlerFunc(s.deleteToken)))
 	m.Handle("GET /api/v1/system", s.auth("admin", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		respond(w, 200, map[string]any{"harnesses": []string{"claude", "codex"}, "stages": core.AgentStages, "version": "0.1.0", "execution": "docker", "approval": "pull_request_only"})
+		respond(w, 200, map[string]any{"harnesses": []string{"claude", "codex"}, "platforms": []string{"linux", "windows"}, "stages": core.AgentStages, "version": "0.1.0", "execution": "docker", "approval": "pull_request_only"})
 	})))
 	m.Handle("/api/", http.NotFoundHandler())
 	m.Handle("/", s.Web)

@@ -7,3 +7,6 @@ node_modules
 test-results
 playwright-report
 *.exe
+deploy/windows/instances
+deploy/windows/images
+deploy/windows/shared

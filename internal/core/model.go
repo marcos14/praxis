@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -20,7 +21,12 @@ const (
 	Publish     Stage = "publish"
 )
 
-var AgentStages = []Stage{Analysis, Development, Testing, Review}
+var vmImageName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// Windows reports whether stages and gates of this product run inside a Windows VM.
+func (p Product) Windows() bool { return p.Platform == "windows" }
+
+var AgentStages =[]Stage{Analysis, Development, Testing, Review}
 
 func ID() string {
 	b := make([]byte, 12)
@@ -57,6 +63,8 @@ type Product struct {
 	Repository          string           `json:"repository"`
 	CredentialID        string           `json:"credential_id,omitempty"`
 	RunnerImage         string           `json:"runner_image"`
+	Platform            string           `json:"platform"`
+	VMImage             string           `json:"vm_image"`
 	Instructions        string           `json:"instructions"`
 	StageHarness        map[Stage]string `json:"stage_harness"`
 	Checks              []Check          `json:"checks"`
@@ -195,6 +203,17 @@ func ValidateProduct(p *Product) error {
 	}
 	if p.RunnerImage == "" {
 		p.RunnerImage = "orquestrador-runner:local"
+	}
+	if p.Platform == "" {
+		p.Platform = "linux"
+	}
+	if p.Platform != "linux" && p.Platform != "windows" {
+		return errors.New("plataforma deve ser linux ou windows")
+	}
+	if p.Platform == "linux" {
+		p.VMImage = ""
+	} else if !vmImageName.MatchString(p.VMImage) {
+		return errors.New("produto Windows requer o nome da imagem de VM (minúsculas, números, '.', '-' ou '_')")
 	}
 	if p.MaxConcurrent == 0 {
 		p.MaxConcurrent = 2

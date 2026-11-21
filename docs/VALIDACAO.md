@@ -40,6 +40,31 @@ idempotência concorrente, criptografia, caminhos de evidência e limpeza de cre
 temporárias após interrupção. O caso de symlink nativo pode ser pulado se o Windows
 não autorizar a criação desse tipo de arquivo.
 
+## Execução em Windows (2026-11-20)
+
+Imagem de teste win11-runner: Windows 11 limpo mais prepare-runner.cmd, salva como
+disco de sobreposição sobre win11-base. Sem Delphi instalado.
+
+| Verificação | Resultado |
+|---|---|
+| Boot de VM com disco de sobreposição sobre imagem somente leitura | Aprovado; disco inicial de 96 MB |
+| prepare-runner.cmd em Windows 11 limpo | Aprovado; cerca de 14 minutos |
+| TestWindowsVMReal: gate em VM real, arquivos de ida e volta | Aprovado; 20 a 35 s por gate, boot incluído |
+| VM nova a cada gate, código de saída do comando preservado | Aprovado |
+| Adaptador iniciando Claude Code e Codex dentro da VM | Aprovado; provedores recusam a chave inválida do teste |
+| SSH pela rede Docker interna, sem porta publicada | Aprovado (leitura do banner a partir de outro container) |
+| Adaptador no caminho Linux com a CLI de teste | Aprovado para claude e codex |
+| Testes unitários do executor, roteador, prompts e exclusões | Aprovado |
+
+Não verificado nesta rodada: etapa completa com conta real em Windows; compilação
+Delphi (nenhuma imagem com Delphi e prepare-runner juntos ainda); controlador em
+Docker conduzindo uma demanda Windows de ponta a ponta; TestDockerPipeline após a
+extração de stage/collect em runner (as imagens runner não estavam construídas).
+
+Achado do teste real: o Codex recusa gravar o parecer no compartilhamento da VM
+("path contains a reparse point"). Entrada, saída e credencial passaram a ser copiadas
+para C:\w e devolvidas ao final.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

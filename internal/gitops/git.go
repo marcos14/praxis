@@ -243,6 +243,18 @@ func Snapshot(ctx context.Context, workspace, sha, dest string) (string, error) 
 	}
 	return Head(ctx, dest)
 }
+// WindowsBuildOutput lists files Delphi, MSBuild and Visual Studio generate while building.
+var WindowsBuildOutput = []string{"__history/", "__recovery/", "*.dcu", "*.dcp", "*.bpl", "*.drc", "*.map", "*.rsm", "*.tds", "*.obj", "*.o", "*.pdb", "*.ilk", "*.exe", "*.dll", "*.local", "*.identcache", "*.tvsconfig", "*.dsk", "*.stat", "*.~*", "Win32/", "Win64/", "bin/", "obj/"}
+
+// Exclude ignores untracked files matching patterns in a stage snapshot.
+// Tracked files are unaffected: a change to a versioned file still enters the patch.
+func Exclude(dir string, patterns []string) error {
+	info := filepath.Join(dir, ".git", "info")
+	if err := os.MkdirAll(info, 0777); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(info, "exclude"), []byte(strings.Join(patterns, "\n")+"\n"), 0666)
+}
 func Changes(ctx context.Context, dir, baseline string) ([]byte, []string, error) {
 	// A harness can edit its disposable .git. Never execute hooks, filters or
 	// fsmonitor from that configuration on the controller.

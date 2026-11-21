@@ -93,6 +93,43 @@ hostis exigem controle adicional de egress numa implantação dedicada.
 O auth.json do Codex é renovado e salvo novamente no cofre. O código de dispositivo
 serve só para concluir o login inicial.
 
+## Execução em Windows
+
+runner.Router escolhe o executor pela plataforma congelada no snapshot do produto:
+runner.Docker (Linux) ou runner.WinVM. A máquina de estados não distingue os dois.
+
+~~~mermaid
+flowchart LR
+    C[Controlador] -->|docker run| K[Container dockurr/windows + QEMU/KVM]
+    I[(Imagem pronta, somente leitura)] -->|disco de sobreposição| K
+    K --> W[Windows descartável]
+    C -->|SSH: run.cmd| W
+    W <-->|\\host.lan\Data| S[Pastas da execução]
+~~~
+
+- **Disco:** dentro do container, antes do boot, qemu-img cria /storage/data.qcow2
+  com a imagem pronta como backing file, montada em /images como somente leitura.
+  Imagens podem ser encadeadas (uma sobreposição salva como imagem de outra).
+- **Configuração:** a imagem carrega o template.env com que foi instalada. Versão ou
+  idioma diferentes fariam o container reinstalar o Windows em vez de iniciar.
+- **Arquivos:** a pasta de controle da execução vira \\host.lan\Data; workspace,
+  input (leitura), output e auth são montados abaixo dela. Um gate enxerga apenas
+  o workspace. run.cmd copia tudo para C:\w, executa e copia de volta workspace,
+  evidências e sessão renovada do Codex. As CLIs não gravam direto no compartilhamento.
+- **Comando:** SSH com senha, pela rede Docker do controlador ou por porta publicada
+  só no loopback. Sem chave de host fixa: a VM nasce e morre na mesma execução.
+- **Adaptador:** o mesmo deploy/adapter.mjs, embutido no binário e entregue a cada
+  execução; no Windows resolve o alvo dos shims .cmd do npm para não passar por shell.
+- **Capacidade:** ORCH_MAX_VMS limita demandas Windows simultâneas, além dos limites
+  global e por produto.
+- **Recuperação:** os containers das VMs levam o rótulo da instalação e são removidos
+  com os demais; data/vms é apagado em seguida.
+
+O que muda em relação ao isolamento dos containers Linux: o container da VM precisa
+de /dev/kvm, /dev/net/tun e NET_ADMIN, e o agente é administrador no Windows convidado.
+A contenção passa a ser a VM. Continuam valendo: sem socket Docker, sem credencial Git,
+sem banco do controlador, credencial da conta apagada ao final e gates sem credencial.
+
 ## Referências inspecionadas
 
 Runner_Suporte_OnPremisse: execução claude -p, token da assinatura, ambiente filtrado,
@@ -100,9 +137,31 @@ fila, limites e operação em Docker.
 
 praxis_autonomous: Go/SQLite, worktrees, adaptação Codex/Claude e linguagem de negócio.
 
+win-docker: templates, instâncias e imagens prontas de Windows sobre dockurr/windows.
+Incorporado em deploy/windows; o controlador reutiliza as imagens, não o start.ps1.
+
 Implementação nova, sem alteração nesses repositórios e sem importação de seus módulos.
 O fluxo não exige as aprovações intermediárias do Praxis nem usa o clone compartilhado
 somente leitura do Runner como workspace de desenvolvimento.
+
+## Pendências de controle de acesso (POC)
+
+Aceitas enquanto a instalação é uma prova de conceito com poucos usuários confiáveis.
+Precisam ser resolvidas antes de abrir o sistema a solicitantes de áreas diferentes.
+
+- **Snapshot do produto visível a todos os papéis.** GET /api/v1/products esconde a
+  configuração de quem não é admin, mas GET /api/v1/demands e /demands/{id} devolvem
+  o snapshot completo embutido na demanda: URL do repositório, instruções, comandos
+  de verificação e a referência da credencial no cofre (não o segredo).
+- **Demandas sem dono.** Qualquer acesso requester lista, pausa, cancela e retoma
+  demandas abertas por outros solicitantes. Não há filtro por requested_by.
+- **Evidências sem escopo.** Qualquer acesso autenticado, inclusive viewer, baixa
+  artefatos de qualquer execução conhecendo o ID.
+- **Sem escopo por produto.** Papéis são globais; não é possível restringir um acesso
+  a um subconjunto de produtos.
+
+Correção prevista: escopo por produto no token, filtro de demandas e controles por
+solicitante para o papel requester, e projeção reduzida do produto fora do admin.
 
 ## Extensibilidade
 
