@@ -35,6 +35,7 @@ Uma conta por execução simultânea.
 - Agent: conta, harness, funções, modelo e referência de credencial.
 - Demand: pedido imutável, snapshot do produto, etapa, ciclo, worktree e hashes.
 - Run: identidade, etapa, commit de entrada/saída, parecer e resultados dos gates.
+  Em disco (data/runs/ID): run.log e activity.jsonl, gravados durante a execução.
 - Event: trilha cronológica.
 - secrets: AES-256-GCM, com ID como AAD.
 - tokens/sessions: hashes dos acessos; sessão web expira em 12 horas.
@@ -103,8 +104,9 @@ flowchart LR
     C[Controlador] -->|docker run| K[Container dockurr/windows + QEMU/KVM]
     I[(Imagem pronta, somente leitura)] -->|disco de sobreposição| K
     K --> W[Windows descartável]
-    C -->|SSH: run.cmd| W
+    C -->|canal ssh: run.cmd / supervisão e diagnóstico| W
     W <-->|\\host.lan\Data| S[Pastas da execução]
+    S -->|canal session: session.cmd antes do boot| W
 ~~~
 
 - **Disco:** dentro do container, antes do boot, qemu-img cria /storage/data.qcow2
@@ -116,19 +118,78 @@ flowchart LR
   input (leitura), output e auth são montados abaixo dela. Um gate enxerga apenas
   o workspace. run.cmd copia tudo para C:\w, executa e copia de volta workspace,
   evidências e sessão renovada do Codex. As CLIs não gravam direto no compartilhamento.
-- **Comando:** SSH com senha, pela rede Docker do controlador ou por porta publicada
-  só no loopback. Sem chave de host fixa: a VM nasce e morre na mesma execução.
+- **Canal session (padrão):** o comando roda na área de trabalho do
+  usuário que o Windows loga no boot (sessão 1), onde janelas aparecem. A imagem só tem
+  um bootstrap estável, session-agent.cmd (protocolo 1), instalado pelo prepare-runner
+  como tarefa agendada no logon, interativa e com privilégio mais alto: espera o
+  compartilhamento, e se houver session.cmd grava session.ready com a versão e o chama.
+  session.cmd, run.cmd e o adaptador vêm do controlador a cada boot, então mudanças da
+  plataforma não exigem imagem nova. session.cmd roda run.cmd com stdin vazio, stdout em
+  session.out, stderr em session.err e, no fim, renomeia session.tmp para session.exit
+  com o código de saída. O controlador lê os dois arquivos a cada segundo enquanto
+  crescem (alimentando o mesmo runner.Stream, com buffers de linha separados) e termina
+  quando session.exit existe. Sem session.ready até 3 minutos depois de o SSH responder
+  (ou no limite de boot), o erro diz que a imagem não tem o agente de sessão. A saída bruta
+  existe só na pasta de controle, apagada ao final e na recuperação.
+- **Canal ssh (para imagens sem o agente de sessão):** o comando roda por SSH com senha, pela rede Docker do
+  controlador ou por porta publicada só no loopback, na sessão 0 (sem área de trabalho).
+  Sem chave de host fixa: a VM nasce e morre na mesma execução.
+- **Supervisão por SSH:** o servidor SSH continua em todas as imagens. No canal session,
+  quando o agente não assume, a etapa estoura o tempo ou termina sem código de saída, o
+  controlador coleta por SSH, com prazo curto e sem falhar se não houver resposta,
+  processos da sessão 1 com linha de comando, o compartilhamento, tarefa e log do agente
+  e sessões (títulos de janela de outra sessão não são visíveis pelo SSH);
+  o texto entra mascarado no run.log ou na saída do gate, e o erro aponta para ele.
+  Não há reexecução automática pelo SSH: uma etapa que caísse em silêncio na sessão 0
+  quebraria testes de interface de forma difícil de entender.
 - **Adaptador:** o mesmo deploy/adapter.mjs, embutido no binário e entregue a cada
   execução; no Windows resolve o alvo dos shims .cmd do npm para não passar por shell.
 - **Capacidade:** ORCH_MAX_VMS limita demandas Windows simultâneas, além dos limites
   global e por produto.
 - **Recuperação:** os containers das VMs levam o rótulo da instalação e são removidos
-  com os demais; data/vms é apagado em seguida.
+  com os demais; data/vms e as pastas de controle (runs/*/vm, runs/*/vm-*) são apagados
+  em seguida.
 
 O que muda em relação ao isolamento dos containers Linux: o container da VM precisa
 de /dev/kvm, /dev/net/tun e NET_ADMIN, e o agente é administrador no Windows convidado.
 A contenção passa a ser a VM. Continuam valendo: sem socket Docker, sem credencial Git,
 sem banco do controlador, credencial da conta apagada ao final e gates sem credencial.
+
+## Atividade ao vivo
+
+~~~mermaid
+flowchart LR
+    H[Claude stream-json / Codex exec --json] --> A[adapter.mjs]
+    A -->|stdout: saída bruta + linhas @@orch-activity| S[runner.Stream]
+    S -->|linha completa, mascarada| L[run.log]
+    S -->|evento validado| J[activity.jsonl]
+    J --> API[GET /runs/ID/activity, GET /team]
+    API -->|consulta a cada 2 s| UI[Tela Time e detalhe]
+~~~
+
+- **Normalização:** só o adaptador conhece o formato de cada harness. Ele repassa a saída
+  bruta em linhas inteiras e, a cada ação, escreve uma linha `@@orch-activity {json}`
+  no mesmo stdout. Campos: ts, kind (text, command, file, tool, result, error, info),
+  title (uma linha, até 300 caracteres), detail (até 2.000; saídas guardam o final),
+  state (started, done, failed), op (read, edit, create, write, delete; no result, o
+  veredito), name (ferramenta), exit e ref (o mesmo ref atualiza a ação iniciada).
+  O esquema está documentado no próprio deploy/adapter.mjs.
+- **Transporte:** o stdout já chega em tempo real nos dois executores (docker start -a,
+  sessão SSH da VM ou arquivos do canal de sessão lidos a cada segundo). stdout e stderr
+  têm buffers de linha separados, porque são copiados em paralelo.
+- **Mascaramento:** runner.Stream processa somente linhas completas; um segredo cortado
+  entre duas leituras é mascarado inteiro. Eventos são decodificados antes do
+  mascaramento de cada campo e só então limitados em tamanho. Linhas acima de 1 MiB são
+  cortadas sem deixar o início de um segredo conhecido. Ao final, o run.log e o
+  activity.jsonl passam de novo pela lista completa de segredos, incluindo a sessão
+  Codex renovada, que só é conhecida no fim.
+- **Limites:** run.log para de crescer em 16 MiB; activity.jsonl guarda até 5.000 eventos.
+  O seq do evento é a linha no arquivo e o cursor da consulta incremental. O horário
+  é o do controlador no recebimento (o relógio da VM pode divergir).
+- **Gates:** a saída de cada verificação passa pelo mesmo mascaramento; o motor guarda em
+  memória o gate em execução e suas últimas 30 linhas, mostrados em GET /api/v1/team.
+- **Consulta:** polling curto, compatível com o WriteTimeout de 30 s do servidor; sem
+  conexões longas. As rotas são somente leitura.
 
 ## Referências inspecionadas
 
@@ -159,9 +220,21 @@ Precisam ser resolvidas antes de abrir o sistema a solicitantes de áreas difere
   artefatos de qualquer execução conhecendo o ID.
 - **Sem escopo por produto.** Papéis são globais; não é possível restringir um acesso
   a um subconjunto de produtos.
+- **Atividade ao vivo visível a qualquer papel de leitura.** GET /api/v1/team e
+  /runs/{id}/activity atendem também o viewer: nomes dos agentes, títulos das demandas,
+  comandos executados, caminhos de arquivos, mensagens dos agentes e trechos de saída de
+  comandos e gates (com segredos mascarados), de qualquer produto.
 
 Correção prevista: escopo por produto no token, filtro de demandas e controles por
 solicitante para o papel requester, e projeção reduzida do produto fora do admin.
+
+## Pendências de segurança das VMs Windows (POC)
+
+- **Senha fixa.** O usuário do Windows e o SSH (canal ssh e supervisão) usam a senha do
+  template (Docker/admin), igual em todas as VMs. Aceito enquanto as VMs só são
+  alcançáveis a partir do host. Endurecer depois: senha ou chave por VM, entregue no boot.
+- **Logon automático.** O canal session depende do logon automático do usuário com a
+  mesma senha, configurado pela instalação do dockurr/windows.
 
 ## Extensibilidade
 

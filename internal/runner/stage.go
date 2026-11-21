@@ -43,9 +43,10 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	return
 }
 
-// collect stores the redacted log, picks up a refreshed Codex session and validates the report.
-func collect(root, out, auth, log string, runErr error, r Request) (Result, error) {
+// collect finishes the streamed log, picks up a refreshed Codex session and validates the report.
+func collect(root, out, auth string, stream *Stream, runErr error, r Request) (Result, error) {
 	var result Result
+	streamErr := stream.Close()
 	secrets := security.CredentialValues(r.Credential)
 	if r.Agent.AuthMode == "codex_auth_json" {
 		if p, e := security.SafeFile(auth, "codex/auth.json"); e == nil {
@@ -57,11 +58,14 @@ func collect(root, out, auth, log string, runErr error, r Request) (Result, erro
 			}
 		}
 	}
-	if e := os.WriteFile(filepath.Join(root, "run.log"), []byte(security.Redact(log, secrets...)), 0600); e != nil {
+	if streamErr != nil {
+		return result, streamErr
+	}
+	if e := finalRedact(root, secrets); e != nil {
 		return result, e
 	}
 	if runErr != nil {
-		return result, fmt.Errorf("%w: %s", runErr, security.Redact(tail(log, 3000), secrets...))
+		return result, fmt.Errorf("%w: %s", runErr, security.Redact(stream.Tail(3000), secrets...))
 	}
 	reportFile, err := security.SafeFile(out, "report.json")
 	if err != nil {

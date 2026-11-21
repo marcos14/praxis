@@ -26,7 +26,9 @@ if (req.auth_mode !== 'codex_auth_json') {
 let args;
 if (req.harness === 'claude') {
   env.CLAUDE_CONFIG_DIR = win ? 'C:\\w\\claude' : '/home/agent/.claude';
-  args = ['-p', '--output-format', 'json', '--json-schema', schema,
+  // stream-json emits one event per line while the agent works; with -p it requires --verbose.
+  // The last line is the result event, which carries structured_output.
+  args = ['-p', '--output-format', 'stream-json', '--verbose', '--json-schema', schema,
     '--no-session-persistence', '--permission-mode', 'dontAsk',
     // On Windows the shell tool of Claude Code is PowerShell; Bash exists only through Git Bash.
     '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep' + (win ? ',PowerShell' : ''),
@@ -55,24 +57,255 @@ function command(name) {
   }
   throw new Error(name + ' não está instalado nesta máquina');
 }
+
+// ---------------------------------------------------------------------------
+// Normalized activity. This adapter is the only place that knows each harness's
+// output format. Besides passing the raw harness output through (it ends up in
+// run.log), it writes one activity line per action, identical for every harness:
+//
+//   @@orch-activity {"ts":"…","kind":"command","title":"go test ./...","state":"started","ref":"…"}
+//
+// Fields (only ts, kind and title are always present):
+//   ts      ISO 8601 UTC time of the event; the controller replaces it on receipt.
+//   kind    text | command | file | tool | result | error | info
+//   title   one-line summary: message, command line, file path, tool argument
+//   detail  longer text (message, command output tail); at most DETAIL characters
+//   state   started | done | failed            (command, tool, file)
+//   op      read | edit | create | write | delete (file); verdict of the report (result)
+//   name    tool name                           (tool)
+//   exit    exit code, when the harness reports it (command)
+//   ref     harness id of the action: a later event with the same ref updates it
+// ---------------------------------------------------------------------------
+const MARK = '@@orch-activity ';
+const TITLE = 300, DETAIL = 2000;
+function head(text, n) {
+  text = String(text ?? '');
+  return text.length > n ? text.slice(0, n) + ` … (+${text.length - n} caracteres)` : text;
+}
+function tailText(text, n) {
+  text = String(text ?? '');
+  return text.length > n ? `(… ${text.length - n} caracteres anteriores omitidos)\n` + text.slice(-n) : text;
+}
+const oneLine = text => String(text ?? '').replace(/\s+/g, ' ').trim();
+function emit(ev) {
+  const out = {ts: new Date().toISOString(), kind: ev.kind, title: head(oneLine(ev.title), TITLE)};
+  if (ev.detail) out.detail = ev.detail.length > DETAIL + 100 ? head(ev.detail, DETAIL) : ev.detail;
+  for (const k of ['state', 'op', 'name', 'ref']) if (ev[k]) out[k] = String(ev[k]);
+  if (Number.isInteger(ev.exit)) out.exit = ev.exit;
+  process.stdout.write(MARK + JSON.stringify(out) + '\n');
+}
+// Paths inside the snapshot are shown relative to it.
+function rel(p) {
+  p = String(p ?? '');
+  const base = dir.work.replace(/[\\/]+$/, '');
+  const same = win ? p.toLowerCase().startsWith(base.toLowerCase()) : p.startsWith(base);
+  return same && /^[\\/]/.test(p.slice(base.length)) ? p.slice(base.length + 1) : p;
+}
+// Codex reports a command as its argument list joined in POSIX shell quoting, also on
+// Windows: '…' is literal; inside "…" a backslash escapes $ ` " \ and newline; one word may
+// mix both (it'"'"'s). Returns null for unbalanced quotes.
+function shellWords(text) {
+  const words = [];
+  let word = null;
+  for (let i = 0; i < text.length;) {
+    const c = text[i];
+    if (/\s/.test(c)) {
+      if (word !== null) words.push(word);
+      word = null;
+      i++;
+      continue;
+    }
+    word ??= '';
+    if (c === "'") {
+      const end = text.indexOf("'", i + 1);
+      if (end < 0) return null;
+      word += text.slice(i + 1, end);
+      i = end + 1;
+    } else if (c === '"') {
+      for (i++; i < text.length && text[i] !== '"'; i++) {
+        if (text[i] === '\\' && '$`"\\\n'.includes(text[i + 1] ?? '')) i++;
+        word += text[i];
+      }
+      if (i >= text.length) return null;
+      i++;
+    } else if (c === '\\' && i + 1 < text.length) {
+      word += text[i + 1];
+      i += 2;
+    } else {
+      word += c;
+      i++;
+    }
+  }
+  if (word !== null) words.push(word);
+  return words;
+}
+// Codex wraps commands in the platform shell; show the command the agent wrote.
+function unwrap(cmd) {
+  cmd = String(cmd ?? '').trim();
+  const words = shellWords(cmd);
+  if (!words || words.length < 3) return cmd;
+  const program = words[0].split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, '');
+  let i = 1;
+  if (program === 'powershell' || program === 'pwsh') {
+    while (/^-(NoProfile|NoLogo|NonInteractive)$/i.test(words[i] ?? '')) i++;
+    if (!/^-(Command|c)$/i.test(words[i] ?? '')) return cmd;
+  } else if (program === 'cmd') {
+    while (/^\/[dqs]$/i.test(words[i] ?? '')) i++;
+    if (!/^\/c$/i.test(words[i] ?? '')) return cmd;
+  } else if (['sh', 'bash', 'zsh'].includes(program)) {
+    if (!/^-l?c$/.test(words[i])) return cmd;
+  } else return cmd;
+  return words.slice(i + 1).join(' ') || cmd;
+}
+const fileTools = {Read: 'read', Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit', Write: 'write'};
+const pending = new Map(); // Claude tool_use id -> event, to complete it with the tool_result
+let claudeResult = null, codexFailed = false;
+function blockText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map(b => typeof b === 'string' ? b : b?.type === 'text' ? b.text : '').filter(Boolean).join('\n');
+  return '';
+}
+function claudeTool(block) {
+  const input = block.input || {};
+  const name = block.name || '';
+  if (name === 'StructuredOutput') return null; // the report arrives again in the result event
+  if (name === 'Bash' || name === 'PowerShell') return {kind: 'command', title: input.command, detail: input.description, state: 'started'};
+  if (fileTools[name]) return {kind: 'file', op: fileTools[name], title: rel(input.file_path || input.notebook_path), state: 'started'};
+  const arg = input.pattern ? input.pattern + (input.path ? ' em ' + rel(input.path) : '')
+    : input.description || input.url || input.query || input.prompt || '';
+  if (name === 'TodoWrite' && Array.isArray(input.todos)) {
+    const done = input.todos.filter(t => t.status === 'completed').length;
+    return {kind: 'tool', name, title: `plano: ${done} de ${input.todos.length} itens concluídos`, detail: input.todos.map(t => (t.status === 'completed' ? '[x] ' : '[ ] ') + (t.content || '')).join('\n'), state: 'done'};
+  }
+  return {kind: 'tool', name, title: arg || head(JSON.stringify(input), 200), state: 'started'};
+}
+function fromClaude(e) {
+  if (e.type === 'system' && e.subtype === 'init') return emit({kind: 'info', title: 'Sessão Claude Code iniciada' + (e.model ? ' · ' + e.model : '')});
+  if (e.type === 'system' && e.subtype === 'api_retry') return emit({kind: 'info', title: `Nova tentativa da API (${e.attempt}/${e.max_retries}): ${e.error || e.error_status || ''}`});
+  if (e.type === 'assistant') {
+    for (const block of e.message?.content || []) {
+      if (block.type === 'text' && block.text?.trim()) emit({kind: 'text', title: block.text, detail: block.text.length > 120 ? block.text : ''});
+      if (block.type !== 'tool_use') continue;
+      const ev = claudeTool(block);
+      if (!ev) continue;
+      ev.ref = block.id;
+      if (ev.state === 'started') pending.set(block.id, ev);
+      emit(ev);
+    }
+    return;
+  }
+  if (e.type === 'user') {
+    for (const block of Array.isArray(e.message?.content) ? e.message.content : []) {
+      if (block.type !== 'tool_result') continue;
+      const ev = pending.get(block.tool_use_id);
+      if (!ev) continue;
+      pending.delete(block.tool_use_id);
+      const output = blockText(block.content);
+      // Successful reads and searches do not need a second line; commands show their output.
+      if (ev.kind === 'command' || block.is_error) emit({...ev, state: block.is_error ? 'failed' : 'done', detail: tailText(output, DETAIL)});
+      else emit({...ev, state: 'done', detail: ''});
+    }
+    return;
+  }
+  if (e.type === 'result') {
+    claudeResult = e;
+    const r = e.structured_output;
+    const stats = [e.duration_ms ? `duração ${Math.round(e.duration_ms / 1000)} s` : '', e.num_turns ? `${e.num_turns} turnos` : '', typeof e.total_cost_usd === 'number' ? `custo estimado US$ ${e.total_cost_usd.toFixed(2)}` : ''].filter(Boolean).join(' · ');
+    if (!e.is_error && r) emit({kind: 'result', op: r.verdict, title: r.summary, detail: stats});
+    else emit({kind: 'error', title: 'Claude encerrou sem parecer estruturado' + (e.subtype ? ' (' + e.subtype + ')' : ''), detail: [blockText(e.result), (e.errors || []).join('\n'), stats].filter(Boolean).join('\n')});
+  }
+}
+function fromCodex(e) {
+  if (e.type === 'thread.started') return emit({kind: 'info', title: 'Sessão Codex iniciada'});
+  if (e.type === 'turn.failed' || e.type === 'error') {
+    codexFailed = true;
+    return emit({kind: 'error', title: e.error?.message || e.message || 'Codex reportou falha'});
+  }
+  const item = e.item;
+  if (!item || !e.type?.startsWith('item.') || e.type === 'item.updated') return;
+  const started = e.type === 'item.started';
+  switch (item.type) {
+    case 'agent_message': {
+      if (started || !item.text?.trim()) return;
+      // The final message is the report itself; the result event summarizes it.
+      try { if (JSON.parse(item.text).verdict) return; } catch {}
+      return emit({kind: 'text', title: item.text, detail: item.text.length > 120 ? item.text : ''});
+    }
+    case 'command_execution': {
+      const state = started ? 'started' : item.status === 'failed' || (Number.isInteger(item.exit_code) && item.exit_code !== 0) ? 'failed' : 'done';
+      return emit({kind: 'command', title: unwrap(item.command), state, exit: item.exit_code, ref: item.id, detail: started ? '' : tailText(item.aggregated_output, DETAIL)});
+    }
+    case 'file_change': {
+      if (started) return;
+      const ops = {add: 'create', delete: 'delete', update: 'edit'};
+      for (const c of item.changes || []) emit({kind: 'file', op: ops[c.kind] || 'edit', title: rel(c.path), state: item.status === 'failed' ? 'failed' : 'done'});
+      return;
+    }
+    case 'mcp_tool_call':
+      return emit({kind: 'tool', name: [item.server, item.tool].filter(Boolean).join('/'), title: item.arguments ? head(JSON.stringify(item.arguments), 200) : '', state: started ? 'started' : item.status === 'failed' ? 'failed' : 'done', ref: item.id});
+    case 'web_search':
+      return emit({kind: 'tool', name: 'WebSearch', title: item.query, state: started ? 'started' : 'done', ref: item.id});
+    case 'todo_list': {
+      const items = item.items || [];
+      return emit({kind: 'tool', name: 'Plano', title: `plano: ${items.filter(t => t.completed).length} de ${items.length} itens concluídos`, detail: items.map(t => (t.completed ? '[x] ' : '[ ] ') + t.text).join('\n'), state: 'done', ref: item.id});
+    }
+    case 'error':
+      return emit({kind: 'error', title: item.message});
+  }
+}
+function normalize(line) {
+  let e;
+  try { e = JSON.parse(line); } catch { return; }
+  if (!e || typeof e !== 'object') return;
+  try { (req.harness === 'claude' ? fromClaude : fromCodex)(e); } catch (err) { emit({kind: 'error', title: 'Evento do harness não interpretado: ' + err.message}); }
+}
+// Raw output is forwarded in whole lines, so an activity line never lands inside one.
+function lines(stream, onLine) {
+  let rest = '';
+  stream.setEncoding('utf8');
+  stream.on('data', chunk => {
+    rest += chunk;
+    let i;
+    while ((i = rest.indexOf('\n')) >= 0) { onLine(rest.slice(0, i)); rest = rest.slice(i + 1); }
+  });
+  return () => { if (rest) onLine(rest); rest = ''; };
+}
+
 const [program, prefix] = command(req.harness);
 const child = spawn(program, [...prefix, ...args], {cwd: dir.work, env, stdio: ['pipe', 'pipe', 'pipe']});
-let output = '';
-child.stdout.on('data', b => {process.stdout.write(b); if(output.length < 8*1024*1024) output += b.toString();});
-child.stderr.on('data', b => process.stderr.write(b));
-child.on('error', e => {console.error(e.message);process.exitCode=1;});
+let stderrTail = '';
+const flushOut = lines(child.stdout, line => {
+  process.stdout.write(line + '\n');
+  normalize(line.replace(/\r$/, ''));
+});
+const flushErr = lines(child.stderr, line => {
+  process.stderr.write(line + '\n');
+  stderrTail = (stderrTail + line + '\n').slice(-1500);
+});
+child.on('error', e => {console.error(e.message);emit({kind: 'error', title: 'Falha ao iniciar ' + req.harness + ': ' + e.message});process.exitCode=1;});
 child.stdin.end(prompt);
 child.on('close', code => {
-  if (code !== 0) {process.exitCode=code || 1;return;}
+  flushOut();
+  flushErr();
+  if (code !== 0) {
+    emit({kind: 'error', title: `${req.harness} terminou com código ${code}`, detail: stderrTail.trim()});
+    process.exitCode=code || 1;
+    return;
+  }
   try {
     if (req.harness === 'claude') {
-      const data = JSON.parse(output);
-      if (data.is_error || !data.structured_output) throw new Error('Claude não retornou structured_output válido');
+      const data = claudeResult;
+      if (!data || data.is_error || !data.structured_output) throw new Error('Claude não retornou structured_output válido');
       fs.writeFileSync(report, JSON.stringify(data.structured_output));
     } else {
-      const events=output.split('\n').filter(Boolean).map(line=>{try{return JSON.parse(line)}catch{return {}}});
-      if(events.some(e=>e.type==='turn.failed'||e.type==='error')) throw new Error('Codex reportou falha');
-      JSON.parse(fs.readFileSync(report,'utf8'));
+      if (codexFailed) throw new Error('Codex reportou falha');
+      const r = JSON.parse(fs.readFileSync(report,'utf8'));
+      emit({kind: 'result', op: r.verdict, title: r.summary});
     }
-  } catch(e) {console.error(e.message);process.exitCode=1;}
+  } catch(e) {
+    console.error(e.message);
+    // A Claude result event without a report was already reported when it arrived.
+    if (req.harness !== 'claude' || !claudeResult) emit({kind: 'error', title: e.message});
+    process.exitCode=1;
+  }
 });

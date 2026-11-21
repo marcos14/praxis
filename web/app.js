@@ -1,7 +1,8 @@
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const stageNames = {analysis:'Análise',development:'Desenvolvimento',testing:'Testes independentes',review:'Revisão final',publish:'Pull request'};
+// Internal stage identifiers do not change; only the names shown in the panel do.
+const stageNames = {analysis:'Análise de produto',development:'Desenvolvimento',testing:'Testes independentes',review:'Homologação',publish:'Pull request'};
 const statusNames = {queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR disponível',passed:'Aprovado',changes_requested:'Correções solicitadas',blocked:'Bloqueado',interrupted:'Interrompido'};
 const icons = {
  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -21,13 +22,22 @@ const icons = {
  logout:'<path d="M9 4H4v16h5m6-12 4 4-4 4M9 12h10"/>',
  edit:'<path d="m16 3 5 5-12 12-6 1 1-6L16 3Zm-3 3 5 5"/>',
  file:'<path d="M14 3H5v18h14V8l-5-5Zm0 0v5h5M8 13h8M8 17h5"/>',
- eye:'<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'
+ eye:'<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+ team:'<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.2c2.6.4 4.5 2.7 4.5 5.8"/>',
+ terminal:'<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3m5.5 0H17"/>',
+ message:'<path d="M4 5h16v11H9l-5 4V5Z"/>',
+ alert:'<path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4m0 3h.01"/>',
+ info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
+ columns:'<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>',
+ flag:'<path d="M5 21V4m0 0h12l-2.5 4L17 12H5"/>',
+ pause:'<path d="M9 5v14M15 5v14"/>',
+ back:'<path d="M15 6l-6 6 6 6"/>'
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.file}</svg>`;
 const badge = status => `<span class="badge ${esc(status)}">${esc(statusNames[status] || status)}</span>`;
 const date = v => v ? new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
 const safeURL = v => {try{const u=new URL(v);return ['https:','http:'].includes(u.protocol)?u.href:'#'}catch{return '#'}};
-let state = {user:null,products:[],agents:[],demands:[],page:'overview',detail:null,search:'',status:'',product:''};
+let state = {user:null,products:[],agents:[],demands:[],page:'overview',detail:null,search:'',status:'',product:'',board:null,boardSearch:'',boardProduct:'',boardCancelled:false};
 let refreshBusy = false;
 const modal = $('#modal');
 async function request(path, options = {}) {
@@ -42,36 +52,39 @@ const canWrite = () => state.user && state.user.role !== 'viewer';
 const admin = () => state.user?.role === 'admin';
 function brand(){return `<div class="brand"><span class="brandmark">${icon('layers')}</span><span>harness<span class="brand-sub">Orquestrador</span></span></div>`;}
 function loginView(){
-  $('#app').innerHTML=`<main class="login"><section class="login-story">${brand()}<h1>Uma demanda.<br>Um time inteiro<br>trabalhando nela.</h1><p>Da ideia ao código validado, com agentes independentes em cada etapa.</p><div class="login-steps"><span>Analisar</span><span>Desenvolver</span><span>Testar</span><span>Revisar</span></div></section><section class="login-form-wrap"><form class="login-form" id="login-form"><div class="eyebrow">Seu espaço de trabalho</div><h2>Bem-vindo ao Harness</h2><p>Entre para acompanhar entregas e transformar necessidades do produto em soluções.</p><label class="field"><span>Chave de acesso</span><input name="token" type="password" autocomplete="current-password" required placeholder="Sua chave de acesso"></label><p class="form-error" id="login-error"></p><button class="btn primary" type="submit">Entrar no espaço de trabalho</button><p class="login-help">Solicite seu acesso ao administrador. No primeiro uso, a chave inicial está no arquivo local data/bootstrap-token.txt.</p></form></section></main>`;
+  $('#app').innerHTML=`<main class="login"><section class="login-story">${brand()}<h1>Uma demanda.<br>Um time inteiro<br>trabalhando nela.</h1><p>Da ideia ao código validado, com agentes independentes em cada etapa.</p><div class="login-steps"><span>Analisar</span><span>Desenvolver</span><span>Testar</span><span>Homologar</span></div></section><section class="login-form-wrap"><form class="login-form" id="login-form"><div class="eyebrow">Seu espaço de trabalho</div><h2>Bem-vindo ao Harness</h2><p>Entre para acompanhar entregas e transformar necessidades do produto em soluções.</p><label class="field"><span>Chave de acesso</span><input name="token" type="password" autocomplete="current-password" required placeholder="Sua chave de acesso"></label><p class="form-error" id="login-error"></p><button class="btn primary" type="submit">Entrar no espaço de trabalho</button><p class="login-help">Solicite seu acesso ao administrador. No primeiro uso, a chave inicial está no arquivo local data/bootstrap-token.txt.</p></form></section></main>`;
   $('#login-form').onsubmit=async e=>{e.preventDefault();const b=$('button',e.target);b.disabled=true;try{state.user=await send('/session',{token:new FormData(e.target).get('token')});await refresh();}catch(err){$('#login-error').textContent=err.message}finally{b.disabled=false}};
 }
 function route(){const parts=location.hash.replace(/^#\/?/,'').split('/');state.page=parts[0]||'overview';return parts;}
 async function refresh(){
   if(refreshBusy||!state.user)return;refreshBusy=true;
   try{
-    const paths=['/products','/demands'];if(admin())paths.push('/agents');
-    const values=await Promise.all(paths.map(p=>request(p)));[state.products,state.demands]=values;state.agents=values[2]||[];
-    const parts=route();state.detail=parts[0]==='demands'&&parts[1]?await request('/demands/'+encodeURIComponent(parts[1])):null;
-    if(!modal.open)render();
+    const parts=route(),onBoard=state.page==='board';
+    const paths=['/products','/demands',onBoard?'/board':null,admin()?'/agents':null].filter(Boolean);
+    const values=Object.fromEntries(await Promise.all(paths.map(async p=>[p,await request(p)])));
+    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];if(onBoard)state.board=values['/board'];
+    state.detail=parts[0]==='demands'&&parts[1]?await request('/demands/'+encodeURIComponent(parts[1])):null;
+    // The board is patched in place (scroll and focus survive); other pages re-render.
+    if(onBoard&&$('#board-cols'))drawBoard();else if(!modal.open)render();
   }catch(err){toast(err.message)}finally{refreshBusy=false}
 }
 function render(){
-  const pageTitle=state.detail?'Detalhes da demanda':({overview:'Visão geral',demands:'Demandas',products:'Produtos',agents:'Agentes',integrations:'Integrações e acessos'}[state.page]||'Visão geral');
-  const links=[['overview','grid','Visão geral'],['demands','list','Demandas'],...(admin()?[['products','box','Produtos'],['agents','bot','Agentes'],['integrations','plug','Integrações']]:[])];
+  const pageTitle=state.detail?'Detalhes da demanda':({overview:'Visão geral',board:'Quadro',demands:'Demandas',team:'Time',products:'Produtos',agents:'Agentes',integrations:'Integrações e acessos'}[state.page]||'Visão geral');
+  const links=[['overview','grid','Visão geral'],['board','columns','Quadro'],['demands','list','Demandas'],['team','team','Time'],...(admin()?[['products','box','Produtos'],['agents','bot','Agentes'],['integrations','plug','Integrações']]:[])];
   $('#app').innerHTML=`<div class="shell"><aside class="sidebar">${brand()}<div class="nav-label">Espaço de trabalho</div><nav>${links.map(([p,i,n])=>`<a class="nav-link ${state.page===p?'active':''}" href="#/${p}">${icon(i)}${n}</a>`).join('')}</nav><div class="side-bottom"><div class="side-note">${icon('shield')}<strong>Independência em cada etapa</strong>O aceite final continua com você, no pull request.</div><div class="user-panel"><span class="avatar">${esc(state.user.name.slice(0,2).toUpperCase())}</span><div><div class="user-name">${esc(state.user.name)}</div><div class="user-role">${{admin:'Administrador',requester:'Produto e negócio',viewer:'Consulta'}[state.user.role]}</div></div><button class="logout" id="logout" title="Sair" aria-label="Sair">${icon('logout')}</button></div></div></aside><main class="main"><header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content" id="content"></div></main></div>`;
   $('#logout').onclick=async()=>{await request('/session',{method:'DELETE'});state.user=null;loginView()};
-  if(state.detail)detailView();else if(state.page==='products'&&admin())productsView();else if(state.page==='agents'&&admin())agentsView();else if(state.page==='integrations'&&admin())integrationsView();else if(state.page==='demands')demandsView();else overviewView();
+  if(state.detail)detailView();else if(state.page==='board')boardView();else if(state.page==='team')teamView();else if(state.page==='products'&&admin())productsView();else if(state.page==='agents'&&admin())agentsView();else if(state.page==='integrations'&&admin())integrationsView();else if(state.page==='demands')demandsView();else overviewView();
 }
 function head(title,subtitle,button=''){return `<div class="page-head"><div><h1>${title}</h1><p>${subtitle}</p></div>${button}</div>`;}
 function newDemandButton(){return canWrite()?`<button class="btn primary" data-new-demand>${icon('plus')}Nova demanda</button>`:'';}
 function bindNew(){$$('[data-new-demand]').forEach(b=>b.onclick=()=>demandForm());}
 function flow(){
-  return `<div class="hero-flow">${[['search','Análise'],['code','Código'],['shield','Testes'],['eye','Revisão']].map(([i,n],idx)=>`${idx?'<span class="flow-line"></span>':''}<div class="flow-node"><span class="flow-icon">${icon(i)}</span>${n}</div>`).join('')}</div>`;
+  return `<div class="hero-flow">${[['search','Análise'],['code','Código'],['shield','Testes'],['eye','Homologação']].map(([i,n],idx)=>`${idx?'<span class="flow-line"></span>':''}<div class="flow-node"><span class="flow-icon">${icon(i)}</span>${n}</div>`).join('')}</div>`;
 }
 function overviewView(){
   const total=state.demands.length,active=state.demands.filter(d=>['running','queued','waiting_agent'].includes(d.status)).length,ready=state.demands.filter(d=>d.status==='pr_open').length,attention=state.demands.filter(d=>d.status==='failed').length;
   $('#content').innerHTML=head('Seu time de agentes, em movimento.','Acompanhe o caminho entre uma necessidade e uma entrega validada.',newDemandButton())+
-  `<section class="hero"><div><div class="eyebrow">Da intenção à entrega</div><h2>Você descreve o resultado. O time cuida da execução.</h2><p>Análise, desenvolvimento, testes e revisão independentes.<br>Uma branch por demanda. Seu aceite no pull request.</p></div>${flow()}</section><div class="stats">${[[total,'Demandas recebidas','list','Todo o espaço de trabalho'],[active,'Em andamento','clock','Na fila ou em execução'],[ready,'Prontas para seu aceite','branch','Pull requests disponíveis'],[attention,'Precisam de atenção','shield','Impedimentos de execução']].map(([n,t,i,note],idx)=>`<div class="stat ${idx===2?'ready':''}"><div class="stat-top">${t}${icon(i)}</div><div class="stat-number">${n}</div><div class="stat-note">${note}</div></div>`).join('')}</div><section class="panel"><div class="panel-head"><h2>Demandas recentes<span class="count">${total}</span></h2><a href="#/demands" class="small">Ver todas</a></div>${table(state.demands.slice(0,6))}</section><div class="two-col"><section class="panel"><div class="panel-head"><h2>Como sua demanda avança</h2></div><div class="panel-body"><div class="principle">${icon('list')}<div><strong>Um pedido claro, sem precisar falar código</strong><p>Descreva o problema, o comportamento esperado e o que define uma boa entrega.</p></div></div><div class="principle">${icon('shield')}<div><strong>Olhares independentes sobre a mesma entrega</strong><p>Quem testa recebe seu pedido e o código, sem as justificativas de quem desenvolveu.</p></div></div><div class="principle">${icon('branch')}<div><strong>Pronto para revisar, nunca integrado automaticamente</strong><p>O time abre o PR ou MR após as verificações. Você decide o merge no seu repositório.</p></div></div></div></section><section class="panel"><div class="panel-head"><h2>Seu espaço de trabalho</h2></div><div class="panel-body"><ul class="checklist"><li>${icon('box')}${state.products.length} produto(s) cadastrado(s)${admin()?'<a href="#/products">Configurar</a>':''}</li><li>${icon('bot')}${admin()?state.agents.filter(a=>a.enabled).length+' agente(s) ativo(s)':'Time gerenciado pelo administrador'}${admin()?'<a href="#/agents">Gerenciar</a>':''}</li><li>${icon('plug')}Demandas pela web e pela API${admin()?'<a href="#/integrations">Conectar</a>':''}</li></ul><p class="muted small" style="">Cada produto mantém suas regras de execução, branches e verificações obrigatórias.</p></div></section></div>`;
+  `<section class="hero"><div><div class="eyebrow">Da intenção à entrega</div><h2>Você descreve o resultado. O time cuida da execução.</h2><p>Análise, desenvolvimento, testes e homologação independentes.<br>Uma branch por demanda. Seu aceite no pull request.</p></div>${flow()}</section><div class="stats">${[[total,'Demandas recebidas','list','Todo o espaço de trabalho'],[active,'Em andamento','clock','Na fila ou em execução'],[ready,'Prontas para seu aceite','branch','Pull requests disponíveis'],[attention,'Precisam de atenção','shield','Impedimentos de execução']].map(([n,t,i,note],idx)=>`<div class="stat ${idx===2?'ready':''}"><div class="stat-top">${t}${icon(i)}</div><div class="stat-number">${n}</div><div class="stat-note">${note}</div></div>`).join('')}</div><section class="panel"><div class="panel-head"><h2>Demandas recentes<span class="count">${total}</span></h2><a href="#/demands" class="small">Ver todas</a></div>${table(state.demands.slice(0,6))}</section><div class="two-col"><section class="panel"><div class="panel-head"><h2>Como sua demanda avança</h2></div><div class="panel-body"><div class="principle">${icon('list')}<div><strong>Um pedido claro, sem precisar falar código</strong><p>Descreva o problema, o comportamento esperado e o que define uma boa entrega.</p></div></div><div class="principle">${icon('shield')}<div><strong>Olhares independentes sobre a mesma entrega</strong><p>Quem testa recebe seu pedido e o código, sem as justificativas de quem desenvolveu.</p></div></div><div class="principle">${icon('branch')}<div><strong>Pronto para revisar, nunca integrado automaticamente</strong><p>O time abre o PR ou MR após as verificações. Você decide o merge no seu repositório.</p></div></div></div></section><section class="panel"><div class="panel-head"><h2>Seu espaço de trabalho</h2></div><div class="panel-body"><ul class="checklist"><li>${icon('box')}${state.products.length} produto(s) cadastrado(s)${admin()?'<a href="#/products">Configurar</a>':''}</li><li>${icon('bot')}${admin()?state.agents.filter(a=>a.enabled).length+' agente(s) ativo(s)':'Time gerenciado pelo administrador'}${admin()?'<a href="#/agents">Gerenciar</a>':''}</li><li>${icon('plug')}Demandas pela web e pela API${admin()?'<a href="#/integrations">Conectar</a>':''}</li></ul><p class="muted small" style="">Cada produto mantém suas regras de execução, branches e verificações obrigatórias.</p></div></section></div>`;
   bindNew();
 }
 function table(ds){
@@ -101,9 +114,11 @@ function detailView(){
   $('#content').innerHTML=`<div class="eyebrow"><a href="#/demands">Demandas</a> / ${esc(d.product.name)}</div>`+head(esc(d.title),`${badge(d.status)} <span class="small muted">Ciclo ${d.iteration} · Recebida em ${date(d.created_at)}</span>`,controls)+
   (d.error?`<div class="banner ${d.status==='failed'?'error':''}">${esc(d.error)}</div>`:'')+
   (d.pr_url?`<div class="banner success">Entrega validada e pull request criado. A aprovação e o merge continuam no seu repositório.</div>`:'')+
-  `<section class="panel"><div class="workflow">${stages.map((s,i)=>`<div class="workflow-step ${i<idx||d.status==='pr_open'?'done':i===idx?'current':''}"><span class="flow-icon">${icon(i<idx||d.status==='pr_open'?'check':['search','code','shield','eye','branch'][i])}</span><span>${stageNames[s]}</span></div>`).join('')}</div></section><div class="detail-grid"><div><section class="panel"><div class="panel-head"><h2>Pedido original</h2><span class="pill">PRESERVADO</span></div><div class="panel-body"><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div></div></section><section class="panel"><div class="panel-head"><h2>Execuções e evidências<span class="count">${runs.length}</span></h2></div>${runs.length?runs.map(r=>`<article class="run"><div class="run-head"><h3>${stageNames[r.stage]}</h3>${badge(r.status)}</div><div class="run-meta">${esc(r.harness)} · Agente ${esc(state.agents.find(a=>a.id===r.agent_id)?.name||r.agent_id.slice(0,8))} · Ciclo ${r.iteration} · ${date(r.started_at)}</div>${r.report?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:''}${r.report?.findings?.length?`<details><summary>Pontos encontrados</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.checks?.length?`<details><summary>Verificações automáticas (${r.checks.length})</summary>${r.checks.map(c=>`<p><strong>${esc(c.name)}</strong> · ${c.passed?'Passou':'Falhou'} · ${(c.duration_ms/1000).toFixed(1)}s</p><pre>${esc(c.command)}\n\n${esc(c.output)}</pre>`).join('')}</details>`:''}${r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:''}</article>`).join(''):'<div class="empty"><p>As execuções aparecerão aqui assim que um agente assumir a demanda.</p></div>'}</section></div><aside><section class="panel"><div class="panel-head"><h2>Informações da entrega</h2></div><div class="panel-body"><div class="detail-label">Produto</div><p class="small">${esc(d.product.name)}</p><div class="detail-label">Branch da demanda</div><p class="mono">${esc(d.branch||'Criada ao iniciar')}</p><div class="detail-label">Destino</div><p class="mono">${esc(d.product.target_branch)}</p><div class="detail-label">Commit em validação</div><p class="mono">${esc(d.candidate_sha?.slice(0,12)||'—')}</p><div class="detail-label">Equipe por etapa</div>${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<p class="small">${stageNames[s]}: <strong>${esc(d.stage_harness[s]&&d.stage_harness[s]!=='random'?d.stage_harness[s]:'Sorteio automático')}</strong></p>`).join('')}</div></section><section class="panel"><div class="panel-head"><h2>Linha do tempo</h2></div><div class="panel-body"><ol class="timeline">${events.slice().reverse().slice(0,25).map(e=>`<li><p>${esc(e.message)}</p><time>${date(e.created_at)}</time></li>`).join('')}</ol></div></section></aside></div>`;
+  `<section class="panel"><div class="workflow">${stages.map((s,i)=>`<div class="workflow-step ${i<idx||d.status==='pr_open'?'done':i===idx?'current':''}"><span class="flow-icon">${icon(i<idx||d.status==='pr_open'?'check':['search','code','shield','eye','branch'][i])}</span><span>${stageNames[s]}</span></div>`).join('')}</div></section><div class="detail-grid"><div><section class="panel"><div class="panel-head"><h2>Pedido original</h2><span class="pill">PRESERVADO</span></div><div class="panel-body"><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div></div></section><section class="panel"><div class="panel-head"><h2>Execuções e evidências<span class="count">${runs.length}</span></h2></div>${runs.length?runs.map(r=>`<article class="run"><div class="run-head"><h3>${stageNames[r.stage]}</h3>${badge(r.status)}</div><div class="run-meta">${esc(r.harness)} · Agente ${esc(state.agents.find(a=>a.id===r.agent_id)?.name||r.agent_id.slice(0,8))} · Ciclo ${r.iteration} · ${date(r.started_at)}</div>${r.status==='running'?`${liveGateFor(d.id)}<div class="detail-label">Atividade ao vivo</div><div class="activity-box inline" data-live="${esc(r.id)}"></div>`:''}${r.report?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:''}${r.report?.findings?.length?`<details><summary>Pontos encontrados</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.checks?.length?`<details><summary>Verificações automáticas (${r.checks.length})</summary>${r.checks.map(c=>`<p><strong>${esc(c.name)}</strong> · ${c.passed?'Passou':'Falhou'} · ${(c.duration_ms/1000).toFixed(1)}s</p><pre>${esc(c.command)}\n\n${esc(c.output)}</pre>`).join('')}</details>`:''}${r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:''}</article>`).join(''):'<div class="empty"><p>As execuções aparecerão aqui assim que um agente assumir a demanda.</p></div>'}</section></div><aside><section class="panel"><div class="panel-head"><h2>Informações da entrega</h2></div><div class="panel-body"><div class="detail-label">Produto</div><p class="small">${esc(d.product.name)}</p><div class="detail-label">Branch da demanda</div><p class="mono">${esc(d.branch||'Criada ao iniciar')}</p><div class="detail-label">Destino</div><p class="mono">${esc(d.product.target_branch)}</p><div class="detail-label">Commit em validação</div><p class="mono">${esc(d.candidate_sha?.slice(0,12)||'—')}</p><div class="detail-label">Equipe por etapa</div>${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<p class="small">${stageNames[s]}: <strong>${esc(d.stage_harness?.[s]&&d.stage_harness[s]!=='random'?d.stage_harness[s]:'Sorteio automático')}</strong></p>`).join('')}</div></section><section class="panel"><div class="panel-head"><h2>Linha do tempo</h2></div><div class="panel-body"><ol class="timeline">${events.slice().reverse().slice(0,25).map(e=>`<li><p>${esc(e.message)}</p><time>${date(e.created_at)}</time></li>`).join('')}</ol></div></section></aside></div>`;
   $$('[data-control]').forEach(b=>b.onclick=async()=>{if(b.dataset.control==='cancel'&&!confirm('Cancelar a execução desta demanda? Os artefatos serão preservados.'))return;try{await send('/demands/'+d.id+'/'+b.dataset.control,{});await refresh()}catch(err){toast(err.message)}});
+  mountActivity();
   $$('.run').forEach((article,index)=>{
+    const t=document.createElement('button');t.className='btn text small';t.textContent='Linha do tempo da atividade';t.onclick=()=>openActivity(runs[index].id);article.append(t);
     const b=document.createElement('button');b.className='btn text small';b.textContent='Arquivos e evidências da execução';article.append(b);
     b.onclick=async()=>{try{
       const files=await request('/runs/'+runs[index].id+'/artifacts');
@@ -115,11 +130,11 @@ function field(label,name,value='',placeholder='',type='text'){return `<label cl
 function area(label,name,value='',placeholder=''){return `<label class="field"><span>${label}</span><textarea name="${name}" placeholder="${esc(placeholder)}">${esc(value)}</textarea></label>`;}
 let controlID=0;
 function select(label,name,options,value){const id='control-'+(++controlID);return `<div class="field"><label for="${id}">${label}</label><select id="${id}" name="${name}">${options.map(([v,l])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(l)}</option>`).join('')}</select></div>`;}
-function routingFields(value={},inherit=false){return `<div class="routing">${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>select(stageNames[s],'route_'+s,[...(inherit?[['','Usar configuração do produto']]:[]),['random','Sorteio automático'],['claude','Claude Code'],['codex','Codex']],value[s]||(inherit?'':'random'))).join('')}</div>`;}
+function routingFields(value,inherit=false){value=value||{};return `<div class="routing">${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>select(stageNames[s],'route_'+s,[...(inherit?[['','Usar configuração do produto']]:[]),['random','Sorteio automático'],['claude','Claude Code'],['codex','Codex']],value[s]||(inherit?'':'random'))).join('')}</div>`;}
 function routingData(fd,overrides=false){return Object.fromEntries(Object.keys(stageNames).filter(s=>s!=='publish').map(s=>[s,fd.get('route_'+s)||(overrides?'':'random')]).filter(([,h])=>h!==''));}
 function formDialog(title,subtitle,body,save,button='Salvar'){
   modal.innerHTML=`<form id="modal-form"><div class="modal-head"><div><h2 id="modal-title">${title}</h2><p>${subtitle}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body">${body}<p class="form-error" id="form-error" role="alert"></p></div><div class="modal-foot"><button class="btn" type="button" data-dismiss>Cancelar</button><button class="btn primary" type="submit">${button}</button></div></form>`;
-  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());modal.showModal();
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());if(!modal.open)modal.showModal();
   $('#modal-form').onsubmit=async e=>{e.preventDefault();const b=$('button[type=submit]',e.target);b.disabled=true;$('#form-error').textContent='';try{await save(new FormData(e.target),e.target);modal.close();await refresh()}catch(err){$('#form-error').textContent=err.message;$('#form-error').scrollIntoView({block:'nearest'})}finally{b.disabled=false}};
 }
 function demandForm(){
@@ -129,9 +144,13 @@ function demandForm(){
     field('Dê um título para a demanda','title','','Ex.: Permitir exportar o relatório de vendas')+
     area('O que precisa mudar?','description','','Conte o problema, quem é afetado e como você espera que funcione.')+
     area('Como saberemos que está pronto?','acceptance','','Ex.: O usuário consegue exportar o período selecionado. O arquivo contém as mesmas informações da tela.')+
-    '<div class="form-hint">Seu pedido será preservado e usado em todas as etapas. O teste e a revisão serão feitos por agentes diferentes de quem desenvolveu.</div>'+
+    '<label class="checkbox-label"><input type="checkbox" name="paused">Criar em espera: nenhum agente começa até alguém liberar no quadro</label>'+
+    '<label class="checkbox-label"><input type="checkbox" name="priority">Prioridade: atender antes das demandas sem prioridade</label>'+
+    '<div class="form-hint">Enquanto a demanda estiver no Backlog, o pedido ainda pode ser editado. Depois que um agente assumir, ele será preservado e usado em todas as etapas. O teste e a homologação serão feitos por agentes diferentes de quem desenvolveu.</div>'+
     '<details><summary>Preferência de harness por etapa (opcional)</summary>'+routingFields({},true)+'</details>',
-    async fd=>{const d=await send('/demands',{product_id:fd.get('product_id'),title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd,true)});location.hash='#/demands/'+d.id;toast('Demanda recebida. O time iniciará assim que houver uma conta disponível.');},'Enviar para o time');
+    async fd=>{const d=await send('/demands',{product_id:fd.get('product_id'),title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd,true),paused:fd.has('paused'),priority:fd.has('priority')});
+      if(state.page!=='board')location.hash='#/demands/'+d.id;
+      toast(fd.has('paused')?'Demanda criada em espera. Libere no quadro quando quiser iniciar.':'Demanda recebida. O time iniciará assim que houver uma conta disponível.');},'Enviar para o time');
 }
 function checkRow(c={}){
   return `<div class="check-row"><div class="form-grid">${field('Nome','check_name',c.name||'','','text')}${select('Tipo','check_kind',[['unit','Testes unitários'],['api','API'],['browser','Navegação'],['build','Build'],['integration','Integração']],c.kind||'unit')}</div>${area('Comando no container','check_command',c.command||'','Ex.: npm ci && npm test')}<div class="check-row-footer"><label>Tempo limite (s) <input type="number" name="check_timeout" min="1" max="7200" value="${c.timeout_seconds||600}"></label><button type="button" class="btn text small" data-remove-check>Remover</button></div></div>`;
@@ -184,8 +203,8 @@ function agentForm(a={}){
 }
 async function integrationsView(){
   $('#content').innerHTML=head('Integrações e acessos','Receba demandas dos seus sistemas e compartilhe acesso com seu time.')+
-    `<div class="two-col"><section class="panel"><div class="panel-head"><h2>API de demandas</h2><span class="pill">REST · v1</span></div><div class="panel-body"><p class="small muted">Use uma chave com o papel “Produto e negócio”. A resposta contém o ID para consultar o andamento e o link do PR ao final.</p><pre id="api-example"></pre><p class="small muted">Envie Idempotency-Key para que uma repetição da mesma requisição não crie outra demanda.</p><pre>GET /api/v1/demands/{id}\nGET /api/v1/products\nPOST /api/v1/demands/{id}/pause\nPOST /api/v1/demands/{id}/retry\nPOST /api/v1/demands/{id}/cancel</pre></div></section><section class="panel"><div class="panel-head"><h2>Chaves de acesso</h2><button class="btn small" id="new-token">${icon('plus')}Criar acesso</button></div><div id="tokens-list" class="panel-body">Carregando…</div></section></div><div class="form-hint">O login da interface usa uma sessão protegida por cookie. Tokens de API e credenciais de harness têm funções diferentes: as contas dos agentes são cadastradas em “Agentes”.</div>`;
-  $('#api-example').textContent='POST /api/v1/demands\nAuthorization: Bearer SUA_CHAVE\nIdempotency-Key: demanda-123\nContent-Type: application/json\n\n'+JSON.stringify({product_id:state.products[0]?.id||'ID_DO_PRODUTO',title:'Exportar relatório de vendas',description:'O time financeiro precisa baixar as vendas do período em CSV.',acceptance:'O CSV respeita os filtros e contém as mesmas informações da tela.',stage_harness:{analysis:'random',development:'claude',testing:'codex',review:'random'}},null,2);
+    `<div class="two-col"><section class="panel"><div class="panel-head"><h2>API de demandas</h2><span class="pill">REST · v1</span></div><div class="panel-body"><p class="small muted">Use uma chave com o papel “Produto e negócio”. A resposta contém o ID para consultar o andamento e o link do PR ao final.</p><pre id="api-example"></pre><p class="small muted">Envie Idempotency-Key para que uma repetição da mesma requisição não crie outra demanda.</p><pre>GET /api/v1/demands/{id}\nPUT /api/v1/demands/{id}  (somente no Backlog)\nGET /api/v1/products\nGET /api/v1/board\nPOST /api/v1/demands/{id}/pause\nPOST /api/v1/demands/{id}/retry\nPOST /api/v1/demands/{id}/prioritize\nPOST /api/v1/demands/{id}/deprioritize\nPOST /api/v1/demands/{id}/cycles\nPOST /api/v1/demands/{id}/cancel\nGET /api/v1/team\nGET /api/v1/runs/{id}/activity?after=N</pre></div></section><section class="panel"><div class="panel-head"><h2>Chaves de acesso</h2><button class="btn small" id="new-token">${icon('plus')}Criar acesso</button></div><div id="tokens-list" class="panel-body">Carregando…</div></section></div><div class="form-hint">O login da interface usa uma sessão protegida por cookie. Tokens de API e credenciais de harness têm funções diferentes: as contas dos agentes são cadastradas em “Agentes”.</div>`;
+  $('#api-example').textContent='POST /api/v1/demands\nAuthorization: Bearer SUA_CHAVE\nIdempotency-Key: demanda-123\nContent-Type: application/json\n\n'+JSON.stringify({product_id:state.products[0]?.id||'ID_DO_PRODUTO',title:'Exportar relatório de vendas',description:'O time financeiro precisa baixar as vendas do período em CSV.',acceptance:'O CSV respeita os filtros e contém as mesmas informações da tela.',stage_harness:{analysis:'random',development:'claude',testing:'codex',review:'random'},paused:false,priority:false},null,2);
   $('#new-token').onclick=()=>formDialog('Criar acesso','A chave será mostrada uma única vez.',field('Nome da pessoa ou integração','name','','Ex.: Integração do backlog')+select('Papel','role',[['requester','Produto e negócio — cria demandas'],['viewer','Consulta — acompanha demandas'],['admin','Administrador — configura o sistema']],'requester'),async fd=>{
     const data=await send('/tokens',Object.fromEntries(fd));
     setTimeout(()=>{formDialog('Guarde sua chave de acesso','Copie agora. Ela não poderá ser consultada novamente.',`<div class="form-hint">Compartilhe esta chave somente com a pessoa ou sistema de destino.</div>${area('Chave criada','new_token',data.token)}`,async()=>{},'Já guardei');$('[name=new_token]',modal).readOnly=true;},50);
@@ -195,6 +214,293 @@ async function integrationsView(){
     $$('[data-revoke]').forEach(b=>b.onclick=async()=>{if(!confirm('Revogar este acesso e encerrar suas sessões?'))return;try{await request('/tokens/'+b.dataset.revoke,{method:'DELETE'});await refresh()}catch(e){toast(e.message)}});
   }catch(e){toast(e.message)}
 }
+// Board: columns, cards and allowed actions come from GET /board (the backend derives
+// them). Columns are engine states: cards are never dragged between them.
+const attentionNames={cycle_limit:'Limite de ciclos',publish_failed:'Publicação falhou',failed:'Precisa de atenção',no_agent:'Sem conta disponível',product_disabled:'Produto inativo'};
+const shortStage={analysis:'Análise',development:'Dev',testing:'Teste',review:'Homolog.',publish:'PR'};
+const boardEmpty={backlog:'Nenhuma demanda esperando início.',done:'Nenhum PR/MR aberto ainda.',cancelled:'Nenhuma demanda cancelada.'};
+const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',cancel:'Cancelar demanda'};
+const boardCache={};
+function boardTags(c){
+  return (c.priority?`<span class="tag priority">${icon('flag')}Prioridade</span>`:'')+(c.paused?`<span class="tag paused">${icon('pause')}Pausada</span>`:'')+(c.attention?`<span class="tag attention">${icon('alert')}${esc(attentionNames[c.attention.kind]||'Atenção')}</span>`:'');
+}
+function holderLine(c){
+  const h=c.holder;
+  if(h){
+    const who=h.state==='publishing'?'Controlador':h.agent||'Agente';
+    const what=h.gate?`verificação “${h.gate}”`:h.state==='preparing'?'preparando o ambiente':h.state==='publishing'?'abrindo o PR/MR':stageNames[h.stage]||h.stage;
+    return `<div class="kc-holder"><span class="team-avatar small ${esc(h.state==='publishing'?'gate':h.harness)}">${h.state==='publishing'?icon('branch'):esc(initials(who))}</span><div><strong>${esc(who)}</strong><span>${esc(what)} · há <span data-since="${esc(h.started_at)}"></span></span></div></div>`;
+  }
+  if(c.column==='done')return `<div class="kc-wait done">${icon('branch')}PR/MR aberto · aceite no provedor</div>`;
+  if(c.column==='cancelled')return `<div class="kc-wait">Fora do fluxo</div>`;
+  return `<div class="kc-wait">${icon(c.paused?'pause':'clock')}${c.paused?'Em espera':c.attention?'Parada':'Aguardando agente'} · há <span data-since="${esc(c.waiting_since)}"></span></div>`;
+}
+function boardCard(c){
+  const steps=c.steps.length?`<ul class="kc-steps">${c.steps.map(s=>`<li><span>${esc(shortStage[s.stage]||s.stage)}</span>${esc(s.agents.join(', ')||'—')}</li>`).join('')}</ul>`:'';
+  return `<article class="kcard${c.attention?' attention':''}${c.priority?' priority':''}${c.paused?' paused':''}" role="button" tabindex="0" data-card="${esc(c.id)}" aria-label="Abrir ${esc(c.title)}">${c.priority||c.paused||c.attention?`<div class="kc-tags">${boardTags(c)}</div>`:''}<h3>${esc(c.title)}</h3><div class="kc-meta">${esc(c.product)} · Ciclo ${esc(c.iteration)}/${esc(c.max_iterations)}</div>${holderLine(c)}${c.attention?`<p class="kc-reason">${esc(c.attention.reason)}</p>`:''}${steps}</article>`;
+}
+function boardView(){
+  $('#content').innerHTML=head('Quadro','Cada demanda na etapa em que está agora. O time move os cards; aqui você acompanha, prioriza, pausa e libera.',newDemandButton())+
+    `<div class="board-tools"><label class="search">${icon('search')}<input id="board-search" placeholder="Buscar por título" aria-label="Buscar no quadro" value="${esc(state.boardSearch)}"></label><select id="board-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${esc(p.id)}" ${state.boardProduct===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><label class="checkbox-label"><input type="checkbox" id="board-cancelled" ${state.boardCancelled?'checked':''}>Mostrar canceladas</label></div>`+
+    `<div class="board" id="board-cols"></div><p class="team-foot">Prioridade primeiro; depois, o que está mais perto da entrega. Atualização automática a cada 5 segundos.</p>`;
+  for(const k in boardCache)delete boardCache[k];
+  $('#board-search').oninput=e=>{state.boardSearch=e.target.value;drawBoard()};
+  $('#board-product').onchange=e=>{state.boardProduct=e.target.value;drawBoard()};
+  $('#board-cancelled').onchange=e=>{state.boardCancelled=e.target.checked;drawBoard()};
+  bindNew();drawBoard();
+}
+function drawBoard(){
+  const root=$('#board-cols'),b=state.board;if(!root)return;
+  if(!b){root.innerHTML='<p class="muted">Carregando o quadro…</p>';return;}
+  const term=state.boardSearch.trim().toLowerCase();
+  const cols=b.columns.filter(c=>c.flow||state.boardCancelled);
+  const cards=b.cards.filter(c=>(!term||c.title.toLowerCase().includes(term))&&(!state.boardProduct||c.product_id===state.boardProduct));
+  const key=cols.map(c=>c.id).join();
+  if(root.dataset.key!==key){
+    root.innerHTML=cols.map(c=>`<section class="board-col ${c.flow?'':'outside'}" data-col="${esc(c.id)}" aria-label="${esc(c.name)}"><header class="board-col-head"><h2>${esc(c.name)}</h2><span class="count" data-count></span></header><div class="board-list" data-list></div></section>`).join('');
+    root.dataset.key=key;for(const k in boardCache)delete boardCache[k];
+  }
+  const focused=document.activeElement?.closest?.('[data-card]')?.dataset.card;
+  for(const c of cols){
+    const col=$(`[data-col="${c.id}"]`,root),list=$('[data-list]',col),mine=cards.filter(x=>x.column===c.id);
+    $('[data-count]',col).textContent=mine.length;
+    const html=mine.length?mine.map(boardCard).join(''):`<p class="board-empty">${esc(boardEmpty[c.id]||'Nada aqui agora.')}</p>`;
+    if(boardCache[c.id]===html)continue;
+    const top=list.scrollTop;list.innerHTML=html;list.scrollTop=top;boardCache[c.id]=html;
+    $$('[data-card]',list).forEach(el=>{el.onclick=()=>openCard(el.dataset.card);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCard(el.dataset.card)}}});
+  }
+  if(focused&&!document.activeElement?.closest?.('[data-card]'))$(`[data-card="${CSS.escape(focused)}"]`,root)?.focus({preventScroll:true});
+  tick();
+}
+const eventTitles={created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática'};
+const eventIcons={created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield'};
+const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
+function eventItem(e){
+  let text=esc(e.message),tone=['error','cycle_limit'].includes(e.kind)?'failed':['rework'].includes(e.kind)?'warn':'';
+  if(e.kind==='pr_open')text=`<a href="${esc(safeURL(e.message))}" target="_blank" rel="noopener noreferrer">${esc(e.message)}</a>`;
+  if(e.kind==='check'){const m=/^(.*): (true|false)$/.exec(e.message);if(m){text=`${esc(m[1])} · ${m[2]==='true'?'passou':'falhou'}`;tone=m[2]==='true'?'ok':'failed';}}
+  const human=['control','priority','edited','cycles'].includes(e.kind);
+  return `<li class="ctl ${tone}${human?' human':''}"><span class="act-icon">${icon(eventIcons[e.kind]||'info')}</span><div class="ctl-main"><div class="ctl-head"><strong>${esc(eventTitles[e.kind]||e.kind)}</strong><time>${esc(date(e.created_at))}</time></div><p>${text}</p></div></li>`;
+}
+function runItem(r,names){
+  const a=names[r.agent_id]||{},start=Date.parse(r.started_at),end=Date.parse(r.finished_at);
+  const when=r.finished_at?`duração ${span(end-start)}`:`em andamento há <span data-since="${esc(r.started_at)}"></span>`;
+  const tone=r.status==='passed'?'ok':['failed','blocked','interrupted'].includes(r.status)?'failed':r.status==='changes_requested'?'warn':r.status==='running'?'running':'';
+  const checks=r.checks?.length?`<ul class="ctl-checks">${r.checks.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${c.passed?'passou':'falhou'} · ${(c.duration_ms/1000).toFixed(1)} s</span></li>`).join('')}</ul>${r.checks.some(c=>!c.passed)?`<details><summary>Saída das verificações que falharam</summary>${r.checks.filter(c=>!c.passed).map(c=>`<pre>${esc(c.output)}</pre>`).join('')}</details>`:''}`:'';
+  return `<li class="ctl run-entry ${tone}"><span class="act-icon">${icon(stageIcons[r.stage]||'info')}</span><div class="ctl-main"><div class="ctl-head"><strong>${esc(stageNames[r.stage]||r.stage)} · ciclo ${esc(r.iteration)}</strong>${badge(r.status)}</div><p class="ctl-meta">${esc(a.name||'Conta removida')} · ${esc(harnessNames[r.harness]||r.harness)} · ${esc(date(r.started_at))} · ${when}</p>${r.report?.summary?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.findings?.length?`<details><summary>Achados (${r.report.findings.length})</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${checks}<button type="button" class="btn text small" data-activity="${esc(r.id)}">${icon('terminal')}Ver atividade da execução</button></div></li>`;
+}
+// Full path of the demand: events and runs merged in time order. Stage events are
+// covered by the runs; gate events only while the run has not saved its results.
+function cardTimeline(data,names){
+  const runs=data.runs.slice(),runErrors=new Set(runs.map(r=>r.error).filter(Boolean)),items=[];
+  for(const e of data.events){
+    if(['stage_started','stage_completed'].includes(e.kind))continue;
+    if(e.kind==='error'&&runErrors.has(e.message))continue;
+    if(e.kind==='check'&&runs.some(r=>r.stage==='testing'&&r.checks?.length&&r.started_at&&Date.parse(r.started_at)<=Date.parse(e.created_at)&&(!r.finished_at||Date.parse(e.created_at)<=Date.parse(r.finished_at)+1000)))continue;
+    items.push([Date.parse(e.created_at),eventItem(e)]);
+  }
+  for(const r of runs)items.push([Date.parse(r.started_at),runItem(r,names)]);
+  items.sort((a,b)=>a[0]-b[0]);
+  return items.length?`<ol class="card-timeline">${items.map(i=>i[1]).join('')}</ol>`:'<p class="muted small">Nenhum registro ainda.</p>';
+}
+async function openCard(id){
+  live.card=id;live.viewing=null;live.cardHTML='';
+  modal.innerHTML=`<div id="card-dialog"><div class="modal-head"><div><h2 id="modal-title">Carregando…</h2><p id="card-sub"></p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body" id="card-body"><p class="muted">Carregando…</p></div><div class="modal-foot"><span class="live-note"><i class="live-dot"></i>Atualiza sozinho enquanto aberto</span><a class="btn" href="#/demands/${esc(id)}" id="card-page">Página da demanda</a><button class="btn" type="button" data-dismiss>Fechar</button></div></div>`;
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  $('#card-page').onclick=()=>modal.close();
+  modal.onclose=()=>{live.card=null;modal.onclose=null;};
+  if(!modal.open)modal.showModal();
+  try{await refreshCard()}catch(err){toast(err.message)}
+}
+async function refreshCard(){
+  const id=live.card;if(!id||!$('#card-dialog'))return;
+  const [board,data]=await Promise.all([request('/board'),request('/demands/'+encodeURIComponent(id))]);
+  state.board=board;drawBoard();
+  if(live.card!==id||!$('#card-dialog'))return;
+  const c=board.cards.find(x=>x.id===id),d=data.demand;if(!c)return;
+  const col=board.columns.find(x=>x.id===c.column)?.name||c.column;
+  const acts=canWrite()?c.actions.map(a=>`<button type="button" class="btn small ${a==='cancel'?'danger':a==='cycles'||(a==='retry'&&c.paused)?'primary':''}" data-act="${esc(a)}">${esc(a==='retry'?(c.paused?'Liberar':'Retomar'):actionNames[a]||a)}</button>`).join(''):'';
+  const html=(c.attention?`<div class="banner error"><strong>${esc(attentionNames[c.attention.kind]||'Atenção')}.</strong> ${esc(c.attention.reason)}</div>`:c.note?`<div class="banner">${esc(c.note)}</div>`:'')+
+    (c.pr_url?`<div class="banner success">PR/MR aberto: <a href="${esc(safeURL(c.pr_url))}" target="_blank" rel="noopener noreferrer">${esc(c.pr_url)}</a>. A aprovação e o merge continuam no provedor.</div>`:'')+
+    `<div class="card-facts"><div><span>Coluna</span><strong>${esc(col)}</strong></div><div><span>Ciclo</span><strong>${esc(c.iteration)} de ${esc(c.max_iterations)}</strong></div><div><span>Solicitado por</span><strong>${esc(c.requested_by||'—')}</strong></div><div><span>Recebida em</span><strong>${esc(date(c.created_at))}</strong></div></div>`+
+    `<div class="card-now">${holderLine(c)}${c.priority||c.paused?`<div class="kc-tags">${boardTags({...c,attention:null})}</div>`:''}</div>`+
+    (acts?`<div class="actions card-actions">${acts}</div>`:'')+
+    `<h3 class="card-section">Pedido${c.column==='backlog'?' <span class="pill">EDITÁVEL NO BACKLOG</span>':' <span class="pill">PRESERVADO</span>'}</h3><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados.')}</div>`+
+    `<h3 class="card-section">Linha do tempo</h3>${cardTimeline(data,board.agents||{})}`;
+  $('#modal-title').textContent=d.title;
+  $('#card-sub').textContent=`${c.product} · ${col}`;
+  if(html===live.cardHTML){tick();return;}
+  const body=$('#card-body'),top=body.scrollTop,open=$$('details',body).map(x=>x.open);
+  body.innerHTML=html;live.cardHTML=html;
+  $$('details',body).forEach((x,i)=>{if(open[i])x.open=true});body.scrollTop=top;
+  $$('[data-activity]',body).forEach(b=>b.onclick=()=>openActivity(b.dataset.activity,()=>openCard(id)));
+  $$('[data-act]',body).forEach(b=>b.onclick=()=>cardAction(c,d,b.dataset.act,b));
+  tick();
+}
+async function cardAction(c,d,act,button){
+  if(act==='edit')return editDemandForm(d);
+  if(act==='cycles')return cyclesForm(d);
+  if(act==='cancel'&&!confirm('Cancelar esta demanda? Ela sai do fluxo; artefatos e branch são preservados para um desenvolvedor humano continuar por outros meios.'))return;
+  button.disabled=true;
+  try{await send('/demands/'+encodeURIComponent(c.id)+'/'+act,{});live.cardHTML='';await refreshCard()}catch(err){toast(err.message)}finally{button.disabled=false}
+}
+function editDemandForm(d){
+  formDialog('Editar pedido','Possível somente enquanto a demanda está no Backlog. A alteração fica registrada na linha do tempo.',
+    field('Título','title',d.title)+area('O que precisa mudar?','description',d.description)+area('Critérios de aceite (requisitos adicionais, regras de teste, escopo)','acceptance',d.acceptance)+
+    '<details open><summary>Preferência de harness por etapa</summary>'+routingFields(d.stage_harness)+'</details>',
+    async fd=>{await send('/demands/'+encodeURIComponent(d.id),{title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd)},'PUT');toast('Pedido atualizado.');setTimeout(()=>openCard(d.id),0);},'Salvar pedido');
+}
+function cyclesForm(d){
+  formDialog('Permitir mais ciclos',`Ciclo ${d.iteration} de ${d.product.max_iterations}. A demanda volta ao desenvolvimento com os achados pendentes; o limite muda só para esta demanda.`,
+    (d.feedback?.length?`<div class="detail-label">Achados pendentes</div><ul class="small">${d.feedback.map(f=>`<li>${esc(f)}</li>`).join('')}</ul>`:'')+
+    field('Quantos ciclos a mais?','additional','1','','number')+'<div class="form-hint">Para passar a demanda a um desenvolvedor humano, cancele-a: o trabalho feito fica preservado na branch da demanda.</div>',
+    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/cycles',{additional:Number(fd.get('additional'))});toast('Ciclos adicionais permitidos.');setTimeout(()=>openCard(d.id),0);},'Permitir e retomar');
+  const n=$('[name=additional]',modal);n.min=1;n.max=10;n.required=true;
+}
+// Live view: read-only polling of /team and /runs/{id}/activity. Nothing here controls an execution.
+const live={team:null,teamHTML:'',runs:{},viewing:null,card:null,cardHTML:'',skew:0,busy:false};
+const harnessNames={claude:'Claude Code',codex:'Codex'};
+const kindNames={unit:'Testes unitários',api:'API',browser:'Navegação',build:'Build',integration:'Integração'};
+const kindIcons={text:'message',command:'terminal',file:'file',tool:'search',result:'check',error:'alert',info:'info',gate:'shield'};
+const toolVerbs={Grep:'pesquisou',Glob:'procurou arquivos',WebSearch:'pesquisou na web',WebFetch:'consultou',Task:'delegou',Agent:'delegou'};
+const fileVerbs={read:['lendo','leu','ler'],edit:['editando','editou','editar'],write:['gravando','gravou','gravar'],create:['criando','criou','criar'],delete:['removendo','removeu','remover']};
+const now=()=>Date.now()+live.skew;
+function span(ms){const s=Math.max(0,Math.floor(ms/1000)),h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?`${h} h ${String(m).padStart(2,'0')} min`:m?`${m} min ${String(s%60).padStart(2,'0')} s`:`${s} s`;}
+const clock=v=>v?new Date(v).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'';
+// "Claude · Conta 2" -> "C2": first and last words tell accounts of the same harness apart.
+const initials=name=>{const w=String(name||'?').split(/[\s·._-]+/).filter(Boolean);return ((w[0]?.[0]||'?')+(w.length>1?w[w.length-1][0]:'')).toUpperCase();};
+// Readable sentence for a normalized activity event (schema in deploy/adapter.mjs).
+function phrase(e){
+  const t=e.title||'';
+  switch(e.kind){
+    case 'command':return (e.state==='started'?'executando ':e.state==='failed'?'falhou ao executar ':'executou ')+t;
+    case 'file':{const v=fileVerbs[e.op]||['usando','usou','usar'];return (e.state==='started'?v[0]:e.state==='failed'?'não conseguiu '+v[2]:v[1])+' '+t;}
+    case 'tool':return /^(TodoWrite|Plano)$/.test(e.name)?'atualizou o '+t:toolVerbs[e.name]?toolVerbs[e.name]+' '+t:'usou '+(e.name||'uma ferramenta')+(t?' · '+t:'');
+    case 'result':return 'concluiu a etapa'+(statusNames[e.op]?` (${statusNames[e.op].toLowerCase()})`:'')+(t?': '+t:'');
+    case 'error':return 'erro: '+t;
+    default:return t;
+  }
+}
+function agentCard(a){
+  const busy=a.state==='working'||a.state==='preparing';
+  const label={working:'Trabalhando',preparing:'Preparando',idle:'Disponível',paused:'Em pausa',disabled:'Inativo'}[a.state]||a.state;
+  const gate=busy&&live.team.gates.find(g=>g.demand_id===a.demand?.id);
+  const last=gate?{kind:'gate',state:'started',title:`rodando a verificação automática “${gate.name}”`}:a.last;
+  const action=last?phrase(last):a.state==='preparing'?'preparando a cópia isolada do código':'iniciando a sessão';
+  const open=a.run_id?` role="button" tabindex="0" data-run="${esc(a.run_id)}" aria-label="Abrir a atividade de ${esc(a.name)}"`:'';
+  const rest=a.state==='paused'?`Pausa por limite de uso até ${esc(clock(a.cooldown_until))}.`:a.state==='disabled'?'Conta inativa no cadastro.':`Pronto para: ${(a.roles||[]).map(r=>stageNames[r]).join(', ')}.`;
+  return `<article class="team-card ${esc(a.state)}"${open}><div class="team-top"><span class="team-avatar ${esc(a.harness)}">${esc(initials(a.name))}</span><div class="team-who"><strong>${esc(a.name)}</strong><span>${esc(harnessNames[a.harness]||a.harness)} · ${esc(a.model||'modelo padrão')}</span></div><span class="team-state"><i class="live-dot"></i>${label}</span></div>`+
+    (busy?`<div class="team-demand">${esc(a.demand?.title||'Demanda')}</div><div class="team-meta">${esc(stageNames[a.stage]||a.stage||'')} · ${esc(a.demand?.product||'')} · há <span data-since="${esc(a.started_at)}"></span></div><div class="team-action ${esc(last?.kind||'')} ${last?.state==='started'?'running':''}"><span class="act-icon">${icon(kindIcons[last?.kind]||'clock')}</span><p>${esc(action)}</p>${a.last&&!gate?`<time data-ago="${esc(a.last.ts)}"></time>`:''}</div>${a.run_id?'<span class="team-open">Acompanhar ao vivo →</span>':''}`
+      :`<p class="team-rest">${rest}</p>${a.note&&a.state!=='idle'?`<p class="team-rest muted">${esc(a.note)}</p>`:''}`)+`</article>`;
+}
+function gateCard(g){
+  return `<article class="team-card gate"><div class="team-top"><span class="team-avatar gate">${icon('shield')}</span><div class="team-who"><strong>${esc(g.name)}</strong><span>${esc(kindNames[g.kind]||g.kind)} · ${esc(g.demand?.title||'')}</span></div><span class="team-state"><i class="live-dot"></i>há <span data-since="${esc(g.started_at)}"></span></span></div><pre class="gate-lines">${esc((g.lines||[]).join('\n')||'Aguardando a saída do comando…')}</pre></article>`;
+}
+function liveGateFor(demandID){const g=live.team?.gates.find(x=>x.demand_id===demandID);return g?`<div class="detail-label">Verificação automática em andamento</div><div class="live-gate">${gateCard(g)}</div>`:'';}
+function teamBoard(){
+  const t=live.team;
+  if(!t)return `<section class="panel"><div class="empty"><p>Carregando o time…</p></div></section>`;
+  if(!t.agents.length)return `<section class="panel"><div class="empty"><div class="empty-icon">${icon('team')}</div><h3>Nenhum agente cadastrado.</h3><p>${admin()?'Cadastre as contas em “Agentes” para montar o time.':'O administrador ainda não cadastrou as contas do time.'}</p></div></section>`;
+  const n=s=>t.agents.filter(a=>a.state===s).length;
+  return `<div class="team-summary"><span class="team-pill working"><i class="live-dot"></i>${n('working')+n('preparing')} trabalhando</span><span class="team-pill">${n('idle')} disponível(is)</span>${n('paused')?`<span class="team-pill paused">${n('paused')} em pausa</span>`:''}${n('disabled')?`<span class="team-pill">${n('disabled')} inativo(s)</span>`:''}${t.gates.length?`<span class="team-pill working">${t.gates.length} verificação(ões) rodando</span>`:''}</div><div class="team-grid">${t.agents.map(agentCard).join('')}</div>${t.gates.length?`<h2 class="team-section">Verificações automáticas em execução</h2><div class="team-grid">${t.gates.map(gateCard).join('')}</div>`:''}<p class="team-foot">Atualização automática a cada 2 segundos. Esta tela só acompanha: nada nela altera as execuções.</p>`;
+}
+function bindTeam(){
+  $$('[data-run]').forEach(el=>{el.onclick=()=>openActivity(el.dataset.run);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openActivity(el.dataset.run)}}});
+  $$('.gate-lines').forEach(p=>p.scrollTop=p.scrollHeight);
+  tick();
+}
+function teamView(){
+  live.teamHTML=teamBoard();
+  $('#content').innerHTML=head('Time','Quem está trabalhando agora, em quê e há quanto tempo. Abra um agente para acompanhar cada ação.')+`<div id="team-board">${live.teamHTML}</div>`;
+  bindTeam();
+  if(!live.team)livePoll();
+}
+function drawTeam(){
+  const board=$('#team-board');if(!board)return;
+  const html=teamBoard();if(html===live.teamHTML)return;
+  live.teamHTML=html;board.innerHTML=html;bindTeam();
+}
+// Events with the same ref (start and end of one action) are shown as a single line.
+function mergeActivity(c,e){
+  const old=e.ref&&c.byRef[e.ref];
+  if(old)Object.assign(old,{state:e.state||old.state,exit:e.exit??old.exit,detail:e.detail||old.detail,title:e.title||old.title});
+  else{const item={...e,key:e.ref?'r'+e.ref:'s'+e.seq};c.items.push(item);if(e.ref)c.byRef[e.ref]=item;}
+}
+function pullActivity(id){
+  const c=live.runs[id]||(live.runs[id]={items:[],byRef:{},next:0,version:0,stick:true,scroll:0,loaded:false});
+  if(c.loaded&&c.finished)return Promise.resolve(c);
+  // One request at a time per run: a second reader would merge the same events twice.
+  return c.inflight||(c.inflight=(async()=>{
+    let more=true;
+    while(more){
+      const r=await request('/runs/'+encodeURIComponent(id)+'/activity?after='+c.next),was=c.finished;
+      Object.assign(c,{status:r.status,agent:r.agent,stage:r.stage,harness:r.harness,started_at:r.started_at,finished:!!r.finished_at});
+      r.events.forEach(e=>mergeActivity(c,e));
+      if(r.events.length||!c.loaded||was!==c.finished)c.version++;
+      c.next=r.next;more=r.more;c.loaded=true;
+    }
+    return c;
+  })().finally(()=>{c.inflight=null}));
+}
+function activityItem(e){
+  const tone=e.kind==='error'||e.state==='failed'?'failed':e.state==='started'?'running':e.kind==='result'?(e.op==='passed'?'ok':'warn'):'';
+  const exit=e.exit!=null&&e.exit!==0?` <span class="act-exit">código ${esc(e.exit)}</span>`:'';
+  return `<li class="act ${esc(e.kind)} ${tone}" data-key="${esc(e.key)}"><span class="act-icon">${icon(kindIcons[e.kind]||'info')}</span><div class="act-main"><p>${esc(phrase(e))}${exit}</p>${e.detail?`<details><summary>${e.kind==='command'?'Saída do comando':e.kind==='text'?'Mensagem completa':'Detalhes'}</summary><pre>${esc(e.detail)}</pre></details>`:''}</div><time>${esc(clock(e.ts))}</time></li>`;
+}
+function drawActivity(box,c){
+  if(!c||box.dataset.version===String(c.version))return;
+  const scroller=box.closest('.modal-body')||box;
+  const open=new Set($$('details[open]',box).map(d=>d.closest('li')?.dataset.key));
+  const shown=c.items.slice(-400);
+  box.innerHTML=(c.items.length>shown.length?`<p class="act-note">Mostrando as últimas ${shown.length} de ${c.items.length} ações. O registro completo fica no run.log da execução.</p>`:'')+
+    (shown.length?`<ol class="activity">${shown.map(activityItem).join('')}</ol>`:`<p class="act-note">${c.finished?'Nenhuma atividade registrada para esta execução (execuções anteriores a esta versão não têm linha do tempo).':'Aguardando a primeira ação do agente…'}</p>`);
+  $$('li[data-key]',box).forEach(li=>{if(open.has(li.dataset.key))$('details',li)?.setAttribute('open','')});
+  box.dataset.version=String(c.version);
+  scroller.scrollTop=c.stick?scroller.scrollHeight:c.scroll;
+  scroller.onscroll=()=>{c.scroll=scroller.scrollTop;c.stick=scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-30;};
+}
+async function refreshActivity(id){
+  const c=await pullActivity(id);
+  $$('[data-live]').filter(b=>b.dataset.live===id).forEach(b=>drawActivity(b,c));
+  if(live.viewing===id&&modal.open&&$('#activity-sub')){
+    $('#activity-sub').textContent=[c.agent,harnessNames[c.harness]||c.harness,stageNames[c.stage],date(c.started_at)].filter(Boolean).join(' · ');
+    $('#activity-status').innerHTML=c.finished?`Execução encerrada · ${esc(statusNames[c.status]||c.status)}`:'<i class="live-dot"></i>Ao vivo · atualiza a cada 2 segundos';
+  }
+}
+function mountActivity(){
+  $$('[data-live]').forEach(b=>{const c=live.runs[b.dataset.live];if(c)drawActivity(b,c);else refreshActivity(b.dataset.live).catch(()=>{});});
+}
+// back, when given, returns to the dialog that opened the activity (the board card).
+async function openActivity(id,back){
+  live.viewing=id;live.card=null;
+  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Atividade da execução</h2><p id="activity-sub">Carregando…</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body activity-modal"><div class="activity-box" data-live="${esc(id)}"></div></div><div class="modal-foot"><span class="live-note" id="activity-status"></span>${back?`<button class="btn" type="button" id="activity-back">${icon('back')}Voltar ao card</button>`:''}<button class="btn" type="button" data-dismiss>Fechar</button></div>`;
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  if(back)$('#activity-back').onclick=back;
+  modal.onclose=()=>{live.viewing=null;modal.onclose=null;};
+  if(!modal.open)modal.showModal();
+  const c=live.runs[id];if(c)drawActivity($('[data-live]',modal),c);
+  try{await refreshActivity(id)}catch(err){toast(err.message)}
+}
+async function livePoll(){
+  if(!state.user||live.busy)return;
+  live.busy=true;
+  try{
+    if(modal.open){if(live.viewing)await refreshActivity(live.viewing);else if(live.card)await refreshCard();return;}
+    const detail=state.detail,watchTeam=(state.page==='team'&&!detail)||detail?.demand.status==='running';
+    if(watchTeam){const t=await request('/team');live.skew=Date.parse(t.now)-Date.now();live.team=t;}
+    if(state.page==='team'&&!detail)drawTeam();
+    if(detail){
+      for(const id of new Set($$('[data-live]').map(b=>b.dataset.live)))await refreshActivity(id);
+      $$('.live-gate').forEach(el=>{const g=live.team?.gates.find(x=>x.demand_id===detail.demand.id);if(g){el.innerHTML=gateCard(g);$$('.gate-lines',el).forEach(p=>p.scrollTop=p.scrollHeight)}});
+    }
+  }catch{}finally{live.busy=false;tick();}
+}
+function tick(){
+  $$('[data-since]').forEach(el=>{const t=Date.parse(el.dataset.since);el.textContent=isNaN(t)?'—':span(now()-t);});
+  $$('[data-ago]').forEach(el=>{const t=Date.parse(el.dataset.ago);el.textContent=isNaN(t)?'':now()-t<5000?'agora':'há '+span(now()-t);});
+}
+setInterval(livePoll,2000);
+setInterval(tick,1000);
 window.addEventListener('hashchange',()=>refresh());
 setInterval(()=>{if(!modal.open&&state.user&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refresh()},5000);
 (async()=>{try{state.user=await request('/me');await refresh()}catch{loginView()}})();

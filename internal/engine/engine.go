@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math/big"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -35,11 +36,54 @@ type Engine struct {
 	MaxVMs        int // simultaneous demands on Windows products; each one boots a VM per stage
 	mu            sync.Mutex
 	active        map[string]active
+	gates         map[string]*gate // product check in progress, by demand
 	wg            sync.WaitGroup
 }
 
+type gate struct {
+	runID, name, kind string
+	started           time.Time
+	output            *runner.Recent
+}
+
+// LiveGate is a product check in progress, for the read-only team view.
+type LiveGate struct {
+	DemandID  string   `json:"demand_id"`
+	RunID     string   `json:"run_id"`
+	Name      string   `json:"name"`
+	Kind      string   `json:"kind"`
+	StartedAt string   `json:"started_at"`
+	Lines     []string `json:"lines"`
+}
+
 func New(s *store.Store, v *security.Vault, g *gitops.Git, r runner.Executor, p forge.Publisher, root string) *Engine {
-	return &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: 4, MaxVMs: 2, active: map[string]active{}}
+	return &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: 4, MaxVMs: 2, active: map[string]active{}, gates: map[string]*gate{}}
+}
+
+// Live returns the demands in execution (demand ID -> agent ID; empty agent while
+// publishing) and the product checks running now with their latest output lines.
+func (e *Engine) Live() (map[string]string, []LiveGate) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	demands := map[string]string{}
+	for id, a := range e.active {
+		demands[id] = a.agent
+	}
+	gates := []LiveGate{}
+	for id, g := range e.gates {
+		gates = append(gates, LiveGate{DemandID: id, RunID: g.runID, Name: g.name, Kind: g.kind, StartedAt: g.started.UTC().Format(time.RFC3339Nano), Lines: g.output.Lines()})
+	}
+	return demands, gates
+}
+
+func (e *Engine) setGate(demandID string, g *gate) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if g == nil {
+		delete(e.gates, demandID)
+	} else {
+		e.gates[demandID] = g
+	}
 }
 func Eligible(a core.Agent, d core.Demand, busy map[string]bool) bool {
 	if !a.Enabled || a.CredentialID == "" || busy[a.ID] {
@@ -222,6 +266,79 @@ func (e *Engine) Loop(ctx context.Context) {
 		}
 	}
 }
+// stageRank orders the board from right to left: work closer to delivery first,
+// demands nobody has taken yet last.
+func stageRank(d core.Demand) int {
+	if core.InBacklog(d) {
+		return 0
+	}
+	switch d.Stage {
+	case core.Analysis:
+		return 1
+	case core.Development:
+		return 2
+	case core.Testing:
+		return 3
+	case core.Review:
+		return 4
+	}
+	return 5 // publish
+}
+
+// Before is the scheduling order: priority demands first, in any column; then
+// from right to left on the board (finish what started before starting new
+// work); then the oldest demand.
+func Before(a, b core.Demand) bool {
+	if a.Priority != b.Priority {
+		return a.Priority
+	}
+	if ra, rb := stageRank(a), stageRank(b); ra != rb {
+		return ra > rb
+	}
+	if a.CreatedAt != b.CreatedAt {
+		return a.CreatedAt < b.CreatedAt
+	}
+	return a.ID < b.ID
+}
+
+// Queue returns the demands waiting for an agent, in scheduling order. Paused
+// demands are never in the queue.
+func Queue(ds []core.Demand) []core.Demand {
+	out := []core.Demand{}
+	for _, d := range ds {
+		if d.Status == "queued" || d.Status == "waiting_agent" {
+			out = append(out, d)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return Before(out[i], out[j]) })
+	return out
+}
+
+// Staffable reports whether the registered team could take the current stage if
+// every account were free and out of cooldown. False means waiting will not help.
+func Staffable(agents []core.Agent, d core.Demand) bool {
+	if d.Stage == core.Publish {
+		return true
+	}
+	team := make([]core.Agent, len(agents))
+	for i, a := range agents {
+		a.CooldownUntil = ""
+		team[i] = a
+	}
+	for _, a := range team {
+		if Eligible(a, d, nil) && teamPossible(team, d, a) {
+			return true
+		}
+	}
+	return false
+}
+
+// keepHuman copies the fields humans may change while a stage runs into the
+// executor's copy of the demand before it is saved.
+func keepHuman(d *core.Demand, current core.Demand) {
+	d.Priority = current.Priority
+}
+
 func (e *Engine) Tick(ctx context.Context) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -234,11 +351,7 @@ func (e *Engine) Tick(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	for i := len(ds) - 1; i >= 0; i-- {
-		d := ds[i]
-		if d.Status != "queued" && d.Status != "waiting_agent" {
-			continue
-		}
+	for _, d := range Queue(ds) {
 		if _, ok := e.active[d.ID]; ok || len(e.active) >= e.MaxConcurrent {
 			continue
 		}
@@ -280,6 +393,11 @@ func (e *Engine) Tick(ctx context.Context) {
 		d.Status = "running"
 		d.Error = ""
 		d.UpdatedAt = core.Now()
+		// Leaving the backlog happens here, under the same lock as EditBacklog:
+		// the request handed to the agent is the one persisted now.
+		if d.StartedAt == "" {
+			d.StartedAt = d.UpdatedAt
+		}
 		switch d.Stage {
 		case core.Development:
 			d.Authors = core.Add(d.Authors, agent.ID)
@@ -302,10 +420,14 @@ func (e *Engine) Tick(ctx context.Context) {
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			var current core.Demand
+			found := e.Store.Get("demand", d.ID, &current) == nil
+			if found {
+				keepHuman(&d, current)
+			}
 			if d.PRURL != "" {
 				d.Status = "pr_open"
 				d.Error = ""
-			} else if e.Store.Get("demand", d.ID, &current) == nil && (current.Status == "cancelled" || current.Status == "paused") {
+			} else if found && (current.Status == "cancelled" || current.Status == "paused") {
 				d.Status = current.Status
 				d.Error = current.Error
 			} else if err != nil {
@@ -356,7 +478,9 @@ func (e *Engine) UpdateAgent(agentID string, update func() error) error {
 	return update()
 }
 
-func (e *Engine) Control(id, action string) error {
+// Control applies a human action to a demand. by is the authenticated access that
+// acted; it is recorded in the demand events.
+func (e *Engine) Control(id, action, by string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var d core.Demand
@@ -366,33 +490,109 @@ func (e *Engine) Control(id, action string) error {
 	if d.Status == "pr_open" {
 		return errors.New("PR já criado; gerencie o aceite no provedor")
 	}
+	if d.Status == "cancelled" {
+		return errors.New("demanda cancelada")
+	}
+	_, running := e.active[id]
+	kind, message := "control", ""
 	switch action {
 	case "cancel":
 		d.Status = "cancelled"
-		d.Error = "Cancelada pelo solicitante."
+		d.Error = "Cancelada por " + by + "."
+		message = d.Error
 	case "pause":
+		if !core.Contains([]string{"queued", "waiting_agent", "running"}, d.Status) {
+			return errors.New("demanda não pode ser pausada neste estado")
+		}
 		d.Status = "paused"
-		d.Error = "Pausada pelo solicitante."
+		d.Error = "Pausada por " + by + "."
+		message = d.Error
 	case "retry":
-		if _, ok := e.active[id]; ok {
+		if running {
 			return errors.New("aguarde o encerramento da execução atual")
 		}
 		if !core.Contains([]string{"failed", "paused", "waiting_agent"}, d.Status) {
 			return errors.New("demanda não pode ser retomada neste estado")
 		}
+		if core.CycleLimitReached(d) {
+			return errors.New("limite de ciclos atingido: permita mais ciclos ou cancele a demanda")
+		}
+		message = "Retomada por " + by + "."
+		if d.Status == "paused" {
+			message = "Liberada por " + by + "."
+		}
 		d.Status = "queued"
 		d.Error = ""
+	case "prioritize", "deprioritize":
+		want := action == "prioritize"
+		if d.Priority == want {
+			return nil
+		}
+		d.Priority = want
+		kind, message = "priority", "Prioridade removida por "+by+"."
+		if want {
+			message = "Prioridade definida por " + by + "."
+		}
 	default:
 		return errors.New("ação inválida")
 	}
-	if a, ok := e.active[id]; ok {
+	if a, ok := e.active[id]; ok && (action == "cancel" || action == "pause") {
 		a.cancel()
 	}
 	d.UpdatedAt = core.Now()
 	if err := e.Store.Put("demand", id, d); err != nil {
 		return err
 	}
-	return e.Store.Event(id, "control", action)
+	return e.Store.Event(id, kind, message)
+}
+
+var ErrNotBacklog = errors.New("um agente já assumiu esta demanda; o pedido não pode mais ser alterado")
+
+// EditBacklog changes the request of a demand nobody has taken yet. It holds the
+// scheduler lock, so either the edit lands before an agent is reserved (and the
+// agent receives the edited request) or it is refused.
+func (e *Engine) EditBacklog(id, by string, edit func(*core.Demand) ([]string, error)) (core.Demand, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var d core.Demand
+	if err := e.Store.Get("demand", id, &d); err != nil {
+		return d, err
+	}
+	if _, ok := e.active[id]; ok || !core.InBacklog(d) {
+		return d, ErrNotBacklog
+	}
+	changed, err := edit(&d)
+	if err != nil || len(changed) == 0 {
+		return d, err
+	}
+	d.UpdatedAt = core.Now()
+	if err = e.Store.Put("demand", id, d); err != nil {
+		return d, err
+	}
+	return d, e.Store.Event(id, "edited", "Pedido editado por "+by+": "+strings.Join(changed, ", ")+".")
+}
+
+// MoreCycles lets a demand stopped by the cycle limit rework its pending findings
+// for n more cycles. Only this demand's snapshot of the product changes.
+func (e *Engine) MoreCycles(id string, n int, by string) (core.Demand, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var d core.Demand
+	if err := e.Store.Get("demand", id, &d); err != nil {
+		return d, err
+	}
+	if n < 1 || n > 10 {
+		return d, errors.New("informe de 1 a 10 ciclos adicionais")
+	}
+	if _, ok := e.active[id]; ok || !core.CycleLimitReached(d) {
+		return d, errors.New("a demanda não está parada por limite de ciclos")
+	}
+	d.Product.MaxIterations = d.Iteration + n
+	d.CycleLimit = false
+	e.Store.Event(id, "cycles", fmt.Sprintf("%s permitiu mais %d ciclo(s); limite desta demanda: %d.", by, n, d.Product.MaxIterations))
+	e.restartDevelopment(&d)
+	d.UpdatedAt = core.Now()
+	return d, e.Store.Put("demand", id, d)
 }
 // Windows builds leave compiler output next to the sources. Untracked build output
 // never enters a delivery, even when the product has no .gitignore for it.
@@ -409,9 +609,17 @@ func (e *Engine) rework(d *core.Demand, feedback []string) {
 	d.ReviewedSHA = ""
 	if d.Iteration >= d.Product.MaxIterations {
 		d.Status = "failed"
+		d.CycleLimit = true
 		d.Error = "Limite de ciclos atingido. " + strings.Join(feedback, "; ")
+		e.Store.Event(d.ID, "cycle_limit", d.Error)
 		return
 	}
+	e.restartDevelopment(d)
+}
+
+// restartDevelopment sends the demand back to development with d.Feedback.
+func (e *Engine) restartDevelopment(d *core.Demand) {
+	feedback := d.Feedback
 	d.Iteration++
 	d.Stage = core.Development
 	d.Status = "queued"
@@ -452,6 +660,7 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 			err = context.Canceled
 		}
 		if err == nil {
+			keepHuman(d, current)
 			err = e.Store.Put("demand", d.ID, d)
 		}
 		e.mu.Unlock()
@@ -597,7 +806,10 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			cr, checkErr := e.Runner.Check(ctx, *d, gateDir, check)
+			g := &gate{runID: r.ID, name: check.Name, kind: check.Kind, started: time.Now(), output: &runner.Recent{}}
+			e.setGate(d.ID, g)
+			cr, checkErr := e.Runner.Check(ctx, *d, gateDir, check, g.output)
+			e.setGate(d.ID, nil)
 			r.Checks = append(r.Checks, cr)
 			e.Store.Event(d.ID, "check", check.Name+": "+fmt.Sprint(cr.Passed))
 			if checkErr != nil || !cr.Passed {

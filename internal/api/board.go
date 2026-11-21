@@ -1,0 +1,199 @@
+package api
+
+import (
+	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/orquestrador-harness/internal/engine"
+	"github.com/junsoft/orquestrador-harness/internal/store"
+	"net/http"
+	"sort"
+	"time"
+)
+
+// The board is a read-only projection of the demands. Columns come from
+// core.Column; the panel never derives them.
+
+type boardHolder struct {
+	State         string     `json:"state"` // working, preparing, publishing
+	AgentID       string     `json:"agent_id,omitempty"`
+	Agent         string     `json:"agent,omitempty"`
+	Harness       string     `json:"harness,omitempty"`
+	Stage         core.Stage `json:"stage"`
+	RunID         string     `json:"run_id,omitempty"`
+	StartedAt     string     `json:"started_at,omitempty"`
+	Gate          string     `json:"gate,omitempty"` // product check running now
+	GateStartedAt string     `json:"gate_started_at,omitempty"`
+}
+type boardStep struct {
+	Stage  core.Stage `json:"stage"`
+	Agents []string   `json:"agents"` // who did this stage, in order, without repetition
+	Status string     `json:"status"` // verdict of the latest finished run of the stage
+}
+type boardAttention struct {
+	Kind   string `json:"kind"` // cycle_limit, publish_failed, failed, no_agent, product_disabled
+	Reason string `json:"reason"`
+}
+type boardCard struct {
+	ID            string          `json:"id"`
+	Title         string          `json:"title"`
+	ProductID     string          `json:"product_id"`
+	Product       string          `json:"product"`
+	Column        string          `json:"column"`
+	Status        string          `json:"status"`
+	Stage         core.Stage      `json:"stage"`
+	Iteration     int             `json:"iteration"`
+	MaxIterations int             `json:"max_iterations"`
+	Priority      bool            `json:"priority"`
+	Paused        bool            `json:"paused"`
+	Attention     *boardAttention `json:"attention,omitempty"`
+	Note          string          `json:"note,omitempty"` // situation message without attention (pause, waiting)
+	Holder        *boardHolder    `json:"holder,omitempty"`
+	Steps         []boardStep     `json:"steps"`
+	Actions       []string        `json:"actions"` // allowed by the demand state; the role is checked by each route
+	RequestedBy   string          `json:"requested_by"`
+	CreatedAt     string          `json:"created_at"`
+	WaitingSince  string          `json:"waiting_since"`
+	PRURL         string          `json:"pr_url,omitempty"`
+}
+type boardAgent struct {
+	Name    string `json:"name"`
+	Harness string `json:"harness"`
+}
+
+func (s *Server) board(w http.ResponseWriter, r *http.Request) {
+	demands, err := store.List[core.Demand](s.Store, "demand")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	agents, err := store.List[core.Agent](s.Store, "agent")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	products, err := store.List[core.Product](s.Store, "product")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	runs, err := store.List[core.Run](s.Store, "run")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	enabled := map[string]bool{}
+	for _, p := range products {
+		enabled[p.ID] = p.Enabled
+	}
+	names := map[string]boardAgent{}
+	for _, a := range agents {
+		names[a.ID] = boardAgent{Name: a.Name, Harness: a.Harness}
+	}
+	byDemand := map[string][]core.Run{}
+	for _, run := range runs {
+		byDemand[run.DemandID] = append(byDemand[run.DemandID], run)
+	}
+	live, gates := s.Engine.Live()
+	gateOf := map[string]engine.LiveGate{}
+	for _, g := range gates {
+		gateOf[g.DemandID] = g
+	}
+	sort.SliceStable(demands, func(i, j int) bool { return engine.Before(demands[i], demands[j]) })
+	cards := []boardCard{}
+	for _, d := range demands {
+		list := byDemand[d.ID]
+		sort.SliceStable(list, func(i, j int) bool { return list[i].StartedAt < list[j].StartedAt })
+		agentID, active := live[d.ID]
+		c := boardCard{ID: d.ID, Title: d.Title, ProductID: d.ProductID, Product: d.Product.Name, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: d.Product.MaxIterations, Priority: d.Priority, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
+		var current *core.Run
+		steps := map[core.Stage]*boardStep{}
+		for i, run := range list {
+			if run.Status == "running" {
+				current = &list[i]
+				continue
+			}
+			if run.FinishedAt != "" {
+				c.WaitingSince = run.FinishedAt
+			}
+			step := steps[run.Stage]
+			if step == nil {
+				step = &boardStep{Stage: run.Stage, Agents: []string{}}
+				steps[run.Stage] = step
+			}
+			if name := names[run.AgentID].Name; name != "" && !core.Contains(step.Agents, name) {
+				step.Agents = append(step.Agents, name)
+			}
+			step.Status = run.Status
+		}
+		for _, st := range core.AgentStages {
+			if step := steps[st]; step != nil {
+				c.Steps = append(c.Steps, *step)
+			}
+		}
+		if d.Status == "running" {
+			h := &boardHolder{State: "preparing", Stage: d.Stage, StartedAt: d.UpdatedAt, AgentID: agentID}
+			if current != nil {
+				h.State, h.AgentID, h.Stage, h.RunID, h.StartedAt = "working", current.AgentID, current.Stage, current.ID, current.StartedAt
+			} else if d.Stage == core.Publish || (active && agentID == "") {
+				h.State = "publishing"
+			}
+			if a, ok := names[h.AgentID]; ok {
+				h.Agent, h.Harness = a.Name, a.Harness
+			}
+			if g, ok := gateOf[d.ID]; ok {
+				h.Gate, h.GateStartedAt = g.Name, g.StartedAt
+			}
+			c.Holder = h
+		}
+		c.Attention = attention(d, agents, enabled)
+		if c.Attention == nil && d.Status != "running" && d.Status != "pr_open" {
+			c.Note = d.Error
+		}
+		c.Actions = actions(d, active)
+		cards = append(cards, c)
+	}
+	respond(w, 200, map[string]any{"now": time.Now().UTC().Format(time.RFC3339Nano), "columns": core.BoardColumns, "cards": cards, "agents": names})
+}
+
+// attention explains why a demand will not move without a human (or a fix).
+func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boardAttention {
+	waiting := d.Status == "queued" || d.Status == "waiting_agent"
+	switch {
+	case core.CycleLimitReached(d):
+		return &boardAttention{"cycle_limit", d.Error}
+	case d.Status == "failed" && d.Stage == core.Publish:
+		return &boardAttention{"publish_failed", d.Error}
+	case d.Status == "failed":
+		return &boardAttention{"failed", d.Error}
+	case waiting && !enabled[d.ProductID]:
+		return &boardAttention{"product_disabled", "Produto inativo: a demanda só avança quando o administrador reativar o produto."}
+	case d.Status == "waiting_agent" && !engine.Staffable(agents, d):
+		return &boardAttention{"no_agent", "Nenhuma conta ativa, com credencial e independente das etapas anteriores pode assumir esta etapa. Cadastre ou ative uma conta."}
+	}
+	return nil
+}
+
+// actions lists the human actions the demand state allows.
+func actions(d core.Demand, active bool) []string {
+	out := []string{}
+	if d.Status == "cancelled" || d.Status == "pr_open" {
+		return out
+	}
+	if d.Priority {
+		out = append(out, "deprioritize")
+	} else {
+		out = append(out, "prioritize")
+	}
+	if core.Contains([]string{"queued", "waiting_agent", "running"}, d.Status) {
+		out = append(out, "pause")
+	}
+	if !active && core.Contains([]string{"failed", "paused", "waiting_agent"}, d.Status) && !core.CycleLimitReached(d) {
+		out = append(out, "retry")
+	}
+	if !active && core.InBacklog(d) {
+		out = append(out, "edit")
+	}
+	if !active && core.CycleLimitReached(d) {
+		out = append(out, "cycles")
+	}
+	return append(out, "cancel")
+}

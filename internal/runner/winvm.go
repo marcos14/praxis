@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,11 +42,29 @@ type WinVM struct {
 	Network                  string // Docker network shared with the controller; empty publishes SSH on loopback
 	User, Password           string
 	Boot                     time.Duration
+	// Channel is how the command reaches the guest: ChannelSSH (default) or ChannelSession.
+	Channel string
 	// Launch boots a VM and returns its command channel. Tests replace it.
 	Launch func(ctx context.Context, name, image string, share Share) (Guest, func(), error)
 	mu     sync.Mutex
 	kvm    bool
 }
+
+const (
+	// ChannelSSH runs the command over SSH, in session 0: windows are never shown.
+	ChannelSSH = "ssh"
+	// ChannelSession runs the command on the desktop of the user logged on at boot. The
+	// session agent of the image (deploy/windows/runner/session-agent.cmd) picks up the job
+	// that the controller wrote to the share before the boot; output and exit status come
+	// back as files. No SSH is involved.
+	ChannelSession = "session"
+	// sessionProtocol is the oldest session agent this controller works with.
+	sessionProtocol = 1
+)
+
+// sessionGrace bounds the wait for the session agent once Windows answers on SSH: past it,
+// the image has no agent. The desktop logon usually takes well under a minute after SSH.
+var sessionGrace = 3 * time.Minute
 
 const guestShare = `\\host.lan\Data`
 
@@ -100,6 +119,24 @@ var executeScript = guestScript(strings.Join([]string{
 }, "\r\n"))
 
 var checkScript = guestScript(`call %S%\check.cmd`)
+
+// sessionScript is the job of one boot under ChannelSession, called by the session agent
+// after it wrote session.ready. It runs the same run.cmd as the SSH channel, with stdout and
+// stderr in separate files (redaction works line by line on each stream) and no console
+// input, so a prompt fails instead of waiting. session.exit is renamed into place: when it
+// exists, it is complete and both outputs are closed.
+var sessionScript = []byte(strings.Join([]string{
+	"@echo off",
+	"chcp 65001 >nul",
+	"title Orquestrador",
+	"echo Executando o trabalho do orquestrador; a saida segue para o controlador.",
+	"set S=" + guestShare,
+	`cd /d C:\`,
+	`call %S%\run.cmd <nul >%S%\session.out 2>%S%\session.err`,
+	`>%S%\session.tmp echo %ERRORLEVEL%`,
+	`move /y %S%\session.tmp %S%\session.exit >nul`,
+	"",
+}, "\r\n"))
 
 func (w *WinVM) host(p string) (string, error) {
 	return (&Docker{Root: w.Root, HostRoot: w.HostRoot}).host(p)
@@ -176,12 +213,220 @@ func (w *WinVM) launch(ctx context.Context, name, image string, share Share) (Gu
 		cleanup()
 		return nil, nil, fmt.Errorf("criação da VM: %s", strings.TrimSpace(string(out)))
 	}
-	guest, err := w.connect(ctx, name)
+	// Under the session channel run waits for the session agent (fileGuest.Ready), so
+	// that a VM that does not take the job is still there to be diagnosed.
+	var guest Guest = w.sessionGuest(name, share.Root)
+	var err error
+	if w.Channel != ChannelSession {
+		guest, err = w.connect(ctx, name, w.bootLimit())
+	}
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
 	return guest, func() { guest.Close(); cleanup() }, nil
+}
+
+func (w *WinVM) bootLimit() time.Duration {
+	if w.Boot == 0 {
+		return 10 * time.Minute
+	}
+	return w.Boot
+}
+
+// alive fails when the VM container stopped, with the end of its log.
+func alive(ctx context.Context, name string) error {
+	state, err := exec.CommandContext(ctx, "docker", "inspect", "-f", "{{.State.Running}}", name).Output()
+	if err == nil && strings.TrimSpace(string(state)) != "true" {
+		logs, _ := exec.Command("docker", "logs", "--tail", "20", name).CombinedOutput()
+		return fmt.Errorf("VM encerrou: %s", tail(strings.TrimSpace(string(logs)), 1500))
+	}
+	return nil
+}
+
+// sshUp reports whether the guest's SSH server answers with its banner: Windows is up.
+// The port itself accepts connections earlier, through the Docker proxy.
+func (w *WinVM) sshUp(ctx context.Context, name string) bool {
+	address, err := w.address(ctx, name)
+	if err != nil {
+		return false
+	}
+	conn, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	banner := make([]byte, 4)
+	_, err = io.ReadFull(conn, banner)
+	return err == nil && string(banner) == "SSH-"
+}
+
+// awaitSession waits for the session agent to take the job (session.ready in the share).
+func (w *WinVM) awaitSession(ctx context.Context, name, dir string) error {
+	boot := w.bootLimit()
+	ctx, cancel := context.WithTimeout(ctx, boot)
+	defer cancel()
+	var up time.Time
+	for {
+		if b, err := os.ReadFile(filepath.Join(dir, "session.ready")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+			version := strings.TrimSpace(string(b))
+			if v, err := strconv.Atoi(version); err != nil || v < sessionProtocol {
+				return fmt.Errorf("agente de sessão da imagem incompatível (protocolo %q; o controlador requer %d ou mais novo): prepare a imagem com o prepare-runner.cmd atual", tail(version, 20), sessionProtocol)
+			}
+			return nil
+		}
+		if err := alive(ctx, name); err != nil {
+			return err
+		}
+		if up.IsZero() && w.sshUp(ctx, name) {
+			up = time.Now()
+		}
+		if !up.IsZero() && time.Since(up) > sessionGrace {
+			return fmt.Errorf("a imagem não tem o agente de sessão: o Windows respondeu, mas o marcador de pronto (session.ready) não apareceu em %s; prepare a imagem com o prepare-runner.cmd atual ou use ORCH_VM_CHANNEL=ssh", sessionGrace)
+		}
+		select {
+		case <-ctx.Done():
+			if ctx.Err() == context.DeadlineExceeded {
+				return fmt.Errorf("o marcador de pronto do agente de sessão (session.ready) não apareceu em %s: a VM não concluiu o boot ou a imagem não tem o agente de sessão", boot)
+			}
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// diagnosticCommand explains, over SSH, why the session agent did not take the job or
+// why the job hangs: sessions, the agent's task and log, the processes of the desktop
+// session with their command lines (what the job is running or waiting on) and the share
+// as the guest sees it. Window titles of another session are not visible from SSH.
+// The longest part comes first: a gate keeps only the end of its output.
+var diagnosticCommand = strings.Join([]string{
+	"chcp 65001 >nul",
+	"echo == processos da sessao 1",
+	`powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter 'SessionId=1' | Sort-Object ProcessId | Format-Table ProcessId,ParentProcessId,Name,CommandLine -AutoSize | Out-String -Stream -Width 300 | ForEach-Object { $_.TrimEnd() }"`,
+	"echo == compartilhamento", "dir " + guestShare,
+	"echo == tarefa do agente de sessao", `schtasks /query /tn "Orquestrador Sessao" /v /fo list`,
+	"echo == log do agente de sessao", `type C:\OEM\session-agent.log`,
+	"echo == query session", "query session",
+}, " & ")
+
+// diagnose collects the diagnostic over SSH, best effort and briefly. SSH stays in the
+// images for this supervision role even when stages run on the desktop.
+func (w *WinVM) diagnose(name string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	guest, err := w.connect(ctx, name, 30*time.Second)
+	if err != nil {
+		return "", err
+	}
+	defer guest.Close()
+	var out strings.Builder
+	guest.Run(ctx, diagnosticCommand, &limitedWriter{w: &out, n: 48 << 10})
+	return out.String(), nil
+}
+
+// limitedWriter keeps the first n bytes and discards the rest.
+type limitedWriter struct {
+	w io.Writer
+	n int
+}
+
+func (l *limitedWriter) Write(p []byte) (int, error) {
+	if keep := min(len(p), l.n); keep > 0 {
+		l.w.Write(p[:keep])
+		l.n -= keep
+	}
+	return len(p), nil
+}
+
+// fileGuest follows the job that the session agent runs: it streams session.out and
+// session.err as they grow and ends when session.exit appears.
+type fileGuest struct {
+	dir      string
+	ready    func(context.Context) error // waits for the session agent to take the job
+	alive    func(context.Context) error
+	diagnose func() (string, error)
+}
+
+func (w *WinVM) sessionGuest(name, dir string) *fileGuest {
+	return &fileGuest{
+		dir:      dir,
+		ready:    func(ctx context.Context) error { return w.awaitSession(ctx, name, dir) },
+		alive:    func(ctx context.Context) error { return alive(ctx, name) },
+		diagnose: func() (string, error) { return w.diagnose(name) },
+	}
+}
+
+func (g *fileGuest) Close() error                    { return nil }
+func (g *fileGuest) Ready(ctx context.Context) error { return g.ready(ctx) }
+func (g *fileGuest) Diagnose() (string, error)       { return g.diagnose() }
+
+// exitError is a job that ended with a non-zero exit status: no diagnostic is needed.
+type exitError struct{ code int }
+
+func (e *exitError) Error() string { return fmt.Sprintf("processo terminou com código %d", e.code) }
+
+// Run ignores command: under the session channel the job was written before the boot.
+func (g *fileGuest) Run(ctx context.Context, _ string, out io.Writer) error {
+	stdout, stderr := splitOutput(out)
+	outputs := []*growingFile{{path: filepath.Join(g.dir, "session.out"), w: stdout}, {path: filepath.Join(g.dir, "session.err"), w: stderr}}
+	defer func() {
+		for _, f := range outputs {
+			f.close()
+		}
+	}()
+	for tick := 1; ; tick++ {
+		// Read the exit status first: once it exists, both outputs are complete.
+		status, statusErr := os.ReadFile(filepath.Join(g.dir, "session.exit"))
+		for _, f := range outputs {
+			f.copy()
+		}
+		if statusErr == nil {
+			code, err := strconv.Atoi(strings.TrimSpace(string(status)))
+			if err != nil {
+				return fmt.Errorf("código de saída ilegível: %q", tail(string(status), 20))
+			}
+			if code != 0 {
+				return &exitError{code}
+			}
+			return nil
+		}
+		if tick%5 == 0 {
+			if err := g.alive(ctx); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// growingFile copies what was appended to a file since the last call.
+type growingFile struct {
+	path string
+	w    io.Writer
+	f    *os.File
+}
+
+func (g *growingFile) copy() {
+	if g.f == nil {
+		f, err := os.Open(g.path)
+		if err != nil {
+			return // not created yet
+		}
+		g.f = f
+	}
+	io.Copy(g.w, g.f)
+}
+
+func (g *growingFile) close() {
+	if g.f != nil {
+		g.f.Close()
+	}
 }
 
 func (w *WinVM) address(ctx context.Context, name string) (string, error) {
@@ -199,21 +444,15 @@ func (w *WinVM) address(ctx context.Context, name string) (string, error) {
 	return "", errors.New("porta SSH da VM não publicada")
 }
 
-func (w *WinVM) connect(ctx context.Context, name string) (Guest, error) {
-	boot := w.Boot
-	if boot == 0 {
-		boot = 10 * time.Minute
-	}
+func (w *WinVM) connect(ctx context.Context, name string, boot time.Duration) (Guest, error) {
 	ctx, cancel := context.WithTimeout(ctx, boot)
 	defer cancel()
 	// Disposable VM reached only through the Docker host: there is no stable host key to pin.
 	config := &ssh.ClientConfig{User: w.User, Auth: []ssh.AuthMethod{ssh.Password(w.Password)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second}
 	var last error
 	for {
-		state, err := exec.CommandContext(ctx, "docker", "inspect", "-f", "{{.State.Running}}", name).Output()
-		if err == nil && strings.TrimSpace(string(state)) != "true" {
-			logs, _ := exec.Command("docker", "logs", "--tail", "20", name).CombinedOutput()
-			return nil, fmt.Errorf("VM encerrou durante a inicialização: %s", tail(strings.TrimSpace(string(logs)), 1500))
+		if err := alive(ctx, name); err != nil {
+			return nil, err
 		}
 		if address, err := w.address(ctx, name); err != nil {
 			last = err
@@ -246,7 +485,8 @@ func (g *sshGuest) Run(ctx context.Context, command string, out io.Writer) error
 		return err
 	}
 	defer session.Close()
-	session.Stdout, session.Stderr = out, out
+	// The session copies stdout and stderr concurrently, as they arrive.
+	session.Stdout, session.Stderr = splitOutput(out)
 	done := make(chan error, 1)
 	go func() { done <- session.Run(command) }()
 	select {
@@ -260,33 +500,76 @@ func (g *sshGuest) Run(ctx context.Context, command string, out io.Writer) error
 }
 
 // run boots a VM for one command. The boot is bounded by Boot; limit bounds only the command.
-func (w *WinVM) run(ctx context.Context, name, image string, share Share, limit time.Duration) (string, error) {
+// The guest's output reaches out as it is produced.
+func (w *WinVM) run(ctx context.Context, name, image string, share Share, limit time.Duration, out io.Writer) error {
 	launch := w.Launch
 	if launch == nil {
 		launch = w.launch
 	}
+	// Only a job file makes the session agent act: under SSH it finds none and ends.
+	if w.Channel == ChannelSession {
+		if err := os.WriteFile(filepath.Join(share.Root, "session.cmd"), sessionScript, 0600); err != nil {
+			return err
+		}
+	}
 	guest, cleanup, err := launch(ctx, name, image, share)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer cleanup()
+	parent := ctx
+	if s, ok := guest.(sessionChannel); ok {
+		if err := s.Ready(ctx); err != nil {
+			return diagnosed(parent, s, out, err)
+		}
+	}
 	if limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
-	buf := &limitedBuffer{}
-	err = guest.Run(ctx, guestShare+`\run.cmd`, buf)
+	err = guest.Run(ctx, guestShare+`\run.cmd`, out)
 	if ctx.Err() != nil {
-		return buf.String(), ctx.Err()
+		err = ctx.Err()
+	} else if err == nil {
+		return nil
+	} else {
+		err = fmt.Errorf("comando na VM terminou com erro: %w", err)
 	}
-	if err != nil {
-		return buf.String(), fmt.Errorf("comando na VM terminou com erro: %w", err)
+	// A job that timed out or ended without exit status is diagnosed before the VM goes.
+	var exit *exitError
+	if s, ok := guest.(sessionChannel); ok && !errors.As(err, &exit) {
+		return diagnosed(parent, s, out, err)
 	}
-	return buf.String(), nil
+	return err
+}
+
+// sessionChannel is the guest of ChannelSession: the job starts on its own at boot.
+type sessionChannel interface {
+	Ready(context.Context) error
+	Diagnose() (string, error)
+}
+
+// diagnosed writes the SSH diagnostic of a session-channel failure to the output, where it
+// is redacted like the job's own output, and points the error to it. A run cancelled by the
+// controller is not diagnosed. No fallback to running the job over SSH: a stage that
+// silently moved to session 0 would break interface tests in a confusing way.
+func diagnosed(parent context.Context, s sessionChannel, out io.Writer, err error) error {
+	if parent.Err() != nil {
+		return err
+	}
+	text, derr := s.Diagnose()
+	if derr != nil {
+		return fmt.Errorf("%w (diagnóstico por SSH indisponível: %v)", err, derr)
+	}
+	// Some cmd messages keep the OEM code page despite chcp 65001.
+	text = strings.ToValidUTF8(text, "?")
+	io.WriteString(out, "\n--- diagnóstico da VM por SSH (canal de sessão) ---\n"+text+"\n--- fim do diagnóstico ---\n")
+	return fmt.Errorf("%w (diagnóstico da VM por SSH na saída da execução)", err)
 }
 
 func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
+	r.Prompt += windowsSessionNote(w.Channel == ChannelSession)
 	root := filepath.Join(w.Root, "runs", r.Run.ID)
 	in, out, auth, err := stage(root, r)
 	defer os.RemoveAll(auth)
@@ -304,11 +587,15 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 		}
 	}
 	share := Share{Root: control, Mounts: map[string]string{"workspace": r.Workspace, "input:ro": in, "output": out, "auth": auth}}
-	log, err := w.run(ctx, "oh-"+w.Instance+"-vm-"+r.Run.ID, r.Demand.Product.VMImage, share, 0)
-	return collect(root, out, auth, log, err, r)
+	stream, err := newRunStream(root, security.CredentialValues(r.Credential))
+	if err != nil {
+		return Result{}, err
+	}
+	err = w.run(ctx, "oh-"+w.Instance+"-vm-"+r.Run.ID, r.Demand.Product.VMImage, share, 0, stream)
+	return collect(root, out, auth, stream, err, r)
 }
 
-func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string, c core.Check) (core.CheckResult, error) {
+func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
 	start := time.Now()
 	id := core.ID()
 	result := core.CheckResult{Name: c.Name, Kind: c.Kind, Command: c.Command}
@@ -323,12 +610,13 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 			}
 		}
 	}
-	var log string
+	stream := NewStream(nil, live)
 	if err == nil {
-		log, err = w.run(ctx, "oh-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}}, time.Duration(c.TimeoutSeconds)*time.Second)
+		err = w.run(ctx, "oh-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}}, time.Duration(c.TimeoutSeconds)*time.Second, stream)
 	}
+	stream.Close()
 	result.Passed = err == nil
-	result.Output = security.Redact(tail(log, 16000))
+	result.Output = stream.Tail(16000)
 	result.DurationMS = time.Since(start).Milliseconds()
 	if err != nil {
 		result.Output += "\n" + err.Error()
@@ -337,7 +625,17 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 }
 
 // Recover runs after the Docker executor removed this installation's containers.
+// Control directories left by an interrupted run go too: under the session channel they
+// hold the raw, unredacted guest output.
 func (w *WinVM) Recover(context.Context) error {
+	for _, pattern := range []string{"vm", "vm-*"} {
+		dirs, _ := filepath.Glob(filepath.Join(w.Root, "runs", "*", pattern))
+		for _, dir := range dirs {
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+		}
+	}
 	return os.RemoveAll(filepath.Join(w.Root, "vms"))
 }
 
@@ -353,8 +651,8 @@ func (x *Router) pick(p core.Product) Executor {
 func (x *Router) Execute(ctx context.Context, r Request) (Result, error) {
 	return x.pick(r.Demand.Product).Execute(ctx, r)
 }
-func (x *Router) Check(ctx context.Context, d core.Demand, workspace string, c core.Check) (core.CheckResult, error) {
-	return x.pick(d.Product).Check(ctx, d, workspace, c)
+func (x *Router) Check(ctx context.Context, d core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
+	return x.pick(d.Product).Check(ctx, d, workspace, c, live)
 }
 func (x *Router) Recover(ctx context.Context) error {
 	if err := x.Linux.Recover(ctx); err != nil {

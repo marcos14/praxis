@@ -1,0 +1,255 @@
+package runner
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"github.com/junsoft/orquestrador-harness/deploy"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// adapterRun is one execution of the embedded deploy/adapter.mjs against a fake
+// harness that replays a recorded output. No model is called.
+type adapterRun struct {
+	stdout, stderr string
+	code           int
+	root, out      string
+	args           []string
+}
+
+const fixtureReport = `{"verdict":"passed","summary":"Compilou e os testes passaram.","plan":[],"assumptions":[],"findings":[],"evidence":[],"tests":[]}`
+
+func runAdapter(t *testing.T, harness, fixture string, extra ...string) adapterRun {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	root := t.TempDir()
+	dirs := map[string]string{}
+	for _, d := range []string{"input", "out", "auth", "work", "bin"} {
+		dirs[d] = filepath.Join(root, d)
+		os.MkdirAll(dirs[d], 0700)
+	}
+	mode := map[string]string{"claude": "claude_oauth", "codex": "codex_auth_json"}[harness]
+	files := map[string]string{
+		filepath.Join(dirs["input"], "request.json"):   fmt.Sprintf(`{"harness":%q,"model":"","auth_mode":%q,"stage":"testing"}`, harness, mode),
+		filepath.Join(dirs["input"], "schema.json"):    ReportSchema,
+		filepath.Join(dirs["input"], "prompt.txt"):     "Teste o pedido.",
+		filepath.Join(dirs["input"], "mcp.json"):       `{"mcpServers":{}}`,
+		filepath.Join(dirs["auth"], "credential.json"): `{"value":"sk-ant-oat01-fixture-credential"}`,
+		filepath.Join(root, "adapter.mjs"):             string(deploy.Adapter),
+		filepath.Join(dirs["bin"], "fake-harness.mjs"): mustRead(t, filepath.Join("testdata", "fake-harness.mjs")),
+	}
+	// The adapter resolves npm .cmd shims on Windows and runs the command by name elsewhere.
+	if runtime.GOOS == "windows" {
+		files[filepath.Join(dirs["bin"], harness+".cmd")] = "@ECHO off\r\nSET dp0=%~dp0\r\n\"%dp0%\\node.exe\" \"%dp0%\\fake-harness.mjs\" %*\r\n"
+	} else {
+		files[filepath.Join(dirs["bin"], harness)] = "#!/bin/sh\nexec node \"$(dirname \"$0\")/fake-harness.mjs\" \"$@\"\n"
+	}
+	for p, body := range files {
+		if err := os.WriteFile(p, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixturePath, _ := filepath.Abs(filepath.Join("testdata", fixture))
+	argsFile := filepath.Join(root, "args.json")
+	cmd := exec.Command(node, filepath.Join(root, "adapter.mjs"))
+	cmd.Env = append(os.Environ(), "PATH="+dirs["bin"]+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"ORCH_INPUT="+dirs["input"], "ORCH_OUT="+dirs["out"], "ORCH_AUTH="+dirs["auth"], "ORCH_WORKSPACE="+dirs["work"],
+		"ORCH_FAKE_FIXTURE="+fixturePath, "ORCH_FAKE_ARGS="+argsFile, "ORCH_FAKE_REPORT="+fixtureReport)
+	cmd.Env = append(cmd.Env, extra...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err = cmd.Run()
+	run := adapterRun{stdout: stdout.String(), stderr: stderr.String(), root: root, out: dirs["out"]}
+	if exit, ok := err.(*exec.ExitError); ok {
+		run.code = exit.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(argsFile); err == nil {
+		json.Unmarshal(b, &run.args)
+	}
+	return run
+}
+
+func mustRead(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// activity passes the adapter output through the controller's stream, as the
+// executors do, and returns the stored events in a compact form.
+func (a adapterRun) activity(t *testing.T) ([]string, string) {
+	t.Helper()
+	dir := filepath.Join(a.root, "run")
+	os.MkdirAll(dir, 0700)
+	s, err := newRunStream(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Write([]byte(a.stdout))
+	s.Stderr().Write([]byte(a.stderr))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	events, err := ReadActivity(filepath.Join(dir, "activity.jsonl"), 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []string{}
+	for i, e := range events {
+		if e.Seq != i+1 || e.TS == "" {
+			t.Fatalf("event %d: %+v", i, e)
+		}
+		line := strings.Join([]string{e.Kind, e.State, e.Op, e.Name}, "/") + " " + e.Title
+		if e.Exit != nil {
+			line += fmt.Sprintf(" (exit %d)", *e.Exit)
+		}
+		out = append(out, line)
+	}
+	return out, mustRead(t, filepath.Join(dir, "run.log"))
+}
+
+// rawLines are the stdout lines that are not activity: the harness output, unchanged.
+func (a adapterRun) rawLines() []string {
+	out := []string{}
+	for _, line := range strings.Split(strings.TrimRight(a.stdout, "\n"), "\n") {
+		if !strings.HasPrefix(line, ActivityPrefix) {
+			out = append(out, strings.TrimRight(line, "\r"))
+		}
+	}
+	return out
+}
+
+func expectEvents(t *testing.T, got, want []string, details string) {
+	t.Helper()
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("activity:\n%s\n\nwant:\n%s\n\nstdout:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"), details)
+	}
+}
+
+func TestAdapterClaudeStreamProducesActivityAndReport(t *testing.T) {
+	run := runAdapter(t, "claude", "claude-stream.jsonl")
+	if run.code != 0 {
+		t.Fatalf("exit %d\n%s\n%s", run.code, run.stdout, run.stderr)
+	}
+	joined := strings.Join(run.args, " ")
+	if !strings.Contains(joined, "-p --output-format stream-json --verbose --json-schema") {
+		t.Fatal("claude flags:", joined)
+	}
+	report := mustRead(t, filepath.Join(run.out, "report.json"))
+	if !strings.Contains(report, `"summary":"Testes independentes passaram."`) || !json.Valid([]byte(report)) {
+		t.Fatal(report)
+	}
+	fixture := strings.Split(strings.TrimRight(strings.ReplaceAll(mustRead(t, filepath.Join("testdata", "claude-stream.jsonl")), "\r", ""), "\n"), "\n")
+	if raw := run.rawLines(); len(raw) != len(fixture) || !strings.HasPrefix(raw[0], `{"type":"system","subtype":"init"`) || !strings.HasPrefix(raw[len(raw)-1], `{"type":"result"`) {
+		t.Fatalf("raw harness output not forwarded intact: %d lines, want %d", len(raw), len(fixture))
+	}
+	events, log := run.activity(t)
+	expectEvents(t, events, []string{
+		"info/// Sessão Claude Code iniciada · claude-opus-5-5",
+		"text/// Vou ler o modelo e rodar os testes.",
+		"file/started/read/ src/Livros.Model.pas",
+		"file/done/read/ src/Livros.Model.pas",
+		"file/started/edit/ src/Livros.Model.pas",
+		"file/done/edit/ src/Livros.Model.pas",
+		"command/started// go test ./...",
+		"info/// Nova tentativa da API (1/10): overloaded",
+		"command/done// go test ./...",
+		"command/started// dcc32 Livros.dpr",
+		"command/failed// dcc32 Livros.dpr",
+		"tool/started//Grep TLivro em src",
+		"tool/done//Grep TLivro em src",
+		"file/started/write/ tests/Livros.Tests.pas",
+		"file/done/write/ tests/Livros.Tests.pas",
+		"tool/done//TodoWrite plano: 1 de 2 itens concluídos",
+		"result//passed/ Testes independentes passaram.",
+	}, run.stdout)
+	if !strings.Contains(log, `{"type":"result"`) || !strings.Contains(log, "fake harness stderr line") || strings.Contains(log, ActivityPrefix) {
+		t.Fatal("run.log must keep the raw harness output and stderr:\n" + log)
+	}
+	list, _ := ReadActivity(filepath.Join(run.root, "run", "activity.jsonl"), 0, 100)
+	if list[8].Detail != "ok  \tlivros\t0.2s" || list[10].Detail != "Fatal: F1026 File not found: 'Livros.dpr'" || list[6].Ref != "toolu_03" || list[8].Ref != "toolu_03" {
+		t.Fatalf("%+v\n%+v", list[8], list[10])
+	}
+	if !strings.Contains(list[16].Detail, "duração 81 s · 9 turnos · custo estimado US$ 0.42") {
+		t.Fatal(list[16].Detail)
+	}
+}
+
+func TestAdapterCodexProducesActivity(t *testing.T) {
+	run := runAdapter(t, "codex", "codex-exec.jsonl")
+	if run.code != 0 {
+		t.Fatalf("exit %d\n%s\n%s", run.code, run.stdout, run.stderr)
+	}
+	if len(run.rawLines()) != 17 {
+		t.Fatalf("raw output: %d lines", len(run.rawLines()))
+	}
+	events, _ := run.activity(t)
+	// Command titles come from real Windows runs: Codex joins the shell arguments in POSIX
+	// quoting, and the title shows the command without its quoting and escapes.
+	expectEvents(t, events, []string{
+		"info/// Sessão Codex iniciada",
+		"text/// Vou compilar e rodar os testes.",
+		"command/started// dcc32 -B Livros.dpr",
+		"command/done// dcc32 -B Livros.dpr (exit 0)",
+		"command/started// npm test",
+		"command/failed// npm test (exit 1)",
+		`command/started// git status --short; Test-Path 'C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat'`,
+		`command/started// rg --files --hidden -g '!.git'`,
+		`command/started// call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" dcc32 -B Livros.dpr`,
+		`command/started// git apply --check C:\w\input\change.patch; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; rg -n '^diff' x`,
+		"file/done/edit/ src/Livros.Model.pas",
+		"file/done/create/ tests/Novo.pas",
+		"tool/done//Plano plano: 1 de 2 itens concluídos",
+		"result//passed/ Compilou e os testes passaram.",
+	}, run.stdout)
+}
+
+func TestAdapterReportsHarnessFailures(t *testing.T) {
+	// A Claude result without structured output: no report, one error event, exit 1.
+	dir := t.TempDir()
+	broken := filepath.Join(dir, "broken.jsonl")
+	os.WriteFile(broken, []byte(`{"type":"result","subtype":"error_max_turns","is_error":true,"result":"limite de turnos","num_turns":50}`+"\n"), 0600)
+	run := runAdapter(t, "claude", "claude-stream.jsonl", "ORCH_FAKE_FIXTURE="+broken)
+	if run.code != 1 || !strings.Contains(run.stderr, "Claude não retornou structured_output válido") {
+		t.Fatal(run.code, run.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(run.out, "report.json")); !os.IsNotExist(err) {
+		t.Fatal("report written for a failed run")
+	}
+	events, _ := run.activity(t)
+	expectEvents(t, events, []string{"error/// Claude encerrou sem parecer estruturado (error_max_turns)"}, run.stdout)
+
+	// Codex turn failure.
+	failed := filepath.Join(dir, "failed.jsonl")
+	os.WriteFile(failed, []byte(`{"type":"thread.started","thread_id":"x"}`+"\n"+`{"type":"turn.failed","error":{"message":"usage limit reached"}}`+"\n"), 0600)
+	run = runAdapter(t, "codex", "codex-exec.jsonl", "ORCH_FAKE_FIXTURE="+failed)
+	if run.code != 1 {
+		t.Fatal(run.code, run.stderr)
+	}
+	events, _ = run.activity(t)
+	expectEvents(t, events, []string{"info/// Sessão Codex iniciada", "error/// usage limit reached", "error/// Codex reportou falha"}, run.stdout)
+
+	// Non-zero exit of the harness keeps its code and shows its stderr.
+	run = runAdapter(t, "codex", "codex-exec.jsonl", "ORCH_FAKE_EXIT=3")
+	if run.code != 3 {
+		t.Fatal(run.code)
+	}
+	list, _ := run.activity(t)
+	last := list[len(list)-1]
+	if last != "error/// codex terminou com código 3" {
+		t.Fatal(list)
+	}
+}

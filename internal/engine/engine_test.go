@@ -8,6 +8,7 @@ import (
 	"github.com/junsoft/orquestrador-harness/internal/runner"
 	"github.com/junsoft/orquestrador-harness/internal/security"
 	"github.com/junsoft/orquestrador-harness/internal/store"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +49,10 @@ func (f *fakeRunner) Execute(_ context.Context, r runner.Request) (runner.Result
 	}
 	return runner.Result{Report: report}, nil
 }
-func (f *fakeRunner) Check(_ context.Context, _ core.Demand, _ string, c core.Check) (core.CheckResult, error) {
+func (f *fakeRunner) Check(_ context.Context, _ core.Demand, _ string, c core.Check, live io.Writer) (core.CheckResult, error) {
+	if live != nil {
+		io.WriteString(live, "fake gate output\n")
+	}
 	if f.failCheck {
 		return core.CheckResult{Name: c.Name, Command: c.Command, Passed: false, Output: "regression"}, errors.New("failed")
 	}
@@ -125,6 +129,48 @@ func TestPipelineRequiresIndependentGatesAndPublishesSameCommit(t *testing.T) {
 	b, err := gitops.Run(ctx, "", "", "", nil, "--git-dir="+d.Product.RepoURL, "rev-parse", "refs/heads/"+d.Branch)
 	if err != nil || strings.TrimSpace(string(b)) != d.TestedSHA {
 		t.Fatal("pushed wrong commit", err)
+	}
+}
+
+// liveRunner looks at the engine's live view while a gate runs.
+type liveRunner struct {
+	*fakeRunner
+	e    *Engine
+	seen []LiveGate
+}
+
+func (l *liveRunner) Check(ctx context.Context, d core.Demand, ws string, c core.Check, live io.Writer) (core.CheckResult, error) {
+	io.WriteString(live, "compiling\nlinking\n")
+	_, gates := l.e.Live()
+	l.seen = append(l.seen, gates...)
+	return l.fakeRunner.Check(ctx, d, ws, c, live)
+}
+
+func TestRunningGateIsVisibleLive(t *testing.T) {
+	e, d, a, f, _ := fixture(t)
+	lr := &liveRunner{fakeRunner: f, e: e}
+	e.Runner = lr
+	for range 3 {
+		if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d.Stage != core.Review || len(lr.seen) != 1 {
+		t.Fatal(d.Stage, lr.seen)
+	}
+	g := lr.seen[0]
+	runs, _ := e.Store.Runs(d.ID)
+	testRun := ""
+	for _, r := range runs {
+		if r.Stage == core.Testing {
+			testRun = r.ID
+		}
+	}
+	if g.DemandID != d.ID || g.RunID != testRun || g.Name != "unit" || g.Kind != "unit" || g.StartedAt == "" || strings.Join(g.Lines, "|") != "compiling|linking" {
+		t.Fatalf("%+v", g)
+	}
+	if _, gates := e.Live(); len(gates) != 0 {
+		t.Fatal("finished gate still listed", gates)
 	}
 }
 

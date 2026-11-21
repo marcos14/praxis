@@ -2,19 +2,41 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"github.com/junsoft/orquestrador-harness/internal/core"
+	"image"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 )
+
+// realVM is the executor of the explicit VM tests. ORCH_VM_TEST_CHANNEL picks the channel
+// (ssh when empty).
+func realVM(t *testing.T) (*WinVM, string) {
+	t.Helper()
+	root, err := os.MkdirTemp("", "orch-winvm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &WinVM{Root: root, Instance: "test" + core.ID()[:8], ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: "dockurr/windows", User: "Docker", Password: "admin", Channel: os.Getenv("ORCH_VM_TEST_CHANNEL")}
+	t.Cleanup(func() {
+		w.Recover(context.Background())
+		os.RemoveAll(root)
+	})
+	return w, root
+}
 
 // Runs one product check against an image, to validate a gate command before registering
 // the product. The directory is used in place as the gate workspace:
 //
 //	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=<imagem>
 //	ORCH_VM_CHECK_DIR=<pasta do código> ORCH_VM_CHECK_FILE=<arquivo com o comando>
+//	[ORCH_VM_TEST_CHANNEL=session]
 //	go test -v ./internal/runner -run TestWindowsVMCheck -count=1 -timeout 30m
 func TestWindowsVMCheck(t *testing.T) {
 	dir, file := os.Getenv("ORCH_VM_CHECK_DIR"), os.Getenv("ORCH_VM_CHECK_FILE")
@@ -25,13 +47,7 @@ func TestWindowsVMCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.MkdirTemp("", "orch-winvm-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(root)
-	w := &WinVM{Root: root, Instance: "test" + core.ID()[:8], ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: "dockurr/windows", User: "Docker", Password: "admin"}
-	defer w.Recover(context.Background())
+	w, root := realVM(t)
 	gates := filepath.Join(root, "runs", "r1", "gates")
 	if err = os.MkdirAll(filepath.Dir(gates), 0700); err != nil {
 		t.Fatal(err)
@@ -40,7 +56,7 @@ func TestWindowsVMCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
-	res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "check", Kind: "build", TimeoutSeconds: 1200, Command: string(command)})
+	res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "check", Kind: "build", TimeoutSeconds: 1200, Command: string(command)}, nil)
 	t.Logf("%d ms\n%s", res.DurationMS, res.Output)
 	if err != nil || !res.Passed {
 		t.Fatal(err)
@@ -50,25 +66,21 @@ func TestWindowsVMCheck(t *testing.T) {
 // Boots real disposable VMs. Requires Docker with KVM and a prepared image:
 //
 //	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=<imagem>
+//	[ORCH_VM_TEST_CHANNEL=session]
 //	go test -v ./internal/runner -run TestWindowsVMReal -count=1 -timeout 30m
 func TestWindowsVMReal(t *testing.T) {
 	if os.Getenv("ORCH_WINVM_TEST") != "1" {
 		t.Skip("explicit Windows VM integration test; needs a prepared image")
 	}
-	root, err := os.MkdirTemp("", "orch-winvm-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(root)
-	w := &WinVM{Root: root, Instance: "test" + core.ID()[:8], ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: "dockurr/windows", User: "Docker", Password: "admin"}
-	defer w.Recover(context.Background())
+	w, root := realVM(t)
+	t.Logf("channel %q, image %s", w.Channel, os.Getenv("ORCH_VM_TEST_IMAGE"))
 	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
 	gates := filepath.Join(root, "runs", "r1", "gates")
 	os.MkdirAll(filepath.Join(gates, "src"), 0700)
 	os.WriteFile(filepath.Join(gates, "src", "entrada.txt"), []byte("conteudo-do-snapshot\r\n"), 0600)
 
 	check := core.Check{Name: "toolchain", Kind: "build", TimeoutSeconds: 300, Command: "type src\\entrada.txt\nnode --version\ngit --version\necho gerado-na-vm> saida.txt\nver"}
-	res, err := w.Check(context.Background(), demand, gates, check)
+	res, err := w.Check(context.Background(), demand, gates, check, nil)
 	t.Logf("%d ms\n%s", res.DurationMS, res.Output)
 	if err != nil || !res.Passed {
 		t.Fatal(err)
@@ -83,10 +95,21 @@ func TestWindowsVMReal(t *testing.T) {
 	}
 
 	// A new VM starts from the image: nothing from the previous gate survives in the guest.
-	res, err = w.Check(context.Background(), demand, gates, core.Check{Name: "fresh", Kind: "build", TimeoutSeconds: 300, Command: "if exist C:\\w\\marcador.txt exit /b 7\necho x> C:\\w\\marcador.txt\ntype saida.txt\nexit /b 3"})
+	res, err = w.Check(context.Background(), demand, gates, core.Check{Name: "fresh", Kind: "build", TimeoutSeconds: 300, Command: "if exist C:\\w\\marcador.txt exit /b 7\necho x> C:\\w\\marcador.txt\ntype saida.txt\nexit /b 3"}, nil)
 	t.Logf("%d ms\n%s", res.DurationMS, res.Output)
 	if err == nil || res.Passed || !strings.Contains(res.Output, "gerado-na-vm") || !strings.Contains(err.Error(), "3") {
 		t.Fatal("failing gate must fail with its own exit status", err)
+	}
+
+	// The time limit of the command ends the VM.
+	start := time.Now()
+	res, err = w.Check(context.Background(), demand, gates, core.Check{Name: "slow", Kind: "build", TimeoutSeconds: 20, Command: "echo inicio\nping -n 300 127.0.0.1 >nul\necho nunca"}, nil)
+	t.Logf("timeout: %v after %s\n%s", err, time.Since(start).Round(time.Second), res.Output)
+	if !errors.Is(err, context.DeadlineExceeded) || res.Passed || strings.Contains(res.Output, "nunca") {
+		t.Fatal("time limit not enforced", err)
+	}
+	if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=orquestrador.instance="+w.Instance).Output(); strings.TrimSpace(string(out)) != "" {
+		t.Fatal("VM container survived the time limit: " + string(out))
 	}
 
 	// The adapter must reach the harness CLIs inside the guest. An invalid key is refused
@@ -98,9 +121,11 @@ func TestWindowsVMReal(t *testing.T) {
 			t.Fatal(string(out))
 		}
 		r := Request{Demand: demand, Run: core.Run{ID: harness, Stage: core.Analysis}, Agent: core.Agent{Harness: harness, AuthMode: "api_key"}, Credential: "sk-invalid-key-for-launch-test", Workspace: workspace, Prompt: "Responda apenas com o parecer."}
+		start := time.Now()
 		_, err = w.Execute(context.Background(), r)
 		log, _ := os.ReadFile(filepath.Join(root, "runs", harness, "run.log"))
-		t.Logf("%s: %v\n%s", harness, err, log)
+		activity, _ := os.ReadFile(filepath.Join(root, "runs", harness, "activity.jsonl"))
+		t.Logf("%s (%s): %v\n%s\n%s", harness, time.Since(start).Round(time.Second), err, log, activity)
 		if err == nil {
 			t.Fatal("invalid credential produced a report")
 		}
@@ -109,8 +134,157 @@ func TestWindowsVMReal(t *testing.T) {
 				t.Fatal(harness + " was not launched: " + broken)
 			}
 		}
+		if strings.Contains(string(log), "sk-invalid-key-for-launch-test") {
+			t.Fatal("credential in run.log")
+		}
 	}
 	if entries, _ := os.ReadDir(filepath.Join(root, "vms")); len(entries) != 0 {
 		t.Fatal("VM disk survived", entries)
+	}
+}
+
+// desktopScript opens a window, waits for it to be shown and saves a screenshot.
+const desktopScript = `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+"sessao=" + (Get-Process -Id $PID).SessionId
+Start-Process notepad.exe
+$w = $null
+for ($i = 0; $i -lt 40 -and -not $w; $i++) {
+  Start-Sleep -Milliseconds 500
+  $w = Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+}
+"janela=" + $w.MainWindowTitle
+Start-Sleep -Seconds 1
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+$bmp.Save((Join-Path (Get-Location) 'tela.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+"tela=" + $b.Width + "x" + $b.Height
+Stop-Process -Name notepad -ErrorAction SilentlyContinue
+if (-not $w) { exit 5 }
+`
+
+// The session channel runs gates on the desktop. Also measures how fast output arrives.
+//
+//	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=<imagem com agente de sessão>
+//	go test -v ./internal/runner -run TestWindowsVMDesktop -count=1 -timeout 30m
+func TestWindowsVMDesktop(t *testing.T) {
+	if os.Getenv("ORCH_WINVM_TEST") != "1" {
+		t.Skip("explicit Windows VM integration test; needs an image with the session agent")
+	}
+	w, root := realVM(t)
+	w.Channel = ChannelSession
+	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
+	gates := filepath.Join(root, "runs", "r1", "gates")
+	os.MkdirAll(gates, 0700)
+	os.WriteFile(filepath.Join(gates, "tela.ps1"), []byte(desktopScript), 0600)
+	command := strings.Join([]string{
+		"powershell -NoProfile -ExecutionPolicy Bypass -File tela.ps1 || exit /b 1",
+		`python -c "import sys, robot, PIL; from PIL import ImageGrab; ImageGrab.grab().save('tela-pillow.png'); print('python', sys.version.split()[0], 'robot', robot.__version__, 'pillow', PIL.__version__)" || exit /b 2`,
+		// One line every 3 s, stamped with the guest clock, to see it arrive while the gate runs.
+		`powershell -NoProfile -Command "for ($i = 1; $i -le 6; $i++) { 'tick ' + [DateTime]::UtcNow.ToString('o'); Start-Sleep -Seconds 3 }"`,
+		"echo erro-no-stderr 1>&2",
+	}, "\n")
+	live := &timedLines{}
+	start := time.Now()
+	res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "desktop", Kind: "test", TimeoutSeconds: 300, Command: command}, live)
+	end := time.Now()
+	t.Logf("%d ms\n%s", res.DurationMS, res.Output)
+	if err != nil || !res.Passed {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"sessao=1", "janela=", "tela=", "python 3.", "robot ", "erro-no-stderr"} {
+		if !strings.Contains(res.Output, want) {
+			t.Fatal("output misses " + want)
+		}
+	}
+	if strings.Contains(res.Output, "janela=\r") {
+		t.Fatal("the window was not shown")
+	}
+	for _, name := range []string{"tela.png", "tela-pillow.png"} {
+		f, err := os.Open(filepath.Join(gates, name))
+		if err != nil {
+			t.Fatal("screenshot did not return: " + name)
+		}
+		img, err := png.Decode(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		colors := distinctColors(img)
+		t.Logf("%s: %dx%d, %d cores", name, img.Bounds().Dx(), img.Bounds().Dy(), colors)
+		if img.Bounds().Dx() < 800 || colors < 50 {
+			t.Fatal("blank screenshot: " + name)
+		}
+		if keep := os.Getenv("ORCH_VM_TEST_SHOTS"); keep != "" {
+			b, _ := os.ReadFile(filepath.Join(gates, name))
+			os.WriteFile(filepath.Join(keep, name), b, 0600)
+		}
+	}
+	// Latency: arrival on the controller minus the guest clock of each line (includes any
+	// clock difference), and the spacing of arrivals, which shows lines come as produced.
+	var delays []time.Duration
+	var arrivals []time.Time
+	live.mu.Lock()
+	for i, line := range live.lines {
+		if stamp, ok := strings.CutPrefix(strings.TrimSpace(line), "tick "); ok {
+			if guest, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
+				delays = append(delays, live.at[i].Sub(guest))
+				arrivals = append(arrivals, live.at[i])
+			}
+		}
+	}
+	live.mu.Unlock()
+	if len(delays) != 6 {
+		t.Fatalf("%d tick lines arrived", len(delays))
+	}
+	gaps := []string{}
+	for i := 1; i < len(arrivals); i++ {
+		gaps = append(gaps, arrivals[i].Sub(arrivals[i-1]).Round(100*time.Millisecond).String())
+	}
+	sorted := append([]time.Duration{}, delays...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	// The guest clock may be off by whole hours (time zone of the emulated RTC): discount them.
+	zone := sorted[0].Round(time.Hour)
+	t.Logf("gate %s; atraso por linha (chegada - relógio do convidado, descontadas %s de fuso): mín %s, mediana %s, máx %s; intervalos entre chegadas %v; primeira linha %s antes do fim",
+		end.Sub(start).Round(time.Second), zone, (sorted[0] - zone).Round(10*time.Millisecond), (sorted[len(sorted)/2] - zone).Round(10*time.Millisecond), (sorted[len(sorted)-1] - zone).Round(10*time.Millisecond), gaps, end.Sub(arrivals[0]).Round(time.Second))
+	if end.Sub(arrivals[0]) < 10*time.Second {
+		t.Fatal("output was not streamed while the gate ran")
+	}
+}
+
+func distinctColors(img image.Image) int {
+	seen := map[[3]uint32]bool{}
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y += 4 {
+		for x := b.Min.X; x < b.Max.X; x += 4 {
+			r, g, bl, _ := img.At(x, y).RGBA()
+			seen[[3]uint32{r >> 8, g >> 8, bl >> 8}] = true
+		}
+	}
+	return len(seen)
+}
+
+// An image without the session agent fails with that diagnosis, not with a bare timeout:
+//
+//	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_OLD_IMAGE=<imagem sem agente>
+//	go test -v ./internal/runner -run TestWindowsVMSessionWithoutAgent -count=1 -timeout 30m
+func TestWindowsVMSessionWithoutAgent(t *testing.T) {
+	old := os.Getenv("ORCH_VM_TEST_OLD_IMAGE")
+	if os.Getenv("ORCH_WINVM_TEST") != "1" || old == "" {
+		t.Skip("explicit Windows VM integration test; needs an image without the session agent")
+	}
+	w, root := realVM(t)
+	w.Channel = ChannelSession
+	gates := filepath.Join(root, "runs", "r1", "gates")
+	os.MkdirAll(gates, 0700)
+	res, err := w.Check(context.Background(), core.Demand{Product: core.Product{Platform: "windows", VMImage: old}}, gates, core.Check{Name: "x", TimeoutSeconds: 60, Command: "ver"}, nil)
+	t.Logf("%d ms: %v\n%s", res.DurationMS, err, res.Output)
+	if err == nil || !strings.Contains(err.Error(), "não tem o agente de sessão") || !strings.Contains(err.Error(), "diagnóstico da VM por SSH na saída") {
+		t.Fatal(err)
+	}
+	// The diagnostic shows the desktop session and that the agent's task does not exist.
+	if !strings.Contains(res.Output, "== query session") || !strings.Contains(res.Output, "Docker") || !strings.Contains(res.Output, "== tarefa do agente de sessao") {
+		t.Fatal("SSH diagnostic missing")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/junsoft/orquestrador-harness/internal/runner"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -41,6 +42,14 @@ func TestDockerPipeline(t *testing.T) {
 	for _, r := range runs {
 		if _, err := os.Stat(filepath.Join(e.Root, "runs", r.ID, "auth")); !os.IsNotExist(err) {
 			t.Fatal("credential directory survived run")
+		}
+		// The adapter streamed normalized activity, ending with the report.
+		events, err := runner.ReadActivity(runner.ActivityPath(e.Root, r.ID), 0, 1000)
+		if err != nil || len(events) < 2 || events[0].Kind != "info" || events[len(events)-1].Kind != "result" {
+			t.Fatalf("%s activity: %+v %v", r.Stage, events, err)
+		}
+		if log, _ := os.ReadFile(filepath.Join(e.Root, "runs", r.ID, "run.log")); len(log) == 0 || strings.Contains(string(log), runner.ActivityPrefix) {
+			t.Fatalf("%s run.log: %s", r.Stage, log)
 		}
 	}
 }

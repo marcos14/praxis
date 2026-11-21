@@ -88,7 +88,12 @@ func run() error {
 	}
 	docker := &runner.Docker{Root: root, HostRoot: os.Getenv("ORCH_HOST_DATA_DIR"), Instance: strings.TrimSpace(string(b))}
 	// Windows products run in disposable VMs cloned from images in ORCH_VM_IMAGES_DIR.
-	vm := &runner.WinVM{Root: root, HostRoot: docker.HostRoot, Instance: docker.Instance, ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: env("ORCH_VM_CONTAINER_IMAGE", "dockurr/windows"), Network: os.Getenv("ORCH_VM_NETWORK"), User: env("ORCH_VM_USER", "Docker"), Password: env("ORCH_VM_PASSWORD", "admin")}
+	// ORCH_VM_CHANNEL=session runs on the VM desktop and needs an image with the session agent.
+	channel := env("ORCH_VM_CHANNEL", runner.ChannelSession)
+	if channel != runner.ChannelSSH && channel != runner.ChannelSession {
+		return fmt.Errorf("ORCH_VM_CHANNEL deve ser %s ou %s", runner.ChannelSSH, runner.ChannelSession)
+	}
+	vm := &runner.WinVM{Root: root, HostRoot: docker.HostRoot, Instance: docker.Instance, ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: env("ORCH_VM_CONTAINER_IMAGE", "dockurr/windows"), Network: os.Getenv("ORCH_VM_NETWORK"), User: env("ORCH_VM_USER", "Docker"), Password: env("ORCH_VM_PASSWORD", "admin"), Channel: channel}
 	e := engine.New(s, v, &gitops.Git{Root: root}, &runner.Router{Linux: docker, Windows: vm}, forge.New(), root)
 	if n, err := strconv.Atoi(os.Getenv("ORCH_MAX_VMS")); err == nil && n > 0 {
 		e.MaxVMs = n

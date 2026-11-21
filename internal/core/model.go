@@ -115,6 +115,14 @@ type Demand struct {
 	CreatedAt    string           `json:"created_at"`
 	UpdatedAt    string           `json:"updated_at"`
 	RequestedBy  string           `json:"requested_by"`
+	// Priority demands are scheduled before any other, in every column.
+	Priority bool `json:"priority"`
+	// StartedAt is set when the scheduler first reserves an agent. Until then the
+	// demand is in the backlog and humans may still edit the request.
+	StartedAt string `json:"started_at,omitempty"`
+	// CycleLimit marks a demand stopped by the rework limit; Feedback keeps the
+	// pending findings so a human can grant more cycles.
+	CycleLimit bool `json:"cycle_limit,omitempty"`
 }
 type Evidence struct {
 	Criterion string `json:"criterion"`
@@ -258,6 +266,10 @@ func ValidateProduct(p *Product) error {
 		if strings.Contains(pattern, "..") || strings.HasPrefix(pattern, "/") || strings.Contains(pattern, "\\") {
 			return errors.New("padrão de teste inválido")
 		}
+	}
+	// Clients iterate this map: never hand them null.
+	if p.StageHarness == nil {
+		p.StageHarness = map[Stage]string{}
 	}
 	return Routing(p.StageHarness)
 }

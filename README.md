@@ -63,6 +63,8 @@ Branches de origem e destino podem diferir. Branch da demanda: codex/demand-ID.
 como **Token OAuth da assinatura**. O runner injeta CLAUDE_CODE_OAUTH_TOKEN apenas na
 execução dessa conta. Também aceita chave API Anthropic, com cobrança própria.
 O adaptador não usa --bare, pois esse modo não utiliza o token de assinatura.
+A saída é --output-format stream-json (com --verbose, exigido nesse modo): um evento por
+linha enquanto o agente trabalha; o parecer vem do structured_output do evento final.
 
 **Codex:** suporta login por dispositivo. O código temporário mostrado no login **não**
 é o segredo que deve ser cadastrado. Use um perfil dedicado, conclua o login e importe
@@ -119,6 +121,21 @@ a demanda aguarda. Quota esgotada coloca a conta em pausa de 15 minutos.
 Antes do sorteio, o coordenador preserva uma combinação possível de três identidades
 independentes. Em retrabalho, prefere a identidade já atribuída àquela função.
 
+## Acompanhamento ao vivo
+
+A tela **Time** mostra um cartão por agente cadastrado: quem está trabalhando, em qual
+demanda e etapa, há quanto tempo e a ação atual ("executou dcc32 …", "editou
+src/Livros.Model.pas"). Contas disponíveis, em pausa e inativas aparecem separadas, assim
+como as verificações automáticas em execução, com as últimas linhas da saída. Abrir um
+cartão mostra a linha do tempo daquela execução, atualizada a cada 2 segundos; a execução
+em andamento também aparece ao vivo no detalhe da demanda. É só observação: nada nessas
+telas altera a execução. Qualquer papel, inclusive viewer, enxerga essas telas.
+
+Cada execução grava, enquanto roda, run.log (saída bruta do harness, para diagnóstico) e
+activity.jsonl (ações normalizadas, iguais para Claude e Codex) em data/runs/ID.
+Segredos são mascarados linha a linha antes da gravação. Execuções anteriores a esta
+versão não têm linha do tempo.
+
 ## Verificações do produto
 
 | Tipo | Exemplo de comando |
@@ -156,9 +173,29 @@ sobreposição sobre a imagem: ocupa só o que a etapa grava e some com ela.
 .\start.ps1 -Name delphi-12 -SaveImage delphi-12   # desliga e salva a imagem
 ~~~
 
-prepare-runner.cmd instala servidor SSH, Node, Git, Claude Code e Codex, desliga a
-conversão de fim de linha do Git e a atualização automática. A pasta das imagens é
-IMAGES_DIR em deploy/windows/config.env.
+prepare-runner.cmd instala servidor SSH, Node, Git, Claude Code, Codex e Python 3.12
+com Robot Framework e Pillow, desliga a conversão de fim de linha do Git, a atualização
+automática, a suspensão e a proteção de tela, e instala o **agente de sessão**
+(session-agent.cmd, que precisa estar na mesma pasta; start.ps1 copia os dois para o
+compartilhamento). Pode ser executado de novo numa imagem já preparada. A pasta das
+imagens é IMAGES_DIR em deploy/windows/config.env.
+
+**Canal de execução** (ORCH_VM_CHANNEL). Com `session`, etapas e verificações rodam na
+área de trabalho do usuário que o Windows loga automaticamente no boot: programas com
+janela aparecem, automação de interface e capturas de tela funcionam. O controlador
+grava o trabalho no compartilhamento antes de subir a VM; o agente de sessão (tarefa
+agendada no logon, versão de protocolo 1) o executa e devolve a saída por arquivos, que
+o controlador acompanha ao vivo. Sem trabalho no compartilhamento, como numa instância
+aberta por uma pessoa, o agente encerra sem fazer nada. Com `ssh`, o
+comando roda pela sessão SSH, sem área de trabalho (sessão 0); serve às imagens sem o
+agente de sessão. Uma imagem sem o agente com o canal `session` falha dizendo isso.
+
+O SSH continua instalado e ativo em todas as imagens: além de canal `ssh`, é o canal de
+supervisão. No canal `session`, se o agente não assumir o trabalho, ou se a etapa estourar
+o tempo ou terminar sem código de saída, o controlador coleta um diagnóstico por SSH
+(processos da área de trabalho com linha de comando, tarefa e log do agente, sessões) antes de destruir a VM
+e o grava, mascarado, no run.log ou na saída da verificação. A etapa nunca é repetida
+pelo SSH automaticamente: trocar de canal é configuração explícita.
 
 -SaveImage grava o disco já compactado (qemu-img convert -c): blocos vazios são
 descartados e o restante é comprimido. `.\start.ps1 -CompactImage <imagem>` recompacta
@@ -180,6 +217,7 @@ ORCH_VM_IMAGES_DIR=D:/Windows_vm
 | ORCH_VM_USER / ORCH_VM_PASSWORD | Docker / admin | Usuário do Windows criado pelo template |
 | ORCH_VM_NETWORK | vazio | Rede Docker entre controlador e VMs; o compose já define |
 | ORCH_VM_CONTAINER_IMAGE | dockurr/windows | Imagem do container que hospeda a VM |
+| ORCH_VM_CHANNEL | session | `session` (área de trabalho; exige o agente de sessão na imagem) ou `ssh` (sessão 0, para imagens sem o agente) |
 
 As verificações do produto são executadas pelo **cmd**, dentro de C:\w\workspace,
 como um arquivo .cmd: várias linhas são aceitas e o código de saída decide o gate.
@@ -193,9 +231,11 @@ similares) nunca entra na entrega, mesmo sem .gitignore no produto. Arquivos já
 versionados continuam valendo: alterá-los entra no patch normalmente.
 
 Requisitos e limites: virtualização (KVM) no host Docker; a VM tem saída de rede e o
-agente é administrador dentro dela; a senha do Windows é a do template, alcançável
-somente a partir do host. Cada verificação sobe a sua VM (cerca de 20 a 35 segundos
-de boot no teste inicial). Licenças do Windows e do toolchain são do operador.
+agente é administrador dentro dela; a senha do Windows (e do SSH) é a fixa do template,
+alcançável somente a partir do host, pendência de endurecimento registrada em
+docs/ARQUITETURA.md. Cada verificação sobe a sua VM (cerca de 20 a 35 segundos de boot
+pelo SSH; veja os tempos do canal `session` em docs/VALIDACAO.md). Licenças do Windows e
+do toolchain são do operador.
 
 ## API
 
@@ -238,6 +278,8 @@ Mesma chave com outro conteúdo responde 409. Chaves são isoladas por acesso de
 | GET | /api/v1/demands/{id} | Pedido, execuções, gates e eventos |
 | GET | /api/v1/runs/{id}/artifacts | Lista de evidências para download |
 | GET | /api/v1/runs/{id}/artifacts/{arquivo} | Baixar evidência autenticada |
+| GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
+| GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
 | POST | /api/v1/demands/{id}/pause | Pausar e preservar artefatos |
 | POST | /api/v1/demands/{id}/retry | Retomar com nova sessão |
 | POST | /api/v1/demands/{id}/cancel | Cancelar sem apagar entregas |
@@ -283,6 +325,9 @@ $env:ORCH_DOCKER_TEST='1'
 go test -v ./internal/engine -run TestDockerPipeline -count=1
 ~~~
 
+go test também roda o adaptador com node sobre saídas gravadas de Claude (stream-json) e
+Codex (internal/runner/testdata), com uma CLI falsa; sem node, esses testes são pulados.
+
 Somente a imagem de teste troca as CLIs por fixtures determinísticas. O teste passa
 pelos adaptadores reais, executa node --test, faz push em Git temporário e confere
 o contrato de publicação. As APIs GitHub/GitLab/Azure têm testes HTTP locais.
@@ -292,6 +337,10 @@ Chamadas pagas a modelos e PRs reais dependem das contas configuradas.
 # VMs Windows reais, sem consumo de contas. Requer uma imagem preparada.
 $env:ORCH_WINVM_TEST='1'; $env:ORCH_VM_IMAGES_DIR='D:/Windows_vm'; $env:ORCH_VM_TEST_IMAGE='win11-runner'
 go test -v ./internal/runner -run TestWindowsVMReal -count=1 -timeout 30m
+# Canal de sessão: $env:ORCH_VM_TEST_CHANNEL='session' no teste acima; janela e captura de tela:
+go test -v ./internal/runner -run TestWindowsVMDesktop -count=1 -timeout 30m
+# Diagnóstico de imagem sem agente de sessão: $env:ORCH_VM_TEST_OLD_IMAGE='<imagem antiga>'
+go test -v ./internal/runner -run TestWindowsVMSessionWithoutAgent -count=1 -timeout 30m
 ~~~
 
 test/web.cjs valida login, cadastro de produto/agente, abertura/cancelamento de demanda,

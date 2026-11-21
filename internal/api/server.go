@@ -71,8 +71,13 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/demands", s.auth("", http.HandlerFunc(s.demands)))
 	m.Handle("POST /api/v1/demands", s.auth("write", http.HandlerFunc(s.createDemand)))
 	m.Handle("GET /api/v1/demands/{id}", s.auth("", http.HandlerFunc(s.demand)))
+	m.Handle("PUT /api/v1/demands/{id}", s.auth("write", http.HandlerFunc(s.editDemand)))
+	m.Handle("POST /api/v1/demands/{id}/cycles", s.auth("write", http.HandlerFunc(s.moreCycles)))
+	m.Handle("GET /api/v1/board", s.auth("", http.HandlerFunc(s.board)))
 	m.Handle("GET /api/v1/runs/{id}/artifacts", s.auth("", http.HandlerFunc(s.artifacts)))
 	m.Handle("GET /api/v1/runs/{id}/artifacts/{path...}", s.auth("", http.HandlerFunc(s.artifact)))
+	m.Handle("GET /api/v1/runs/{id}/activity", s.auth("", http.HandlerFunc(s.activity)))
+	m.Handle("GET /api/v1/team", s.auth("", http.HandlerFunc(s.team)))
 	m.Handle("POST /api/v1/demands/{id}/{action}", s.auth("write", http.HandlerFunc(s.control)))
 	m.Handle("GET /api/v1/tokens", s.auth("admin", http.HandlerFunc(s.tokens)))
 	m.Handle("POST /api/v1/tokens", s.auth("admin", http.HandlerFunc(s.createToken)))
@@ -338,17 +343,13 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		Description  string                `json:"description"`
 		Acceptance   string                `json:"acceptance"`
 		StageHarness map[core.Stage]string `json:"stage_harness"`
+		Paused       bool                  `json:"paused"`   // created on hold: no agent takes it until released
+		Priority     bool                  `json:"priority"` // scheduled before demands without priority
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	in.Title = strings.TrimSpace(in.Title)
-	in.Description = strings.TrimSpace(in.Description)
-	if in.Title == "" || in.Description == "" || len(in.Title) > 180 || len(in.Description) > 80000 {
-		problem(w, 400, errors.New("informe título (até 180 caracteres) e descrição (até 80.000 caracteres)"))
-		return
-	}
-	if err := core.Routing(in.StageHarness); err != nil {
+	if err := cleanRequest(&in.Title, &in.Description, in.StageHarness); err != nil {
 		problem(w, 400, err)
 		return
 	}
@@ -357,14 +358,11 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, errors.New("produto não encontrado ou inativo"))
 		return
 	}
-	routing := map[core.Stage]string{}
-	for _, st := range core.AgentStages {
-		routing[st] = p.StageHarness[st]
-		if h, ok := in.StageHarness[st]; ok {
-			routing[st] = h
-		}
+	d := core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: in.Title, Description: in.Description, Acceptance: in.Acceptance, StageHarness: routing(p, in.StageHarness), Status: "queued", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), UpdatedAt: core.Now(), RequestedBy: who(r).Name, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}, Priority: in.Priority}
+	if in.Paused {
+		d.Status = "paused"
+		d.Error = "Criada em espera; nenhum agente assume até ser liberada."
 	}
-	d := core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: in.Title, Description: in.Description, Acceptance: in.Acceptance, StageHarness: routing, Status: "queued", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), UpdatedAt: core.Now(), RequestedBy: who(r).Name, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}}
 	key := r.Header.Get("Idempotency-Key")
 	if len(key) > 200 {
 		problem(w, 400, errors.New("Idempotency-Key excede 200 caracteres"))
@@ -386,9 +384,119 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 	if reused {
 		status = 200
 	} else {
-		s.Store.Event(d.ID, "created", "Demanda recebida de "+who(r).Name)
+		message := "Demanda recebida de " + who(r).Name
+		if in.Paused {
+			message += ", em espera"
+		}
+		if in.Priority {
+			message += ", com prioridade"
+		}
+		s.Store.Event(d.ID, "created", message+".")
 	}
 	respond(w, status, d)
+}
+
+// cleanRequest trims and validates the fields of a request shared by creation
+// and backlog edition.
+func cleanRequest(title, description *string, stageHarness map[core.Stage]string) error {
+	*title = strings.TrimSpace(*title)
+	*description = strings.TrimSpace(*description)
+	if *title == "" || *description == "" || len(*title) > 180 || len(*description) > 80000 {
+		return errors.New("informe título (até 180 caracteres) e descrição (até 80.000 caracteres)")
+	}
+	return core.Routing(stageHarness)
+}
+
+// routing applies the requested harness per stage over the product defaults.
+func routing(p core.Product, requested map[core.Stage]string) map[core.Stage]string {
+	out := map[core.Stage]string{}
+	for _, st := range core.AgentStages {
+		out[st] = p.StageHarness[st]
+		if h, ok := requested[st]; ok {
+			out[st] = h
+		}
+	}
+	return out
+}
+
+// editDemand changes the request while the demand is in the backlog.
+func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Title        string                `json:"title"`
+		Description  string                `json:"description"`
+		Acceptance   string                `json:"acceptance"`
+		StageHarness map[core.Stage]string `json:"stage_harness"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if err := cleanRequest(&in.Title, &in.Description, in.StageHarness); err != nil {
+		problem(w, 400, err)
+		return
+	}
+	d, err := s.Engine.EditBacklog(r.PathValue("id"), who(r).Name, func(d *core.Demand) ([]string, error) {
+		changed := []string{}
+		if d.Title != in.Title {
+			d.Title = in.Title
+			changed = append(changed, "título")
+		}
+		if d.Description != in.Description {
+			d.Description = in.Description
+			changed = append(changed, "descrição")
+		}
+		if d.Acceptance != in.Acceptance {
+			d.Acceptance = in.Acceptance
+			changed = append(changed, "critérios de aceite")
+		}
+		// "" and "random" both mean a draw; only a real change is recorded.
+		draw := func(m map[core.Stage]string) string {
+			out := map[core.Stage]string{}
+			for _, st := range core.AgentStages {
+				out[st] = m[st]
+				if out[st] == "" {
+					out[st] = "random"
+				}
+			}
+			return core.JSON(out)
+		}
+		if next := routing(d.Product, in.StageHarness); draw(next) != draw(d.StageHarness) {
+			d.StageHarness = next
+			changed = append(changed, "preferência de harness")
+		}
+		return changed, nil
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			problem(w, 404, errors.New("demanda não encontrada"))
+		case errors.Is(err, engine.ErrNotBacklog):
+			problem(w, 409, err)
+		default:
+			problem(w, 500, err)
+		}
+		return
+	}
+	respond(w, 200, d)
+}
+
+// moreCycles grants extra rework cycles to a demand stopped by the cycle limit.
+func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Additional int `json:"additional"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	d, err := s.Engine.MoreCycles(r.PathValue("id"), in.Additional, who(r).Name)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			problem(w, 404, errors.New("demanda não encontrada"))
+		} else {
+			problem(w, 409, err)
+		}
+		return
+	}
+	respond(w, 200, d)
 }
 func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
 	var d core.Demand
@@ -407,10 +515,10 @@ func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
 		problem(w, 500, err)
 		return
 	}
-	respond(w, 200, map[string]any{"demand": d, "runs": runs, "events": events})
+	respond(w, 200, map[string]any{"demand": d, "column": core.Column(d), "runs": runs, "events": events})
 }
 func (s *Server) control(w http.ResponseWriter, r *http.Request) {
-	if err := s.Engine.Control(r.PathValue("id"), r.PathValue("action")); err != nil {
+	if err := s.Engine.Control(r.PathValue("id"), r.PathValue("action"), who(r).Name); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			problem(w, 404, errors.New("demanda não encontrada"))
 		} else {

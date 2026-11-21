@@ -1,0 +1,19 @@
+// Replays a recorded harness output for the adapter tests. It never calls a model.
+// ORCH_FAKE_FIXTURE: recorded stdout ({{WORK}} becomes the workspace path)
+// ORCH_FAKE_REPORT:  report written to the path after -o (Codex)
+// ORCH_FAKE_ARGS:    file that receives the arguments, for inspection
+// ORCH_FAKE_EXIT:    exit code
+import fs from 'node:fs';
+const args = process.argv.slice(2);
+if (process.env.ORCH_FAKE_ARGS) fs.writeFileSync(process.env.ORCH_FAKE_ARGS, JSON.stringify(args));
+let prompt = '';
+for await (const chunk of process.stdin) prompt += chunk;
+if (!prompt) throw new Error('prompt not received on stdin');
+const work = JSON.stringify(process.env.ORCH_WORKSPACE).slice(1, -1);
+const text = fs.readFileSync(process.env.ORCH_FAKE_FIXTURE, 'utf8').replaceAll('{{WORK}}', work);
+const o = args.indexOf('-o');
+if (o >= 0 && process.env.ORCH_FAKE_REPORT) fs.writeFileSync(args[o + 1], process.env.ORCH_FAKE_REPORT);
+process.stderr.write('fake harness stderr line\n');
+// Odd-sized chunks: lines reach the adapter split between reads.
+for (let i = 0; i < text.length; i += 37) process.stdout.write(text.slice(i, i + 37));
+process.exitCode = Number(process.env.ORCH_FAKE_EXIT || 0);

@@ -1,18 +1,17 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"github.com/junsoft/orquestrador-harness/internal/core"
 	"github.com/junsoft/orquestrador-harness/internal/security"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -31,7 +30,9 @@ type Result struct {
 }
 type Executor interface {
 	Execute(context.Context, Request) (Result, error)
-	Check(context.Context, core.Demand, string, core.Check) (core.CheckResult, error)
+	// Check runs a product gate. live, when not nil, receives each redacted output
+	// line as it is produced.
+	Check(ctx context.Context, demand core.Demand, workspace string, check core.Check, live io.Writer) (core.CheckResult, error)
 	Recover(context.Context) error
 }
 type Docker struct{ Root, HostRoot, Instance string }
@@ -54,25 +55,6 @@ func (d *Docker) host(p string) (string, error) {
 	return p, nil
 }
 
-type limitedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	n := len(p)
-	left := (4 << 20) - b.b.Len()
-	if left > 0 {
-		if len(p) > left {
-			p = p[:left]
-		}
-		b.b.Write(p)
-	}
-	return n, nil
-}
-func (b *limitedBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.b.String() }
 func accessible(dir string) error {
 	return filepath.Walk(dir, func(p string, i os.FileInfo, e error) error {
 		if e != nil {
@@ -84,12 +66,12 @@ func accessible(dir string) error {
 		return nil
 	})
 }
-func (d *Docker) container(ctx context.Context, name, image string, mounts map[string]string, args []string, input string) (string, error) {
+func (d *Docker) container(ctx context.Context, name, image string, mounts map[string]string, args []string, input string, out io.Writer) error {
 	create := []string{"create", "--name", name, "--label", "orquestrador.instance=" + d.Instance, "--init", "--user", "1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256", "--memory=4g", "--cpus=2", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=1g", "--tmpfs", "/home/agent:rw,nosuid,uid=1000,gid=1000,mode=0700,size=512m", "--workdir", "/workspace", "-i", "--env", "HOME=/home/agent", "--env", "GIT_CONFIG_COUNT=1", "--env", "GIT_CONFIG_KEY_0=safe.directory", "--env", "GIT_CONFIG_VALUE_0=/workspace"}
 	for target, source := range mounts {
 		host, err := d.host(source)
 		if err != nil {
-			return "", err
+			return err
 		}
 		mount := "type=bind,source=" + host + ",target=" + strings.TrimSuffix(target, ":ro")
 		if strings.HasSuffix(target, ":ro") {
@@ -100,9 +82,9 @@ func (d *Docker) container(ctx context.Context, name, image string, mounts map[s
 	create = append(create, "--entrypoint", args[0], image)
 	create = append(create, args[1:]...)
 	cmd := exec.CommandContext(ctx, "docker", create...)
-	out, err := cmd.CombinedOutput()
+	created, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("criação do container: %s", strings.TrimSpace(string(out)))
+		return fmt.Errorf("criação do container: %s", strings.TrimSpace(string(created)))
 	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -111,17 +93,15 @@ func (d *Docker) container(ctx context.Context, name, image string, mounts map[s
 	}()
 	cmd = exec.CommandContext(ctx, "docker", "start", "-a", "-i", name)
 	cmd.Stdin = strings.NewReader(input)
-	buf := &limitedBuffer{}
-	cmd.Stdout = buf
-	cmd.Stderr = buf
+	cmd.Stdout, cmd.Stderr = splitOutput(out)
 	err = cmd.Run()
 	if ctx.Err() != nil {
-		return buf.String(), ctx.Err()
+		return ctx.Err()
 	}
 	if err != nil {
-		return buf.String(), fmt.Errorf("container terminou com erro: %w", err)
+		return fmt.Errorf("container terminou com erro: %w", err)
 	}
-	return buf.String(), nil
+	return nil
 }
 func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	root := filepath.Join(d.Root, "runs", r.Run.ID)
@@ -135,15 +115,22 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 			return Result{}, err
 		}
 	}
-	log, err := d.container(ctx, "oh-"+d.Instance+"-"+r.Run.ID, r.Demand.Product.RunnerImage, map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth}, []string{"node", "/opt/orchestrator/adapter.mjs"}, "")
-	return collect(root, out, auth, log, err, r)
+	stream, err := newRunStream(root, security.CredentialValues(r.Credential))
+	if err != nil {
+		return Result{}, err
+	}
+	err = d.container(ctx, "oh-"+d.Instance+"-"+r.Run.ID, r.Demand.Product.RunnerImage, map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth}, []string{"node", "/opt/orchestrator/adapter.mjs"}, "", stream)
+	return collect(root, out, auth, stream, err, r)
 }
-func (d *Docker) Check(ctx context.Context, demand core.Demand, workspace string, c core.Check) (core.CheckResult, error) {
+func (d *Docker) Check(ctx context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.TimeoutSeconds)*time.Second)
 	defer cancel()
-	log, err := d.container(ctx, "oh-"+d.Instance+"-check-"+core.ID(), demand.Product.RunnerImage, map[string]string{"/workspace": workspace}, []string{"/bin/sh", "-lc", c.Command}, "")
-	r := core.CheckResult{Name: c.Name, Kind: c.Kind, Command: c.Command, Passed: err == nil, Output: security.Redact(tail(log, 16000)), DurationMS: time.Since(start).Milliseconds()}
+	// Gates receive no run credential: the generic secret patterns still apply.
+	stream := NewStream(nil, live)
+	err := d.container(ctx, "oh-"+d.Instance+"-check-"+core.ID(), demand.Product.RunnerImage, map[string]string{"/workspace": workspace}, []string{"/bin/sh", "-lc", c.Command}, "", stream)
+	stream.Close()
+	r := core.CheckResult{Name: c.Name, Kind: c.Kind, Command: c.Command, Passed: err == nil, Output: stream.Tail(16000), DurationMS: time.Since(start).Milliseconds()}
 	if err != nil {
 		r.Output += "\n" + err.Error()
 	}

@@ -2,6 +2,7 @@
 rem Prepara um Windows para ser usado como runner do orquestrador.
 rem Execute como administrador dentro da VM (ex.: \\host.lan\Data\prepare-runner.cmd)
 rem e depois salve a imagem com start.ps1 -SaveImage. Pode ser executado mais de uma vez.
+rem session-agent.cmd deve estar na mesma pasta (start.ps1 copia os dois para o compartilhamento).
 setlocal
 set LOG=C:\OEM\runner.log
 if not exist C:\OEM mkdir C:\OEM
@@ -30,6 +31,14 @@ set "PATH=%PATH%;%ProgramFiles%\nodejs;%ProgramFiles%\Git\cmd"
 call npm config set prefix "%ProgramFiles%\nodejs" --location=global >> %LOG% 2>&1
 call npm install -g @anthropic-ai/claude-code @openai/codex >> %LOG% 2>&1
 
+rem Python 3 no PATH de todos os usuarios, com Robot Framework e Pillow (automacao de interface).
+"%ProgramData%\chocolatey\bin\choco.exe" install -y --no-progress python312 >> %LOG% 2>&1
+call "%ProgramData%\chocolatey\bin\RefreshEnv.cmd" >nul 2>&1
+set "PATH=%PATH%;%ProgramFiles%\nodejs;%ProgramFiles%\Git\cmd"
+python -m pip install --upgrade --no-warn-script-location robotframework pillow >> %LOG% 2>&1
+python -c "import sys, robot, PIL; print(sys.version)" >> %LOG% 2>&1
+if errorlevel 1 echo [%date% %time%] Python, robotframework ou pillow indisponivel >> %LOG%
+
 rem Git nao converte fim de linha nem recusa caminhos longos; o patch e calculado no controlador.
 git config --system core.autocrlf false >> %LOG% 2>&1
 git config --system core.longpaths true >> %LOG% 2>&1
@@ -44,6 +53,20 @@ rem A VM de cada etapa e descartavel: atualizacao automatica so consome tempo e 
 reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU /v NoAutoUpdate /t REG_DWORD /d 1 /f >> %LOG% 2>&1
 powercfg /change standby-timeout-ac 0 >> %LOG% 2>&1
 powercfg /change monitor-timeout-ac 0 >> %LOG% 2>&1
+powercfg /change standby-timeout-dc 0 >> %LOG% 2>&1
+powercfg /change monitor-timeout-dc 0 >> %LOG% 2>&1
+powercfg /hibernate off >> %LOG% 2>&1
+reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 0 /f >> %LOG% 2>&1
+
+rem Agente de sessao: no logon automatico do usuario da VM, executa na area de trabalho o
+rem trabalho que o controlador deixou no compartilhamento (session-agent.cmd, protocolo 1).
+copy /y "%~dp0session-agent.cmd" C:\OEM\session-agent.cmd >> %LOG% 2>&1
+if errorlevel 1 (
+  echo session-agent.cmd deve estar na mesma pasta deste script.
+  echo [%date% %time%] session-agent.cmd ausente >> %LOG%
+  exit /b 1
+)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$u = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon').DefaultUserName; if (-not $u) { $u = $env:USERNAME }; $a = New-ScheduledTaskAction -Execute 'C:\Windows\System32\cmd.exe' -Argument '/c C:\OEM\session-agent.cmd'; $t = New-ScheduledTaskTrigger -AtLogOn -User $u; $p = New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Highest; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew; Register-ScheduledTask -TaskName 'Orquestrador Sessao' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null; 'agente de sessao instalado para ' + $u" >> %LOG% 2>&1
 
 echo [%date% %time%] fim >> %LOG%
 echo pronto> C:\OEM\runner-ready.txt

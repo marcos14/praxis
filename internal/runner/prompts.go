@@ -9,8 +9,8 @@ func Prompt(d core.Demand, stage core.Stage, analysis *core.Report) string {
 	work, out, patch, note := "/workspace", "/out", "/input/change.patch", ""
 	if d.Product.Windows() {
 		work, out, patch = `C:\w\workspace`, `C:\w\out`, `C:\w\input\change.patch`
-		note = "\nA máquina é um Windows descartável: use cmd ou PowerShell e o toolchain já instalado nela." +
-			"\nA sessão não é interativa (sessão 0): janelas não são exibidas e não há automação de interface. É uma limitação conhecida do ambiente: registre-a em findings e valide pelas verificações automatizadas; sozinha, ela não justifica blocked."
+		// The executor appends the kind of session (windowsSessionNote): it depends on its channel.
+		note = "\nA máquina é um Windows descartável: use cmd ou PowerShell e o toolchain já instalado nela."
 	}
 	base := fmt.Sprintf(`Você é um integrante de um time de engenharia. Sua etapa é %s.
 Execute trabalho real. A resposta final deve obedecer ao schema JSON fornecido.
@@ -58,4 +58,12 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 	return base
 }
 
-const ReportSchema = `{"type":"object","additionalProperties":false,"required":["verdict","summary","plan","assumptions","findings","evidence","tests"],"properties":{"verdict":{"type":"string","enum":["passed","changes_requested","blocked"]},"summary":{"type":"string"},"plan":{"type":"array","items":{"type":"string"}},"assumptions":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"string"}},"evidence":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["criterion","action","result","artifact"],"properties":{"criterion":{"type":"string"},"action":{"type":"string"},"result":{"type":"string"},"artifact":{"type":"string"}}}},"tests":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","command","status"],"properties":{"name":{"type":"string"},"command":{"type":"string"},"status":{"type":"string","enum":["passed","failed","not_run"]}}}}}}`
+// windowsSessionNote tells the agent whether the Windows session has a desktop.
+func windowsSessionNote(desktop bool) string {
+	if desktop {
+		return "\n\nSESSÃO DO WINDOWS\nVocê roda na área de trabalho do usuário logado na VM (sessão interativa): programas com janela são exibidos, e automação de interface e capturas de tela funcionam. As verificações do produto rodam no mesmo tipo de sessão. Feche os programas que abrir; não há ninguém para responder a diálogos, e uma janela modal à espera de resposta prende a etapa até o tempo limite."
+	}
+	return "\n\nSESSÃO DO WINDOWS\nA sessão não é interativa (sessão 0): janelas não são exibidas e não há automação de interface. É uma limitação conhecida do ambiente: registre-a em findings e valide pelas verificações automatizadas; sozinha, ela não justifica blocked."
+}
+
+const ReportSchema =`{"type":"object","additionalProperties":false,"required":["verdict","summary","plan","assumptions","findings","evidence","tests"],"properties":{"verdict":{"type":"string","enum":["passed","changes_requested","blocked"]},"summary":{"type":"string"},"plan":{"type":"array","items":{"type":"string"}},"assumptions":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"string"}},"evidence":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["criterion","action","result","artifact"],"properties":{"criterion":{"type":"string"},"action":{"type":"string"},"result":{"type":"string"},"artifact":{"type":"string"}}}},"tests":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","command","status"],"properties":{"name":{"type":"string"},"command":{"type":"string"},"status":{"type":"string","enum":["passed","failed","not_run"]}}}}}}`

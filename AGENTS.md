@@ -59,3 +59,16 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
 11. Saída de compilação não versionada fica fora da entrega em produtos Windows por
     exclusão no snapshot (gitops.WindowsBuildOutput), sem depender do .gitignore do produto.
 12. Verificações de produtos Windows rodam pelo cmd; PowerShell é chamado pelo comando.
+13. 2026-11-21: atividade ao vivo. O formato de cada harness fica só no adaptador, que
+    emite eventos normalizados (`@@orch-activity {json}`) no mesmo stdout da saída bruta.
+    O controlador grava run.log e activity.jsonl por linha completa e mascarada (nunca
+    por bloco de leitura) e repete o mascaramento no fim com a credencial renovada.
+    O painel consulta por polling curto; as rotas são somente leitura e abertas ao viewer.
+    Claude roda com --output-format stream-json --verbose.
+14. 2026-11-21: canal de sessão nas VMs Windows (ORCH_VM_CHANNEL=session|ssh). Etapas e
+    gates rodam na área de trabalho do usuário logado no boot, por arquivos no
+    compartilhamento. A imagem guarda só um bootstrap versionado (session-agent.cmd,
+    tarefa no logon); script da etapa e adaptador vêm do controlador a cada boot. O SSH
+    fica em todas as imagens como canal antigo selecionável e como supervisão: em falha
+    do canal de sessão, diagnóstico por SSH vai mascarado para o log. Nunca reexecutar a
+    etapa pelo SSH automaticamente; trocar de canal é configuração explícita.

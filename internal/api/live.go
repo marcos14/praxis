@@ -1,0 +1,149 @@
+package api
+
+import (
+	"errors"
+	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/orquestrador-harness/internal/engine"
+	"github.com/junsoft/orquestrador-harness/internal/runner"
+	"github.com/junsoft/orquestrador-harness/internal/store"
+	"net/http"
+	"sort"
+	"strconv"
+	"time"
+)
+
+// Live views are read-only and answered by polling: each response is short, which
+// keeps them within the server's write timeout.
+
+const activityPage = 500
+
+// activity returns the events of a run with seq greater than ?after=.
+func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
+	var run core.Run
+	if err := s.Store.Get("run", r.PathValue("id"), &run); err != nil {
+		problem(w, 404, errors.New("execução não encontrada"))
+		return
+	}
+	after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+	after = max(after, 0)
+	events, err := runner.ReadActivity(runner.ActivityPath(s.Engine.Root, run.ID), after, activityPage)
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	next := after
+	if len(events) > 0 {
+		next = events[len(events)-1].Seq
+	}
+	var agent core.Agent
+	s.Store.Get("agent", run.AgentID, &agent)
+	respond(w, 200, map[string]any{"run_id": run.ID, "demand_id": run.DemandID, "stage": run.Stage, "harness": run.Harness, "agent": agent.Name, "status": run.Status, "started_at": run.StartedAt, "finished_at": run.FinishedAt, "events": events, "next": next, "more": len(events) == activityPage})
+}
+
+type teamDemand struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Product string `json:"product"`
+}
+type teamAgent struct {
+	ID            string           `json:"id"`
+	Name          string           `json:"name"`
+	Harness       string           `json:"harness"`
+	Model         string           `json:"model"`
+	Roles         []core.Stage     `json:"roles"`
+	State         string           `json:"state"` // working, preparing, idle, paused, disabled
+	CooldownUntil string           `json:"cooldown_until,omitempty"`
+	Note          string           `json:"note,omitempty"`
+	Demand        *teamDemand      `json:"demand,omitempty"`
+	Stage         core.Stage       `json:"stage,omitempty"`
+	RunID         string           `json:"run_id,omitempty"`
+	StartedAt     string           `json:"started_at,omitempty"`
+	Last          *runner.Activity `json:"last,omitempty"`
+}
+type teamGate struct {
+	engine.LiveGate
+	Demand *teamDemand `json:"demand"`
+}
+
+// team summarizes what every registered agent is doing now, plus running gates.
+// It exposes no credential reference.
+func (s *Server) team(w http.ResponseWriter, r *http.Request) {
+	agents, err := store.List[core.Agent](s.Store, "agent")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	runs, err := store.List[core.Run](s.Store, "run")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	// Recovery marks interrupted runs at startup, so a running run is in progress.
+	running := map[string]core.Run{}
+	for _, run := range runs {
+		if run.Status == "running" {
+			running[run.AgentID] = run
+		}
+	}
+	demands, gates := s.Engine.Live()
+	cache := map[string]*core.Demand{}
+	demand := func(id string) *core.Demand {
+		if d, ok := cache[id]; ok {
+			return d
+		}
+		var d core.Demand
+		if s.Store.Get("demand", id, &d) != nil {
+			cache[id] = nil
+			return nil
+		}
+		cache[id] = &d
+		return &d
+	}
+	summary := func(d *core.Demand) *teamDemand {
+		if d == nil {
+			return nil
+		}
+		return &teamDemand{ID: d.ID, Title: d.Title, Product: d.Product.Name}
+	}
+	working := map[string]string{}
+	for demandID, agentID := range demands {
+		if agentID != "" {
+			working[agentID] = demandID
+		}
+	}
+	now := time.Now()
+	out := []teamAgent{}
+	for _, a := range agents {
+		t := teamAgent{ID: a.ID, Name: a.Name, Harness: a.Harness, Model: a.Model, Roles: a.Roles, State: "idle", Note: a.LastError}
+		if until, err := time.Parse(time.RFC3339Nano, a.CooldownUntil); err == nil && until.After(now) {
+			t.State, t.CooldownUntil = "paused", a.CooldownUntil
+		}
+		if !a.Enabled {
+			t.State = "disabled"
+		}
+		if run, ok := running[a.ID]; ok {
+			t.State, t.Stage, t.RunID, t.StartedAt = "working", run.Stage, run.ID, run.StartedAt
+			t.Demand = summary(demand(run.DemandID))
+			t.Last = runner.LastActivity(runner.ActivityPath(s.Engine.Root, run.ID))
+		} else if demandID, ok := working[a.ID]; ok {
+			// Reserved by the scheduler; the workspace or snapshot is still being prepared.
+			if d := demand(demandID); d != nil {
+				t.State, t.Stage, t.StartedAt, t.Demand = "preparing", d.Stage, d.UpdatedAt, summary(d)
+			}
+		}
+		out = append(out, t)
+	}
+	order := map[string]int{"working": 0, "preparing": 1, "idle": 2, "paused": 3, "disabled": 4}
+	sort.SliceStable(out, func(i, j int) bool {
+		if order[out[i].State] != order[out[j].State] {
+			return order[out[i].State] < order[out[j].State]
+		}
+		return out[i].Name < out[j].Name
+	})
+	liveGates := []teamGate{}
+	for _, g := range gates {
+		liveGates = append(liveGates, teamGate{LiveGate: g, Demand: summary(demand(g.DemandID))})
+	}
+	sort.Slice(liveGates, func(i, j int) bool { return liveGates[i].StartedAt < liveGates[j].StartedAt })
+	respond(w, 200, map[string]any{"now": now.UTC().Format(time.RFC3339Nano), "agents": out, "gates": liveGates})
+}

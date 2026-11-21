@@ -92,6 +92,42 @@ não exibe janelas (sessão 0).
 Não verificado: publicação com PR real; controlador em Docker com demanda Windows;
 teste de interface gráfica, impossível pela sessão SSH.
 
+### Canal de sessão (2026-11-21)
+
+Imagem delphi12-session: disco de sobreposição sobre delphi12-runner (sem alterá-la) com
+o prepare-runner.cmd atual (agente de sessão, Python 3.12.10, Robot Framework 7.5.1,
+Pillow 13.0.0); 4,5 GB, ainda não compactada. prepare-runner levou 4 min na primeira
+execução e 1,5 min na segunda (idempotente).
+
+| Verificação | Resultado |
+|---|---|
+| Agente de sessão assume o trabalho na sessão 1 (console, usuário Docker) | Aprovado |
+| Gate abre o Bloco de Notas visível e tira captura da tela 1280x800 (PowerShell e Pillow) que volta ao workspace | Aprovado |
+| Gate simples com boot, canal session (delphi12-session) | Aprovado; 31 a 38 s |
+| Gate simples com boot, canal ssh (delphi12-runner) | Aprovado; 20 a 22 s |
+| Arquivos de ida e volta, VM nova a cada gate, código de saída preservado | Aprovado nos dois canais |
+| Limite de tempo encerra a VM e remove o container | Aprovado nos dois canais |
+| Saída ao vivo: linhas a cada 3 s chegam com 0,5 a 1,7 s de atraso, nos mesmos intervalos | Aprovado (2 execuções) |
+| stdout e stderr separados; segredo cortado entre gravações mascarado | Aprovado (teste unitário com o protocolo de arquivos) |
+| Adaptador lança Claude Code e Codex na sessão; provedores recusam a chave inválida | Aprovado; 58 a 60 s e 75 a 78 s com boot (ssh: 39 s e 58 s) |
+| Imagem sem agente (delphi12-runner) no canal session | Falha em 3,4 min dizendo que falta o agente; o diagnóstico por SSH mostra a sessão 1 ativa e a tarefa inexistente |
+| Gate que estoura o tempo no canal session | VM encerrada; diagnóstico por SSH mostra o PING.EXE do gate ainda em execução e o log do agente |
+
+O atraso da saída ao vivo foi medido contra o relógio do convidado, que estava 3 horas à
+frente do relógio do host (as respostas dos provedores tinham o horário da VM).
+
+Demanda real no canal session (contas Claude e Codex, imagem delphi12-session): "Quantidade
+de livros no título da janela" passou por análise, desenvolvimento, testes com gates e
+revisão no primeiro ciclo, em 18,5 min, e parou na publicação por falta de credencial de
+PR, como esperado. Análise, testes e revisão conferiram o título na janela real da
+aplicação (MainWindowTitle e UI Automation), o que o canal ssh não permitia. As etapas de
+teste e revisão levaram cerca de 6 min cada, contra 2 a 4 min na demanda anterior pelo
+ssh: os agentes escreveram a automação de interface à mão, com tentativas falhas. Depois
+desta rodada o canal session passou a ser o padrão.
+
+Não verificado: teste Robot Framework de uma aplicação Delphi; controlador em Docker com
+o canal session; várias VMs de sessão simultâneas; a imagem delphi12-session compactada.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

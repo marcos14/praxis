@@ -269,9 +269,10 @@ if (-not $inst.WEB_PORT -or -not $inst.RDP_PORT) {
 Write-EnvFile $InstEnv $inst
 
 # Deixa o preparo de runner do orquestrador ao alcance da VM: \\host.lan\Data\prepare-runner.cmd
+# (com o agente de sessao, session-agent.cmd, que ele instala).
 $Shared = Join-Path $Root 'shared'
 New-Item -ItemType Directory -Path $Shared -Force | Out-Null
-Copy-Item (Join-Path $Root 'runner\prepare-runner.cmd') $Shared -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $Root 'runner\*.cmd') $Shared -Force -ErrorAction SilentlyContinue
 
 Write-Step 'Verificando KVM...'
 Enable-Kvm
