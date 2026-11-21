@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/junsoft/orquestrador-harness/internal/core"
 	"github.com/junsoft/orquestrador-harness/internal/engine"
 	"github.com/junsoft/orquestrador-harness/internal/forge"
@@ -15,6 +17,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,6 +77,10 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/demands/{id}", s.auth("", http.HandlerFunc(s.demand)))
 	m.Handle("PUT /api/v1/demands/{id}", s.auth("write", http.HandlerFunc(s.editDemand)))
 	m.Handle("POST /api/v1/demands/{id}/cycles", s.auth("write", http.HandlerFunc(s.moreCycles)))
+	m.Handle("GET /api/v1/demands/{id}/attachment", s.auth("", http.HandlerFunc(s.downloadAttachment)))
+	m.Handle("PUT /api/v1/demands/{id}/attachment", s.auth("write", http.HandlerFunc(s.replaceAttachment)))
+	m.Handle("DELETE /api/v1/demands/{id}/attachment", s.auth("write", http.HandlerFunc(s.removeAttachment)))
+	m.Handle("GET /api/v1/limits", s.auth("", http.HandlerFunc(s.limits)))
 	m.Handle("GET /api/v1/board", s.auth("", http.HandlerFunc(s.board)))
 	m.Handle("GET /api/v1/runs/{id}/artifacts", s.auth("", http.HandlerFunc(s.artifacts)))
 	m.Handle("GET /api/v1/runs/{id}/artifacts/{path...}", s.auth("", http.HandlerFunc(s.artifact)))
@@ -346,6 +354,17 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		Paused       bool                  `json:"paused"`   // created on hold: no agent takes it until released
 		Priority     bool                  `json:"priority"` // scheduled before demands without priority
 	}
+	// With an attachment the request is multipart: the same JSON in "demand", the zip in "attachment".
+	var up *upload
+	if multipartRequest(r) {
+		var body []byte
+		var ok bool
+		if up, body, ok = s.receive(w, r, true); !ok {
+			return
+		}
+		defer up.discard()
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	if !decode(w, r, &in) {
 		return
 	}
@@ -371,7 +390,20 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 	if key != "" {
 		key = who(r).ID + ":" + key
 	}
-	d, reused, err := s.Store.CreateDemand(d, key, security.Hash(core.JSON(in)))
+	hash := security.Hash(core.JSON(in))
+	if up != nil {
+		// The zip is in place before the demand exists: no agent can take it without the file.
+		hash = security.Hash(core.JSON(in) + "\nattachment " + up.meta.SHA256)
+		if err := s.attach(&d, up, who(r).Name); err != nil {
+			problem(w, 500, err)
+			return
+		}
+	}
+	dir := filepath.Dir(core.AttachmentPath(s.Engine.Root, d))
+	d, reused, err := s.Store.CreateDemand(d, key, hash)
+	if up != nil && (err != nil || reused) {
+		os.RemoveAll(dir) // not created, or an idempotent repetition of an existing demand
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrIdempotency) {
 			problem(w, 409, err)
@@ -390,6 +422,9 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.Priority {
 			message += ", com prioridade"
+		}
+		if d.Attachment != nil {
+			message += fmt.Sprintf(", com anexo %s (%d arquivo(s))", d.Attachment.Name, d.Attachment.Files)
 		}
 		s.Store.Event(d.ID, "created", message+".")
 	}

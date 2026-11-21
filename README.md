@@ -151,7 +151,8 @@ que falhou, sem conta elegível, produto inativo; limite de ciclos aparece em "A
 desenvolvimento", que é para onde a demanda volta se ganhar mais ciclos. Canceladas saem
 do fluxo e aparecem com o filtro "Mostrar canceladas".
 
-Ao abrir um card: pedido, ações e a linha do tempo completa (criação, cada etapa com quem,
+Cards com anexo mostram a marca "anexo". Ao abrir um card: pedido, anexo (nome, tamanho,
+arquivos e download; trocar ou remover enquanto estiver no Backlog), ações e a linha do tempo completa (criação, cada etapa com quem,
 quando, duração, veredito e resumo, gates, devoluções com o motivo, ações humanas com o
 nome de quem agiu e erros). De cada etapa é possível abrir a atividade da execução.
 Ações (requester e admin; viewer só acompanha): priorizar ou remover prioridade, pausar,
@@ -353,6 +354,40 @@ Content-Type: application/json
 {"title": "…", "description": "…", "acceptance": "…", "stage_harness": {"development": "codex"}}
 ~~~
 
+### Anexo (material de apoio)
+
+Uma demanda pode levar um arquivo .zip com logs, prints, exemplos ou protótipos. Os
+agentes de análise, desenvolvimento, testes e homologação recebem o conteúdo extraído,
+somente para consulta, fora do código (/input/anexos no container, C:\w\input\anexos na
+VM Windows); os gates não recebem. Não inclua senhas, tokens nem dados pessoais
+desnecessários: o conteúdo não é mascarado e fica visível a todos que podem ler a demanda.
+
+Para criar com anexo, envie multipart/form-data com o mesmo JSON no campo `demand` e o
+zip no campo `attachment`. A demanda e o anexo são gravados juntos: um agente nunca
+começa sem o anexo. Idempotency-Key considera também o conteúdo do zip.
+
+~~~bash
+curl -X POST https://orquestrador.exemplo/api/v1/demands \
+  -H "Authorization: Bearer CHAVE" \
+  -H "Idempotency-Key: minha-demanda-124" \
+  -F 'demand={"product_id":"ID_DO_PRODUTO","title":"Erro 500 ao salvar pedido","description":"Logs e print no anexo."};type=application/json' \
+  -F "attachment=@material.zip;type=application/zip"
+~~~
+
+Enquanto a demanda está no Backlog, o anexo pode ser incluído ou trocado
+(PUT /api/v1/demands/{id}/attachment, multipart com o campo `attachment`) e removido
+(DELETE na mesma rota); depois que um agente assume, essas rotas respondem 409 e o anexo
+fica preservado como o pedido. Cada inclusão, troca ou remoção entra na linha do tempo com
+o nome de quem agiu. GET na mesma rota baixa o zip; GET /api/v1/limits informa os limites.
+
+Validação no envio: zip legível e sem senha; até ORCH_ATTACHMENT_MAX_MB (padrão 50 MB)
+compactado, cinco vezes esse valor descompactado e 500 arquivos. São recusados caminhos
+absolutos ou com "..", links simbólicos, nomes repetidos (ignorando maiúsculas), nomes
+inválidos no Windows (CON, NUL, `: * ? " < > |`, ponto ou espaço no fim) e caminhos com
+mais de 200 caracteres. Excesso de tamanho responde 413; os demais problemas, 400 com o
+motivo. O envio tem prazo proporcional ao limite (pelo menos 64 KiB/s); as outras rotas
+mantêm o limite de 30 s do servidor.
+
 Quando a demanda parou por "Limite de ciclos atingido", POST /api/v1/demands/{id}/cycles
 com {"additional": 2} (1 a 10) a devolve ao desenvolvimento com os achados pendentes;
 o novo limite vale só para ela. Nesse estado, retry é recusado.
@@ -366,9 +401,12 @@ o novo limite vale só para ela. Nesse estado, retry é recusado.
 | PUT | /api/v1/products/{id} | Atualizar configuração para novas demandas |
 | GET / POST | /api/v1/agents | Listar / cadastrar conta |
 | PUT | /api/v1/agents/{id} | Atualizar conta ou rotacionar credencial |
-| GET / POST | /api/v1/demands | Listar / abrir demanda |
+| GET / POST | /api/v1/demands | Listar / abrir demanda (JSON, ou multipart com anexo) |
 | GET | /api/v1/demands/{id} | Pedido, coluna do quadro, execuções, gates e eventos |
 | PUT | /api/v1/demands/{id} | Editar o pedido enquanto está no Backlog (requester/admin) |
+| GET | /api/v1/demands/{id}/attachment | Baixar o zip anexado (qualquer papel) |
+| PUT / DELETE | /api/v1/demands/{id}/attachment | Incluir ou trocar / remover o anexo enquanto está no Backlog (requester/admin) |
+| GET | /api/v1/limits | Limites do anexo |
 | GET | /api/v1/board | Quadro: colunas, cards (dono atual, etapas anteriores, tags, motivo de atenção, ações permitidas) e nomes dos agentes |
 | GET | /api/v1/runs/{id}/artifacts | Lista de evidências para download |
 | GET | /api/v1/runs/{id}/artifacts/{arquivo} | Baixar evidência autenticada |
@@ -402,6 +440,8 @@ A rotação do segredo referenciado continua possível.
 - Reinício interrompe containers antigos desta instalação e retoma a etapa persistida
   com sessão nova. Um chat aberto não é necessário.
 - Artefatos ficam em data/runs/ID. Não há limpeza automática nesta versão.
+- Anexos ficam em data/attachments/ID-DA-DEMANDA (fora do banco); inclua a pasta no
+  backup. ORCH_ATTACHMENT_MAX_MB (padrão 50) limita o zip enviado.
 - HTTP fica no loopback por padrão. Para acesso em rede, use proxy TLS e
   ORCH_PUBLIC_URL=https://...; o cookie passa a usar Secure.
 

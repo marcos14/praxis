@@ -33,6 +33,7 @@ const icons = {
  pause:'<path d="M9 5v14M15 5v14"/>',
  back:'<path d="M15 6l-6 6 6 6"/>'
 };
+icons.clip='<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1L13.3 4a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>';
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.file}</svg>`;
 const badge = status => `<span class="badge ${esc(status)}">${esc(statusNames[status] || status)}</span>`;
 const date = v => v ? new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
@@ -47,6 +48,13 @@ async function request(path, options = {}) {
   return data;
 }
 const send = (path, value, method='POST') => request(path,{method,body:JSON.stringify(value)});
+// Multipart upload (zip attachment): the browser sets the Content-Type with its boundary.
+async function upload(path, data, method='POST'){
+  const res=await fetch('/api/v1'+path,{credentials:'same-origin',method,body:data});
+  let out={};try{out=await res.json()}catch{}
+  if(!res.ok){if(res.status===401){state.user=null;loginView();}throw new Error(out.error||'Não foi possível enviar o anexo.');}
+  return out;
+}
 function toast(text){$('#toast').textContent=text;$('#toast').classList.add('show');setTimeout(()=>$('#toast').classList.remove('show'),4500);}
 const canWrite = () => state.user && state.user.role !== 'viewer';
 const admin = () => state.user?.role === 'admin';
@@ -125,6 +133,7 @@ function detailView(){
       formDialog('Arquivos da execução','Evidências produzidas pelo agente nesta etapa.',files.length?files.map(f=>`<p><a href="${esc(f.url)}" download>${esc(f.name)}</a> <span class="muted small">${Math.ceil(f.size/1024)} KB</span></p>`).join(''):'<p class="muted">Nenhum arquivo disponível nesta execução.</p>',async()=>{},'Fechar');
     }catch(err){toast(err.message)}};
   });
+  attachmentPanel(d,state.detail.column==='backlog');
 }
 function field(label,name,value='',placeholder='',type='text'){return `<label class="field"><span>${label}</span><input type="${type}" name="${name}" value="${esc(value)}" placeholder="${esc(placeholder)}"></label>`;}
 function area(label,name,value='',placeholder=''){return `<label class="field"><span>${label}</span><textarea name="${name}" placeholder="${esc(placeholder)}">${esc(value)}</textarea></label>`;}
@@ -144,13 +153,19 @@ function demandForm(){
     field('Dê um título para a demanda','title','','Ex.: Permitir exportar o relatório de vendas')+
     area('O que precisa mudar?','description','','Conte o problema, quem é afetado e como você espera que funcione.')+
     area('Como saberemos que está pronto?','acceptance','','Ex.: O usuário consegue exportar o período selecionado. O arquivo contém as mesmas informações da tela.')+
+    `<label class="field"><span>Material de apoio (opcional)</span><input type="file" name="attachment" accept=".zip,application/zip"><small>Um arquivo .zip com logs, prints, exemplos ou protótipos para o time entender melhor o problema. ${attachmentHint} <span data-limits></span></small></label>`+
     '<label class="checkbox-label"><input type="checkbox" name="paused">Criar em espera: nenhum agente começa até alguém liberar no quadro</label>'+
     '<label class="checkbox-label"><input type="checkbox" name="priority">Prioridade: atender antes das demandas sem prioridade</label>'+
     '<div class="form-hint">Enquanto a demanda estiver no Backlog, o pedido ainda pode ser editado. Depois que um agente assumir, ele será preservado e usado em todas as etapas. O teste e a homologação serão feitos por agentes diferentes de quem desenvolveu.</div>'+
     '<details><summary>Preferência de harness por etapa (opcional)</summary>'+routingFields({},true)+'</details>',
-    async fd=>{const d=await send('/demands',{product_id:fd.get('product_id'),title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd,true),paused:fd.has('paused'),priority:fd.has('priority')});
+    async fd=>{const value={product_id:fd.get('product_id'),title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd,true),paused:fd.has('paused'),priority:fd.has('priority')};
+      // With a zip the demand and the attachment go in one request: no agent starts without it.
+      const file=fd.get('attachment');let d;
+      if(file&&file.name){await loadLimits();checkZip(file);const body=new FormData();body.append('demand',JSON.stringify(value));body.append('attachment',file);d=await upload('/demands',body);}
+      else d=await send('/demands',value);
       if(state.page!=='board')location.hash='#/demands/'+d.id;
       toast(fd.has('paused')?'Demanda criada em espera. Libere no quadro quando quiser iniciar.':'Demanda recebida. O time iniciará assim que houver uma conta disponível.');},'Enviar para o time');
+  loadLimits().then(l=>{const el=$('[data-limits]',modal);if(l&&el)el.textContent='Limite: '+l.text+'.';});
 }
 function checkRow(c={}){
   return `<div class="check-row"><div class="form-grid">${field('Nome','check_name',c.name||'','','text')}${select('Tipo','check_kind',[['unit','Testes unitários'],['api','API'],['browser','Navegação'],['build','Build'],['integration','Integração']],c.kind||'unit')}</div>${area('Comando no container','check_command',c.command||'','Ex.: npm ci && npm test')}<div class="check-row-footer"><label>Tempo limite (s) <input type="number" name="check_timeout" min="1" max="7200" value="${c.timeout_seconds||600}"></label><button type="button" class="btn text small" data-remove-check>Remover</button></div></div>`;
@@ -237,7 +252,7 @@ function holderLine(c){
 }
 function boardCard(c){
   const steps=c.steps.length?`<ul class="kc-steps">${c.steps.map(s=>`<li><span>${esc(shortStage[s.stage]||s.stage)}</span>${esc(s.agents.join(', ')||'—')}</li>`).join('')}</ul>`:'';
-  return `<article class="kcard${c.attention?' attention':''}${c.priority?' priority':''}${c.paused?' paused':''}" role="button" tabindex="0" data-card="${esc(c.id)}" aria-label="Abrir ${esc(c.title)}">${c.priority||c.paused||c.attention?`<div class="kc-tags">${boardTags(c)}</div>`:''}<h3>${esc(c.title)}</h3><div class="kc-meta">${esc(c.product)} · Ciclo ${esc(c.iteration)}/${esc(c.max_iterations)}</div>${holderLine(c)}${c.attention?`<p class="kc-reason">${esc(c.attention.reason)}</p>`:''}${steps}</article>`;
+  return `<article class="kcard${c.attention?' attention':''}${c.priority?' priority':''}${c.paused?' paused':''}" role="button" tabindex="0" data-card="${esc(c.id)}" aria-label="Abrir ${esc(c.title)}">${c.priority||c.paused||c.attention?`<div class="kc-tags">${boardTags(c)}</div>`:''}<h3>${esc(c.title)}</h3><div class="kc-meta">${esc(c.product)} · Ciclo ${esc(c.iteration)}/${esc(c.max_iterations)}${c.attachment?` · <span class="kc-att" title="Anexo: ${esc(c.attachment.name)}">${icon('clip')}anexo</span>`:''}</div>${holderLine(c)}${c.attention?`<p class="kc-reason">${esc(c.attention.reason)}</p>`:''}${steps}</article>`;
 }
 function boardView(){
   $('#content').innerHTML=head('Quadro','Cada demanda na etapa em que está agora. O time move os cards; aqui você acompanha, prioriza, pausa e libera.',newDemandButton())+
@@ -326,6 +341,7 @@ async function refreshCard(){
     `<div class="card-now">${holderLine(c)}${c.priority||c.paused?`<div class="kc-tags">${boardTags({...c,attention:null})}</div>`:''}</div>`+
     (acts?`<div class="actions card-actions">${acts}</div>`:'')+
     `<h3 class="card-section">Pedido${c.column==='backlog'?' <span class="pill">EDITÁVEL NO BACKLOG</span>':' <span class="pill">PRESERVADO</span>'}</h3><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados.')}</div>`+
+    attachmentSection(d,c.actions.includes('edit'))+
     `<h3 class="card-section">Linha do tempo</h3>${cardTimeline(data,board.agents||{})}`;
   $('#modal-title').textContent=d.title;
   $('#card-sub').textContent=`${c.product} · ${col}`;
@@ -335,6 +351,7 @@ async function refreshCard(){
   $$('details',body).forEach((x,i)=>{if(open[i])x.open=true});body.scrollTop=top;
   $$('[data-activity]',body).forEach(b=>b.onclick=()=>openActivity(b.dataset.activity,()=>openCard(id)));
   $$('[data-act]',body).forEach(b=>b.onclick=()=>cardAction(c,d,b.dataset.act,b));
+  bindAttachment(body,d,()=>{live.cardHTML='';return refreshCard()});
   tick();
 }
 async function cardAction(c,d,act,button){
@@ -356,6 +373,53 @@ function cyclesForm(d){
     field('Quantos ciclos a mais?','additional','1','','number')+'<div class="form-hint">Para passar a demanda a um desenvolvedor humano, cancele-a: o trabalho feito fica preservado na branch da demanda.</div>',
     async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/cycles',{additional:Number(fd.get('additional'))});toast('Ciclos adicionais permitidos.');setTimeout(()=>openCard(d.id),0);},'Permitir e retomar');
   const n=$('[name=additional]',modal);n.min=1;n.max=10;n.required=true;
+}
+// Attachment: support zip of the request (logs, screenshots, examples, prototypes).
+// Like the request, it changes only in the Backlog; the server checks role and state.
+let attachmentLimits=null;
+async function loadLimits(){if(!attachmentLimits){try{attachmentLimits=(await request('/limits')).attachment}catch{}}return attachmentLimits;}
+const fileSize=n=>{const f=v=>v.toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});return n>=1048576?f(n/1048576)+' MB':n>=1024?f(n/1024)+' KB':n+' bytes';};
+const attachmentHint='Não inclua senhas, tokens nem dados pessoais desnecessários: os agentes e todos que podem ler a demanda veem o conteúdo.';
+function checkZip(file){
+  if(!/\.zip$/i.test(file.name))throw new Error('Envie o material de apoio como um arquivo .zip.');
+  if(attachmentLimits&&file.size>attachmentLimits.max_zip)throw new Error('O anexo excede o limite ('+attachmentLimits.text+').');
+}
+function attachmentBlock(d,canChange){
+  const a=d.attachment;
+  const acts=canChange?`<button type="button" class="btn small" data-att="replace">${icon('clip')}${a?'Trocar anexo':'Anexar material'}</button>${a?'<button type="button" class="btn small danger" data-att="remove">Remover anexo</button>':''}`:'';
+  if(!a)return `<p class="muted small">Nenhum anexo. Logs, prints, exemplos e protótipos ajudam o time a entender o problema.</p>${acts?`<div class="actions att-actions">${acts}</div>`:''}`;
+  const shown=a.entries.slice(0,300);
+  return `<div class="att-head">${icon('clip')}<div><strong>${esc(a.name)}</strong><span>${esc(fileSize(a.size))} · ${esc(a.files)} arquivo(s) · ${esc(fileSize(a.uncompressed))} descompactados · enviado por ${esc(a.by)} em ${esc(date(a.at))}</span></div></div>`+
+    `<ul class="att-files" aria-label="Arquivos do anexo">${shown.map(f=>`<li><span>${esc(f.name)}</span><span>${esc(fileSize(f.size))}</span></li>`).join('')}</ul>${a.entries.length>shown.length?`<p class="muted small">E mais ${esc(a.entries.length-shown.length)} arquivo(s); baixe o zip para ver todos.</p>`:''}`+
+    `<div class="actions att-actions"><a class="btn small" href="/api/v1/demands/${encodeURIComponent(d.id)}/attachment" download>Baixar zip</a>${acts}</div>`;
+}
+// backlog: no agent took the demand yet; only roles that act may change the attachment.
+function attachmentSection(d,backlog){
+  const canChange=canWrite()&&backlog;
+  if(!d.attachment&&!canChange)return '';
+  return `<h3 class="card-section">Anexo <span class="pill">${backlog?'EDITÁVEL NO BACKLOG':'PRESERVADO'}</span></h3><div class="att">${attachmentBlock(d,canChange)}</div>`;
+}
+function attachmentPanel(d,backlog){
+  const anchor=$('.detail-grid > div > section'),canChange=canWrite()&&backlog;
+  if(!anchor||(!d.attachment&&!canChange))return;
+  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="attachment-panel"><div class="panel-head"><h2>Anexo</h2><span class="pill">${backlog?'EDITÁVEL NO BACKLOG':'PRESERVADO'}</span></div><div class="panel-body att">${attachmentBlock(d,canChange)}</div></section>`);
+  bindAttachment($('#attachment-panel'),d,refresh);
+}
+function bindAttachment(root,d,done){
+  if(!root)return;
+  const path='/demands/'+encodeURIComponent(d.id)+'/attachment';
+  $$('[data-att]',root).forEach(b=>b.onclick=async()=>{
+    if(b.dataset.att==='remove'){
+      if(!confirm('Remover o anexo desta demanda? O zip será apagado do controlador.'))return;
+      b.disabled=true;try{await request(path,{method:'DELETE'});toast('Anexo removido.');await done()}catch(err){toast(err.message)}finally{b.disabled=false}
+      return;
+    }
+    // Created on demand: a periodic re-render never drops the chooser while it is open.
+    const input=document.createElement('input');input.type='file';input.accept='.zip,application/zip';
+    input.onchange=async()=>{const f=input.files[0];if(!f)return;b.disabled=true;
+      try{await loadLimits();checkZip(f);const fd=new FormData();fd.append('attachment',f);toast('Enviando o anexo…');await upload(path,fd,'PUT');toast('Anexo salvo.');await done()}catch(err){toast(err.message)}finally{b.disabled=false}};
+    input.click();
+  });
 }
 // Live view: read-only polling of /team and /runs/{id}/activity. Nothing here controls an execution.
 const live={team:null,teamHTML:'',runs:{},viewing:null,card:null,cardHTML:'',skew:0,busy:false};

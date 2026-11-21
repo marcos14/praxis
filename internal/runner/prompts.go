@@ -39,6 +39,7 @@ CONTEXTO ADMINISTRADO DO PRODUTO
 VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 %s
 `, stage, work, d.CandidateSHA, out, note, d.Title, d.Description, d.Acceptance, d.Product.Instructions, core.JSON(d.Product.Checks))
+	base += attachmentSection(d)
 	switch stage {
 	case core.Analysis:
 		base += "\nAnalise o pedido e o código. Produza plano de implementação, critérios verificáveis e suposições. Não implemente. Não peça aprovação de plano. Se viável, verdict=passed."

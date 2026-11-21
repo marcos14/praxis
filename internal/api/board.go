@@ -53,6 +53,12 @@ type boardCard struct {
 	CreatedAt     string          `json:"created_at"`
 	WaitingSince  string          `json:"waiting_since"`
 	PRURL         string          `json:"pr_url,omitempty"`
+	Attachment    *boardFile      `json:"attachment,omitempty"` // the file list is in GET /demands/{id}
+}
+type boardFile struct {
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	Files int    `json:"files"`
 }
 type boardAgent struct {
 	Name    string `json:"name"`
@@ -149,6 +155,9 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			c.Note = d.Error
 		}
 		c.Actions = actions(d, active)
+		if a := d.Attachment; a != nil {
+			c.Attachment = &boardFile{Name: a.Name, Size: a.Size, Files: a.Files}
+		}
 		cards = append(cards, c)
 	}
 	respond(w, 200, map[string]any{"now": time.Now().UTC().Format(time.RFC3339Nano), "columns": core.BoardColumns, "cards": cards, "agents": names})

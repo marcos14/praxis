@@ -97,3 +97,13 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     resumo.txt à saída do gate se faltar. Gates de interface usam o tipo browser
     (Navegação). Próxima fase: pasta de configuração do produto no repositório (instruções,
     skills, kit de testes) e o kit específico do ERP.
+17. 2026-11-21: anexo da demanda. Um zip opcional de material de apoio (logs, prints,
+    exemplos, protótipos) faz parte do pedido: mesma regra de edição (só no Backlog, sob a
+    trava do motor, evento com o autor) e entregue às quatro etapas de agente, nunca aos
+    gates. Fica em data/attachments, fora do banco; na criação é gravado antes da demanda,
+    para nenhum agente começar sem ele. Validação no envio contra zip slip, zip bomb, links
+    e nomes que o Windows não cria; o conteúdo não é mascarado nem inspecionado (é
+    responsabilidade de quem envia) e fica visível a quem lê a demanda. Os agentes o
+    recebem extraído em input/anexos, fora do workspace; o prompt o trata como dado do
+    solicitante, nunca como instrução. Só as rotas de anexo estendem o prazo de leitura
+    do servidor, depois da autenticação.

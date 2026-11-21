@@ -35,7 +35,8 @@ Uma conta por execução simultânea.
 - Agent: conta, harness, funções, modelo e referência de credencial.
 - Demand: pedido (editável só no Backlog), snapshot do produto, etapa, ciclo, worktree e
   hashes; priority, started_at (primeira reserva de agente) e cycle_limit (parada pelo
-  limite de ciclos, com os achados pendentes em feedback).
+  limite de ciclos, com os achados pendentes em feedback); attachment (descrição do zip
+  de apoio: nome, tamanhos, lista de arquivos, sha256, autor; o zip fica no disco).
 - Run: identidade, etapa, commit de entrada/saída, parecer e resultados dos gates.
   Em disco (data/runs/ID): run.log e activity.jsonl, gravados durante a execução.
 - Event: trilha cronológica.
@@ -54,6 +55,9 @@ versionadas, preservando dados e snapshots das demandas.
 | Desenvolvimento | sim | sim | não | snapshot | se reprovado |
 | Testes | sim | não | não | snapshot | não |
 | Revisão | sim | não | não | snapshot + diff | não |
+
+O anexo do solicitante faz parte do pedido: as quatro etapas o recebem, inclusive o teste
+independente.
 
 Cada snapshot é um novo repositório de um commit, sem remote, histórico ou sessões
 anteriores. Relatórios ficam fora do código. Instruções versionadas do produto
@@ -83,7 +87,7 @@ Gates e teste independente precisam desafiar as hipóteses da implementação.
 | Montagem no runner | Conteúdo |
 |---|---|
 | /workspace | snapshot da etapa |
-| /input (leitura) | pedido, schema, configuração e diff permitido |
+| /input (leitura) | pedido, schema, configuração, diff permitido e anexo extraído (/input/anexos) |
 | /out | parecer e evidências |
 | /auth | credencial da conta, apagada após uso |
 | /home/agent e /tmp | tmpfs descartado ao encerrar |
@@ -118,7 +122,8 @@ flowchart LR
   idioma diferentes fariam o container reinstalar o Windows em vez de iniciar.
 - **Arquivos:** a pasta de controle da execução vira \\host.lan\Data; workspace,
   input (leitura), output e auth são montados abaixo dela. Um gate enxerga apenas
-  o workspace. run.cmd copia tudo para C:\w, executa e copia de volta workspace,
+  o workspace. run.cmd copia tudo para C:\w (a entrada com robocopy /E, o que leva as
+  subpastas, como input\anexos), executa e copia de volta workspace,
   evidências e sessão renovada do Codex. As CLIs não gravam direto no compartilhamento.
 - **Canal session (padrão):** o comando roda na área de trabalho do
   usuário que o Windows loga no boot (sessão 1), onde janelas aparecem. A imagem só tem
@@ -285,6 +290,41 @@ flowchart LR
 - **Mais ciclos:** altera max_iterations apenas no snapshot do produto guardado na
   demanda e reaproveita o mesmo caminho de retrabalho (ciclo + 1, etapa development).
 
+## Anexos da demanda
+
+- **Envio:** multipart/form-data em POST /api/v1/demands (campos `demand`, o mesmo JSON,
+  e `attachment`, o zip) e PUT /api/v1/demands/{id}/attachment; DELETE remove. O servidor
+  grava o upload em data/attachments/.upload, valida (internal/attachment) e só então o
+  move para data/attachments/ID-DA-DEMANDA/ID-DO-ANEXO.zip. Na criação o arquivo está no
+  lugar antes de a demanda existir no banco: o Tick nunca a encontra sem o zip. Troca e
+  remoção passam por engine.EditBacklog (mesma trava e mesma regra core.InBacklog da
+  edição do pedido) e registram evento edited com o nome do acesso; o zip anterior é
+  apagado depois de gravada a demanda, e o novo, se a gravação falhar.
+- **Validação:** zip legível, sem senha, deflate ou store; ORCH_ATTACHMENT_MAX_MB (padrão
+  50) para o arquivo, cinco vezes isso descompactado (tamanhos declarados conferidos antes
+  e bytes reais durante a leitura de cada entrada, com CRC) e até 500 arquivos. Recusa
+  caminhos absolutos, "..", links simbólicos e outros tipos especiais, nomes repetidos sem
+  diferenciar maiúsculas, arquivo e pasta com o mesmo nome, nomes que o Windows não cria
+  e caminhos acima de 200 caracteres (cabem em C:\w\input\anexos sem passar de MAX_PATH).
+  Nomes fora de UTF-8 são recusados com orientação para recompactar.
+- **Tempo de envio:** o servidor mantém ReadTimeout e WriteTimeout de 30 s; só as rotas de
+  envio e download do anexo, depois da autenticação, estendem os prazos da própria
+  requisição (http.ResponseController) para 1 minuto mais o tamanho máximo a 64 KiB/s.
+- **Entrega aos agentes:** o motor passa o caminho do zip em runner.Request.Attachment.
+  stage() confere o sha256 gravado no envio, extrai de novo com as mesmas regras (e com os
+  totais registrados como limite) em input/anexos e falha a etapa se o zip faltar ou
+  divergir. Linux: /input é montado somente leitura. Windows: a entrada é copiada para
+  C:\w\input pelo run.cmd. O workspace não recebe nada, então o anexo não entra no patch
+  nem no commit. A cópia extraída é apagada ao fim da execução (collect); o zip continua
+  em data/attachments. Os gates só montam o workspace e não recebem anexos.
+- **Prompt:** com anexo, a seção ANEXOS DO SOLICITANTE diz onde ele está, lista até 50
+  arquivos com tamanho e orienta a consultá-lo; afirma que o conteúdo é dado do
+  solicitante e, como o pedido, não redefine permissões nem instruções. Sem anexo o prompt
+  é idêntico ao anterior.
+- **Conteúdo:** o controlador não mascara nem inspeciona o que há dentro dos arquivos; o
+  conteúdo é responsabilidade de quem envia. O painel avisa para não incluir senhas nem
+  dados pessoais desnecessários. Qualquer acesso que lê a demanda baixa o zip.
+
 ## Referências inspecionadas
 
 Runner_Suporte_OnPremisse: execução claude -p, token da assinatura, ambiente filtrado,
@@ -323,6 +363,13 @@ Precisam ser resolvidas antes de abrir o sistema a solicitantes de áreas difere
   títulos, solicitantes, nomes dos agentes e motivos de falha (mascarados) de todos os
   produtos. As ações do quadro seguem as rotas de controle: qualquer requester age sobre
   qualquer demanda.
+
+- **Anexos visíveis a qualquer papel de leitura.** GET /api/v1/demands e /demands/{id}
+  devolvem nome e lista de arquivos do anexo, e GET /demands/{id}/attachment entrega o
+  zip a qualquer acesso autenticado, inclusive viewer, de qualquer produto. O conteúdo não
+  é mascarado: um log com dados pessoais ou segredo enviado por engano fica exposto a
+  todos esses acessos e aos agentes. Qualquer requester troca ou remove o anexo de
+  demandas de outros solicitantes enquanto estão no Backlog.
 
 Correção prevista: escopo por produto no token, filtro de demandas e controles por
 solicitante para o papel requester, e projeção reduzida do produto fora do admin.

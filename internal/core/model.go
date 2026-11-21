@@ -123,6 +123,8 @@ type Demand struct {
 	// CycleLimit marks a demand stopped by the rework limit; Feedback keeps the
 	// pending findings so a human can grant more cycles.
 	CycleLimit bool `json:"cycle_limit,omitempty"`
+	// Attachment is the optional support zip of the request (see attachment.go).
+	Attachment *Attachment `json:"attachment,omitempty"`
 }
 type Evidence struct {
 	Criterion string `json:"criterion"`

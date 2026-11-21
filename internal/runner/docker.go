@@ -23,6 +23,9 @@ type Request struct {
 	Workspace  string
 	Prompt     string
 	Patch      []byte
+	// Attachment is the demand's support zip (core.AttachmentPath), extracted read-only
+	// into input/anexos; empty when the demand has none.
+	Attachment string
 }
 type Result struct {
 	Report              core.Report

@@ -757,7 +757,7 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 	if err != nil {
 		return err
 	}
-	res, err := e.Runner.Execute(ctx, runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: runner.Prompt(*d, d.Stage, analysis), Patch: diff})
+	res, err := e.Runner.Execute(ctx, runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: runner.Prompt(*d, d.Stage, analysis), Patch: diff, Attachment: core.AttachmentPath(e.Root, *d)})
 	if res.RefreshedCredential != "" {
 		if _, saveErr := e.Vault.Put(a.CredentialID, res.RefreshedCredential); saveErr != nil {
 			return saveErr

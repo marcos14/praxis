@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/junsoft/orquestrador-harness/internal/attachment"
 	"github.com/junsoft/orquestrador-harness/internal/core"
 	"github.com/junsoft/orquestrador-harness/internal/security"
 	"os"
@@ -40,12 +41,31 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 			return
 		}
 	}
+	err = stageAttachment(in, r)
 	return
+}
+
+// stageAttachment extracts the demand's attachment into input/anexos: reference
+// material outside the workspace, so it never enters the patch. A demand with an
+// attachment never runs without it.
+func stageAttachment(in string, r Request) error {
+	if r.Demand.Attachment == nil && r.Attachment == "" {
+		return nil
+	}
+	if r.Demand.Attachment == nil || r.Attachment == "" {
+		return errors.New("anexo da demanda sem arquivo ou sem descrição")
+	}
+	if err := attachment.Extract(r.Attachment, filepath.Join(in, core.AttachmentsDir), *r.Demand.Attachment); err != nil {
+		return fmt.Errorf("anexo da demanda: %w", err)
+	}
+	return nil
 }
 
 // collect finishes the streamed log, picks up a refreshed Codex session and validates the report.
 func collect(root, out, auth string, stream *Stream, runErr error, r Request) (Result, error) {
 	var result Result
+	// The extracted attachment is a copy: the zip stays in the data directory.
+	os.RemoveAll(filepath.Join(root, "input", core.AttachmentsDir))
 	streamErr := stream.Close()
 	secrets := security.CredentialValues(r.Credential)
 	if r.Agent.AuthMode == "codex_auth_json" {
