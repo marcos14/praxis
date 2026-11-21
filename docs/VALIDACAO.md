@@ -65,6 +65,33 @@ Achado do teste real: o Codex recusa gravar o parecer no compartilhamento da VM
 ("path contains a reparse point"). Entrada, saída e credencial passaram a ser copiadas
 para C:\w e devolvidas ao final.
 
+### Demanda real em Delphi (2026-11-21)
+
+Imagem delphi12-runner (Windows 11, Delphi 12, prepare-runner.cmd; 20,8 GB compactada),
+controlador nativo, duas contas Claude e uma Codex, repositório Git local sem credencial
+de PR. Demanda: aplicação VCL de cadastro de livros com SQLite em arquivo.
+
+| Verificação | Resultado |
+|---|---|
+| TestWindowsVMCheck: dcc32, FireDAC/SQLite e DUnitX em VM descartável | Aprovado; 36 s com boot |
+| Análise, desenvolvimento, testes e revisão com contas reais na VM | Executados; Claude e Codex |
+| Gates do produto (build e testes DUnitX) em VM nova | Aprovados; 26 a 30 s cada |
+| Patch aplicado e commit por etapa na worktree | Aprovado; 6 commits em 3 ciclos |
+| Reprovação devolve achados ao desenvolvimento | Aprovado; teste (1x) e revisão (2x) |
+| Limpeza de VMs e discos ao final | Aprovado |
+
+A demanda terminou em "Limite de ciclos atingido": a revisão apontou um defeito novo a
+cada ciclo. Publicação não foi exercitada. Etapas levaram de 2 a 5 minutos.
+
+Achados corrigidos nesta rodada: o adaptador não liberava a ferramenta PowerShell do
+Claude Code no Windows; a análise era recusada ao listar verificações planejadas como
+não executadas; o prompt citava o hash do produto, ausente do Git sintético do snapshot;
+o prompt não dizia onde registrar testes não executados nem avisava que a sessão SSH
+não exibe janelas (sessão 0).
+
+Não verificado: publicação com PR real; controlador em Docker com demanda Windows;
+teste de interface gráfica, impossível pela sessão SSH.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

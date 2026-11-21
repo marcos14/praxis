@@ -28,7 +28,8 @@ if (req.harness === 'claude') {
   env.CLAUDE_CONFIG_DIR = win ? 'C:\\w\\claude' : '/home/agent/.claude';
   args = ['-p', '--output-format', 'json', '--json-schema', schema,
     '--no-session-persistence', '--permission-mode', 'dontAsk',
-    '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep',
+    // On Windows the shell tool of Claude Code is PowerShell; Bash exists only through Git Bash.
+    '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep' + (win ? ',PowerShell' : ''),
     '--setting-sources', 'user', '--strict-mcp-config', '--mcp-config', path.join(dir.input, 'mcp.json')];
 } else if (req.harness === 'codex') {
   env.CODEX_HOME = path.join(dir.auth, 'codex');

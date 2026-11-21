@@ -17,6 +17,15 @@ func TestReportRequiresEvidenceAndExecutedTests(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestAnalysisMayListPlannedTests(t *testing.T) {
+	r := Report{Verdict: "passed", Summary: "Viável", Plan: []string{"implementar"}, Tests: []TestEvidence{{Name: "build", Command: "make", Status: "not_run"}}}
+	if err := ValidateReport(Analysis, r); err != nil {
+		t.Fatal(err)
+	}
+	if ValidateReport(Development, r) == nil {
+		t.Fatal("development approved a test that was not run")
+	}
+}
 func TestTestPaths(t *testing.T) {
 	p := []string{"tests/**", "**/*_test.go", "**/*.spec.*"}
 	for _, f := range []string{"internal/api/server_test.go", "tests/browser/cart.js", "index.spec.ts"} {

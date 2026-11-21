@@ -301,7 +301,8 @@ func ValidateReport(s Stage, r Report) error {
 			}
 		}
 		for _, t := range r.Tests {
-			if t.Command == "" || t.Status != "passed" {
+			// The analysis only plans: it may list checks that were not run yet.
+			if s != Analysis && (t.Command == "" || t.Status != "passed") {
 				return errors.New("aprovação contém teste ausente, pulado ou falho")
 			}
 		}

@@ -10,6 +10,43 @@ import (
 	"testing"
 )
 
+// Runs one product check against an image, to validate a gate command before registering
+// the product. The directory is used in place as the gate workspace:
+//
+//	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=<imagem>
+//	ORCH_VM_CHECK_DIR=<pasta do código> ORCH_VM_CHECK_FILE=<arquivo com o comando>
+//	go test -v ./internal/runner -run TestWindowsVMCheck -count=1 -timeout 30m
+func TestWindowsVMCheck(t *testing.T) {
+	dir, file := os.Getenv("ORCH_VM_CHECK_DIR"), os.Getenv("ORCH_VM_CHECK_FILE")
+	if os.Getenv("ORCH_WINVM_TEST") != "1" || dir == "" || file == "" {
+		t.Skip("explicit Windows VM check; needs a prepared image, a directory and a command file")
+	}
+	command, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.MkdirTemp("", "orch-winvm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	w := &WinVM{Root: root, Instance: "test" + core.ID()[:8], ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: "dockurr/windows", User: "Docker", Password: "admin"}
+	defer w.Recover(context.Background())
+	gates := filepath.Join(root, "runs", "r1", "gates")
+	if err = os.MkdirAll(filepath.Dir(gates), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.CopyFS(gates, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
+	res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "check", Kind: "build", TimeoutSeconds: 1200, Command: string(command)})
+	t.Logf("%d ms\n%s", res.DurationMS, res.Output)
+	if err != nil || !res.Passed {
+		t.Fatal(err)
+	}
+}
+
 // Boots real disposable VMs. Requires Docker with KVM and a prepared image:
 //
 //	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=<imagem>

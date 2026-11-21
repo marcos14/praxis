@@ -185,6 +185,8 @@ As verificações do produto são executadas pelo **cmd**, dentro de C:\w\worksp
 como um arquivo .cmd: várias linhas são aceitas e o código de saída decide o gate.
 Exemplo Delphi: `call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild App.dproj /t:Build /p:Config=Release`.
 Para PowerShell, chame `powershell -NoProfile -File build.ps1`.
+Execute programas da pasta atual com o prefixo `.\` (`.\Testes.exe`): o shell dos agentes
+define NoDefaultCurrentDirectoryInExePath e não encontra o executável sem o prefixo.
 
 Saída de compilação não versionada (.dcu, .exe, .dll, Win32/, Win64/, __history/ e
 similares) nunca entra na entrega, mesmo sem .gitignore no produto. Arquivos já
