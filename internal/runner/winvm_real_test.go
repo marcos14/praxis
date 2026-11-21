@@ -58,11 +58,31 @@ func TestWindowsVMCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
-	res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "check", Kind: "build", TimeoutSeconds: 1200, Command: string(command)}, nil)
+	// ORCH_VM_TEST_ENV="NOME=valor;OUTRA=valor" delivers test environment secrets to the
+	// gate; their values must reach the command and never appear in its stored output.
+	ctx, env := context.Background(), TestEnv{}
+	for _, pair := range strings.Split(os.Getenv("ORCH_VM_TEST_ENV"), ";") {
+		if name, value, ok := strings.Cut(pair, "="); ok {
+			env[name] = value
+		}
+	}
+	if len(env) > 0 {
+		ctx = WithTestEnv(ctx, env)
+	}
+	res, err := w.Check(ctx, demand, gates, core.Check{Name: "check", Kind: "build", TimeoutSeconds: 1200, Command: string(command)}, nil)
 	t.Logf("%d ms\n%s", res.DurationMS, res.Output)
 	keepTestEvidence(t, gates, res)
 	if err != nil || !res.Passed {
 		t.Fatal(err)
+	}
+	for name, value := range env {
+		if strings.Contains(res.Output, value) {
+			t.Fatal("test environment value leaked in the gate output: " + name)
+		}
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(root, "runs", "r1", "vm*", "testenv.txt"))
+	if len(leftovers) > 0 {
+		t.Fatal("test environment file survived the gate", leftovers)
 	}
 }
 
