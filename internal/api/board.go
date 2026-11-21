@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/junsoft/orquestrador-harness/internal/core"
 	"github.com/junsoft/orquestrador-harness/internal/engine"
+	"github.com/junsoft/orquestrador-harness/internal/runner"
 	"github.com/junsoft/orquestrador-harness/internal/store"
 	"net/http"
 	"sort"
@@ -22,6 +23,8 @@ type boardHolder struct {
 	StartedAt     string     `json:"started_at,omitempty"`
 	Gate          string     `json:"gate,omitempty"` // product check running now
 	GateStartedAt string     `json:"gate_started_at,omitempty"`
+	// Screen is the Windows VM of the stage or gate running now, to watch.
+	Screen *runner.ScreenInfo `json:"screen,omitempty"`
 }
 type boardStep struct {
 	Stage  core.Stage `json:"stage"`
@@ -148,6 +151,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			if g, ok := gateOf[d.ID]; ok {
 				h.Gate, h.GateStartedAt = g.Name, g.StartedAt
 			}
+			h.Screen = s.Screens.ForDemand(d.ID)
 			c.Holder = h
 		}
 		c.Attention = attention(d, agents, enabled)

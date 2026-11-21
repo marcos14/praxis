@@ -34,6 +34,7 @@ const icons = {
  back:'<path d="M15 6l-6 6 6 6"/>'
 };
 icons.clip='<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1L13.3 4a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>';
+icons.monitor='<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>';
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.file}</svg>`;
 const badge = status => `<span class="badge ${esc(status)}">${esc(statusNames[status] || status)}</span>`;
 const date = v => v ? new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
@@ -122,7 +123,7 @@ function detailView(){
   $('#content').innerHTML=`<div class="eyebrow"><a href="#/demands">Demandas</a> / ${esc(d.product.name)}</div>`+head(esc(d.title),`${badge(d.status)} <span class="small muted">Ciclo ${d.iteration} · Recebida em ${date(d.created_at)}</span>`,controls)+
   (d.error?`<div class="banner ${d.status==='failed'?'error':''}">${esc(d.error)}</div>`:'')+
   (d.pr_url?`<div class="banner success">Entrega validada e pull request criado. A aprovação e o merge continuam no seu repositório.</div>`:'')+
-  `<section class="panel"><div class="workflow">${stages.map((s,i)=>`<div class="workflow-step ${i<idx||d.status==='pr_open'?'done':i===idx?'current':''}"><span class="flow-icon">${icon(i<idx||d.status==='pr_open'?'check':['search','code','shield','eye','branch'][i])}</span><span>${stageNames[s]}</span></div>`).join('')}</div></section><div class="detail-grid"><div><section class="panel"><div class="panel-head"><h2>Pedido original</h2><span class="pill">PRESERVADO</span></div><div class="panel-body"><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div></div></section><section class="panel"><div class="panel-head"><h2>Execuções e evidências<span class="count">${runs.length}</span></h2></div>${runs.length?runs.map(r=>`<article class="run"><div class="run-head"><h3>${stageNames[r.stage]}</h3>${badge(r.status)}</div><div class="run-meta">${esc(r.harness)} · Agente ${esc(state.agents.find(a=>a.id===r.agent_id)?.name||r.agent_id.slice(0,8))} · Ciclo ${r.iteration} · ${date(r.started_at)}</div>${r.status==='running'?`${liveGateFor(d.id)}<div class="detail-label">Atividade ao vivo</div><div class="activity-box inline" data-live="${esc(r.id)}"></div>`:''}${r.report?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:''}${r.report?.findings?.length?`<details><summary>Pontos encontrados</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.checks?.length?`<details><summary>Verificações automáticas (${r.checks.length})</summary>${r.checks.map(c=>`<p><strong>${esc(c.name)}</strong> · ${c.passed?'Passou':'Falhou'} · ${(c.duration_ms/1000).toFixed(1)}s${c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</p><pre>${esc(c.command)}\n\n${esc(c.output)}</pre>`).join('')}</details>`:''}${r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:''}</article>`).join(''):'<div class="empty"><p>As execuções aparecerão aqui assim que um agente assumir a demanda.</p></div>'}</section></div><aside><section class="panel"><div class="panel-head"><h2>Informações da entrega</h2></div><div class="panel-body"><div class="detail-label">Produto</div><p class="small">${esc(d.product.name)}</p><div class="detail-label">Branch da demanda</div><p class="mono">${esc(d.branch||'Criada ao iniciar')}</p><div class="detail-label">Destino</div><p class="mono">${esc(d.product.target_branch)}</p><div class="detail-label">Commit em validação</div><p class="mono">${esc(d.candidate_sha?.slice(0,12)||'—')}</p><div class="detail-label">Equipe por etapa</div>${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<p class="small">${stageNames[s]}: <strong>${esc(d.stage_harness?.[s]&&d.stage_harness[s]!=='random'?d.stage_harness[s]:'Sorteio automático')}</strong></p>`).join('')}</div></section><section class="panel"><div class="panel-head"><h2>Linha do tempo</h2></div><div class="panel-body"><ol class="timeline">${events.slice().reverse().slice(0,25).map(e=>`<li><p>${esc(e.message)}</p><time>${date(e.created_at)}</time></li>`).join('')}</ol></div></section></aside></div>`;
+  `<section class="panel"><div class="workflow">${stages.map((s,i)=>`<div class="workflow-step ${i<idx||d.status==='pr_open'?'done':i===idx?'current':''}"><span class="flow-icon">${icon(i<idx||d.status==='pr_open'?'check':['search','code','shield','eye','branch'][i])}</span><span>${stageNames[s]}</span></div>`).join('')}</div></section><div class="detail-grid"><div><section class="panel"><div class="panel-head"><h2>Pedido original</h2><span class="pill">PRESERVADO</span></div><div class="panel-body"><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div></div></section><section class="panel"><div class="panel-head"><h2>Execuções e evidências<span class="count">${runs.length}</span></h2></div>${runs.length?runs.map(r=>`<article class="run"><div class="run-head"><h3>${stageNames[r.stage]}</h3>${badge(r.status)}</div><div class="run-meta">${esc(r.harness)} · Agente ${esc(state.agents.find(a=>a.id===r.agent_id)?.name||r.agent_id.slice(0,8))} · Ciclo ${r.iteration} · ${date(r.started_at)}</div>${r.status==='running'?`${state.detail.screen?.kind==='stage'?screenButton(state.detail.screen,`${stageNames[r.stage]} · ${d.title}`):''}${liveGateFor(d.id)}<div class="detail-label">Atividade ao vivo</div><div class="activity-box inline" data-live="${esc(r.id)}"></div>`:''}${r.report?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:''}${r.report?.findings?.length?`<details><summary>Pontos encontrados</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.checks?.length?`<details><summary>Verificações automáticas (${r.checks.length})</summary>${r.checks.map(c=>`<p><strong>${esc(c.name)}</strong> · ${c.passed?'Passou':'Falhou'} · ${(c.duration_ms/1000).toFixed(1)}s${c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</p><pre>${esc(c.command)}\n\n${esc(c.output)}</pre>`).join('')}</details>`:''}${r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:''}</article>`).join(''):'<div class="empty"><p>As execuções aparecerão aqui assim que um agente assumir a demanda.</p></div>'}</section></div><aside><section class="panel"><div class="panel-head"><h2>Informações da entrega</h2></div><div class="panel-body"><div class="detail-label">Produto</div><p class="small">${esc(d.product.name)}</p><div class="detail-label">Branch da demanda</div><p class="mono">${esc(d.branch||'Criada ao iniciar')}</p><div class="detail-label">Destino</div><p class="mono">${esc(d.product.target_branch)}</p><div class="detail-label">Commit em validação</div><p class="mono">${esc(d.candidate_sha?.slice(0,12)||'—')}</p><div class="detail-label">Equipe por etapa</div>${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<p class="small">${stageNames[s]}: <strong>${esc(d.stage_harness?.[s]&&d.stage_harness[s]!=='random'?d.stage_harness[s]:'Sorteio automático')}</strong></p>`).join('')}</div></section><section class="panel"><div class="panel-head"><h2>Linha do tempo</h2></div><div class="panel-body"><ol class="timeline">${events.slice().reverse().slice(0,25).map(e=>`<li><p>${esc(e.message)}</p><time>${date(e.created_at)}</time></li>`).join('')}</ol></div></section></aside></div>`;
   $$('[data-control]').forEach(b=>b.onclick=async()=>{if(b.dataset.control==='cancel'&&!confirm('Cancelar a execução desta demanda? Os artefatos serão preservados.'))return;try{await send('/demands/'+d.id+'/'+b.dataset.control,{});await refresh()}catch(err){toast(err.message)}});
   mountActivity();
   $$('.run').forEach((article,index)=>{
@@ -244,7 +245,7 @@ function holderLine(c){
   if(h){
     const who=h.state==='publishing'?'Controlador':h.agent||'Agente';
     const what=h.gate?`verificação “${h.gate}”`:h.state==='preparing'?'preparando o ambiente':h.state==='publishing'?'abrindo o PR/MR':stageNames[h.stage]||h.stage;
-    return `<div class="kc-holder"><span class="team-avatar small ${esc(h.state==='publishing'?'gate':h.harness)}">${h.state==='publishing'?icon('branch'):esc(initials(who))}</span><div><strong>${esc(who)}</strong><span>${esc(what)} · há <span data-since="${esc(h.started_at)}"></span></span></div></div>`;
+    return `<div class="kc-holder"><span class="team-avatar small ${esc(h.state==='publishing'?'gate':h.harness)}">${h.state==='publishing'?icon('branch'):esc(initials(who))}</span><div><strong>${esc(who)}</strong><span>${esc(what)} · há <span data-since="${esc(h.started_at)}"></span></span></div></div>${screenButton(h.screen,`${who} · ${what} · ${c.title}`)}`;
   }
   if(c.column==='done')return `<div class="kc-wait done">${icon('branch')}PR/MR aberto · aceite no provedor</div>`;
   if(c.column==='cancelled')return `<div class="kc-wait">Fora do fluxo</div>`;
@@ -454,11 +455,11 @@ function agentCard(a){
   const open=a.run_id?` role="button" tabindex="0" data-run="${esc(a.run_id)}" aria-label="Abrir a atividade de ${esc(a.name)}"`:'';
   const rest=a.state==='paused'?`Pausa por limite de uso até ${esc(clock(a.cooldown_until))}.`:a.state==='disabled'?'Conta inativa no cadastro.':`Pronto para: ${(a.roles||[]).map(r=>stageNames[r]).join(', ')}.`;
   return `<article class="team-card ${esc(a.state)}"${open}><div class="team-top"><span class="team-avatar ${esc(a.harness)}">${esc(initials(a.name))}</span><div class="team-who"><strong>${esc(a.name)}</strong><span>${esc(harnessNames[a.harness]||a.harness)} · ${esc(a.model||'modelo padrão')}</span></div><span class="team-state"><i class="live-dot"></i>${label}</span></div>`+
-    (busy?`<div class="team-demand">${esc(a.demand?.title||'Demanda')}</div><div class="team-meta">${esc(stageNames[a.stage]||a.stage||'')} · ${esc(a.demand?.product||'')} · há <span data-since="${esc(a.started_at)}"></span></div><div class="team-action ${esc(last?.kind||'')} ${last?.state==='started'?'running':''}"><span class="act-icon">${icon(kindIcons[last?.kind]||'clock')}</span><p>${esc(action)}</p>${a.last&&!gate?`<time data-ago="${esc(a.last.ts)}"></time>`:''}</div>${a.run_id?'<span class="team-open">Acompanhar ao vivo →</span>':''}`
+    (busy?`<div class="team-demand">${esc(a.demand?.title||'Demanda')}</div><div class="team-meta">${esc(stageNames[a.stage]||a.stage||'')} · ${esc(a.demand?.product||'')} · há <span data-since="${esc(a.started_at)}"></span></div><div class="team-action ${esc(last?.kind||'')} ${last?.state==='started'?'running':''}"><span class="act-icon">${icon(kindIcons[last?.kind]||'clock')}</span><p>${esc(action)}</p>${a.last&&!gate?`<time data-ago="${esc(a.last.ts)}"></time>`:''}</div>${screenButton(a.screen,`${a.name} · ${gate?`verificação “${gate.name}”`:stageNames[a.stage]||a.stage||''} · ${a.demand?.title||''}`)}${a.run_id?'<span class="team-open">Acompanhar ao vivo →</span>':''}`
       :`<p class="team-rest">${rest}</p>${a.note&&a.state!=='idle'?`<p class="team-rest muted">${esc(a.note)}</p>`:''}`)+`</article>`;
 }
 function gateCard(g){
-  return `<article class="team-card gate"><div class="team-top"><span class="team-avatar gate">${icon('shield')}</span><div class="team-who"><strong>${esc(g.name)}</strong><span>${esc(kindNames[g.kind]||g.kind)} · ${esc(g.demand?.title||'')}</span></div><span class="team-state"><i class="live-dot"></i>há <span data-since="${esc(g.started_at)}"></span></span></div><pre class="gate-lines">${esc((g.lines||[]).join('\n')||'Aguardando a saída do comando…')}</pre></article>`;
+  return `<article class="team-card gate"><div class="team-top"><span class="team-avatar gate">${icon('shield')}</span><div class="team-who"><strong>${esc(g.name)}</strong><span>${esc(kindNames[g.kind]||g.kind)} · ${esc(g.demand?.title||'')}</span></div><span class="team-state"><i class="live-dot"></i>há <span data-since="${esc(g.started_at)}"></span></span></div><pre class="gate-lines">${esc((g.lines||[]).join('\n')||'Aguardando a saída do comando…')}</pre>${screenButton(g.screen,`Verificação “${g.name}” · ${g.demand?.title||''}`)}</article>`;
 }
 function liveGateFor(demandID){const g=live.team?.gates.find(x=>x.demand_id===demandID);return g?`<div class="detail-label">Verificação automática em andamento</div><div class="live-gate">${gateCard(g)}</div>`:'';}
 function teamBoard(){
@@ -558,6 +559,60 @@ async function livePoll(){
       $$('.live-gate').forEach(el=>{const g=live.team?.gates.find(x=>x.demand_id===detail.demand.id);if(g){el.innerHTML=gateCard(g);$$('.gate-lines',el).forEach(p=>p.scrollTop=p.scrollHeight)}});
     }
   }catch{}finally{live.busy=false;tick();}
+}
+// Screen of a Windows VM in progress (stage or gate), for watching only. The controller holds
+// the only VNC connection and serves JPEG frames; nothing typed or clicked here reaches the VM.
+const screenView={seq:0,ctrl:null};
+function screenButton(s,title){
+  return s?`<button type="button" class="btn small screen-btn" data-screen="${esc(s.id)}" data-screen-title="${esc(title)}" title="Ver a área de trabalho da VM, somente visualização">${icon('monitor')}Ver tela</button>`:'';
+}
+// Capture phase: the button lives inside clickable cards (agent, board), which must not open.
+document.addEventListener('click',e=>{
+  const b=e.target.closest?.('[data-screen]');if(!b)return;
+  e.preventDefault();e.stopPropagation();
+  const card=live.card;openScreen(b.dataset.screen,b.dataset.screenTitle,card?()=>openCard(card):null);
+},true);
+document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.closest?.('[data-screen]'))e.stopPropagation();},true);
+function stopScreen(){screenView.seq++;screenView.ctrl?.abort();screenView.ctrl=null;}
+function openScreen(id,title,back){
+  stopScreen();live.viewing=null;live.card=null;
+  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Tela da VM Windows</h2><p>${esc(title||'Execução em andamento')}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body screen-body"><div class="screen-frame"><canvas id="screen-canvas" width="1280" height="800" role="img" aria-label="Área de trabalho da VM, somente visualização"></canvas><div class="screen-state" id="screen-state" role="status">Conectando à tela da VM…</div></div></div><div class="modal-foot screen-foot"><span class="screen-only">${icon('eye')}Somente visualização: teclado e mouse não chegam à VM</span><span class="screen-live" id="screen-live"></span>${back?`<button class="btn" type="button" id="screen-back">${icon('back')}Voltar ao card</button>`:''}<button class="btn" type="button" data-dismiss>Fechar</button></div>`;
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  if(back)$('#screen-back').onclick=()=>{stopScreen();back();};
+  modal.onclose=()=>{stopScreen();modal.onclose=null;};
+  if(!modal.open)modal.showModal();
+  pullScreen(id,screenView.seq);
+}
+// Long polling: the server holds each request up to ~2 s waiting for a change, so a still
+// desktop costs little and a change shows up at once.
+async function pullScreen(id,seq){
+  const alive=()=>screenView.seq===seq&&modal.open&&$('#screen-canvas');
+  const say=(text,tone='')=>{const el=$('#screen-state');if(el){el.textContent=text;el.className='screen-state'+(tone?' '+tone:'');el.hidden=!text;}};
+  const pause=ms=>new Promise(r=>setTimeout(r,ms));
+  let version=0,shown=false;
+  while(alive()){
+    let res;
+    try{screenView.ctrl=new AbortController();res=await fetch('/api/v1/screens/'+encodeURIComponent(id)+'/frame?after='+version,{credentials:'same-origin',cache:'no-store',signal:screenView.ctrl.signal});}
+    catch{if(!alive())return;say('Sem conexão com o controlador. Tentando novamente…','warn');await pause(3000);continue;}
+    if(!alive())return;
+    if(res.status===200){
+      try{
+        const bmp=await createImageBitmap(await res.blob()),canvas=$('#screen-canvas');
+        if(!alive()||!canvas){bmp.close();return;}
+        if(canvas.width!==bmp.width||canvas.height!==bmp.height){canvas.width=bmp.width;canvas.height=bmp.height;}
+        canvas.getContext('2d').drawImage(bmp,0,0);bmp.close();
+        version=Number(res.headers.get('X-Screen-Version'))||version;shown=true;say('');
+        $('#screen-live').innerHTML=`<i class="live-dot"></i>Ao vivo · ${esc(clock(new Date()))}`;
+      }catch{if(!alive())return;say('Imagem da tela ilegível. Tentando novamente…','warn');await pause(2000);}
+      await pause(150);
+    }else if(res.status===204){$('#screen-live').innerHTML=`<i class="live-dot"></i>Ao vivo · sem mudanças desde ${esc(clock(new Date()))}`;}
+    else if(res.status===202){say(shown?'Reconectando à tela da VM…':'A VM está inicializando. A área de trabalho aparece assim que o Windows começar a desenhar a tela.');await pause(1500);}
+    else if(res.status===404){
+      say(shown?'A execução terminou e a VM foi descartada. Acima, a última imagem recebida.':'Esta execução já terminou e a VM foi descartada.','ended');
+      $('#screen-canvas').classList.add('ended');$('#screen-live').textContent='Encerrada';return;
+    }else if(res.status===401){modal.close();state.user=null;loginView();return;}
+    else{say('Não foi possível obter a tela agora. Tentando novamente…','warn');await pause(3000);}
+  }
 }
 function tick(){
   $$('[data-since]').forEach(el=>{const t=Date.parse(el.dataset.since);el.textContent=isNaN(t)?'—':span(now()-t);});

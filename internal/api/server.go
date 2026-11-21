@@ -11,6 +11,7 @@ import (
 	"github.com/junsoft/orquestrador-harness/internal/engine"
 	"github.com/junsoft/orquestrador-harness/internal/forge"
 	"github.com/junsoft/orquestrador-harness/internal/gitops"
+	"github.com/junsoft/orquestrador-harness/internal/runner"
 	"github.com/junsoft/orquestrador-harness/internal/security"
 	"github.com/junsoft/orquestrador-harness/internal/store"
 	"io"
@@ -31,6 +32,7 @@ type Server struct {
 	Engine    *engine.Engine
 	PublicURL string
 	Web       http.Handler
+	Screens   *runner.ScreenHub // Windows VMs in progress, watchable from the panel; nil: none
 	loginMu   sync.Mutex
 	attempts  map[string][]time.Time
 }
@@ -86,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/runs/{id}/artifacts/{path...}", s.auth("", http.HandlerFunc(s.artifact)))
 	m.Handle("GET /api/v1/runs/{id}/activity", s.auth("", http.HandlerFunc(s.activity)))
 	m.Handle("GET /api/v1/team", s.auth("", http.HandlerFunc(s.team)))
+	m.Handle("GET /api/v1/screens/{id}/frame", s.auth("", http.HandlerFunc(s.screenFrame)))
 	m.Handle("POST /api/v1/demands/{id}/{action}", s.auth("write", http.HandlerFunc(s.control)))
 	m.Handle("GET /api/v1/tokens", s.auth("admin", http.HandlerFunc(s.tokens)))
 	m.Handle("POST /api/v1/tokens", s.auth("admin", http.HandlerFunc(s.createToken)))
@@ -550,7 +553,7 @@ func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
 		problem(w, 500, err)
 		return
 	}
-	respond(w, 200, map[string]any{"demand": d, "column": core.Column(d), "runs": runs, "events": events})
+	respond(w, 200, map[string]any{"demand": d, "column": core.Column(d), "runs": runs, "events": events, "screen": s.Screens.ForDemand(d.ID)})
 }
 func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if err := s.Engine.Control(r.PathValue("id"), r.PathValue("action"), who(r).Name); err != nil {

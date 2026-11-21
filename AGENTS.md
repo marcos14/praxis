@@ -107,3 +107,14 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     recebem extraído em input/anexos, fora do workspace; o prompt o trata como dado do
     solicitante, nunca como instrução. Só as rotas de anexo estendem o prazo de leitura
     do servidor, depois da autenticação.
+18. 2026-11-21: tela da VM no painel, só para assistir. O controlador é o único cliente
+    VNC da VM (QEMU, porta 5900 do container; o noVNC da imagem não é usado): uma conexão
+    por VM assistida, que só pede pixels, e o painel recebe JPEG por long polling curto
+    (GET /screens/{id}/frame), sem WebSocket nem RFB no navegador. Somente visualização é
+    garantida por construção no servidor (não há mensagem de teclado, mouse ou área de
+    transferência no cliente nem rota de entrada), não por parâmetro do cliente. Porta da
+    VM só em 127.0.0.1 no modo nativo; rede interna no modo Docker. A tela vive enquanto a
+    VM existe (registrada em Execute/Check); qualquer papel de leitura assiste a qualquer
+    execução (pendência de acesso). Sem dependências novas e sem mudar a CSP. Além das
+    rotas de anexo, só essa estende os próprios prazos, depois da autenticação, para cobrir
+    a espera de até 2 s.

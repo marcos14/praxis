@@ -169,6 +169,8 @@ como as verificações automáticas em execução, com as últimas linhas da sa�
 cartão mostra a linha do tempo daquela execução, atualizada a cada 2 segundos; a execução
 em andamento também aparece ao vivo no detalhe da demanda. É só observação: nada nessas
 telas altera a execução. Qualquer papel, inclusive viewer, enxerga essas telas.
+Em produtos Windows, **Ver tela** mostra também a área de trabalho da VM em andamento,
+só para assistir (veja "Tela da VM no painel" em Produtos Windows).
 
 Cada execução grava, enquanto roda, run.log (saída bruta do harness, para diagnóstico) e
 activity.jsonl (ações normalizadas, iguais para Claude e Codex) em data/runs/ID.
@@ -304,6 +306,25 @@ saída do gate se a ferramenta não o imprimiu. A pasta nunca conta como altera�
 O robo grava ali xunit.xml (resultado por caso), resumo.json e resumo.txt, log.html,
 report.html, output.xml e prints/.
 
+### Tela da VM no painel (somente visualização)
+
+Enquanto uma etapa ou uma verificação de produto Windows roda, o painel mostra o botão
+**Ver tela** no cartão do agente e no da verificação (Time), no card do quadro e na
+execução em andamento do detalhe da demanda. Ele abre a área de trabalho da VM ao vivo,
+redimensionada para caber na janela (também no celular): dá para ver o robô operando a
+aplicação. Enquanto o Windows inicia, o painel avisa que a VM está inicializando; quando a
+execução termina, mostra que a VM foi descartada, sobre a última imagem recebida.
+
+É **somente visualização**, garantido no controlador: o navegador recebe apenas imagens
+(JPEG, cerca de uma por mudança na tela, com espera de até 2 s quando nada muda); só o
+controlador fala com a VM, por VNC, e só pede pixels. Teclado, mouse e área de
+transferência de quem assiste nunca chegam à VM. Qualquer papel, inclusive viewer, assiste
+(veja as pendências de acesso em docs/ARQUITETURA.md: a tela pode mostrar dados do
+ambiente de teste). Nenhuma porta da VM fica exposta na rede: no controlador nativo a porta
+VNC do container é publicada só em 127.0.0.1, como o SSH; no compose, o controlador usa a
+rede interna ORCH_VM_NETWORK. Com ORCH_VM_CHANNEL=ssh a tela existe, mas o trabalho roda
+na sessão 0 e não aparece nela.
+
 Requisitos e limites: virtualização (KVM) no host Docker; a VM tem saída de rede e o
 agente é administrador dentro dela; a senha do Windows (e do SSH) é a fixa do template,
 alcançável somente a partir do host, pendência de endurecimento registrada em
@@ -412,6 +433,7 @@ o novo limite vale só para ela. Nesse estado, retry é recusado.
 | GET | /api/v1/runs/{id}/artifacts/{arquivo} | Baixar evidência autenticada |
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
+| GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
 | POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |
 | POST | /api/v1/demands/{id}/retry | Liberar demanda pausada ou retomar com nova sessão |
 | POST | /api/v1/demands/{id}/prioritize | Ligar a prioridade |
@@ -482,6 +504,14 @@ go test -v ./internal/runner -run TestWindowsVMSessionWithoutAgent -count=1 -tim
 # $env:ORCH_VM_TEST_EVIDENCE='<pasta>' guarda prints e relatórios:
 $env:ORCH_VM_TEST_IMAGE='delphi12-session'
 go test -v ./internal/runner -run TestWindowsVMRobo -count=1 -timeout 40m
+# Tela da VM no painel: controlador de teste (API, painel, motor e VM reais; etapas com
+# harness falso) em ORCH_ADDR; o gate abre uma janela que conta teclas e cliques.
+$env:ORCH_SCREEN_REAL='1'; $env:ORCH_VM_TEST_IMAGE='delphi12-v2'; $env:ORCH_DATA_DIR='<pasta nova>'
+$env:ORCH_ADDR='127.0.0.1:18098'; $env:ORCH_PUBLIC_URL='http://127.0.0.1:18098'
+go test -v ./internal/api -run TestScreenRealVM -count=1 -timeout 60m
+# Em paralelo, o navegador (playwright-core e um Chrome local): clica em "Ver tela", envia
+# entrada pelo painel e o controle positivo direto no VNC (test/rawvnc.cjs):
+$env:NODE_PATH='<pasta>\node_modules'; node test/screen.cjs $env:ORCH_DATA_DIR http://127.0.0.1:18098 <capturas>
 ~~~
 
 Os testes do núcleo do robô que não precisam de área de trabalho (.dfm, localizador com

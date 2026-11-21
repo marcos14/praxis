@@ -42,6 +42,7 @@ type WinVM struct {
 	Network                  string // Docker network shared with the controller; empty publishes SSH on loopback
 	User, Password           string
 	Boot                     time.Duration
+	Screens                  *ScreenHub // VMs in progress, watchable from the panel (screen.go); nil: none
 	// Channel is how the command reaches the guest: ChannelSSH (default) or ChannelSession.
 	Channel string
 	// Launch boots a VM and returns its command channel. Tests replace it.
@@ -193,7 +194,7 @@ func (w *WinVM) launch(ctx context.Context, name, image string, share Share) (Gu
 	if w.Network != "" {
 		args = append(args, "--network", w.Network)
 	} else {
-		args = append(args, "--publish", "127.0.0.1::22")
+		args = append(args, "--publish", "127.0.0.1::22", "--publish", "127.0.0.1::"+vncPort)
 	}
 	binds := [][2]string{{"/storage", storage}, {"/data", share.Root}}
 	for sub, source := range share.Mounts {
@@ -601,7 +602,9 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	err = w.run(ctx, "oh-"+w.Instance+"-vm-"+r.Run.ID, r.Demand.Product.VMImage, share, 0, stream)
+	name := "oh-" + w.Instance + "-vm-" + r.Run.ID
+	defer w.watchScreen(name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
+	err = w.run(ctx, name, r.Demand.Product.VMImage, share, 0, stream)
 	return collect(root, out, auth, stream, err, r)
 }
 
@@ -625,6 +628,7 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 	}
 	stream := NewStream(nil, live)
 	if err == nil {
+		defer w.watchScreen("oh-"+w.Instance+"-vm-check-"+id, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
 		err = w.run(ctx, "oh-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}}, time.Duration(c.TimeoutSeconds)*time.Second, stream)
 	}
 	stream.Close()

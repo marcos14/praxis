@@ -36,6 +36,6 @@ services:
     image: orquestrador-runner:local
     entrypoint: ["/bin/true"]
 networks:
-  # O controlador alcança o SSH das VMs Windows por esta rede; nada é publicado no host.
+  # O controlador alcança o SSH e a tela (VNC) das VMs Windows por esta rede; nada é publicado no host.
   vms:
     name: orquestrador-vms

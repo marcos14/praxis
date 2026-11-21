@@ -159,6 +159,55 @@ que o núcleo não lê; frames, barras de ferramentas e TSpeedButton numa aplica
 (portados do RobotJunsoft e cobertos só pelo localizador simulado); diálogos de tarefa
 (aplicações com tema), cujos botões não são janelas; outra resolução ou escala de tela.
 
+### Tela da VM no painel, somente visualização (2026-11-21)
+
+Controlador de teste TestScreenRealVM (API, painel embutido, motor, fila e WinVM reais, em
+127.0.0.1:18098 com banco próprio; as quatro etapas de agente com harness falso explícito,
+sem modelo nem conta) e controlador nativo no Windows, canal session, imagem delphi12-v2
+(6 GB, 4 núcleos). O gate "Tela ao vivo" (tipo Navegação) abre na área de trabalho da VM uma
+janela maximizada que mostra o relógio da VM e conta as teclas e os cliques recebidos. O
+navegador (test/screen.cjs, Chrome headless pelo playwright-core) entrou com a chave de
+papel **viewer**. Duas rodadas completas, uma VM por vez, containers removidos ao fim.
+
+| Verificação | Resultado |
+|---|---|
+| "Ver tela" no cartão do agente e no da verificação (Time), no card do quadro, no diálogo do card (com "Voltar ao card") e no detalhe da demanda; `screen` em /team, /board e /demands/{id} | Aprovado |
+| Clique no botão dentro do card do quadro abre só a tela, não o card | Aprovado |
+| Tela listada já na criação do container; primeiro quadro 4 a 5 s depois (BIOS/logo do dockurr); área de trabalho com a janela do gate cerca de 60 s depois | Aprovado; mensagem "Conectando à tela da VM…" até o primeiro quadro |
+| Porta VNC publicada só em 127.0.0.1 (127.0.0.1:56424->5900, 127.0.0.1:61327->5900), além do SSH | Aprovado |
+| Entrada pelo painel: 5 cliques e um duplo clique no canvas, "entrada-pelo-painel" + Enter digitados, rolagem; POST e PUT com bytes RFB de tecla e ponteiro em /screens/{id}/frame, /screens/{id}/input e /screens/{id}; WebSocket em /screens/{id}/frame | Nada chegou à VM: contadores da janela em 0 na tela e na saída do gate; as rotas responderam 404 e o WebSocket foi recusado (resposta 200 sem upgrade) |
+| Controle positivo: test/rawvnc.cjs direto na porta VNC da VM (sem o controlador), 1 clique e "vnc" | A janela contou e o painel mostrou "Teclas recebidas: 3 / Cliques recebidos: 1 / Texto: vnc"; saída do gate nas duas rodadas: `teclas=3 cliques=1 texto=[vnc]` |
+| Fim da execução | O modal mostrou "A execução terminou e a VM foi descartada. Acima, a última imagem recebida." sobre a última imagem, sem erro técnico; /screens/{id}/frame passou a responder 404 {"state":"ended"} |
+| Viewport de celular (390×844) | Imagem inteira redimensionada, aviso de somente visualização legível |
+| Erros de script na página (pageerror) | Nenhum |
+
+Números (1280×800, JPEG qualidade 70, uma pessoa assistindo; a janela do gate muda o relógio a
+cada 200 ms, o pior caso para quem só assiste):
+
+| Medida | Valor |
+|---|---|
+| Quadros | 4,5 a 4,7 por segundo (2.113 em 474 s na primeira rodada); intervalo mediano 199 ms, p90 300 ms |
+| Tamanho do quadro | 47 a 48 KB (máximo 84 KB) |
+| Tráfego por espectador | cerca de 220 KB/s com a tela mudando; tela parada: uma resposta 204 vazia a cada 2 s |
+| Tempo de resposta de um quadro | mediana 37 ms, p90 142 ms (inclui a espera por mudança) |
+| CPU do controlador de teste | 6,3% de um núcleo em 30 s assistindo; 0,2% nos 30 s depois de fechar o modal (conexão VNC encerrada após 20 s sem espectador, 0 quadros) |
+| Memória do processo de teste inteiro | 68 a 72 MB |
+| Latência percebida | não medida com precisão: o relógio da VM tem defasagem própria (até cerca de 1 s, diferente a cada VM). Relógio da VM na imagem comparado com o horário das capturas: cerca de 0 s na primeira rodada e 1,1 a 1,5 s na segunda. Estimativa pelos tempos acima: menos de meio segundo além dessa defasagem |
+
+Testes Go sem VM: cliente VNC contra servidor RFB falso (handshake, Raw, CopyRect, mudança
+de resolução, só mensagens 0, 2 e 3 do cliente, senha exigida tratada como "inicializando",
+encerramento com a VM e após 20 s sem espectador, reconexão), registro da tela em Execute e
+Check, autenticação e papéis (viewer assiste), 404 após o fim, 202 inicializando, rotas de
+entrada e WebSocket recusados com o servidor VNC recebendo só pedidos de pixels, espera do
+quadro maior que o WriteTimeout (o teste falha sem a extensão do prazo) e `screen` em /team,
+/board e /demands/{id}.
+
+Não verificado: controlador em Docker com a rede ORCH_VM_NETWORK (o caminho é o mesmo do
+SSH, por `docker inspect`); a tela de uma etapa de agente numa VM real (só o gate; a etapa
+registra a tela pelo mesmo caminho, coberto por teste Go); várias pessoas assistindo ao mesmo
+tempo e várias VMs assistidas; Safari e Firefox (só Chrome); rede lenta ou acesso remoto
+por proxy TLS; uma demanda real conduzida por agentes reais.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

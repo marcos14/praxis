@@ -252,6 +252,57 @@ flowchart LR
 - **Consulta:** polling curto, compatível com o WriteTimeout de 30 s do servidor; sem
   conexões longas. As rotas são somente leitura.
 
+## Tela da VM (somente visualização)
+
+~~~mermaid
+flowchart LR
+    Q[QEMU no container dockurr/windows<br>VNC sem senha, porta 5900] -->|RFB: só pedidos de pixels| C[runner.Screen<br>uma conexão por VM assistida]
+    C -->|framebuffer em memória| J[JPEG sob demanda]
+    J --> API[GET /api/v1/screens/ID/frame<br>autenticado, qualquer papel]
+    API -->|long polling de até 2 s| UI[canvas no painel]
+~~~
+
+- **Alcance:** o QEMU serve a tela da VM por VNC (RFB) na porta 5900 do container, sem
+  senha; o noVNC da imagem (porta 8006) não é usado. Modo nativo: o executor publica a
+  5900 só em 127.0.0.1 (porta aleatória, como o SSH) e o controlador a encontra com
+  `docker port`. Modo Docker: nada é publicado; o controlador conecta ao IP da VM na rede
+  ORCH_VM_NETWORK. A rede e o navegador nunca falam com a VM: só o controlador.
+- **Somente observação garantida no servidor:** o navegador não recebe RFB nem WebSocket;
+  recebe imagens JPEG. O cliente VNC do controlador (internal/runner/screen.go) só envia
+  as três mensagens que pedem pixels (SetPixelFormat, SetEncodings e
+  FramebufferUpdateRequest); não há no código mensagem de teclado, mouse ou área de
+  transferência, e não existe rota que aceite entrada. A área de transferência da VM
+  (ServerCutText) também é descartada. Remover qualquer "view only" do cliente não muda
+  nada, porque não há canal de entrada a abrir. Os testes conferem, com um servidor VNC
+  falso, que só esses três tipos de mensagem chegam ao servidor, mesmo com POST, PUT e
+  pedidos de WebSocket enviados às rotas da tela.
+- **Registro:** WinVM.Execute e WinVM.Check registram a tela no runner.ScreenHub antes do
+  boot e a removem quando a VM é destruída; cada execução (etapa ou gate) tem um ID de tela
+  aleatório. GET /team (cartão do agente e do gate), GET /board (dono do card) e
+  GET /demands/{id} trazem `screen` {id, demand_id, kind stage|gate, run_id ou gate,
+  started_at} enquanto a VM existe.
+- **Conexão sob demanda:** a primeira requisição de quadro abre a conexão VNC
+  (compartilhada, ClientInit shared) e as seguintes reaproveitam o framebuffer; vários
+  espectadores custam uma conexão. Sem requisições por 20 s, ou quando a VM some, a conexão
+  é fechada. Codificações pedidas: Raw, CopyRect e DesktopSize (mudança de resolução no
+  boot); 32 bits por pixel; telas até 4096×4096. Entre um pedido de atualização e o seguinte
+  há uma pausa de 150 ms, o que limita o trabalho por VM.
+- **Rota:** GET /api/v1/screens/{id}/frame?after=N responde 200 image/jpeg (qualidade 70)
+  com X-Screen-Version quando há quadro diferente de N, 204 quando nada mudou em até 2 s,
+  202 {"state":"starting"} enquanto a VM ainda não desenhou nada (container subindo) e 404
+  {"state":"ended"} quando a execução terminou e a VM foi destruída. A espera fica dentro
+  da requisição, depois da autenticação; a rota estende os próprios prazos de leitura e de
+  escrita (http.ResponseController) para a espera mais 30 s, então o ReadTimeout e o
+  WriteTimeout de 30 s do servidor continuam valendo para as outras rotas.
+- **Painel:** botão "Ver tela" no cartão do agente e no do gate (Time), no card do quadro
+  e na execução em andamento do detalhe. O modal desenha os quadros num canvas
+  redimensionado para caber (também no celular), mostra "Somente visualização: teclado e
+  mouse não chegam à VM", "A VM está inicializando" enquanto não há imagem e, no fim,
+  "A execução terminou e a VM foi descartada" sobre a última imagem. Sem dependências
+  novas e sem mudar a CSP: o quadro chega por fetch e vira imagem com createImageBitmap.
+- **Canal ssh:** a tela continua disponível, mas com ORCH_VM_CHANNEL=ssh o trabalho roda
+  na sessão 0 e não aparece na área de trabalho.
+
 ## Quadro e agendamento
 
 - **Coluna:** core.Column(demanda) é a única regra; GET /api/v1/board e
@@ -371,6 +422,13 @@ Precisam ser resolvidas antes de abrir o sistema a solicitantes de áreas difere
   todos esses acessos e aos agentes. Qualquer requester troca ou remove o anexo de
   demandas de outros solicitantes enquanto estão no Backlog.
 
+- **Tela de qualquer VM visível a qualquer papel de leitura.** GET /api/v1/screens/{id}/frame
+  atende qualquer acesso autenticado, inclusive viewer, para qualquer execução de qualquer
+  produto (o ID da tela aparece em /team, /board e /demands/{id}). A imagem não é
+  mascarada: mostra o que estiver na área de trabalho do ambiente de teste, como dados do
+  banco de teste, mensagens de erro, caminhos e, se uma etapa exibir, uma credencial ou um
+  token na tela. Não há registro de quem assistiu.
+
 Correção prevista: escopo por produto no token, filtro de demandas e controles por
 solicitante para o papel requester, e projeção reduzida do produto fora do admin.
 
@@ -381,6 +439,14 @@ solicitante para o papel requester, e projeção reduzida do produto fora do adm
   alcançáveis a partir do host. Endurecer depois: senha ou chave por VM, entregue no boot.
 - **Logon automático.** O canal session depende do logon automático do usuário com a
   mesma senha, configurado pela instalação do dockurr/windows.
+- **VNC sem senha.** O QEMU aceita teclado e mouse de qualquer cliente VNC que alcance a
+  porta 5900 da VM. No modo nativo ela é publicada em 127.0.0.1 (como o SSH): qualquer
+  processo local do host pode operar a VM em andamento. No modo Docker, qualquer container
+  da rede ORCH_VM_NETWORK. Nos dois modos, como já acontecia com o SSH e o noVNC (8006)
+  antes desta fase, a porta também responde no IP do container na rede Docker, inclusive
+  para outra VM em andamento. A restrição de somente visualização vale para o painel, não
+  para quem tem acesso ao host ou à rede das VMs. Endurecer depois: senha VNC por VM entregue pelo controlador
+  ou socket Unix do QEMU lido só pelo controlador.
 
 ## Extensibilidade
 
@@ -399,8 +465,9 @@ Não basta apontar duas instâncias ao mesmo SQLite.
 Planejado e ainda não implementado: a etapa "Análise de produto" deverá enriquecer a
 demanda com pesquisa de mercado, além da inspeção do código.
 
-Planejado e ainda não implementado, na ordem combinada: (1) exibir no painel, só para
-assistir, a área de trabalho da VM Windows durante etapas e gates; (2) pasta de
+Planejado e ainda não implementado, na ordem combinada (a fase de exibir no painel, só
+para assistir, a área de trabalho da VM Windows durante etapas e gates já foi feita; ver
+"Tela da VM"): (2) pasta de
 configuração do produto no próprio repositório (instruções, skills e kit de testes),
 com segredos e gates mantidos na plataforma; (3) kit de testes do ERP e de outros
 produtos Delphi sobre o núcleo do robô; (4) testes de navegação para produtos web com

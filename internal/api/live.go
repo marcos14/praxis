@@ -59,10 +59,13 @@ type teamAgent struct {
 	RunID         string           `json:"run_id,omitempty"`
 	StartedAt     string           `json:"started_at,omitempty"`
 	Last          *runner.Activity `json:"last,omitempty"`
+	// Screen is the VM of the run (stage or gate) to watch, while it exists.
+	Screen *runner.ScreenInfo `json:"screen,omitempty"`
 }
 type teamGate struct {
 	engine.LiveGate
-	Demand *teamDemand `json:"demand"`
+	Demand *teamDemand        `json:"demand"`
+	Screen *runner.ScreenInfo `json:"screen,omitempty"`
 }
 
 // team summarizes what every registered agent is doing now, plus running gates.
@@ -125,6 +128,7 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 			t.State, t.Stage, t.RunID, t.StartedAt = "working", run.Stage, run.ID, run.StartedAt
 			t.Demand = summary(demand(run.DemandID))
 			t.Last = runner.LastActivity(runner.ActivityPath(s.Engine.Root, run.ID))
+			t.Screen = s.Screens.ForDemand(run.DemandID)
 		} else if demandID, ok := working[a.ID]; ok {
 			// Reserved by the scheduler; the workspace or snapshot is still being prepared.
 			if d := demand(demandID); d != nil {
@@ -142,7 +146,7 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 	})
 	liveGates := []teamGate{}
 	for _, g := range gates {
-		liveGates = append(liveGates, teamGate{LiveGate: g, Demand: summary(demand(g.DemandID))})
+		liveGates = append(liveGates, teamGate{LiveGate: g, Demand: summary(demand(g.DemandID)), Screen: gateScreen(s.Screens.ForDemand(g.DemandID))})
 	}
 	sort.Slice(liveGates, func(i, j int) bool { return liveGates[i].StartedAt < liveGates[j].StartedAt })
 	respond(w, 200, map[string]any{"now": now.UTC().Format(time.RFC3339Nano), "agents": out, "gates": liveGates})

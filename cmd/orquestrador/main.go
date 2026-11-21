@@ -93,7 +93,9 @@ func run() error {
 	if channel != runner.ChannelSSH && channel != runner.ChannelSession {
 		return fmt.Errorf("ORCH_VM_CHANNEL deve ser %s ou %s", runner.ChannelSSH, runner.ChannelSession)
 	}
-	vm := &runner.WinVM{Root: root, HostRoot: docker.HostRoot, Instance: docker.Instance, ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: env("ORCH_VM_CONTAINER_IMAGE", "dockurr/windows"), Network: os.Getenv("ORCH_VM_NETWORK"), User: env("ORCH_VM_USER", "Docker"), Password: env("ORCH_VM_PASSWORD", "admin"), Channel: channel}
+	// The screens of the VMs in progress are watched from the panel, through the API only.
+	screens := &runner.ScreenHub{}
+	vm := &runner.WinVM{Root: root, HostRoot: docker.HostRoot, Instance: docker.Instance, ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: env("ORCH_VM_CONTAINER_IMAGE", "dockurr/windows"), Network: os.Getenv("ORCH_VM_NETWORK"), User: env("ORCH_VM_USER", "Docker"), Password: env("ORCH_VM_PASSWORD", "admin"), Channel: channel, Screens: screens}
 	e := engine.New(s, v, &gitops.Git{Root: root}, &runner.Router{Linux: docker, Windows: vm}, forge.New(), root)
 	if n, err := strconv.Atoi(os.Getenv("ORCH_MAX_VMS")); err == nil && n > 0 {
 		e.MaxVMs = n
@@ -119,7 +121,7 @@ func run() error {
 	}()
 	address := env("ORCH_ADDR", "127.0.0.1:8095")
 	public := env("ORCH_PUBLIC_URL", "http://localhost:8095")
-	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler()}
+	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler(), Screens: screens}
 	server := &http.Server{Addr: address, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
 	errs := make(chan error, 1)
 	go func() { slog.Info("Interface disponível", "url", public); errs <- server.ListenAndServe() }()
