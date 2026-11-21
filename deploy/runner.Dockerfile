@@ -1,7 +1,7 @@
 FROM golang:1.26-bookworm AS golang
 FROM node:24-bookworm-slim
-ARG CLAUDE_VERSION=2.1.327
-ARG CODEX_VERSION=0.163.0
+ARG CLAUDE_VERSION=2.1.330
+ARG CODEX_VERSION=0.171.0
 ARG PLAYWRIGHT_VERSION=1.58.2
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv curl tini && rm -rf /var/lib/apt/lists/*
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_VERSION} @openai/codex@${CODEX_VERSION} @playwright/test@${PLAYWRIGHT_VERSION}
