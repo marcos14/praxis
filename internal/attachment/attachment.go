@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -240,6 +241,8 @@ func Inspect(file string, lim Limits) (core.Attachment, error) {
 	if err != nil {
 		return core.Attachment{}, err
 	}
+	// Listed by name: the panel and the prompt show the same, stable order.
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
 	sum, err := digest(f)
 	if err != nil {
 		return core.Attachment{}, err

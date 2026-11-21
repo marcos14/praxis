@@ -62,7 +62,7 @@ func TestInspectDescribesAValidZip(t *testing.T) {
 	for _, e := range a.Entries {
 		names = append(names, e.Name)
 	}
-	if strings.Join(names, ",") != "logs/app.log,prints/tela inicial.png,exemplos/pedido.json" {
+	if strings.Join(names, ",") != "exemplos/pedido.json,logs/app.log,prints/tela inicial.png" {
 		t.Fatal(names)
 	}
 	dest := filepath.Join(t.TempDir(), "anexos")
