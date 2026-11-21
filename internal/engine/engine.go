@@ -596,13 +596,32 @@ func (e *Engine) MoreCycles(id string, n int, by string) (core.Demand, error) {
 }
 // Windows builds leave compiler output next to the sources. Untracked build output
 // never enters a delivery, even when the product has no .gitignore for it.
+// The evidence folder of the gates is never part of a delivery either.
 func (e *Engine) snapshot(ctx context.Context, d *core.Demand, dest string) (string, error) {
 	sha, err := gitops.Snapshot(ctx, d.Workspace, d.CandidateSHA, dest)
-	if err == nil && d.Product.Windows() {
-		err = gitops.Exclude(dest, gitops.WindowsBuildOutput)
+	if err == nil {
+		patterns := []string{core.EvidenceDir + "/"}
+		if d.Product.Windows() {
+			patterns = append(patterns, gitops.WindowsBuildOutput...)
+		}
+		err = gitops.Exclude(dest, patterns)
 	}
 	return sha, err
 }
+// keepEvidence moves the files a gate left in ORCH_EVIDENCE to the run's artifacts and puts
+// the evidence summary in the gate output when the tool did not print it already.
+func keepEvidence(cr *core.CheckResult, gateDir, output string, index int) {
+	files, summary, err := runner.CollectEvidence(gateDir, output, index, cr.Name)
+	cr.Artifacts = files
+	summary = strings.ReplaceAll(summary, "\r", "")
+	if summary != "" && !strings.Contains(strings.ReplaceAll(cr.Output, "\r", ""), summary) {
+		cr.Output += "\n--- resumo das evidências ---\n" + summary
+	}
+	if err != nil {
+		cr.Output += "\nEvidências da verificação não recolhidas: " + err.Error()
+	}
+}
+
 func (e *Engine) rework(d *core.Demand, feedback []string) {
 	d.Feedback = feedback
 	d.TestedSHA = ""
@@ -802,7 +821,7 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 			return err
 		}
 		failures := []string{}
-		for _, check := range d.Product.Checks {
+		for i, check := range d.Product.Checks {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -810,6 +829,7 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 			e.setGate(d.ID, g)
 			cr, checkErr := e.Runner.Check(ctx, *d, gateDir, check, g.output)
 			e.setGate(d.ID, nil)
+			keepEvidence(&cr, gateDir, filepath.Join(e.Root, "runs", r.ID, "output"), i+1)
 			r.Checks = append(r.Checks, cr)
 			e.Store.Event(d.ID, "check", check.Name+": "+fmt.Sprint(cr.Passed))
 			if checkErr != nil || !cr.Passed {

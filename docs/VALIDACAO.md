@@ -125,8 +125,39 @@ teste e revisão levaram cerca de 6 min cada, contra 2 a 4 min na demanda anteri
 ssh: os agentes escreveram a automação de interface à mão, com tentativas falhas. Depois
 desta rodada o canal session passou a ser o padrão.
 
-Não verificado: teste Robot Framework de uma aplicação Delphi; controlador em Docker com
-o canal session; várias VMs de sessão simultâneas; a imagem delphi12-session compactada.
+Não verificado: controlador em Docker com o canal session; várias VMs de sessão
+simultâneas; a imagem delphi12-session compactada.
+
+### Robô de testes de navegação (2026-11-21)
+
+Núcleo genérico em deploy/robo (comando `robo`, biblioteca `uirobot.UIRobot`), entregue pelo
+controlador a cada boot; imagem delphi12-session sem alteração, canal session.
+
+| Verificação | Resultado |
+|---|---|
+| Testes do núcleo sem área de trabalho (.dfm, localizador com janelas simuladas, diálogos, teclas, resumo): 14 casos | Aprovado no container python:3.12-slim e dentro da VM |
+| Suítes validadas por `--dryrun` (Robot 7.5) no container antes da VM | Aprovado |
+| TestWindowsVMRobo: aplicação VCL de exemplo (internal/runner/testdata/robo) compilada com dcc32 na VM, `robo inspecionar` e `robo executar` como gate do tipo browser | Aprovado; gate de 74 s com boot (suíte 24,9 s) |
+| Mouse e teclado reais na sessão da VM: Preencher Campo (inclusive acentos), Clicar, Digitar, Selecionar Linha numa TListView | Aprovado |
+| Localizador: rótulo por FocusControl e pela posição, nome do componente, texto do botão, caminho PageControl1/TabCadastro/EditCidade | Aprovado |
+| Leitura de TListView (linhas e colunas), abas (TPageControl), estado habilitado | Aprovado |
+| Caixa de mensagem do Windows (botões Sim/Não do Windows em português) e formulário de mensagem do Delphi (texto lido por Ctrl+C, botões Yes/No) | Aprovado |
+| Caso propositalmente falho | Detectado: 6 aprovados, 1 com falha, gate reprovado, print da falha não vazio, xunit com failures="1" |
+| Evidências como artefatos: inspeção, log.html, report.html, output.xml, xunit.xml, resumo.txt/json, 17 prints em gates/01-navegacao | Aprovado (26 arquivos) |
+| Andamento ao vivo: a linha do primeiro caso chegou 31 s antes do fim do gate | Aprovado |
+| Aplicação real de produto (Livros, branch codex/demand-ccce565eda29eda9b8c0e13b): suíte escrita só a partir de `robo inspecionar`, incluir, validar autor obrigatório, alterar, cancelar e confirmar exclusão, conferindo lista, título e mensagens | Aprovado: 6 de 6 casos, 16 prints; gate de 75 s com boot (suíte 23,5 s) |
+
+Os prints e relatórios das duas execuções ficaram fora do repositório. Testes Go sem VM
+cobrem a entrega do núcleo à VM (CRLF nos .cmd, PATH, ORCH_ROBO, ORCH_EVIDENCE), a coleta de
+evidências (links descartados, resumo acrescentado uma vez à saída) e a listagem e o
+download pela API de artefatos.
+
+Não verificado: um gate de navegação dentro de uma demanda conduzida pelo controlador (a
+coleta foi exercida pelo teste real e pelos testes do motor e da API, separadamente); um
+agente usando o robo numa etapa; grades desenhadas pelo programa (TDBGrid, TStringGrid),
+que o núcleo não lê; frames, barras de ferramentas e TSpeedButton numa aplicação real
+(portados do RobotJunsoft e cobertos só pelo localizador simulado); diálogos de tarefa
+(aplicações com tema), cujos botões não são janelas; outra resolução ou escala de tela.
 
 ## O que depende do cadastro real
 

@@ -83,13 +83,20 @@ exec /usr/bin/tini -s /run/entry.sh`
 
 const guestCopy = ` /R:2 /W:2 /NFL /NDL /NJH /NJS /NP >nul`
 
-func guestScript(body string) []byte {
+// guestScript wraps a job: workspace in and out, and the interface robot (deploy/robo) on
+// the PATH as the robo command. evidence is the folder robo writes to by default (ORCH_EVIDENCE).
+func guestScript(evidence, body string) []byte {
 	lines := []string{
 		"@echo off",
 		"chcp 65001 >nul",
 		"set S=" + guestShare,
 		`robocopy %S%\workspace C:\w\workspace /MIR` + guestCopy,
 		"if errorlevel 8 (echo Falha ao copiar o workspace para a VM. & exit /b 90)",
+		`robocopy %S%\robo C:\w\robo /MIR` + guestCopy,
+		"if errorlevel 8 (echo Falha ao copiar o robo de testes para a VM. & exit /b 92)",
+		`set "ORCH_ROBO=C:\w\robo"`,
+		`set "PATH=C:\w\robo;%PATH%"`,
+		`set "ORCH_EVIDENCE=` + evidence + `"`,
 		`cd /d C:\w\workspace`,
 		body,
 		"set RC=%ERRORLEVEL%",
@@ -102,7 +109,7 @@ func guestScript(body string) []byte {
 	return []byte(strings.Join(lines, "\r\n"))
 }
 
-var executeScript = guestScript(strings.Join([]string{
+var executeScript = guestScript(`C:\w\out\robo`, strings.Join([]string{
 	// The CLIs refuse to write through the share (reparse point): work on local copies.
 	`robocopy %S%\input C:\w\input /E` + guestCopy,
 	`robocopy %S%\auth C:\w\auth /E` + guestCopy,
@@ -118,7 +125,7 @@ var executeScript = guestScript(strings.Join([]string{
 	"cmd /c exit %ARC%",
 }, "\r\n"))
 
-var checkScript = guestScript(`call %S%\check.cmd`)
+var checkScript = guestScript(`C:\w\workspace\`+core.EvidenceDir, `call %S%\check.cmd`)
 
 // sessionScript is the job of one boot under ChannelSession, called by the session agent
 // after it wrote session.ready. It runs the same run.cmd as the SSH channel, with stdout and
@@ -586,6 +593,9 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 			return Result{}, err
 		}
 	}
+	if err = writeRobo(control); err != nil {
+		return Result{}, err
+	}
 	share := Share{Root: control, Mounts: map[string]string{"workspace": r.Workspace, "input:ro": in, "output": out, "auth": auth}}
 	stream, err := newRunStream(root, security.CredentialValues(r.Credential))
 	if err != nil {
@@ -608,6 +618,9 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 			if err == nil {
 				err = os.WriteFile(filepath.Join(control, name), body, 0600)
 			}
+		}
+		if err == nil {
+			err = writeRobo(control)
 		}
 	}
 	stream := NewStream(nil, live)

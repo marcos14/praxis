@@ -193,6 +193,7 @@ class VclElement(Element):
     def press(self):
         if self.virtual:
             return self.click()
+        self.w.bring_to_front(self.target, attempts=2)   # BM_CLICK may be lost by an inactive window
         self.w.post(self.target, self.w.C.BM_CLICK)
         self.d.forget()
 

@@ -27,7 +27,7 @@ func (s *Server) artifacts(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil
 		}
-		if len(out) >= 100 {
+		if len(out) >= 500 {
 			return fs.SkipAll
 		}
 		if d.IsDir() {

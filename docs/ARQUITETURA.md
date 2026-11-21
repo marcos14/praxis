@@ -157,6 +157,60 @@ de /dev/kvm, /dev/net/tun e NET_ADMIN, e o agente é administrador no Windows co
 A contenção passa a ser a VM. Continuam valendo: sem socket Docker, sem credencial Git,
 sem banco do controlador, credencial da conta apagada ao final e gates sem credencial.
 
+## Testes de navegação
+
+O núcleo genérico de testes de interface é parte da plataforma (deploy/robo), derivado do
+RobotJunsoft do time de QA sem nada do ERP. O que é de um produto (suítes, palavras-chave
+como entrar no sistema ou abrir uma tela, acesso ao banco de teste, instruções) fica no
+repositório do produto e é importado pelas suítes.
+
+~~~mermaid
+flowchart LR
+    S[Suíte .robot do produto] --> L[uirobot.UIRobot: palavras-chave]
+    L --> D{Driver}
+    D -->|vcl| V[Janelas Win32 + .dfm do snapshot]
+    D -.->|futuro| U[UI Automation: C#, WinForms, WPF]
+    L --> A[app.py: processo] & W[win32.py: SendInput, prints, área de transferência]
+    L --> E[ORCH_EVIDENCE: xunit, resumo, log.html, prints]
+~~~
+
+- **Entrega:** como o adaptador, a pasta é embutida no binário (deploy.Robo) e copiada para
+  o compartilhamento a cada execução; run.cmd a copia para C:\w\robo, põe no PATH e define
+  ORCH_ROBO e ORCH_EVIDENCE. Evoluir o núcleo não exige imagem nova. A imagem traz só as
+  dependências pesadas: Python 3.12, Robot Framework e Pillow (prepare-runner.cmd).
+- **Comando único:** `robo executar` chama o Robot com pythonpath, pasta de saída, xunit e
+  um ouvinte que imprime cada passo em linha legível (a saída ao vivo do gate), monta o
+  resumo e sai com o código do Robot. `robo inspecionar` lista o que o robô enxerga nas
+  janelas abertas (ou no programa que ele abre e fecha); `robo mapa` lê um .dfm;
+  `robo palavras` lista as palavras-chave.
+- **Drivers:** as palavras-chave falam só com `Driver` e `Element`
+  (uirobot/drivers/__init__.py): achar um controle por chave ou caminho, listar os controles
+  de uma tela, ler texto e estado, clicar, digitar, abas, linhas de lista e diálogos. O
+  driver vcl cruza a posição das janelas reais com o .dfm do snapshot (nome, rótulo, campo
+  de dados, caminho); componentes que não são janelas (TSpeedButton, TToolButton) são
+  posicionados pelo .dfm. Processo, entrada de mouse e teclado, prints e área de
+  transferência não dependem da tecnologia e ficam fora dos drivers. Um driver de UI
+  Automation entra implementando as mesmas classes; não foi implementado.
+- **Chamadas síncronas limitadas:** toda mensagem enviada ao programa tem prazo
+  (SendMessageTimeout) e a troca de foco roda numa thread auxiliar com prazo, porque um
+  OnExit ou um clique que abre janela modal prenderia o robô até alguém responder.
+- **Mensagens:** caixas do Windows (#32770) são lidas pelos controles Static; diálogos que
+  desenham o texto (formulário de mensagem do Delphi, diálogos de tarefa) são lidos por
+  Ctrl+C, que todos eles copiam como texto. Botões aceitam o nome em português ou inglês.
+- **Contrato de evidência:** independente de ferramenta. O gate recebe ORCH_EVIDENCE dentro
+  do próprio workspace (core.EvidenceDir); depois de cada gate, runner.CollectEvidence move a
+  pasta para output/gates/NN-nome da execução de testes, descartando links, e as rotas de
+  artefatos passam a listá-la. O resumo.txt entra na saída do gate se a ferramenta não o
+  imprimiu. A pasta é excluída do snapshot, então não conta como alteração versionável.
+  Gates de interface usam o tipo existente "browser" (Navegação), sem regra por ferramenta.
+- **Prompt:** no canal session, o prompt das etapas apresenta o robo, o guia e a pasta de
+  evidências, e pede que testes de navegação o usem em vez de automação improvisada.
+
+Próxima fase, não implementada: a pasta de configuração do produto dentro do repositório
+do produto (instruções, skills e kit de testes do produto, lidos pela plataforma) e o kit
+específico do ERP (login, abertura de telas por código, Firebird, rastro de telemetria),
+construído sobre este núcleo.
+
 ## Atividade ao vivo
 
 ~~~mermaid
@@ -287,12 +341,24 @@ Novo harness: implementar execução sem sessão anterior, resultado estruturado
 cancelamento, isolamento e teste de contrato; registrar opção na API e UI.
 Não aceitar comando shell arbitrário do autor da demanda.
 
+Nova tecnologia de interface no robô de navegação: implementar `Driver` e `Element` de
+deploy/robo/uirobot/drivers e registrar em `get_driver`; a suíte escolhe com
+`Library    uirobot.UIRobot    driver=<nome>`.
+
 Múltiplos servidores exigem leases com fencing, fila transacional, coordenação
 de credenciais renováveis e armazenamento compartilhado de artefatos.
 Não basta apontar duas instâncias ao mesmo SQLite.
 
 Planejado e ainda não implementado: a etapa "Análise de produto" deverá enriquecer a
 demanda com pesquisa de mercado, além da inspeção do código.
+
+Planejado e ainda não implementado, na ordem combinada: (1) exibir no painel, só para
+assistir, a área de trabalho da VM Windows durante etapas e gates; (2) pasta de
+configuração do produto no próprio repositório (instruções, skills e kit de testes),
+com segredos e gates mantidos na plataforma; (3) kit de testes do ERP e de outros
+produtos Delphi sobre o núcleo do robô; (4) testes de navegação para produtos web com
+Playwright no mesmo contrato de evidência (capturas, relatório, trace e vídeo) e
+acompanhamento visual da página pelo painel.
 
 Extensões futuras: homologação por demanda com serviços auxiliares, resolução
 de conflitos em sandbox, custo, webhooks assinados, escopo por produto e estado do PR.

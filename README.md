@@ -268,6 +268,41 @@ Saída de compilação não versionada (.dcu, .exe, .dll, Win32/, Win64/, __hist
 similares) nunca entra na entrega, mesmo sem .gitignore no produto. Arquivos já
 versionados continuam valendo: alterá-los entra no patch normalmente.
 
+### Testes de navegação (robo)
+
+A plataforma traz um robô de testes de interface pronto, derivado do RobotJunsoft do time de
+QA: o comando `robo` e a biblioteca `uirobot.UIRobot` de Robot Framework (deploy/robo, com o
+[guia para agentes](deploy/robo/GUIA.md)). O controlador o entrega a cada boot de VM, em
+etapas e verificações, em C:\w\robo e no PATH; Python, Robot Framework e Pillow vêm da
+imagem. Ele abre o programa, acha cada campo pelo nome do componente no .dfm do próprio
+snapshot (ou pelo rótulo, campo de dados, texto ou caminho), usa mouse e teclado reais da
+sessão, lê textos, listas (TListView, TListBox) e mensagens (do Windows e do Delphi) e tira
+prints. Os agentes de teste e homologação são orientados a usá-lo em vez de automação
+improvisada; nas etapas, as evidências ficam em C:\w\out\robo e viram arquivos da execução.
+
+O que é de um produto fica no repositório do produto: as suítes e as palavras-chave próprias
+(entrar no sistema, abrir uma tela pelo menu, consultar o banco de teste) em `.resource`.
+Um gate de navegação usa o tipo **Navegação** (browser), por exemplo:
+
+~~~bat
+call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"
+dcc32 -B -Q -NSSystem;Winapi;Vcl;Data;Vcl.Imaging;System.Win -E. App.dpr || exit /b 1
+call robo executar tests\navegacao
+~~~
+
+`robo executar` mostra o andamento passo a passo (aparece ao vivo no painel), imprime um
+resumo e sai com código diferente de zero se algum caso falhou. `robo inspecionar --abrir
+App.exe` mostra o que o robô enxerga em cada janela; `robo palavras` lista as palavras-chave.
+Chame-o com `call` dentro do comando do gate (é um .cmd).
+
+**Contrato de evidência** (vale para qualquer ferramenta): o gate recebe em ORCH_EVIDENCE uma
+pasta (no Windows, `C:\w\workspace\.orquestrador-evidencias`; no Linux,
+`/workspace/.orquestrador-evidencias`). Ao fim de cada gate o controlador move o que estiver
+nela para os artefatos da execução de testes, em `gates/NN-nome/`, e põe o `resumo.txt` na
+saída do gate se a ferramenta não o imprimiu. A pasta nunca conta como alteração do produto.
+O robo grava ali xunit.xml (resultado por caso), resumo.json e resumo.txt, log.html,
+report.html, output.xml e prints/.
+
 Requisitos e limites: virtualização (KVM) no host Docker; a VM tem saída de rede e o
 agente é administrador dentro dela; a senha do Windows (e do SSH) é a fixa do template,
 alcançável somente a partir do host, pendência de endurecimento registrada em
@@ -403,6 +438,18 @@ go test -v ./internal/runner -run TestWindowsVMReal -count=1 -timeout 30m
 go test -v ./internal/runner -run TestWindowsVMDesktop -count=1 -timeout 30m
 # Diagnóstico de imagem sem agente de sessão: $env:ORCH_VM_TEST_OLD_IMAGE='<imagem antiga>'
 go test -v ./internal/runner -run TestWindowsVMSessionWithoutAgent -count=1 -timeout 30m
+# Robô de navegação numa aplicação Delphi (imagem com Delphi e agente de sessão);
+# $env:ORCH_VM_TEST_EVIDENCE='<pasta>' guarda prints e relatórios:
+$env:ORCH_VM_TEST_IMAGE='delphi12-session'
+go test -v ./internal/runner -run TestWindowsVMRobo -count=1 -timeout 40m
+~~~
+
+Os testes do núcleo do robô que não precisam de área de trabalho (.dfm, localizador com
+janelas simuladas, diálogos, resumo) rodam com Python 3.10+; no host sem Python, num
+container:
+
+~~~powershell
+docker run --rm -v "${PWD}\deploy\robo:/robo:ro" python:3.12-slim python -m unittest discover -s /robo/tests -v
 ~~~
 
 test/web.cjs valida login, cadastro de produto/agente, abertura/cancelamento de demanda,

@@ -43,3 +43,17 @@ func TestPromptDescribesThePlatformOfTheProduct(t *testing.T) {
 		t.Fatal("linux paths in windows prompt")
 	}
 }
+
+// Only the desktop session can drive screens: the interface robot is presented there, with
+// how to call it, where its guide is and where its evidence goes.
+func TestWindowsSessionNotePresentsTheRobot(t *testing.T) {
+	desktop := windowsSessionNote(true)
+	for _, want := range []string{"robo executar", "robo inspecionar", `C:\w\robo\GUIA.md`, `C:\w\out\robo`, "não automação de interface improvisada", "prints"} {
+		if !strings.Contains(desktop, want) {
+			t.Fatal("missing", want, desktop)
+		}
+	}
+	if strings.Contains(windowsSessionNote(false), "robo") {
+		t.Fatal("session 0 cannot drive screens: the robot must not be offered there")
+	}
+}

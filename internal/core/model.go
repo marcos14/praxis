@@ -151,7 +151,15 @@ type CheckResult struct {
 	Passed     bool   `json:"passed"`
 	Output     string `json:"output"`
 	DurationMS int64  `json:"duration_ms"`
+	// Artifacts are the evidence files the gate left in EvidenceDir, relative to the run's
+	// artifact folder (gates/NN-name/...).
+	Artifacts []string `json:"artifacts,omitempty"`
 }
+
+// EvidenceDir is where a gate leaves evidence files, relative to its workspace. The gate
+// receives the absolute path in ORCH_EVIDENCE; the controller moves the folder to the run's
+// artifacts after each gate, so it never counts as a change to the product.
+const EvidenceDir = ".orquestrador-evidencias"
 type Run struct {
 	ID         string        `json:"id"`
 	DemandID   string        `json:"demand_id"`

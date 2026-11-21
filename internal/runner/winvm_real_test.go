@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/junsoft/orquestrador-harness/internal/core"
 	"image"
@@ -32,11 +33,12 @@ func realVM(t *testing.T) (*WinVM, string) {
 }
 
 // Runs one product check against an image, to validate a gate command before registering
-// the product. The directory is used in place as the gate workspace:
+// the product. A copy of the directory is the gate workspace; the evidence the gate leaves
+// (robo executar, for instance) is kept in ORCH_VM_TEST_EVIDENCE when set:
 //
 //	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=<imagem>
 //	ORCH_VM_CHECK_DIR=<pasta do código> ORCH_VM_CHECK_FILE=<arquivo com o comando>
-//	[ORCH_VM_TEST_CHANNEL=session]
+//	[ORCH_VM_TEST_CHANNEL=session] [ORCH_VM_TEST_EVIDENCE=<pasta>]
 //	go test -v ./internal/runner -run TestWindowsVMCheck -count=1 -timeout 30m
 func TestWindowsVMCheck(t *testing.T) {
 	dir, file := os.Getenv("ORCH_VM_CHECK_DIR"), os.Getenv("ORCH_VM_CHECK_FILE")
@@ -58,9 +60,30 @@ func TestWindowsVMCheck(t *testing.T) {
 	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
 	res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "check", Kind: "build", TimeoutSeconds: 1200, Command: string(command)}, nil)
 	t.Logf("%d ms\n%s", res.DurationMS, res.Output)
+	keepTestEvidence(t, gates, res)
 	if err != nil || !res.Passed {
 		t.Fatal(err)
 	}
+}
+
+// keepTestEvidence copies the gate evidence and output to ORCH_VM_TEST_EVIDENCE, for a person
+// to look at the screenshots and reports of a real run.
+func keepTestEvidence(t *testing.T, gates string, res core.CheckResult) {
+	keep := os.Getenv("ORCH_VM_TEST_EVIDENCE")
+	if keep == "" {
+		return
+	}
+	output := filepath.Join(t.TempDir(), "output")
+	files, _, err := CollectEvidence(gates, output, 1, res.Name)
+	if err == nil && len(files) > 0 {
+		os.RemoveAll(keep)
+		err = os.CopyFS(keep, os.DirFS(filepath.Join(output, "gates")))
+	}
+	if err == nil {
+		os.MkdirAll(keep, 0700)
+		err = os.WriteFile(filepath.Join(keep, "saida-do-gate.txt"), []byte(res.Output), 0600)
+	}
+	t.Logf("evidências guardadas em %s (%d arquivos): %v", keep, len(files), err)
 }
 
 // Boots real disposable VMs. Requires Docker with KVM and a prepared image:
@@ -287,4 +310,120 @@ func TestWindowsVMSessionWithoutAgent(t *testing.T) {
 	if !strings.Contains(res.Output, "== query session") || !strings.Contains(res.Output, "Docker") || !strings.Contains(res.Output, "== tarefa do agente de sessao") {
 		t.Fatal("SSH diagnostic missing")
 	}
+}
+
+// robotGate compiles the fixture program (testdata/robo/app) with dcc32, runs the unit tests
+// of the robot core and the fixture suite (testdata/robo/testes) through the robo command.
+const robotGate = `call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"
+cd app
+dcc32 -B -Q -NSSystem;Winapi;Vcl;Vcl.Imaging;Data -E. Exemplo.dpr
+if errorlevel 1 exit /b 11
+cd ..
+python -m unittest discover -s "%ORCH_ROBO%\tests"
+if errorlevel 1 exit /b 12
+call robo inspecionar --abrir app\Exemplo.exe
+call robo executar testes`
+
+// The interface robot drives a real Delphi program on the desktop of a VM, as a gate of kind
+// "browser": real mouse and keyboard, list reading, a Windows message box and a Delphi message
+// form, tabs, and a case that fails on purpose. Its evidence must come back as artifacts and
+// its progress must arrive while it runs.
+//
+//	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=delphi12-session
+//	[ORCH_VM_TEST_EVIDENCE=<pasta para guardar prints e relatórios>]
+//	go test -v ./internal/runner -run TestWindowsVMRobo -count=1 -timeout 40m
+func TestWindowsVMRobo(t *testing.T) {
+	if os.Getenv("ORCH_WINVM_TEST") != "1" {
+		t.Skip("explicit Windows VM integration test; needs an image with Delphi and the session agent")
+	}
+	w, root := realVM(t)
+	w.Channel = ChannelSession
+	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
+	gates := filepath.Join(root, "runs", "r1", "gates")
+	if err := os.CopyFS(gates, os.DirFS(filepath.Join("testdata", "robo"))); err != nil {
+		t.Fatal(err)
+	}
+	live := &timedLines{}
+	start := time.Now()
+	res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "navegacao", Kind: "browser", TimeoutSeconds: 1800, Command: robotGate}, live)
+	end := time.Now()
+	t.Logf("%s: %v\n%s", end.Sub(start).Round(time.Second), err, res.Output)
+	output := filepath.Join(root, "runs", "r1", "output")
+	files, summary, cerr := CollectEvidence(gates, output, 1, res.Name)
+	if keep := os.Getenv("ORCH_VM_TEST_EVIDENCE"); keep != "" {
+		os.RemoveAll(keep)
+		os.CopyFS(keep, os.DirFS(filepath.Join(output, "gates")))
+		os.WriteFile(filepath.Join(keep, "saida-do-gate.txt"), []byte(res.Output), 0600)
+	}
+	if cerr != nil {
+		t.Fatal(cerr)
+	}
+	t.Logf("%d evidências: %v", len(files), files)
+
+	// The gate fails because of the deliberate case, and only because of it.
+	if err == nil || res.Passed {
+		t.Fatal("the failing case did not fail the gate")
+	}
+	for _, want := range []string{"Exemplo.exe", "JANELA TFormPrincipal", "EditNome", "REPROVADO - 7 caso(s): 6 aprovado(s), 1 com falha",
+		"Caso propositalmente falho", "[robo] -> Caso: Incluir clientes pela tela", "[robo]    ok     Preencher Campo    Nome    Maria Silva"} {
+		if !strings.Contains(res.Output, want) {
+			t.Fatal("gate output misses " + want)
+		}
+	}
+	if !strings.Contains(summary, "REPROVADO") || !strings.Contains(summary, "print: prints/") {
+		t.Fatal("evidence summary", summary)
+	}
+	var s struct {
+		Casos struct{ Total, Aprovados, Falhas int }
+		Detalhe []struct {
+			Caso, Situacao string
+			Prints         []string
+		} `json:"casos_detalhe"`
+	}
+	b, err := os.ReadFile(filepath.Join(output, "gates", "01-navegacao", "resumo.json"))
+	if err != nil || json.Unmarshal(b, &s) != nil {
+		t.Fatal("resumo.json", err)
+	}
+	if s.Casos.Total != 7 || s.Casos.Aprovados != 6 || s.Casos.Falhas != 1 {
+		t.Fatalf("%+v", s.Casos)
+	}
+	var shot string
+	for _, c := range s.Detalhe {
+		if c.Situacao == "reprovado" && c.Caso == "Caso propositalmente falho" && len(c.Prints) > 0 {
+			shot = c.Prints[len(c.Prints)-1]
+		}
+	}
+	if !strings.Contains(shot, "FALHA") {
+		t.Fatal("the failure has no screenshot", s.Detalhe)
+	}
+	f, err := os.Open(filepath.Join(output, "gates", "01-navegacao", filepath.FromSlash(shot)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(f)
+	f.Close()
+	if err != nil || img.Bounds().Dx() < 800 || distinctColors(img) < 50 {
+		t.Fatal("blank failure screenshot", err)
+	}
+	for _, want := range []string{"xunit.xml", "log.html", "report.html", "output.xml", "resumo.txt", "inspecao_TFormPrincipal.txt"} {
+		if !strings.Contains(strings.Join(files, ","), "gates/01-navegacao/"+want) {
+			t.Fatal("artifact missing: " + want)
+		}
+	}
+	if x, _ := os.ReadFile(filepath.Join(output, "gates", "01-navegacao", "xunit.xml")); !strings.Contains(string(x), `failures="1"`) {
+		t.Fatal("xunit does not report the failure")
+	}
+	// Progress arrives while the suite runs, not at the end.
+	live.mu.Lock()
+	defer live.mu.Unlock()
+	for i, line := range live.lines {
+		if strings.Contains(line, "[robo] -> Caso: Incluir clientes pela tela") {
+			t.Logf("primeiro caso chegou %s antes do fim do gate", end.Sub(live.at[i]).Round(time.Second))
+			if end.Sub(live.at[i]) < 10*time.Second {
+				t.Fatal("progress was not streamed")
+			}
+			return
+		}
+	}
+	t.Fatal("no live progress")
 }

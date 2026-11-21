@@ -84,3 +84,16 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     demanda. No painel, analysis = "Análise de produto" e review = "Homologação";
     identificadores e prompts não mudam. Planejado, não implementado: a análise de produto
     enriquecer a demanda com pesquisa de mercado além do código.
+16. 2026-11-21: testes de navegação. O funcionamento da ferramenta é da plataforma: núcleo
+    genérico em deploy/robo (comando `robo`, biblioteca Robot `uirobot.UIRobot`), derivado do
+    RobotJunsoft do QA, embutido no controlador e entregue a cada VM como o adaptador; a
+    imagem só traz Python, Robot Framework e Pillow. O que é de um produto (suítes, login,
+    abertura de telas, banco, instruções) fica no repositório do produto; nada de ERP no
+    núcleo. Palavras-chave genéricas mantêm os nomes em português do RobotJunsoft.
+    Tecnologias de interface entram como drivers (hoje vcl: janelas + .dfm do snapshot; UI
+    Automation para C# depois), sem mudar as palavras-chave. Contrato de evidência
+    independente de ferramenta: o gate grava em ORCH_EVIDENCE (core.EvidenceDir no
+    workspace); o controlador move para output/gates/NN-nome da execução e acrescenta o
+    resumo.txt à saída do gate se faltar. Gates de interface usam o tipo browser
+    (Navegação). Próxima fase: pasta de configuração do produto no repositório (instruções,
+    skills, kit de testes) e o kit específico do ERP.
