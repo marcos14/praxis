@@ -645,6 +645,18 @@ PRAXIS_VM_IMAGES_DIR=D:/Windows_vm
 | PRAXIS_VM_CHANNEL | session | `session` (área de trabalho; exige o agente de sessão na imagem) ou `ssh` (sessão 0, para imagens sem o agente) |
 | PRAXIS_VM_HANG_MINUTES | 5 | Minutos sem sinal de vida para declarar a VM travada (canal `session`) |
 
+**KVM no host do Docker.** As VMs precisam de `/dev/kvm`. Em Linux ele é nativo: basta a
+virtualização ativa na BIOS (`ls /dev/kvm` confirma). Em Windows com Docker Desktop (WSL2)
+o kernel traz o KVM como módulo, não o carrega sozinho e o perde quando o motor do Docker
+desliga por ociosidade. Não há passo manual: o controlador, antes de cada VM, e o
+deploy/windows/start.ps1 carregam o módulo. Para conferir ou carregar à mão:
+
+~~~powershell
+docker run --rm --privileged --pid=host alpine nsenter -t 1 -m -- sh -c "test -e /dev/kvm || modprobe kvm_amd || modprobe kvm_intel; ls -l /dev/kvm"
+~~~
+
+Se o comando não mostrar `/dev/kvm`, a virtualização está desligada na BIOS.
+
 As verificações do produto são executadas pelo **cmd**, dentro de C:\w\workspace,
 como um arquivo .cmd: várias linhas são aceitas e o código de saída decide o gate.
 Exemplo Delphi: `call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild App.dproj /t:Build /p:Config=Release`.

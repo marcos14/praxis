@@ -1,6 +1,6 @@
 ---
 name: preparar-produto
-description: Prepara um repositório para virar produto no Praxis 2 (plataforma que conduz demandas com agentes). Analisa o código e gera a proposta de cadastro do produto (textos campo a campo com os rótulos do painel e o JSON da API), cria a pasta .praxis (instruções, skills e ambiente de teste) vinculando a orientação para agentes que já existe, e propõe os ajustes de build e testes que tornam as verificações obrigatórias possíveis. Use na raiz do repositório quando pedirem para preparar, cadastrar ou integrar um repositório ao Orquestrador.
+description: Prepara um repositório para virar produto no Praxis 2 (plataforma que conduz demandas com agentes). Analisa o código e gera a proposta de cadastro do produto (textos campo a campo com os rótulos do painel e o JSON da API), cria a pasta .praxis (instruções, skills e ambiente de teste) vinculando a orientação para agentes que já existe, e propõe os ajustes de build e testes que tornam as verificações obrigatórias possíveis. Use na raiz do repositório quando pedirem para preparar, cadastrar ou integrar um repositório ao Praxis 2.
 ---
 
 # Preparar um repositório para virar produto do Praxis 2

@@ -543,11 +543,21 @@ refeitas.
 | Demanda real em Linux (Clientes, correção, Claude e Codex) | Orientação lida de `.praxis`; dois ciclos (o testador pediu retrabalho da tela), gates de sintaxe e navegação aprovados, homologação aprovada; parou na publicação por falta de credencial, como esperado |
 | Demanda real em Windows (Livros, correção com anexo, Claude e Codex, imagem delphi12-v2) | Orientação, skill e ambiente de teste lidos de `.praxis`; reprodução com o robo; gates de compilação, DUnitX e navegação aprovados; homologação aprovada no primeiro ciclo; parou na publicação por falta de credencial |
 
+| Imagem de VM preparada depois da troca: instância subida pelo start.ps1 a partir do disco da win11-runner (sem agente de sessão), `\\host.lan\Data\prepare-runner.cmd` executado como administrador, `-SaveImage praxis-novo` | Preparo com saída 0: tarefa "Praxis Sessao" criada para o usuário da VM, session-agent.cmd novo em C:\OEM, regra "Praxis SSH", Python 3.12 com Robot Framework e Pillow instalados; imagem salva em disco único (16 GB) |
+| TestWindowsVMReal nos canais session e ssh e TestWindowsVMCheck (canal session) na imagem praxis-novo | Aprovados: o agente novo assumiu o trabalho no logon ("protocolo 1", "trabalho assumido") e a única tarefa que executa o agente é a "Praxis Sessao" |
+
 Nenhum arquivo de entrada, saída ou registro das execuções novas cita o nome antigo.
 
+O preparo foi disparado por SSH, que a imagem de origem já tinha; num Windows recém-instalado
+o comando é digitado na VM, como o README manda. A instalação do Windows a partir do
+template e a instalação do servidor SSH pelo prepare-runner.cmd não foram repetidas. A
+win11-runner é um disco de sobreposição sobre a win11-base, e o compose da instância não
+monta a pasta das imagens; por isso o disco foi achatado com `qemu-img convert` antes de
+subir, em vez de clonado com `start.ps1 -Image` (o clone de uma sobreposição não foi tentado). Reexecutar o preparo numa imagem antiga deixa a regra
+de firewall de nome antigo ao lado da nova, sem efeito.
+
 Não verificado: a skill preparar-produto conduzida por um agente depois da troca (só os
-scripts); o prepare-runner.cmd inteiro numa imagem nova (só a linha que registra a
-tarefa). A imagem delphi12-runner, que o teste de imagem sem agente usava, está sem disco em
+scripts). A imagem delphi12-runner, que o teste de imagem sem agente usava, está sem disco em
 D:\Windows_vm; o teste rodou com a win11-runner.
 
 ## O que depende do cadastro real
