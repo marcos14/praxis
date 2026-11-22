@@ -236,6 +236,43 @@ limite não vale para demandas já abertas.
 Não verificado: controlador em Docker conduzindo demandas Windows; agentes reais num
 produto web com o navegar; plano em fases com subagentes com modelos reais.
 
+### Sinal de vida e VM travada (2026-11-21)
+
+Motivo: numa demanda real uma VM congelou por inteiro no meio de uma etapa (relógio do
+Windows parado, container a 100% de um núcleo, sem saída); só o limite da etapa (60 min)
+a encerrou, 52 min depois, sem diagnóstico. TestWindowsVMHeartbeat, controlador nativo no
+Windows, canal session, imagem delphi12-v2 sem alteração (agente de sessão protocolo 1),
+limite de 1 min no teste.
+
+| Verificação | Resultado |
+|---|---|
+| Gate sem saída por 150 s (2,5 vezes o limite) | Aprovado, não interrompido (3m21s e 3m34s com boot); 31 mudanças do sinal vistas pelo host, intervalo mediano 5,0 s, maior 5,3 s |
+| Custo do batimento, medido dentro da VM | Processo cmd do laço: 188 e 312 ms de CPU em 158 s (cerca de 0,2% de um núcleo), 4,1 a 4,6 MB; mais um ping.exe curto a cada 5 s (não medido) |
+| Janelas na área de trabalho durante o gate | Só explorer e o console já existente do agente ("Administrador: Orquestrador", Windows Terminal); o batimento não abriu janela |
+| Robô de interface com o batimento ativo (TestWindowsVMRobo) | Aprovado em 73 s: 7 casos, 6 aprovados e o propositalmente falho, prints e relatórios de volta |
+| Congelamento durante um gate | Declarado "VM travada: sem sinal de vida há 1 min" 1m1s depois do último sinal; diagnóstico e remoção em mais 53 s; container removido; "nunca" não apareceu |
+| Diagnóstico de VM congelada | SSH sem resposta (handshake EOF em 30 s) registrado; visão do host: estado, CPU 0%, memória 6,3 GiB, 93 processos, fim do log do dockurr |
+
+Observação sobre a simulação: no Docker Desktop/WSL2 `docker pause` falhou nas duas
+rodadas com "timeout of 10s reached waiting for the cgroup to freeze" (threads KVM do
+QEMU), mas deixou o container congelado de fato (o `docker exec` seguinte falhou pelo mesmo
+motivo, o sinal parou, o SSH não respondeu); `docker inspect` mostrou pausado=false. O teste
+mede a partir do início da tentativa e tenta SIGSTOP no QEMU como alternativa. O `docker rm
+-f` da limpeza removeu o container nesse estado.
+
+Testes Go sem VM: sinal vivo com saída ausente por 3 vezes o limite não trava; sinal parado
+trava no limite com ErrVMHung (não DeadlineExceeded) e diagnóstico com a visão do host
+mesmo sem SSH; estouro do prazo da etapa (contexto da demanda) também diagnosticado no
+run.log; etapa travada repetida uma vez sem ciclo (evento vm_retry) e segunda travada na
+mesma etapa e ciclo falha a demanda; gate travado repetido uma vez e duas travadas seguidas
+reprovam o gate (retrabalho, como antes).
+
+Não verificado: congelamento real com o convidado consumindo 100% de um núcleo (a simulação
+para o QEMU); a nova tentativa automática numa demanda real com o motor e VMs reais (só
+testes Go com executor falso); etapa de agente (Execute) travada em VM real (o caminho é o
+mesmo do gate); o batimento com compartilhamento lento sob duas VMs carregadas ao mesmo
+tempo; o estouro de tempo de etapa com diagnóstico em VM real.
+
 ## Caminho Docker de produtos Linux (2026-11-21)
 
 Primeira execução nesta máquina (Windows 11, Docker Desktop/WSL2, controlador nativo), com

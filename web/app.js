@@ -307,11 +307,11 @@ function drawBoard(){
   if(focused&&!document.activeElement?.closest?.('[data-card]'))$(`[data-card="${CSS.escape(focused)}"]`,root)?.focus({preventScroll:true});
   tick();
 }
-const eventTitles={created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática'};
-const eventIcons={created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield'};
+const eventTitles={created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa'};
+const eventIcons={created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 function eventItem(e){
-  let text=esc(e.message),tone=['error','cycle_limit'].includes(e.kind)?'failed':['rework'].includes(e.kind)?'warn':'';
+  let text=esc(e.message),tone=['error','cycle_limit'].includes(e.kind)?'failed':['rework','vm_retry'].includes(e.kind)?'warn':'';
   if(e.kind==='pr_open')text=`<a href="${esc(safeURL(e.message))}" target="_blank" rel="noopener noreferrer">${esc(e.message)}</a>`;
   if(e.kind==='check'){const m=/^(.*): (true|false)$/.exec(e.message);if(m){text=`${esc(m[1])} · ${m[2]==='true'?'passou':'falhou'}`;tone=m[2]==='true'?'ok':'failed';}}
   const human=['control','priority','edited','cycles'].includes(e.kind);

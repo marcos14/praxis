@@ -97,6 +97,10 @@ func run() error {
 	screens := &runner.ScreenHub{}
 	docker.Screens = screens // and the browser of web products in Linux containers
 	vm := &runner.WinVM{Root: root, HostRoot: docker.HostRoot, Instance: docker.Instance, ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: env("ORCH_VM_CONTAINER_IMAGE", "dockurr/windows"), Network: os.Getenv("ORCH_VM_NETWORK"), User: env("ORCH_VM_USER", "Docker"), Password: env("ORCH_VM_PASSWORD", "admin"), Channel: channel, Screens: screens}
+	// A session job whose heartbeat stops for this long is a hung VM (session channel only).
+	if n, err := strconv.Atoi(os.Getenv("ORCH_VM_HANG_MINUTES")); err == nil && n > 0 {
+		vm.Hang = time.Duration(n) * time.Minute
+	}
 	e := engine.New(s, v, &gitops.Git{Root: root}, &runner.Router{Linux: docker, Windows: vm}, forge.New(), root)
 	if n, err := strconv.Atoi(os.Getenv("ORCH_MAX_VMS")); err == nil && n > 0 {
 		e.MaxVMs = n

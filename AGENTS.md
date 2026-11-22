@@ -171,3 +171,15 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     subagent, subagent_title e subagents; o painel agrupa por delegação e o Time mostra os
     subagentes em execução. Custo: subagentes consomem mais tokens da conta (contexto
     próprio por fase, resumo de volta); por isso não se força divisão em demanda pequena.
+22. 2026-11-21: sinal de vida da VM (canal session). O script entregue a cada boot
+    (session.cmd + alive.cmd) mantém, no mesmo console e sem janela (`start /b`), um contador
+    regravado a cada 5 s em session.alive; o controlador só detecta que mudou, pelo próprio
+    relógio, nunca compara horários com o da VM. Sinal parado por mais de
+    ORCH_VM_HANG_MINUTES (padrão 5) depois de o agente assumir: "VM travada", diagnóstico
+    (SSH e o que o host vê do container) e VM destruída, sem esperar o limite da etapa. O
+    diagnóstico tem prazo próprio, então também sai no estouro de tempo; só o cancelamento
+    pelo controlador não é diagnosticado. VM travada é falha de infraestrutura: o motor
+    repete uma vez, numa VM nova, a etapa (mesmo commit, sem ciclo, evento vm_retry; a
+    contagem vem das runs da etapa e ciclo) ou o gate; a segunda travada segue o caminho
+    normal de erro. Sem imagem nova nem mudança no protocolo do agente de sessão; o canal
+    ssh fica sem sinal de vida.

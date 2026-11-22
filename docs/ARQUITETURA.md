@@ -162,7 +162,30 @@ flowchart LR
   e sessões (títulos de janela de outra sessão não são visíveis pelo SSH);
   o texto entra mascarado no run.log ou na saída do gate, e o erro aponta para ele.
   Não há reexecução automática pelo SSH: uma etapa que caísse em silêncio na sessão 0
-  quebraria testes de interface de forma difícil de entender.
+  quebraria testes de interface de forma difícil de entender. A coleta tem prazo próprio
+  (60 s de SSH, 20 s de Docker), independente do contexto da etapa: um estouro do limite
+  de tempo da etapa também é diagnosticado; só o cancelamento pelo controlador (cancelar,
+  pausar, desligar) não é. Ao fim do texto vem sempre o que o host vê do container
+  (docker inspect: estado e pausado; docker stats: CPU, memória, processos; fim do docker
+  logs), que responde mesmo com o convidado congelado, quando o SSH não responde.
+- **Sinal de vida (canal session):** session.cmd copia alive.cmd (também gravado pelo
+  controlador antes do boot) para C:\w e o inicia com `start "" /b`: no mesmo console,
+  sem janela nova nem foco. O laço regrava `session.alive` a cada 5 s com um contador
+  (mais data e hora do convidado, só para leitura humana) e termina quando session.exit
+  existe. fileGuest lê o arquivo a cada segundo e só registra que o conteúdo mudou, com o
+  relógio monotônico do controlador; nunca compara horários (o relógio da VM difere do
+  host e para num congelamento). Leitura vazia conta como escrita em andamento. A contagem
+  começa quando o agente assume (session.ready). Sinal parado por mais de WinVM.Hang
+  (ORCH_VM_HANG_MINUTES, padrão 5) devolve runner.ErrVMHung, "VM travada: sem sinal de
+  vida há N min", distinto de context.DeadlineExceeded; run diagnostica e destrói a VM.
+  O canal ssh não tem sinal de vida.
+- **Nova tentativa em VM travada:** engine.retryHungVM recoloca na fila uma etapa que
+  falhou com ErrVMHung se for a primeira run com esse erro naquela etapa e ciclo
+  (contagem nas runs gravadas, sem campo novo na demanda); a etapa recomeça do mesmo
+  commit, sem incrementar Iteration, com evento vm_retry. Uma verificação com ErrVMHung é
+  repetida uma vez na hora, no laço dos gates; a saída guardada avisa da primeira
+  tentativa. Uma segunda travada falha a demanda (etapa) ou reprova a verificação (gate),
+  como qualquer erro: não há laço.
 - **Adaptador:** o mesmo deploy/adapter.mjs, embutido no binário e entregue a cada
   execução; no Windows resolve o alvo dos shims .cmd do npm para não passar por shell.
 - **Capacidade:** ORCH_MAX_VMS limita demandas Windows simultâneas, além dos limites

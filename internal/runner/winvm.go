@@ -41,7 +41,10 @@ type WinVM struct {
 	Network                  string // Docker network shared with the controller; empty publishes SSH on loopback
 	User, Password           string
 	Boot                     time.Duration
-	Screens                  *ScreenHub // VMs in progress, watchable from the panel (screen.go); nil: none
+	// Hang is how long the heartbeat of a session job may stay unchanged before the VM is
+	// declared hung (ORCH_VM_HANG_MINUTES); zero means defaultHang.
+	Hang    time.Duration
+	Screens *ScreenHub // VMs in progress, watchable from the panel (screen.go); nil: none
 	// Channel is how the command reaches the guest: ChannelSSH (default) or ChannelSession.
 	Channel string
 	// Launch boots a VM and returns its command channel. Tests replace it.
@@ -65,6 +68,14 @@ const (
 // sessionGrace bounds the wait for the session agent once Windows answers on SSH: past it,
 // the image has no agent. The desktop logon usually takes well under a minute after SSH.
 var sessionGrace = 3 * time.Minute
+
+// defaultHang is the default limit for a session job without heartbeat. The heartbeat is
+// written every 5 s; the margin covers a guest starved by a loaded host and a slow share.
+const defaultHang = 5 * time.Minute
+
+// ErrVMHung marks a VM whose session job stopped giving signs of life (frozen guest): a
+// failure of the infrastructure, not of the work, which the engine retries once on a new VM.
+var ErrVMHung = errors.New("VM travada")
 
 const guestShare = `\\host.lan\Data`
 
@@ -134,7 +145,9 @@ var checkScript = guestScript(`C:\w\workspace\`+core.EvidenceDir, `call %S%\chec
 // after it wrote session.ready. It runs the same run.cmd as the SSH channel, with stdout and
 // stderr in separate files (redaction works line by line on each stream) and no console
 // input, so a prompt fails instead of waiting. session.exit is renamed into place: when it
-// exists, it is complete and both outputs are closed.
+// exists, it is complete and both outputs are closed. The heartbeat (aliveScript) runs from a
+// local copy, so a slow share never ends it, and "start /b" keeps it in this console: no new
+// window, nothing that takes the focus from the desktop the job may be driving.
 var sessionScript = []byte(strings.Join([]string{
 	"@echo off",
 	"chcp 65001 >nul",
@@ -142,9 +155,28 @@ var sessionScript = []byte(strings.Join([]string{
 	"echo Executando o trabalho do orquestrador; a saida segue para o controlador.",
 	"set S=" + guestShare,
 	`cd /d C:\`,
+	`if not exist C:\w mkdir C:\w`,
+	`copy /y %S%\alive.cmd C:\w\alive.cmd >nul`,
+	`start "" /b cmd /d /c C:\w\alive.cmd`,
 	`call %S%\run.cmd <nul >%S%\session.out 2>%S%\session.err`,
 	`>%S%\session.tmp echo %ERRORLEVEL%`,
 	`move /y %S%\session.tmp %S%\session.exit >nul`,
+	"",
+}, "\r\n"))
+
+// aliveScript is the heartbeat of a session job: a counter rewritten in the share every 5 s,
+// with or without output from the job, until the exit status exists. The controller only
+// looks for a change between readings, timed by its own clock: the guest clock differs from
+// the host's (often by hours) and stops with a frozen guest. Date and time help a person.
+var aliveScript = []byte(strings.Join([]string{
+	"@echo off",
+	"set N=0",
+	":beat",
+	`if exist %S%\session.exit exit /b 0`,
+	"set /a N+=1",
+	`(>%S%\session.alive echo %N% %date% %time%) 2>nul`,
+	"ping -n 6 127.0.0.1 >nul",
+	"goto beat",
 	"",
 }, "\r\n"))
 
@@ -321,19 +353,46 @@ var diagnosticCommand = strings.Join([]string{
 	"echo == query session", "query session",
 }, " & ")
 
-// diagnose collects the diagnostic over SSH, best effort and briefly. SSH stays in the
-// images for this supervision role even when stages run on the desktop.
+// diagnose collects the diagnostic over SSH, best effort and briefly, under its own time
+// limit: the run it explains may have used up its own. SSH stays in the images for this
+// supervision role even when stages run on the desktop. A frozen guest does not answer, so
+// what the Docker host sees of the VM container always follows; the error is SSH's.
 func (w *WinVM) diagnose(name string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	guest, err := w.connect(ctx, name, 30*time.Second)
-	if err != nil {
-		return "", err
-	}
-	defer guest.Close()
 	var out strings.Builder
-	guest.Run(ctx, diagnosticCommand, &limitedWriter{w: &out, n: 48 << 10})
-	return out.String(), nil
+	guest, err := w.connect(ctx, name, 30*time.Second)
+	if err == nil {
+		guest.Run(ctx, diagnosticCommand, &limitedWriter{w: &out, n: 48 << 10})
+		guest.Close()
+	} else {
+		fmt.Fprintf(&out, "== SSH sem resposta: %v\r\n", err)
+	}
+	out.WriteString(hostView(name))
+	return out.String(), err
+}
+
+// hostView is what the Docker host sees of a VM container, which answers even when the
+// guest is frozen: state, CPU and memory (a frozen guest often keeps one core busy) and the
+// end of the container log.
+func hostView(name string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var out strings.Builder
+	out.WriteString("== container da VM visto pelo host\r\n")
+	for _, args := range [][]string{
+		{"inspect", "-f", "estado={{.State.Status}} pausado={{.State.Paused}} iniciado={{.State.StartedAt}}", name},
+		{"stats", "--no-stream", "--format", "cpu={{.CPUPerc}} memoria={{.MemUsage}} ({{.MemPerc}}) processos={{.PIDs}}", name},
+		{"logs", "--tail", "15", name},
+	} {
+		b, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+		if text := strings.TrimSpace(string(b)); text != "" {
+			out.WriteString(tail(text, 3000) + "\r\n")
+		} else if err != nil {
+			fmt.Fprintf(&out, "docker %s: %v\r\n", args[0], err)
+		}
+	}
+	return out.String()
 }
 
 // limitedWriter keeps the first n bytes and discards the rest.
@@ -351,17 +410,24 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 }
 
 // fileGuest follows the job that the session agent runs: it streams session.out and
-// session.err as they grow and ends when session.exit appears.
+// session.err as they grow and ends when session.exit appears, or when the heartbeat
+// (session.alive) stays unchanged for longer than hang.
 type fileGuest struct {
 	dir      string
+	hang     time.Duration
 	ready    func(context.Context) error // waits for the session agent to take the job
 	alive    func(context.Context) error
 	diagnose func() (string, error)
 }
 
 func (w *WinVM) sessionGuest(name, dir string) *fileGuest {
+	hang := w.Hang
+	if hang == 0 {
+		hang = defaultHang
+	}
 	return &fileGuest{
 		dir:      dir,
+		hang:     hang,
 		ready:    func(ctx context.Context) error { return w.awaitSession(ctx, name, dir) },
 		alive:    func(ctx context.Context) error { return alive(ctx, name) },
 		diagnose: func() (string, error) { return w.diagnose(name) },
@@ -377,6 +443,14 @@ type exitError struct{ code int }
 
 func (e *exitError) Error() string { return fmt.Sprintf("processo terminou com código %d", e.code) }
 
+// roughly writes a duration in whole minutes, or seconds below one minute.
+func roughly(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%d s", int(d.Seconds()))
+	}
+	return fmt.Sprintf("%d min", int(d.Minutes()))
+}
+
 // Run ignores command: under the session channel the job was written before the boot.
 func (g *fileGuest) Run(ctx context.Context, _ string, out io.Writer) error {
 	stdout, stderr := splitOutput(out)
@@ -386,6 +460,8 @@ func (g *fileGuest) Run(ctx context.Context, _ string, out io.Writer) error {
 			f.close()
 		}
 	}()
+	// Run starts once the agent took the job; the first heartbeat follows within seconds.
+	beat, beatAt := "", time.Now()
 	for tick := 1; ; tick++ {
 		// Read the exit status first: once it exists, both outputs are complete.
 		status, statusErr := os.ReadFile(filepath.Join(g.dir, "session.exit"))
@@ -401,6 +477,14 @@ func (g *fileGuest) Run(ctx context.Context, _ string, out io.Writer) error {
 				return &exitError{code}
 			}
 			return nil
+		}
+		// A change counts, never the time written in it (guest clock). An empty read is a
+		// write in progress.
+		if b, err := os.ReadFile(filepath.Join(g.dir, "session.alive")); err == nil && strings.TrimSpace(string(b)) != "" && string(b) != beat {
+			beat, beatAt = string(b), time.Now()
+		}
+		if idle := time.Since(beatAt); idle > g.hang {
+			return fmt.Errorf("%w: sem sinal de vida há %s", ErrVMHung, roughly(idle))
 		}
 		if tick%5 == 0 {
 			if err := g.alive(ctx); err != nil {
@@ -516,10 +600,13 @@ func (w *WinVM) run(ctx context.Context, name, image string, share Share, limit 
 	if launch == nil {
 		launch = w.launch
 	}
-	// Only a job file makes the session agent act: under SSH it finds none and ends.
+	// Only a job file makes the session agent act: under SSH it finds none and ends, and
+	// there is no heartbeat.
 	if w.Channel == ChannelSession {
-		if err := os.WriteFile(filepath.Join(share.Root, "session.cmd"), sessionScript, 0600); err != nil {
-			return err
+		for file, body := range map[string][]byte{"alive.cmd": aliveScript, "session.cmd": sessionScript} {
+			if err := os.WriteFile(filepath.Join(share.Root, file), body, 0600); err != nil {
+				return err
+			}
 		}
 	}
 	guest, cleanup, err := launch(ctx, name, image, share)
@@ -543,10 +630,10 @@ func (w *WinVM) run(ctx context.Context, name, image string, share Share, limit 
 		err = ctx.Err()
 	} else if err == nil {
 		return nil
-	} else {
+	} else if !errors.Is(err, ErrVMHung) {
 		err = fmt.Errorf("comando na VM terminou com erro: %w", err)
 	}
-	// A job that timed out or ended without exit status is diagnosed before the VM goes.
+	// A job that timed out, hung or ended without exit status is diagnosed before the VM goes.
 	var exit *exitError
 	if s, ok := guest.(sessionChannel); ok && !errors.As(err, &exit) {
 		return diagnosed(parent, s, out, err)
@@ -560,22 +647,28 @@ type sessionChannel interface {
 	Diagnose() (string, error)
 }
 
-// diagnosed writes the SSH diagnostic of a session-channel failure to the output, where it
-// is redacted like the job's own output, and points the error to it. A run cancelled by the
-// controller is not diagnosed. No fallback to running the job over SSH: a stage that
-// silently moved to session 0 would break interface tests in a confusing way.
+// diagnosed writes the diagnostic of a session-channel failure to the output, where it is
+// redacted like the job's own output, and points the error to it. A run cancelled by the
+// controller is not diagnosed; one whose time limit (of the stage, of the demand) expired is.
+// No fallback to running the job over SSH: a stage that silently moved to session 0 would
+// break interface tests in a confusing way.
 func diagnosed(parent context.Context, s sessionChannel, out io.Writer, err error) error {
-	if parent.Err() != nil {
+	if errors.Is(parent.Err(), context.Canceled) {
 		return err
 	}
 	text, derr := s.Diagnose()
-	if derr != nil {
-		return fmt.Errorf("%w (diagnóstico por SSH indisponível: %v)", err, derr)
+	if text != "" {
+		// Some cmd messages keep the OEM code page despite chcp 65001.
+		text = strings.ToValidUTF8(text, "?")
+		io.WriteString(out, "\n--- diagnóstico da VM (canal de sessão) ---\n"+text+"\n--- fim do diagnóstico ---\n")
 	}
-	// Some cmd messages keep the OEM code page despite chcp 65001.
-	text = strings.ToValidUTF8(text, "?")
-	io.WriteString(out, "\n--- diagnóstico da VM por SSH (canal de sessão) ---\n"+text+"\n--- fim do diagnóstico ---\n")
-	return fmt.Errorf("%w (diagnóstico da VM por SSH na saída da execução)", err)
+	switch {
+	case derr == nil:
+		return fmt.Errorf("%w (diagnóstico da VM por SSH na saída da execução)", err)
+	case text != "":
+		return fmt.Errorf("%w (diagnóstico por SSH indisponível: %v; estado do container da VM na saída da execução)", err, derr)
+	}
+	return fmt.Errorf("%w (diagnóstico por SSH indisponível: %v)", err, derr)
 }
 
 func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {

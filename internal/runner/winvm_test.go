@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -373,6 +374,99 @@ func TestWindowsSessionTimeoutAndRecovery(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(w.Root, "runs", "r2", "workspace", "vm")); err != nil {
 		t.Fatal("recovery removed a workspace directory")
+	}
+}
+
+// beat plays the guest's heartbeat (aliveScript) until stop is closed: a counter rewritten
+// in session.alive, here every 200 ms instead of 5 s.
+func beat(dir string, stop <-chan struct{}) {
+	for n := 1; ; n++ {
+		os.WriteFile(filepath.Join(dir, "session.alive"), []byte(strconv.Itoa(n)+" 21/11/2026 13:00:00,00\r\n"), 0600)
+		select {
+		case <-stop:
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+func TestWindowsSessionHeartbeatKeepsSilentJobAlive(t *testing.T) {
+	stop := make(chan struct{})
+	defer close(stop)
+	w := sessionVM(t, func(s Share) {
+		if b, err := os.ReadFile(filepath.Join(s.Root, "alive.cmd")); err != nil || !strings.Contains(string(b), `>%S%\session.alive echo %N%`) || !strings.Contains(string(b), "\r\n") {
+			t.Errorf("heartbeat not written before the boot: %q %v", b, err)
+		}
+		os.WriteFile(filepath.Join(s.Root, "session.ready"), []byte("1\r\n"), 0600)
+		go beat(s.Root, stop)
+		// No output for three times the limit: a long, silent build.
+		time.Sleep(4500 * time.Millisecond)
+		appendFile(t, filepath.Join(s.Root, "session.out"), "fim\r\n")
+		finish(t, s.Root, "0")
+	})
+	w.Hang = 1500 * time.Millisecond
+	if job := string(sessionScript); !strings.Contains(job, `start "" /b cmd /d /c C:\w\alive.cmd`) {
+		t.Fatal(job)
+	}
+	gates := filepath.Join(w.Root, "runs", "r1", "gates")
+	os.MkdirAll(gates, 0700)
+	res, err := w.Check(context.Background(), windowsDemand(), gates, core.Check{Name: "build", Command: "msbuild", TimeoutSeconds: 60}, nil)
+	if err != nil || !res.Passed || !strings.Contains(res.Output, "fim") || w.diagnoses != 0 {
+		t.Fatal(w.diagnoses, res, err)
+	}
+}
+
+func TestWindowsSessionWithoutHeartbeatIsHungVM(t *testing.T) {
+	stop := make(chan struct{})
+	w := sessionVM(t, func(s Share) {
+		os.WriteFile(filepath.Join(s.Root, "session.ready"), []byte("1\r\n"), 0600)
+		appendFile(t, filepath.Join(s.Root, "session.out"), "compilando\r\n")
+		// The guest freezes after one second: the heartbeat stops, the job never ends.
+		go beat(s.Root, stop)
+		time.Sleep(time.Second)
+		close(stop)
+	})
+	w.Hang = 2 * time.Second
+	w.diagnostic = func() (string, error) {
+		return "== SSH sem resposta: VM não respondeu por SSH em 30s\r\n== container da VM visto pelo host\r\nestado=running pausado=false\r\ncpu=100.00%\r\n", errors.New("VM não respondeu por SSH em 30s")
+	}
+	gates := filepath.Join(w.Root, "runs", "r1", "gates")
+	os.MkdirAll(gates, 0700)
+	start := time.Now()
+	res, err := w.Check(context.Background(), windowsDemand(), gates, core.Check{Name: "build", Command: "msbuild", TimeoutSeconds: 60}, nil)
+	took := time.Since(start)
+	if !errors.Is(err, ErrVMHung) || errors.Is(err, context.DeadlineExceeded) || res.Passed || took < 2500*time.Millisecond || took > 6*time.Second {
+		t.Fatal(took, res, err)
+	}
+	if !strings.HasPrefix(err.Error(), "VM travada: sem sinal de vida há 2 s") || !strings.Contains(err.Error(), "diagnóstico por SSH indisponível") {
+		t.Fatal(err)
+	}
+	// What the host sees of the container reaches the gate output even without SSH.
+	if w.diagnoses != 1 || !strings.Contains(res.Output, "cpu=100.00%") || !strings.Contains(res.Output, "compilando") {
+		t.Fatal(w.diagnoses, res.Output)
+	}
+}
+
+// The stage's own time limit expiring (the demand's context) still yields the diagnostic:
+// it runs under its own time limit.
+func TestWindowsSessionStageTimeoutIsDiagnosed(t *testing.T) {
+	stop := make(chan struct{})
+	defer close(stop)
+	w := sessionVM(t, func(s Share) {
+		os.WriteFile(filepath.Join(s.Root, "session.ready"), []byte("1\r\n"), 0600)
+		go beat(s.Root, stop)
+	})
+	workspace := filepath.Join(w.Root, "runs", "r1", "workspace")
+	os.MkdirAll(workspace, 0700)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r := Request{Demand: windowsDemand(), Run: core.Run{ID: "r1", Stage: core.Development}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "sk-ant-test-credential", Workspace: workspace, Prompt: "p"}
+	_, err := w.Execute(ctx, r)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrVMHung) || w.diagnoses != 1 || !strings.Contains(err.Error(), "diagnóstico da VM por SSH na saída") {
+		t.Fatal(w.diagnoses, err)
+	}
+	if log, _ := os.ReadFile(filepath.Join(w.Root, "runs", "r1", "run.log")); !strings.Contains(string(log), "console Docker 1") {
+		t.Fatalf("diagnostic missing from run.log: %s", log)
 	}
 }
 

@@ -430,6 +430,8 @@ func (e *Engine) Tick(ctx context.Context) {
 			} else if found && (current.Status == "cancelled" || current.Status == "paused") {
 				d.Status = current.Status
 				d.Error = current.Error
+			} else if err != nil && e.retryHungVM(&d, err) {
+				// Back in the queue for a new VM; the failed run keeps the error.
 			} else if err != nil {
 				d.Status = "failed"
 				d.Error = security.Redact(err.Error())
@@ -453,6 +455,31 @@ func (e *Engine) Tick(ctx context.Context) {
 		}(d, agent)
 	}
 }
+// retryHungVM requeues a stage whose VM froze (runner.ErrVMHung), once per stage and cycle:
+// a frozen VM is a failure of the infrastructure, not of the agent's work, so the stage starts
+// again from the same commit on a new VM without counting a rework cycle. The failed runs
+// are the record: a second freeze in the same stage and cycle fails the demand as any error.
+func (e *Engine) retryHungVM(d *core.Demand, err error) bool {
+	if !errors.Is(err, runner.ErrVMHung) {
+		return false
+	}
+	runs, _ := e.Store.Runs(d.ID)
+	hung := 0
+	for _, r := range runs {
+		if r.Stage == d.Stage && r.Iteration == d.Iteration && strings.HasPrefix(r.Error, runner.ErrVMHung.Error()) {
+			hung++
+		}
+	}
+	if hung != 1 {
+		return false
+	}
+	d.Status = "queued"
+	d.Error = ""
+	reason, _, _ := strings.Cut(security.Redact(err.Error()), " (")
+	e.Store.Event(d.ID, "vm_retry", fmt.Sprintf("%s: %s. Nova tentativa automática numa VM nova, sem contar ciclo.", d.Stage, reason))
+	return true
+}
+
 func (e *Engine) Busy(agentID string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -844,6 +871,13 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 			g := &gate{runID: r.ID, name: check.Name, kind: check.Kind, started: time.Now(), output: &runner.Recent{}}
 			e.setGate(d.ID, g)
 			cr, checkErr := e.Runner.Check(ctx, *d, gateDir, check, g.output)
+			if errors.Is(checkErr, runner.ErrVMHung) && ctx.Err() == nil {
+				// Once, as for stages (retryHungVM): a second freeze fails the gate.
+				reason, _, _ := strings.Cut(checkErr.Error(), " (")
+				e.Store.Event(d.ID, "vm_retry", fmt.Sprintf("%s: %s. Nova tentativa automática da verificação numa VM nova.", check.Name, reason))
+				cr, checkErr = e.Runner.Check(ctx, *d, gateDir, check, g.output)
+				cr.Output = "[primeira tentativa: " + reason + "; verificação repetida numa VM nova]\n" + cr.Output
+			}
 			e.setGate(d.ID, nil)
 			keepEvidence(&cr, gateDir, filepath.Join(e.Root, "runs", r.ID, "output"), i+1)
 			redactGate(&cr, filepath.Join(e.Root, "runs", r.ID, "output"), env)

@@ -427,7 +427,28 @@ supervisão. No canal `session`, se o agente não assumir o trabalho, ou se a et
 o tempo ou terminar sem código de saída, o controlador coleta um diagnóstico por SSH
 (processos da área de trabalho com linha de comando, tarefa e log do agente, sessões) antes de destruir a VM
 e o grava, mascarado, no run.log ou na saída da verificação. A etapa nunca é repetida
-pelo SSH automaticamente: trocar de canal é configuração explícita.
+pelo SSH automaticamente: trocar de canal é configuração explícita. O diagnóstico tem
+prazo próprio (até 60 s de SSH e 20 s de consulta ao Docker), então também sai quando o
+limite de tempo da etapa já expirou, e sempre termina com o que o host vê do container
+(estado, pausado ou não, CPU, memória e o fim do log), que responde mesmo com o Windows
+congelado.
+
+**Sinal de vida e VM travada** (canal `session`). Enquanto o trabalho roda, o script
+entregue a cada boot mantém um processo de batimento no mesmo console (`start /b`, sem
+janela nova nem roubo de foco) que regrava a cada 5 s um contador em `session.alive` no
+compartilhamento, com ou sem saída do comando, e para quando o código de saída aparece.
+O controlador só verifica que o conteúdo mudou entre leituras, medindo o tempo pelo
+próprio relógio (o relógio do Windows na VM difere do host, em geral por horas, e para
+num congelamento). Sinal parado por mais de ORCH_VM_HANG_MINUTES depois de o agente de
+sessão assumir: o controlador declara **"VM travada: sem sinal de vida há N min"**, coleta
+o diagnóstico, destrói a VM e falha a etapa ou a verificação, sem esperar o limite de
+tempo. Uma compilação longa e silenciosa não é afetada. VM travada é falha de
+infraestrutura: o motor repete **uma vez**, numa VM nova, a etapa (do mesmo commit, sem
+contar ciclo de retrabalho) ou a verificação, com o evento "VM travada: nova tentativa"
+na linha do tempo; uma segunda travada na mesma etapa e ciclo falha a demanda, e na mesma
+verificação conta como verificação reprovada, como antes. Não exige imagem nova nem muda
+o protocolo do agente de sessão. O canal `ssh` não tem sinal de vida: só o limite de
+tempo encerra um trabalho travado.
 
 -SaveImage grava o disco já compactado (qemu-img convert -c): blocos vazios são
 descartados e o restante é comprimido. `.\start.ps1 -CompactImage <imagem>` recompacta
@@ -450,6 +471,7 @@ ORCH_VM_IMAGES_DIR=D:/Windows_vm
 | ORCH_VM_NETWORK | vazio | Rede Docker entre controlador e VMs; o compose já define |
 | ORCH_VM_CONTAINER_IMAGE | dockurr/windows | Imagem do container que hospeda a VM |
 | ORCH_VM_CHANNEL | session | `session` (área de trabalho; exige o agente de sessão na imagem) ou `ssh` (sessão 0, para imagens sem o agente) |
+| ORCH_VM_HANG_MINUTES | 5 | Minutos sem sinal de vida para declarar a VM travada (canal `session`) |
 
 As verificações do produto são executadas pelo **cmd**, dentro de C:\w\workspace,
 como um arquivo .cmd: várias linhas são aceitas e o código de saída decide o gate.
@@ -720,6 +742,10 @@ go test -v ./internal/runner -run TestWindowsVMSessionWithoutAgent -count=1 -tim
 # $env:ORCH_VM_TEST_EVIDENCE='<pasta>' guarda prints e relatórios:
 $env:ORCH_VM_TEST_IMAGE='delphi12-session'
 go test -v ./internal/runner -run TestWindowsVMRobo -count=1 -timeout 40m
+# Sinal de vida (canal de sessão, limite de 1 min no teste): gate silencioso não é
+# interrompido; VM congelada com docker pause é declarada travada e removida:
+$env:ORCH_VM_TEST_IMAGE='delphi12-v2'
+go test -v ./internal/runner -run TestWindowsVMHeartbeat -count=1 -timeout 40m
 # Tela da VM no painel: controlador de teste (API, painel, motor e VM reais; etapas com
 # harness falso) em ORCH_ADDR; o gate abre uma janela que conta teclas e cliques.
 $env:ORCH_SCREEN_REAL='1'; $env:ORCH_VM_TEST_IMAGE='delphi12-v2'; $env:ORCH_DATA_DIR='<pasta nova>'

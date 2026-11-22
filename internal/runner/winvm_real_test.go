@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/junsoft/orquestrador-harness/internal/core"
 	"image"
 	"image/png"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -332,6 +335,193 @@ func TestWindowsVMSessionWithoutAgent(t *testing.T) {
 	}
 }
 
+// heartbeatScript reports, from inside the gate, the heartbeat process (CPU and memory it
+// used so far) and the windows on the desktop: the heartbeat must not open any.
+const heartbeatScript = `$hb = Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { $_.CommandLine -like '*alive.cmd*' }
+foreach ($c in $hb) {
+  $p = Get-Process -Id $c.ProcessId
+  "batimento: pid " + $c.ProcessId + ", CPU " + [int]$p.TotalProcessorTime.TotalMilliseconds + " ms em " + [int]((Get-Date) - $p.StartTime).TotalSeconds + " s, memoria " + [int]($p.WorkingSet64 / 1KB) + " KB, linha: " + $c.CommandLine
+}
+Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { "janela: " + $_.ProcessName + " - " + $_.MainWindowTitle }
+if (-not $hb) { "batimento: processo nao encontrado"; exit 3 }
+`
+
+// timedSession records when the session job stopped being followed: the hang detection.
+type timedSession struct {
+	*fileGuest
+	ended *time.Time
+}
+
+func (g timedSession) Run(ctx context.Context, command string, out io.Writer) error {
+	err := g.fileGuest.Run(ctx, command, out)
+	*g.ended = time.Now()
+	return err
+}
+
+// beats follows session.alive in the control directories below dir, as the controller does,
+// and returns the host times at which it changed until stop is closed.
+func beats(dir string, stop <-chan struct{}) <-chan []time.Time {
+	result := make(chan []time.Time, 1)
+	go func() {
+		var at []time.Time
+		last := ""
+		for {
+			files, _ := filepath.Glob(filepath.Join(dir, "vm-*", "session.alive"))
+			for _, f := range files {
+				if b, err := os.ReadFile(f); err == nil && strings.TrimSpace(string(b)) != "" && string(b) != last {
+					last = string(b)
+					at = append(at, time.Now())
+				}
+			}
+			select {
+			case <-stop:
+				result <- at
+				return
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
+	}()
+	return result
+}
+
+func gaps(at []time.Time) (median, longest time.Duration) {
+	var d []time.Duration
+	for i := 1; i < len(at); i++ {
+		d = append(d, at[i].Sub(at[i-1]))
+	}
+	if len(d) == 0 {
+		return 0, 0
+	}
+	sort.Slice(d, func(i, j int) bool { return d[i] < d[j] })
+	return d[len(d)/2], d[len(d)-1]
+}
+
+// The heartbeat of the session channel: a gate silent for longer than the hang limit is not
+// interrupted, and a guest frozen with docker pause during a gate is declared hung within the
+// limit (one minute here), with its diagnostic, and its VM removed.
+//
+//	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=delphi12-v2
+//	go test -v ./internal/runner -run TestWindowsVMHeartbeat -count=1 -timeout 40m
+func TestWindowsVMHeartbeat(t *testing.T) {
+	if os.Getenv("ORCH_WINVM_TEST") != "1" {
+		t.Skip("explicit Windows VM integration test; needs an image with the session agent")
+	}
+	w, root := realVM(t)
+	w.Channel = ChannelSession
+	w.Hang = time.Minute
+	filter := "label=orquestrador.instance=" + w.Instance
+	t.Cleanup(func() {
+		ids, _ := exec.Command("docker", "ps", "-aq", "--filter", filter).Output()
+		for _, id := range strings.Fields(string(ids)) {
+			exec.Command("docker", "rm", "-f", id).Run()
+		}
+	})
+	var ended time.Time
+	w.Launch = func(ctx context.Context, name, image string, share Share) (Guest, func(), error) {
+		g, cleanup, err := w.launch(ctx, name, image, share)
+		if f, ok := g.(*fileGuest); ok {
+			return timedSession{f, &ended}, cleanup, err
+		}
+		return g, cleanup, err
+	}
+	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
+	runs := filepath.Join(root, "runs", "r1")
+	gates := filepath.Join(runs, "gates")
+	os.MkdirAll(gates, 0700)
+	os.WriteFile(filepath.Join(gates, "batimento.ps1"), []byte(heartbeatScript), 0600)
+
+	// 1. No output for 2.5 times the limit, then the heartbeat as seen from inside the guest.
+	stop := make(chan struct{})
+	seen := beats(runs, stop)
+	silent := strings.Join([]string{
+		"ping -n 151 127.0.0.1 >nul",
+		`type %S%\session.alive`,
+		"powershell -NoProfile -ExecutionPolicy Bypass -File batimento.ps1",
+	}, "\n")
+	start := time.Now()
+	res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "silencioso", Kind: "build", TimeoutSeconds: 900, Command: silent}, nil)
+	close(stop)
+	at := <-seen
+	median, longest := gaps(at)
+	t.Logf("gate silencioso: %v em %s; %d mudanças do sinal vistas pelo host, intervalo mediano %s, maior %s\n%s", err, time.Since(start).Round(time.Second), len(at), median.Round(100*time.Millisecond), longest.Round(100*time.Millisecond), res.Output)
+	if err != nil || !res.Passed || !strings.Contains(res.Output, "batimento: pid") {
+		t.Fatal("silent gate with a live heartbeat was interrupted", err)
+	}
+	if strings.Contains(res.Output, "janela: cmd") {
+		t.Fatal("the heartbeat opened a window")
+	}
+	if longest > 30*time.Second || len(at) < 20 {
+		t.Fatal("irregular heartbeat")
+	}
+
+	// 2. The guest freezes during a gate: docker pause stops everything in the VM container.
+	// Under Docker Desktop/WSL2 the cgroup freezer may time out on the KVM threads of QEMU
+	// (the guest still stops); then QEMU itself gets SIGSTOP, which freezes only the guest.
+	// The freeze is timed from the start of the attempt.
+	stop = make(chan struct{})
+	seen = beats(runs, stop)
+	type freezeAttempt struct {
+		at  time.Time
+		how string
+	}
+	paused := make(chan freezeAttempt, 1)
+	go func() {
+		defer close(paused)
+		for range 900 {
+			time.Sleep(time.Second)
+			// Pause once the heartbeat counted a few beats.
+			files, _ := filepath.Glob(filepath.Join(runs, "vm-*", "session.alive"))
+			if len(files) == 0 {
+				continue
+			}
+			b, _ := os.ReadFile(files[0])
+			if n, err := strconv.Atoi(strings.Fields(string(b) + " 0")[0]); err != nil || n < 3 {
+				continue
+			}
+			ids, _ := exec.Command("docker", "ps", "-q", "--filter", filter).Output()
+			if id := strings.TrimSpace(string(ids)); id != "" {
+				attempt := freezeAttempt{time.Now(), "docker pause"}
+				if out, err := exec.Command("docker", "pause", id).CombinedOutput(); err != nil {
+					t.Logf("docker pause falhou após %s: %v %s", time.Since(attempt.at).Round(time.Second), err, out)
+					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					out, err = exec.CommandContext(ctx, "docker", "exec", id, "sh", "-c", "kill -STOP $(pidof qemu-system-x86_64)").CombinedOutput()
+					cancel()
+					attempt.how = fmt.Sprintf("docker pause falhou; SIGSTOP no QEMU: %v %s", err, out)
+				}
+				paused <- attempt
+				return
+			}
+		}
+	}()
+	freeze := "echo inicio\nping -n 900 127.0.0.1 >nul\necho nunca"
+	res, err = w.Check(context.Background(), demand, gates, core.Check{Name: "congelado", Kind: "build", TimeoutSeconds: 1200, Command: freeze}, nil)
+	returned := time.Now()
+	close(stop)
+	at = <-seen
+	attempt, ok := <-paused
+	if !ok {
+		t.Fatal("the VM was not frozen", err)
+	}
+	lastBeat := at[len(at)-1]
+	t.Logf("congelamento (%s): %v\ntentativa -> detecção %s (último sinal %s antes da tentativa); último sinal -> detecção %s; detecção -> fim (diagnóstico e remoção) %s\n%s",
+		attempt.how, err, ended.Sub(attempt.at).Round(time.Second), attempt.at.Sub(lastBeat).Round(100*time.Millisecond), ended.Sub(lastBeat).Round(time.Second), returned.Sub(ended).Round(time.Second), res.Output)
+	if !errors.Is(err, ErrVMHung) || errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), "VM travada: sem sinal de vida há 1 min") {
+		t.Fatal("frozen VM not declared hung", err)
+	}
+	if ended.Sub(lastBeat) > w.Hang+5*time.Second || returned.Sub(attempt.at) > w.Hang+4*time.Minute {
+		t.Fatal("hang detected too late")
+	}
+	if !strings.Contains(res.Output, "== container da VM visto pelo host") || strings.Contains(res.Output, "nunca") {
+		t.Fatal("diagnostic misses the host view")
+	}
+	if attempt.how == "docker pause" && !strings.Contains(res.Output, "pausado=true") {
+		t.Fatal("host view does not show the pause")
+	}
+	if out, _ := exec.Command("docker", "ps", "-aq", "--filter", filter).Output(); strings.TrimSpace(string(out)) != "" {
+		t.Fatal("frozen VM container survived: " + string(out))
+	}
+}
+
 // robotGate compiles the fixture program (testdata/robo/app) with dcc32, runs the unit tests
 // of the robot core and the fixture suite (testdata/robo/testes) through the robo command.
 const robotGate = `call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"
@@ -394,7 +584,7 @@ func TestWindowsVMRobo(t *testing.T) {
 		t.Fatal("evidence summary", summary)
 	}
 	var s struct {
-		Casos struct{ Total, Aprovados, Falhas int }
+		Casos   struct{ Total, Aprovados, Falhas int }
 		Detalhe []struct {
 			Caso, Situacao string
 			Prints         []string

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/junsoft/orquestrador-harness/internal/core"
 	"github.com/junsoft/orquestrador-harness/internal/gitops"
 	"github.com/junsoft/orquestrador-harness/internal/runner"
@@ -377,5 +378,122 @@ func TestWindowsDemandsRespectVMCapacity(t *testing.T) {
 	e.Store.Get("demand", d.ID, &saved)
 	if !started && saved.Stage == core.Analysis && saved.Status == "queued" {
 		t.Fatal("demand did not start once capacity was free")
+	}
+}
+
+// hungRunner freezes the VM of the next stageHangs executions and checkHangs gates.
+type hungRunner struct {
+	*fakeRunner
+	stageHangs, checkHangs int
+}
+
+func hungVM() error {
+	return fmt.Errorf("%w: sem sinal de vida há 5 min (diagnóstico por SSH indisponível: sem resposta)", runner.ErrVMHung)
+}
+
+func (h *hungRunner) Execute(ctx context.Context, r runner.Request) (runner.Result, error) {
+	if h.stageHangs > 0 {
+		h.stageHangs--
+		return runner.Result{}, fmt.Errorf("%w: saída até o congelamento", hungVM())
+	}
+	return h.fakeRunner.Execute(ctx, r)
+}
+
+func (h *hungRunner) Check(ctx context.Context, d core.Demand, ws string, c core.Check, live io.Writer) (core.CheckResult, error) {
+	if h.checkHangs > 0 {
+		h.checkHangs--
+		err := hungVM()
+		return core.CheckResult{Name: c.Name, Command: c.Command, Output: "compilando\n" + err.Error()}, err
+	}
+	return h.fakeRunner.Check(ctx, d, ws, c, live)
+}
+
+func eventKinds(t *testing.T, e *Engine, id string) string {
+	t.Helper()
+	events, err := e.Store.Events(id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := []string{}
+	for _, ev := range events {
+		kinds = append(kinds, ev.Kind)
+	}
+	return strings.Join(kinds, ",")
+}
+
+// A frozen VM is retried once on a new VM, without a rework cycle; a second freeze in the
+// same stage and cycle fails the demand.
+func TestHungVMStageIsRetriedOnceWithoutCycle(t *testing.T) {
+	e, d, a, f, _ := fixture(t)
+	h := &hungRunner{fakeRunner: f, stageHangs: 1}
+	e.Runner = h
+	d.Status = "queued"
+	e.Store.Put("demand", d.ID, d)
+	// Three identities, so that development can keep a feasible team.
+	for _, id := range []string{a.ID, "tester", "reviewer"} {
+		a.ID = id
+		e.Store.Put("agent", a.ID, a)
+	}
+	tick := func() core.Demand {
+		e.Tick(context.Background())
+		e.wg.Wait()
+		var saved core.Demand
+		e.Store.Get("demand", d.ID, &saved)
+		return saved
+	}
+	saved := tick()
+	if saved.Status != "queued" || saved.Error != "" || saved.Stage != core.Analysis || saved.Iteration != 1 || !strings.Contains(eventKinds(t, e, d.ID), "vm_retry") {
+		t.Fatalf("%+v %s", saved, eventKinds(t, e, d.ID))
+	}
+	if saved = tick(); saved.Stage != core.Development || saved.Status != "queued" || saved.Iteration != 1 {
+		t.Fatalf("retry did not run the stage: %+v", saved)
+	}
+	h.stageHangs = 2
+	if saved = tick(); saved.Status != "queued" {
+		t.Fatalf("first freeze of development not retried: %+v", saved)
+	}
+	saved = tick()
+	if saved.Status != "failed" || !strings.HasPrefix(saved.Error, "VM travada: sem sinal de vida") || saved.Iteration != 1 {
+		t.Fatalf("second freeze must fail the demand: %+v", saved)
+	}
+	if n := strings.Count(eventKinds(t, e, d.ID), "vm_retry"); n != 2 {
+		t.Fatal("retries:", n)
+	}
+	// Other errors are never retried.
+	if e.retryHungVM(&saved, errors.New("processo terminou com código 1")) {
+		t.Fatal("ordinary failure retried")
+	}
+}
+
+func TestHungVMGateIsRetriedOnce(t *testing.T) {
+	e, d, a, f, _ := fixture(t)
+	h := &hungRunner{fakeRunner: f}
+	e.Runner = h
+	for range 2 {
+		if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.checkHangs = 1
+	if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {
+		t.Fatal(err)
+	}
+	if d.Stage != core.Review || d.Iteration != 1 || !strings.Contains(eventKinds(t, e, d.ID), "vm_retry") {
+		t.Fatal(d.Stage, d.Iteration, eventKinds(t, e, d.ID))
+	}
+	runs, _ := e.Store.Runs(d.ID)
+	for _, r := range runs {
+		if r.Stage == core.Testing && (len(r.Checks) != 1 || !r.Checks[0].Passed || !strings.Contains(r.Checks[0].Output, "primeira tentativa: VM travada")) {
+			t.Fatalf("%+v", r.Checks)
+		}
+	}
+	// Two freezes in a row: the gate fails as any failed gate.
+	d.Stage, d.TestedSHA = core.Testing, ""
+	h.checkHangs = 2
+	if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {
+		t.Fatal(err)
+	}
+	if d.Stage != core.Development || d.Iteration != 2 || h.checkHangs != 0 || !strings.Contains(strings.Join(d.Feedback, ";"), "VM travada") {
+		t.Fatal(d.Stage, d.Iteration, h.checkHangs, d.Feedback)
 	}
 }
