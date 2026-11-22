@@ -494,7 +494,23 @@ Defeitos que o teste real mostrou e que foram corrigidos:
 - O testador preencheu a declaração de regra sem ser perguntado, e ela aparecia na
   execução. Declaração em etapa que não a pede é descartada.
 
+**Proposta visual e prints na devolução** (melhoria "Filtro por cidade", mesma demanda da
+devolução acima).
+
+| Verificação | Resultado |
+|---|---|
+| Devolver pelo painel com um print escolhido, um print colado e "Pedir proposta visual" | As duas miniaturas no diálogo; a devolução ficou no card com o texto, os prints e o pedido |
+| Análise seguinte (Codex), com os prints em `input/devolucoes` | Em cerca de 2 min; o analista descreveu o que cada print mostra e atendeu à marcação do print (filtro à direita, na linha do título) |
+| Telas reais | Protótipo numa cópia do produto, aplicação rodando, "antes" e "depois" capturados com o Chromium da imagem; manifesto válido com 1 tela e 2 marcações com posição |
+| Card | Galeria com antes e depois, marcações numeradas sobre a tela ampliada, ligadas aos impactos, e versões v1 a v3, conferidos num navegador |
+| Depois de aprovada | Desenvolvimento, testes e homologação aprovados no primeiro ciclo; a homologação capturou a tela final em `homologacao-visual` e ela corresponde à tela aprovada |
+
+A galeria "Imagens da execução" da página da demanda foi conferida num navegador com uma
+execução de 37 prints (miniaturas, ampliar, anterior e próxima pelo teclado).
+
 Não verificado com agentes reais: conversão na análise; conversão recomeçando do zero;
+proposta visual em produto Windows (compilar o protótipo e capturar com o robo na VM);
+homologação reprovando por tela diferente da aprovada;
 se a homologação, com o prompt corrigido, deixa passar a mudança já aceita (o bloqueio
 repetido foi resolvido aceitando de novo); correção e melhoria em produto Windows; aviso
 por webhook num espaço real do Google Chat (só testes automatizados).
