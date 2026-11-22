@@ -165,6 +165,48 @@ func TestPriorityAndMoreCyclesRoutesByRole(t *testing.T) {
 	}
 }
 
+// The time limits of the registration reach an existing demand only through the "limits"
+// action, offered on the card while the two differ.
+func TestApplyLimitsRouteAndCardAction(t *testing.T) {
+	ts, s := apiFixture(t)
+	p := createProduct(t, ts)
+	_, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "title": "T", "description": "D", "paused": true}), nil)
+	var d core.Demand
+	json.Unmarshal([]byte(body), &d)
+	if c := card(getBoard(t, ts, "viewer"), d.ID); core.Contains(c.Actions, "limits") || len(c.LimitChanges) != 0 {
+		t.Fatalf("limits offered without a difference: %+v", c)
+	}
+	if code, _ := req(t, ts, "POST", "/demands/"+d.ID+"/limits", "requester", "", nil); code != 409 {
+		t.Fatal("nothing to apply", code)
+	}
+	p.StageTimeoutMinutes = p.StageTimeoutMinutes + 30
+	s.Put("product", p.ID, p)
+	c := card(getBoard(t, ts, "viewer"), d.ID)
+	if !core.Contains(c.Actions, "limits") || len(c.LimitChanges) != 1 || c.Actions[len(c.Actions)-1] != "cancel" {
+		t.Fatalf("%+v", c)
+	}
+	if code, _ := req(t, ts, "POST", "/demands/"+d.ID+"/limits", "viewer", "", nil); code != 403 {
+		t.Fatal("viewer applied limits", code)
+	}
+	if code, _ := req(t, ts, "POST", "/demands/nao-existe/limits", "requester", "", nil); code != 404 {
+		t.Fatal(code)
+	}
+	if code, body := req(t, ts, "POST", "/demands/"+d.ID+"/limits", "requester", "", nil); code != 200 {
+		t.Fatal(code, body)
+	}
+	var stored core.Demand
+	s.Get("demand", d.ID, &stored)
+	if stored.Product.StageTimeoutMinutes != p.StageTimeoutMinutes || stored.Status != "paused" {
+		t.Fatalf("%+v", stored)
+	}
+	if c = card(getBoard(t, ts, "viewer"), d.ID); core.Contains(c.Actions, "limits") {
+		t.Fatalf("limits still offered: %+v", c)
+	}
+	if _, body = req(t, ts, "GET", "/demands/"+d.ID, "viewer", "", nil); !strings.Contains(body, "requester aplicou os limites de tempo do cadastro") {
+		t.Fatal(body)
+	}
+}
+
 func TestBoardFlagsDemandsThatNeedAHuman(t *testing.T) {
 	ts, s := apiFixture(t)
 	p := createProduct(t, ts)

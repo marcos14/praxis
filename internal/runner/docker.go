@@ -161,9 +161,10 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	err = d.container(ctx, name, r.Demand.Product.RunnerImage, map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth, navegadorMount + ":ro": kit}, env, r.testEnv, []string{"node", "/opt/orchestrator/adapter.mjs"}, "", stream)
 	return collect(root, out, auth, stream, err, r)
 }
-func (d *Docker) Check(ctx context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
+func (d *Docker) Check(parent context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.TimeoutSeconds)*time.Second)
+	limit := time.Duration(c.TimeoutSeconds) * time.Second
+	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	// Gates receive no run credential: the generic secret patterns still apply. Evidence
 	// files go to ORCH_EVIDENCE, which the engine moves to the run's artifacts. The test
@@ -183,6 +184,9 @@ func (d *Docker) Check(ctx context.Context, demand core.Demand, workspace string
 	err := writeNavegador(kit)
 	if err == nil {
 		err = d.container(ctx, name, demand.Product.RunnerImage, map[string]string{"/workspace": workspace, navegadorMount + ":ro": kit}, vars, env, []string{"/bin/sh", "-lc", c.Command}, "", stream)
+	}
+	if err != nil && ctx.Err() != nil {
+		err = limitError(parent, ctx, limit, err)
 	}
 	stream.Close()
 	r := core.CheckResult{Name: c.Name, Kind: c.Kind, Command: c.Command, Passed: err == nil, Output: stream.Tail(16000), DurationMS: time.Since(start).Milliseconds()}

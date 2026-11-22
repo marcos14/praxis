@@ -524,11 +524,17 @@ flowchart LR
 - **Campos humanos durante a execução:** o executor grava sua cópia da demanda ao fim da
   etapa; antes disso copia da versão atual os campos que humanos mudam com a etapa em
   andamento (priority), para não desfazer a ação.
-- **Eventos:** ações humanas usam os tipos control, priority, edited e cycles, com o nome
+- **Eventos:** ações humanas usam os tipos control, priority, edited, cycles e limits, com o nome
   do acesso autenticado na mensagem, como product_saved e created já faziam. O limite de
   ciclos gera cycle_limit.
 - **Mais ciclos:** altera max_iterations apenas no snapshot do produto guardado na
   demanda e reaproveita o mesmo caminho de retrabalho (ciclo + 1, etapa development).
+- **Limites do cadastro:** core.ApplyLimits copia para o snapshot da demanda só o limite
+  da etapa e o de cada verificação de mesmo nome; o quadro mostra a ação enquanto
+  core.LimitChanges apontar diferença. Tempo esgotado vira runner.LimitError (etapa ou
+  verificação), que continua sendo context.DeadlineExceeded.
+- **Cópias do repositório:** runs/ID/workspace e runs/ID/gates existem só durante a
+  execução (engine.discardCopies ao fim da etapa e em Recover).
 
 ## Anexos da demanda
 

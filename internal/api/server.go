@@ -79,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/demands/{id}", s.auth("", http.HandlerFunc(s.demand)))
 	m.Handle("PUT /api/v1/demands/{id}", s.auth("write", http.HandlerFunc(s.editDemand)))
 	m.Handle("POST /api/v1/demands/{id}/cycles", s.auth("write", http.HandlerFunc(s.moreCycles)))
+	m.Handle("POST /api/v1/demands/{id}/limits", s.auth("write", http.HandlerFunc(s.applyLimits)))
 	m.Handle("GET /api/v1/demands/{id}/attachment", s.auth("", http.HandlerFunc(s.downloadAttachment)))
 	m.Handle("PUT /api/v1/demands/{id}/attachment", s.auth("write", http.HandlerFunc(s.replaceAttachment)))
 	m.Handle("DELETE /api/v1/demands/{id}/attachment", s.auth("write", http.HandlerFunc(s.removeAttachment)))
@@ -531,6 +532,20 @@ func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := s.Engine.MoreCycles(r.PathValue("id"), in.Additional, who(r).Name)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			problem(w, 404, errors.New("demanda não encontrada"))
+		} else {
+			problem(w, 409, err)
+		}
+		return
+	}
+	respond(w, 200, d)
+}
+
+// applyLimits brings the time limits of the current product registration to one demand.
+func (s *Server) applyLimits(w http.ResponseWriter, r *http.Request) {
+	d, err := s.Engine.ApplyLimits(r.PathValue("id"), who(r).Name)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			problem(w, 404, errors.New("demanda não encontrada"))

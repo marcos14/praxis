@@ -138,6 +138,16 @@ func TestWindowsGateFailureAndTimeout(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || res.Passed || time.Since(start) > 10*time.Second {
 		t.Fatal(res, err)
 	}
+	// The gate says which limit ended it, in the error and at the end of its output.
+	if err.Error() != "limite de tempo da verificação esgotado (1 s)" || !strings.HasSuffix(res.Output, err.Error()) {
+		t.Fatalf("limit not named: %v / %q", err, res.Output)
+	}
+	// When the time of the stage ends first, the gate says so.
+	stage, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err = slow.Check(stage, windowsDemand(), gates, core.Check{Name: "t", Command: "x", TimeoutSeconds: 60}, nil); !errors.Is(err, context.DeadlineExceeded) || err.Error() != "limite de tempo da etapa esgotado" {
+		t.Fatal("stage limit in a gate:", err)
+	}
 }
 
 type blockingGuest struct{}

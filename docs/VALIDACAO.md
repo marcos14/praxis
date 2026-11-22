@@ -432,6 +432,17 @@ medido), esta demanda sozinha deixou mais de 25 GB.
   seguinte falhou com `/dev/kvm: no such file or directory`. O KVM era conferido uma vez por
   processo; passou a ser conferido antes de cada VM. A demanda foi retomada e seguiu.
 
+Corrigidos depois do teste, cobertos por testes automatizados (sem nova rodada com o ERP):
+
+- Limites de tempo do cadastro passam a alcançar uma demanda existente pela ação
+  "Aplicar limites do cadastro" (só os limites de tempo; o resto do produto continua
+  congelado na demanda).
+- Tempo esgotado diz qual limite venceu ("limite de tempo da etapa esgotado (60 min)",
+  "limite de tempo da verificação esgotado (15 min)"), no lugar de `git add:` ou
+  `context deadline exceeded`.
+- As cópias do repositório de cada execução são apagadas quando ela termina e na
+  recuperação após reinício; ficam os registros, as entradas e as evidências.
+
 **Limites que este teste mostrou.**
 
 - Sem InfoPower, ReportBuilder, ACBr e DevExpress na imagem, só os 4 pacotes acima

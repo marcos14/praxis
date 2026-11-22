@@ -57,6 +57,9 @@ type boardCard struct {
 	WaitingSince  string          `json:"waiting_since"`
 	PRURL         string          `json:"pr_url,omitempty"`
 	Attachment    *boardFile      `json:"attachment,omitempty"` // the file list is in GET /demands/{id}
+	// LimitChanges is what the "limits" action would change: time limits of the current
+	// registration that differ from the ones this demand froze.
+	LimitChanges []string `json:"limit_changes,omitempty"`
 }
 type boardFile struct {
 	Name  string `json:"name"`
@@ -89,9 +92,10 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		problem(w, 500, err)
 		return
 	}
-	enabled := map[string]bool{}
+	enabled, registered := map[string]bool{}, map[string]core.Product{}
 	for _, p := range products {
 		enabled[p.ID] = p.Enabled
+		registered[p.ID] = p
 	}
 	names := map[string]boardAgent{}
 	for _, a := range agents {
@@ -159,6 +163,11 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			c.Note = d.Error
 		}
 		c.Actions = actions(d, active)
+		if p, ok := registered[d.ProductID]; ok && !active && core.Contains(c.Actions, "cancel") {
+			if c.LimitChanges = core.LimitChanges(d.Product, p); len(c.LimitChanges) > 0 {
+				c.Actions = append(c.Actions[:len(c.Actions)-1], "limits", "cancel")
+			}
+		}
 		if a := d.Attachment; a != nil {
 			c.Attachment = &boardFile{Name: a.Name, Size: a.Size, Files: a.Files}
 		}

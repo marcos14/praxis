@@ -1,6 +1,9 @@
 package core
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // BoardColumn is a column of the demand board. Columns are states driven by the
 // engine; the board only displays them.
@@ -34,6 +37,34 @@ func InBacklog(d Demand) bool {
 // demands stopped before the CycleLimit flag existed).
 func CycleLimitReached(d Demand) bool {
 	return d.Status == "failed" && (d.CycleLimit || strings.HasPrefix(d.Error, "Limite de ciclos atingido"))
+}
+
+// ApplyLimits copies the time limits of the current registration to a demand's snapshot of
+// the product (stage limit, and the limit of each gate that keeps its name) and describes
+// what changed. Gates, commands and every other field stay as the demand froze them.
+func ApplyLimits(snapshot *Product, current Product) []string {
+	changes := []string{}
+	if current.StageTimeoutMinutes > 0 && snapshot.StageTimeoutMinutes != current.StageTimeoutMinutes {
+		changes = append(changes, fmt.Sprintf("etapa de %d para %d min", snapshot.StageTimeoutMinutes, current.StageTimeoutMinutes))
+		snapshot.StageTimeoutMinutes = current.StageTimeoutMinutes
+	}
+	// The snapshot is a copy of the demand: its gate list must not share memory with the caller's.
+	checks := append([]Check{}, snapshot.Checks...)
+	for i, c := range checks {
+		for _, now := range current.Checks {
+			if now.Name == c.Name && now.TimeoutSeconds > 0 && now.TimeoutSeconds != c.TimeoutSeconds {
+				changes = append(changes, fmt.Sprintf("%s de %d para %d s", c.Name, c.TimeoutSeconds, now.TimeoutSeconds))
+				checks[i].TimeoutSeconds = now.TimeoutSeconds
+			}
+		}
+	}
+	snapshot.Checks = checks
+	return changes
+}
+
+// LimitChanges describes what ApplyLimits would change, without changing it.
+func LimitChanges(snapshot, current Product) []string {
+	return ApplyLimits(&snapshot, current)
 }
 
 // Column derives the board column from stage and status. This is the only place

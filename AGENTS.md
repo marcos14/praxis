@@ -17,7 +17,8 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
 
 ## Invariantes
 - Pedido original é imutável depois que um agente assume a demanda; antes disso (Backlog),
-  humanos podem editá-lo, sob a mesma trava do agendamento. Produto é congelado na criação.
+  humanos podem editá-lo, sob a mesma trava do agendamento. Produto é congelado na criação
+  (só os limites de tempo podem ser trazidos do cadastro depois, por ação humana).
 - Testador recebe pedido original + snapshot; não recebe plano ou conversa de desenvolvimento.
 - Desenvolvedor, testador e revisor final têm identidades distintas por demanda.
 - Sorteio ocorre entre harnesses elegíveis e depois entre contas disponíveis.
@@ -183,3 +184,55 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     contagem vem das runs da etapa e ciclo) ou o gate; a segunda travada segue o caminho
     normal de erro. Sem imagem nova nem mudança no protocolo do agente de sessão; o canal
     ssh fica sem sinal de vida.
+23. 2026-11-22: repositório grande (teste com o ERP, 34 mil arquivos). O snapshot extrai o
+    `git archive` em fluxo, sem carregá-lo na memória. O KVM é conferido antes de cada VM
+    (o Docker Desktop desliga o motor quando ocioso e o módulo some). As cópias do
+    repositório de uma execução (runs/ID/workspace e runs/ID/gates) são descartadas quando
+    ela termina, com sucesso ou não, e na recuperação após reinício; registros, entradas e
+    evidências ficam. Tempo esgotado diz qual limite venceu ("limite de tempo da etapa" ou
+    "da verificação"), continuando a ser context.DeadlineExceeded para o código. Limites de
+    tempo do cadastro chegam a uma demanda existente só pela ação humana `limits`: copia o
+    limite da etapa e o de cada verificação de mesmo nome para o snapshot da demanda, nada
+    mais (comandos, verificações e ciclos continuam congelados), grava evento com o autor e
+    retoma a demanda parada por falha. Pendente: os limites da verificação e da etapa
+    contam a cópia do repositório para dentro e para fora da VM, que é feita arquivo a
+    arquivo e domina o tempo em repositório grande (opções: arquivo único extraído na VM,
+    uma VM para todos os gates da rodada, escopo parcial por produto).
+24. 2026-11-22: planejado, não implementado: tipo de demanda e aprovação humana da
+    proposta. Pedido do proprietário:
+    - Na criação, a demanda informa o tipo: correção (bug, as chamadas N3) ou melhoria
+      (work item). Melhoria pode pedir proposta visual.
+    - Correção restaura um comportamento anômalo (cálculo errado, formatação errada) sem
+      mudar regra de negócio e segue sem validação humana, porque o volume não comporta
+      SLA com um humano em cada uma. Se a correção mudar regra de negócio, o card é
+      bloqueado e um humano decide: aceita a proposta ou transforma o card em melhoria.
+      Mudar regra de negócio sem validação humana nunca é aceito.
+    - Melhoria: a análise entende o pedido e documenta no card a proposta, os impactos (o
+      que muda), as demais rotinas afetadas e os critérios de aceite. Um humano aprova ou
+      devolve com um texto dizendo o que faltou; o analista aprofunda e complementa.
+      Aprovada, segue para desenvolvimento e o fluxo continua como hoje.
+    - Proposta visual (telas novas ou alteradas) só quando pedida na criação, porque
+      consome tokens e nem sempre é útil.
+    Proposta de desenho, a confirmar com o proprietário antes de implementar:
+    - Onde identificar a mudança de regra numa correção: em dois pontos. Na análise, antes
+      de gastar desenvolvimento, o analista declara num campo estruturado do parecer se a
+      correção muda regra de negócio, qual é a regra atual, de onde ela vem (documento,
+      teste, comportamento coerente em outras rotinas, o próprio pedido) e o que mudaria.
+      Na homologação, o agente independente responde a mesma pergunta olhando o diff real,
+      porque o desenvolvimento pode ir além do planejado. O desenvolvedor não é o juiz,
+      mas pode levantar a bandeira se descobrir no meio que a correção exige mudar a regra.
+      Qualquer "sim" ou dúvida bloqueia: falta de certeza não equivale a aprovação.
+    - O critério do que é regra de negócio em cada produto fica no repositório do produto
+      (`.orquestrador/instrucoes.md`), com um critério geral no prompt da plataforma.
+    - Estados novos derivados no backend: "aguardando aprovação da proposta" (melhoria) e
+      "bloqueada: muda regra de negócio" (correção), com ações aprovar, devolver (texto
+      obrigatório) e converter em melhoria; eventos com o autor. Devolver não conta ciclo
+      de desenvolvimento e volta de preferência ao mesmo analista.
+    - A proposta aprovada passa a fazer parte do pedido: o testador a recebe junto com o
+      pedido original (hoje ele não recebe o plano). É mudança de invariante, justificada
+      por a proposta ter sido validada por um humano.
+    - Ao converter correção em melhoria, a análise já feita vira o rascunho da proposta.
+    - Proposta visual: maquete estática (HTML ou imagem) guardada como artefato da análise
+      e mostrada no card; o analista pode recomendar uma quando não foi pedida.
+    Em aberto: quem faz o merge do PR de uma correção sem humano no fluxo (hoje o merge é
+    sempre humano); tipo padrão para demandas criadas pela API sem o campo.

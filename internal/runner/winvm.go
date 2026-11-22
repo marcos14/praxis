@@ -624,7 +624,7 @@ func (w *WinVM) run(ctx context.Context, name, image string, share Share, limit 
 	}
 	err = guest.Run(ctx, guestShare+`\run.cmd`, out)
 	if ctx.Err() != nil {
-		err = ctx.Err()
+		err = limitError(parent, ctx, limit, ctx.Err())
 	} else if err == nil {
 		return nil
 	} else if !errors.Is(err, ErrVMHung) {

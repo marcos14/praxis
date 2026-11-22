@@ -254,7 +254,7 @@ async function integrationsView(){
 const attentionNames={cycle_limit:'Limite de ciclos',publish_failed:'Publicação falhou',failed:'Precisa de atenção',no_agent:'Sem conta disponível',product_disabled:'Produto inativo'};
 const shortStage={analysis:'Análise',development:'Dev',testing:'Teste',review:'Homolog.',publish:'PR'};
 const boardEmpty={backlog:'Nenhuma demanda esperando início.',done:'Nenhum PR/MR aberto ainda.',cancelled:'Nenhuma demanda cancelada.'};
-const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',cancel:'Cancelar demanda'};
+const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',limits:'Aplicar limites do cadastro',cancel:'Cancelar demanda'};
 const boardCache={};
 function boardTags(c){
   return (c.priority?`<span class="tag priority">${icon('flag')}Prioridade</span>`:'')+(c.paused?`<span class="tag paused">${icon('pause')}Pausada</span>`:'')+(c.attention?`<span class="tag attention">${icon('alert')}${esc(attentionNames[c.attention.kind]||'Atenção')}</span>`:'');
@@ -307,14 +307,14 @@ function drawBoard(){
   if(focused&&!document.activeElement?.closest?.('[data-card]'))$(`[data-card="${CSS.escape(focused)}"]`,root)?.focus({preventScroll:true});
   tick();
 }
-const eventTitles={created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa'};
-const eventIcons={created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert'};
+const eventTitles={created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa'};
+const eventIcons={created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 function eventItem(e){
   let text=esc(e.message),tone=['error','cycle_limit'].includes(e.kind)?'failed':['rework','vm_retry'].includes(e.kind)?'warn':'';
   if(e.kind==='pr_open')text=`<a href="${esc(safeURL(e.message))}" target="_blank" rel="noopener noreferrer">${esc(e.message)}</a>`;
   if(e.kind==='check'){const m=/^(.*): (true|false)$/.exec(e.message);if(m){text=`${esc(m[1])} · ${m[2]==='true'?'passou':'falhou'}`;tone=m[2]==='true'?'ok':'failed';}}
-  const human=['control','priority','edited','cycles'].includes(e.kind);
+  const human=['control','priority','edited','cycles','limits'].includes(e.kind);
   return `<li class="ctl ${tone}${human?' human':''}"><span class="act-icon">${icon(eventIcons[e.kind]||'info')}</span><div class="ctl-main"><div class="ctl-head"><strong>${esc(eventTitles[e.kind]||e.kind)}</strong><time>${esc(date(e.created_at))}</time></div><p>${text}</p></div></li>`;
 }
 function runItem(r,names){
@@ -377,6 +377,7 @@ async function refreshCard(){
 async function cardAction(c,d,act,button){
   if(act==='edit')return editDemandForm(d);
   if(act==='cycles')return cyclesForm(d);
+  if(act==='limits'&&!confirm(`Aplicar a esta demanda os limites de tempo atuais do cadastro do produto?\n\n${(c.limit_changes||[]).join('\n')}\n\nO restante do produto continua como estava quando a demanda foi criada. Uma demanda parada por falha é retomada.`))return;
   if(act==='cancel'&&!confirm('Cancelar esta demanda? Ela sai do fluxo; artefatos e branch são preservados para um desenvolvedor humano continuar por outros meios.'))return;
   button.disabled=true;
   try{await send('/demands/'+encodeURIComponent(c.id)+'/'+act,{});live.cardHTML='';await refreshCard()}catch(err){toast(err.message)}finally{button.disabled=false}

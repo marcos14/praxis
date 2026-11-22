@@ -13,6 +13,7 @@ import (
 	"github.com/junsoft/orquestrador-harness/internal/store"
 	"log/slog"
 	"math/big"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -200,6 +201,15 @@ func teamPossible(agents []core.Agent, d core.Demand, selected core.Agent) bool 
 func (e *Engine) Recover(ctx context.Context) error {
 	if err := e.Runner.Recover(ctx); err != nil {
 		return err
+	}
+	// No run survives a restart: repository copies left by interrupted runs (or by runs
+	// from before copies were discarded) only hold disk.
+	if runs, err := os.ReadDir(filepath.Join(e.Root, "runs")); err == nil {
+		for _, run := range runs {
+			if run.IsDir() {
+				discardCopies(filepath.Join(e.Root, "runs", run.Name()))
+			}
+		}
 	}
 	demands, err := store.List[core.Demand](e.Store, "demand")
 	if err != nil {
@@ -621,6 +631,55 @@ func (e *Engine) MoreCycles(id string, n int, by string) (core.Demand, error) {
 	d.UpdatedAt = core.Now()
 	return d, e.Store.Put("demand", id, d)
 }
+
+// ApplyLimits copies the time limits of the current product registration (stage and gates
+// of the same name) to this demand's snapshot of the product; everything else in the
+// snapshot stays as frozen at creation. A demand stopped by a failure is queued again,
+// since a limit that ran out is the usual reason to ask for this.
+func (e *Engine) ApplyLimits(id, by string) (core.Demand, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var d core.Demand
+	if err := e.Store.Get("demand", id, &d); err != nil {
+		return d, err
+	}
+	if _, ok := e.active[id]; ok {
+		return d, errors.New("aguarde o encerramento da execução atual")
+	}
+	if d.Status == "pr_open" || d.Status == "cancelled" {
+		return d, errors.New("demanda encerrada")
+	}
+	var p core.Product
+	if err := e.Store.Get("product", d.ProductID, &p); err != nil {
+		return d, errors.New("produto não encontrado no cadastro")
+	}
+	changes := core.ApplyLimits(&d.Product, p)
+	if len(changes) == 0 {
+		return d, errors.New("os limites de tempo desta demanda já são os do cadastro")
+	}
+	message := by + " aplicou os limites de tempo do cadastro: " + strings.Join(changes, "; ") + "."
+	if d.Status == "failed" && !core.CycleLimitReached(d) {
+		d.Status = "queued"
+		d.Error = ""
+		message += " Demanda retomada."
+	}
+	d.UpdatedAt = core.Now()
+	if err := e.Store.Put("demand", id, d); err != nil {
+		return d, err
+	}
+	return d, e.Store.Event(id, "limits", message)
+}
+
+// discardCopies removes the repository copies of one run (stage and gates). A failure only
+// leaves disk in use: it is logged and the next start tries again (Recover).
+func discardCopies(run string) {
+	for _, name := range []string{"workspace", "gates"} {
+		if err := os.RemoveAll(filepath.Join(run, name)); err != nil {
+			slog.Warn("cópia de trabalho não removida", "caminho", filepath.Join(run, name), "erro", err)
+		}
+	}
+}
+
 // Windows builds leave compiler output next to the sources. Untracked build output
 // never enters a delivery, even when the product has no .gitignore for it.
 // The evidence folder of the gates is never part of a delivery either.
@@ -672,9 +731,21 @@ func (e *Engine) restartDevelopment(d *core.Demand) {
 	d.Error = ""
 	e.Store.Event(d.ID, "rework", fmt.Sprintf("Ciclo %d: %s", d.Iteration, strings.Join(feedback, "; ")))
 }
-func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepErr error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(d.Product.StageTimeoutMinutes)*time.Minute)
+// stageMinute is the unit of the product's stage limit; tests shorten it.
+var stageMinute = time.Minute
+
+func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (stepErr error) {
+	ctx, cancel := context.WithTimeout(parent, time.Duration(d.Product.StageTimeoutMinutes)*stageMinute)
 	defer cancel()
+	// A stage that outlived its limit says so, whatever was running when the time ended
+	// (a gate, a copy, a git command). A cancelled or paused run is not a time limit.
+	timedOut := func(err error) error {
+		if err != nil && parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return runner.StageLimit(d.Product.StageTimeoutMinutes)
+		}
+		return err
+	}
+	defer func() { stepErr = timedOut(stepErr) }()
 	if d.Stage != core.Publish {
 		if !Eligible(a, *d, nil) {
 			return errors.New("agente inelegível ou sem independência para esta etapa")
@@ -747,7 +818,7 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 	}
 	defer func() {
 		r.FinishedAt = core.Now()
-		if stepErr != nil {
+		if stepErr = timedOut(stepErr); stepErr != nil {
 			r.Status = "failed"
 			r.Error = security.Redact(stepErr.Error())
 		}
@@ -756,6 +827,9 @@ func (e *Engine) Step(ctx context.Context, d *core.Demand, a core.Agent) (stepEr
 		}
 	}()
 	workspace := filepath.Join(e.Root, "runs", r.ID, "workspace")
+	// The copies of the repository (stage and gates) serve only while the run lasts: what
+	// was delivered is in the demand's worktree, and logs, inputs and evidence stay.
+	defer discardCopies(filepath.Join(e.Root, "runs", r.ID))
 	baseline, err := e.snapshot(ctx, d, workspace)
 	if err != nil {
 		return err

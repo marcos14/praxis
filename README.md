@@ -626,6 +626,12 @@ Quando a demanda parou por "Limite de ciclos atingido", POST /api/v1/demands/{id
 com {"additional": 2} (1 a 10) a devolve ao desenvolvimento com os achados pendentes;
 o novo limite vale só para ela. Nesse estado, retry é recusado.
 
+O produto fica congelado na demanda quando ela é criada. Para uma demanda existente usar
+os limites de tempo atuais do cadastro (da etapa e de cada verificação de mesmo nome),
+POST /api/v1/demands/{id}/limits: só esses limites mudam, a ação fica na linha do tempo e
+uma demanda parada por falha é retomada. No card, o botão "Aplicar limites do cadastro"
+aparece enquanto houver diferença.
+
 | Método | Rota | Uso |
 |---|---|---|
 | GET | /healthz | Saúde do processo |
@@ -652,6 +658,7 @@ o novo limite vale só para ela. Nesse estado, retry é recusado.
 | POST | /api/v1/demands/{id}/prioritize | Ligar a prioridade |
 | POST | /api/v1/demands/{id}/deprioritize | Desligar a prioridade |
 | POST | /api/v1/demands/{id}/cycles | Permitir mais ciclos após o limite ({"additional": N}) |
+| POST | /api/v1/demands/{id}/limits | Trazer para a demanda os limites de tempo atuais do cadastro |
 | POST | /api/v1/demands/{id}/cancel | Cancelar sem apagar entregas |
 | GET / POST | /api/v1/tokens | Administrar acessos; segredo mostrado uma vez |
 | DELETE | /api/v1/tokens/{id} | Revogar token e suas sessões |
@@ -679,7 +686,9 @@ variáveis valem do cadastro atual também para demandas existentes.
   Use máquina/VM dedicada. Os containers dos agentes nunca recebem esse socket.
 - Reinício interrompe containers antigos desta instalação e retoma a etapa persistida
   com sessão nova. Um chat aberto não é necessário.
-- Artefatos ficam em data/runs/ID. Não há limpeza automática nesta versão.
+- Artefatos (registros, entradas e evidências) ficam em data/runs/ID, sem limpeza
+  automática. As cópias do repositório de cada execução são apagadas quando ela termina
+  e na recuperação após reinício.
 - Anexos ficam em data/attachments/ID-DA-DEMANDA (fora do banco); inclua a pasta no
   backup. ORCH_ATTACHMENT_MAX_MB (padrão 50) limita o zip enviado.
 - HTTP fica no loopback por padrão. Para acesso em rede, use proxy TLS e
