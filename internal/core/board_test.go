@@ -19,6 +19,8 @@ func TestBoardColumnDerivation(t *testing.T) {
 		{"analysis failed", started(Analysis, "failed"), "analysis"},
 		{"proposal awaiting approval", started(Analysis, AwaitingApproval), "analysis"},
 		{"returned proposal back in the queue", started(Analysis, "queued"), "analysis"},
+		{"bug blocked in the analysis", started(Analysis, RuleBlocked), "analysis"},
+		{"bug blocked in the review", started(Review, RuleBlocked), "review"},
 		{"waiting development", started(Development, "queued"), "awaiting_development"},
 		{"paused before development", started(Development, "paused"), "awaiting_development"},
 		{"developing", started(Development, "running"), "development"},

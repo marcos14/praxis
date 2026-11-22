@@ -142,6 +142,105 @@ type Demand struct {
 	Proposal *DemandProposal `json:"proposal,omitempty"`
 	// ProposalReturns are the proposals sent back by humans, oldest first.
 	ProposalReturns []ProposalReturn `json:"proposal_returns,omitempty"`
+	// RuleBlock is the declaration that holds a bug for a human while Status is RuleBlocked:
+	// the analysis or the review said the fix changes a business rule (or was not sure).
+	RuleBlock *RuleDeclaration `json:"rule_block,omitempty"`
+	// RuleFlag is the developer's flag on a bug: the fix needed to touch a business rule. It
+	// never holds the demand; the review receives it with the real diff.
+	RuleFlag *RuleDeclaration `json:"rule_flag,omitempty"`
+	// RuleDecisions are the human decisions on business rule blocks, oldest first.
+	RuleDecisions []RuleDecision `json:"rule_decisions,omitempty"`
+}
+
+// RuleBlocked is the status of a bug whose analysis or review said the fix changes a business
+// rule. It stays in that stage until a human accepts, converts it into an improvement or
+// cancels it. The scheduler never takes it.
+const RuleBlocked = "rule_blocked"
+
+// Answers of a business rule declaration.
+const (
+	RuleNo        = "no"
+	RuleYes       = "yes"
+	RuleUncertain = "uncertain"
+)
+
+// BusinessRule is what a stage of a bug declares about the business rule the fix touches.
+type BusinessRule struct {
+	Changes     string `json:"changes"`      // no, yes or uncertain
+	CurrentRule string `json:"current_rule"` // the rule as it is today
+	Source      string `json:"source"`       // where it comes from: document, test, other routines, the request
+	Change      string `json:"change"`       // what changes in the rule, or why it does not change
+}
+
+// Complete reports whether the declaration has a valid answer and every text.
+func (r *BusinessRule) Complete() bool {
+	return r != nil && Contains([]string{RuleNo, RuleYes, RuleUncertain}, r.Changes) && strings.TrimSpace(r.CurrentRule) != "" && strings.TrimSpace(r.Source) != "" && strings.TrimSpace(r.Change) != ""
+}
+
+// Blocks reports whether the declaration says the rule changes or is not sure: lack of
+// certainty is never a "no".
+func (r *BusinessRule) Blocks() bool { return r != nil && r.Changes != RuleNo }
+
+// RuleDeclaration is a declaration kept in the demand, with the stage, run and agent that made it.
+type RuleDeclaration struct {
+	BusinessRule
+	Stage     Stage  `json:"stage"`
+	RunID     string `json:"run_id"`
+	AgentID   string `json:"agent_id"`
+	CreatedAt string `json:"created_at"`
+}
+
+// Human decisions on a business rule block.
+const (
+	RuleAccepted  = "accepted"  // the bug goes on with the rule change
+	RuleConverted = "converted" // the bug became an improvement
+)
+
+// RuleDecision is what a human decided on a business rule block.
+type RuleDecision struct {
+	Action string       `json:"action"` // accepted or converted
+	Stage  Stage        `json:"stage"`  // where the demand was blocked
+	Rule   BusinessRule `json:"rule"`   // the declaration decided on
+	By     string       `json:"by"`
+	At     string       `json:"at"`
+	Text   string       `json:"text,omitempty"`
+	// Keep tells, in a conversion after development, whether the changes already made stay
+	// on the branch (Text says what stays) or the branch went back to its origin commit.
+	Keep bool `json:"keep,omitempty"`
+}
+
+// Conversion returns the latest conversion of a bug into an improvement, or nil.
+func (d Demand) Conversion() *RuleDecision {
+	for i := len(d.RuleDecisions) - 1; i >= 0; i-- {
+		if d.RuleDecisions[i].Action == RuleConverted {
+			return &d.RuleDecisions[i]
+		}
+	}
+	return nil
+}
+
+// AcceptedRules returns the rule changes humans accepted on this demand, oldest first.
+func (d Demand) AcceptedRules() []RuleDecision {
+	out := []RuleDecision{}
+	for _, r := range d.RuleDecisions {
+		if r.Action == RuleAccepted {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// CleanDecisionText trims and bounds the text of a human decision on a block; required says
+// whether it may be empty.
+func CleanDecisionText(text string, required bool) (string, error) {
+	text = strings.TrimSpace(text)
+	if (required && text == "") || utf8.RuneCountInString(text) > MaxReturnText {
+		if required {
+			return text, fmt.Errorf("explique a decisão (até %d caracteres)", MaxReturnText)
+		}
+		return text, fmt.Errorf("o texto aceita até %d caracteres", MaxReturnText)
+	}
+	return text, nil
 }
 
 // Kinds of demand.
@@ -245,6 +344,9 @@ type Report struct {
 	Tests       []TestEvidence `json:"tests"`
 	// Proposal is required in the approved analysis of an improvement; null elsewhere.
 	Proposal *Proposal `json:"proposal,omitempty"`
+	// BusinessRule is required in the approved analysis and review of a bug and optional in its
+	// development (the developer's flag); null elsewhere.
+	BusinessRule *BusinessRule `json:"business_rule,omitempty"`
 }
 type CheckResult struct {
 	Name       string `json:"name"`
@@ -416,6 +518,9 @@ func ValidateReport(kind string, s Stage, r Report) error {
 		}
 		if s == Analysis && kind == Improvement && !r.Proposal.Complete() {
 			return errors.New("análise de melhoria sem proposta completa (entendimento, proposta, impactos, rotinas afetadas e critérios de aceite)")
+		}
+		if (s == Analysis || s == Review) && kind == Bug && !r.BusinessRule.Complete() {
+			return errors.New("parecer de correção sem a declaração de regra de negócio completa (changes no, yes ou uncertain, regra atual, origem e o que muda)")
 		}
 		if (s == Testing || s == Review) && len(r.Evidence) == 0 {
 			return errors.New("aprovação sem evidências")

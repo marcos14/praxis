@@ -94,7 +94,77 @@ func body(d core.Demand, runs []core.Run) string {
 			}
 		}
 	}
-	return b + "\n\nAprovação humana e merge devem ser feitos no provedor. Este sistema não executa merge automático."
+	return b + ruleSection(d, runs) + "\n\nAprovação humana e merge devem ser feitos no provedor. Este sistema não executa merge automático."
+}
+
+// later compares two core.Now() instants as times (RFC3339Nano drops trailing zeros).
+func later(a, b string) bool {
+	ta, errA := time.Parse(time.RFC3339Nano, a)
+	tb, errB := time.Parse(time.RFC3339Nano, b)
+	if errA != nil || errB != nil {
+		return a > b
+	}
+	return ta.After(tb)
+}
+
+var ruleAnswers = map[string]string{core.RuleNo: "não muda", core.RuleYes: "muda", core.RuleUncertain: "dúvida"}
+var stageLabels = map[core.Stage]string{core.Analysis: "análise de produto", core.Development: "desenvolvimento", core.Testing: "testes", core.Review: "homologação"}
+
+// ruleSection gives whoever merges a bug the business rule opinions (analysis, developer's flag,
+// review of this commit) and the human decisions on rule blocks, without opening the panel.
+func ruleSection(d core.Demand, runs []core.Run) string {
+	if d.Kind != core.Bug && len(d.RuleDecisions) == 0 {
+		return ""
+	}
+	rule := func(r core.BusinessRule) string {
+		return fmt.Sprintf("%s\n  - Regra atual: %s\n  - Origem: %s\n  - O que muda: %s", ruleAnswers[r.Changes], r.CurrentRule, r.Source, r.Change)
+	}
+	b := "\n\nRegra de negócio\n"
+	if d.Kind == core.Bug {
+		var analysis, review *core.Run
+		for i, r := range runs {
+			if r.Status != "passed" || r.Report == nil || r.Report.BusinessRule == nil {
+				continue
+			}
+			if r.Stage == core.Analysis && (analysis == nil || later(r.StartedAt, analysis.StartedAt)) {
+				analysis = &runs[i]
+			}
+			if r.Stage == core.Review && r.OutputSHA == d.CandidateSHA && (review == nil || later(r.StartedAt, review.StartedAt)) {
+				review = &runs[i]
+			}
+		}
+		b += "\n- Análise de produto: "
+		if analysis != nil {
+			b += rule(*analysis.Report.BusinessRule)
+		} else {
+			b += "sem declaração."
+		}
+		if d.RuleFlag != nil {
+			b += "\n- Bandeira do desenvolvimento: " + rule(d.RuleFlag.BusinessRule)
+		}
+		b += "\n- Homologação deste commit: "
+		if review != nil {
+			b += rule(*review.Report.BusinessRule)
+		} else {
+			b += "sem declaração."
+		}
+	}
+	for _, r := range d.RuleDecisions {
+		switch r.Action {
+		case core.RuleAccepted:
+			b += fmt.Sprintf("\n- Aceite humano: %s, em %s, bloqueio na %s: %s", r.By, r.At, stageLabels[r.Stage], rule(r.Rule))
+		case core.RuleConverted:
+			kept := ""
+			if r.Stage == core.Review {
+				kept = map[bool]string{true: ", mantendo as alterações", false: ", recomeçando do zero"}[r.Keep]
+			}
+			b += fmt.Sprintf("\n- Convertida em melhoria por %s, em %s, bloqueio na %s%s: %s", r.By, r.At, stageLabels[r.Stage], kept, rule(r.Rule))
+		}
+		if r.Text != "" {
+			b += "\n  - Texto de " + r.By + ": " + r.Text
+		}
+	}
+	return b
 }
 func (c *Client) Open(ctx context.Context, d core.Demand, runs []core.Run, token string) (string, error) {
 	if token == "" {

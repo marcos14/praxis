@@ -45,12 +45,15 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 		base += "\nAnalise o pedido e o código. Produza plano de implementação, critérios verificáveis e suposições. Não implemente. Não peça aprovação de plano. Se viável, verdict=passed."
 		base += phasedPlanNote
 		if d.Kind == core.Improvement {
-			base += improvementProposalNote + returnedProposalSection(d)
+			base += improvementProposalNote + conversionSection(d, analysis, patch) + returnedProposalSection(d)
+		}
+		if d.Kind == core.Bug {
+			base += bugAnalysisRuleNote
 		}
 	case core.Development:
 		base += "\nImplemente a demanda completa, incluindo testes unitários. Execute testes disponíveis. Não salve conversas, plano ou relatórios de coordenação no código. Não altere configurações de CI para enfraquecer verificações."
 		if d.Approved() {
-			base += " Siga a proposta aprovada: o que ela descreve faz parte do pedido, inclusive os impactos e as rotinas afetadas."
+			base += " Siga a proposta aprovada: o que ela descreve faz parte do pedido, inclusive os impactos e as rotinas afetadas." + convertedChangesNote(d)
 		}
 		base += phasedDevelopmentNote(d, analysis)
 		if analysis != nil {
@@ -59,10 +62,21 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 		if len(d.Feedback) > 0 {
 			base += "\nCORREÇÕES SOLICITADAS\n" + core.JSON(d.Feedback)
 		}
+		if d.Kind == core.Bug {
+			base += bugDevelopmentRuleNote + acceptedRulesSection(d)
+		}
 	case core.Testing:
 		base += "\nVocê não recebe o histórico de desenvolvimento. Derive seus próprios casos do pedido original" + approvedCasesNote(d) + ". Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos, inspecione resultados e vincule evidências aos critérios. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. Defeito pede changes_requested com reprodução." + allDefectsNote + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
+		if d.Kind == core.Bug {
+			// A rule change a human accepted is part of the request: without it the tester
+			// would report the accepted behavior as a defect. Declarations and flags stay out.
+			base += acceptedRulesSection(d)
+		}
 	case core.Review:
 		base += "\nFaça a revisão final independente do pedido" + approvedCasesNote(d) + " contra o código entregue. Confira correção funcional, regressões, segurança, manutenção e cobertura. Não recebe conversas nem justificativas do implementador. O diff consolidado está em " + patch + ". Inspecione código e evidências diretamente. Não altere arquivos. Uma falha material pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + " A aprovação é vinculada ao commit, não à opinião de outro agente."
+		if d.Kind == core.Bug {
+			base += bugReviewRuleSection(d, analysis)
+		}
 	}
 	return base
 }
@@ -111,5 +125,6 @@ const roboNote = "\n\nTESTES DE NAVEGAÇÃO (robo)\nA plataforma traz uma ferram
 
 // ReportSchema is the structured report of every stage, handed to Claude Code (--json-schema)
 // and to Codex (--output-schema). Strict structured output requires every property in required
-// and additionalProperties false, so the optional proposal is nullable instead of absent.
-const ReportSchema =`{"type":"object","additionalProperties":false,"required":["verdict","summary","plan","assumptions","findings","evidence","tests","proposal"],"properties":{"proposal":{"description":"Somente na análise de uma melhoria; nas demais etapas e demandas, null.","anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["understanding","proposal","impacts","affected_routines","acceptance_criteria"],"properties":{"understanding":{"type":"string"},"proposal":{"type":"string"},"impacts":{"type":"array","items":{"type":"string"}},"affected_routines":{"type":"array","items":{"type":"string"}},"acceptance_criteria":{"type":"array","items":{"type":"string"}}}}]},"verdict":{"type":"string","enum":["passed","changes_requested","blocked"]},"summary":{"type":"string"},"plan":{"type":"array","items":{"type":"string"}},"assumptions":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"string"}},"evidence":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["criterion","action","result","artifact"],"properties":{"criterion":{"type":"string"},"action":{"type":"string"},"result":{"type":"string"},"artifact":{"type":"string"}}}},"tests":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","command","status"],"properties":{"name":{"type":"string"},"command":{"type":"string"},"status":{"type":"string","enum":["passed","failed","not_run"]}}}}}}`
+// and additionalProperties false, so the optional proposal and business rule are nullable
+// instead of absent.
+const ReportSchema =`{"type":"object","additionalProperties":false,"required":["verdict","summary","plan","assumptions","findings","evidence","tests","proposal","business_rule"],"properties":{"business_rule":{"description":"Somente em correções: obrigatório na análise e na homologação aprovadas, opcional no desenvolvimento (bandeira de mudança de regra); nas demais etapas e demandas, null.","anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["changes","current_rule","source","change"],"properties":{"changes":{"type":"string","enum":["no","yes","uncertain"]},"current_rule":{"type":"string"},"source":{"type":"string"},"change":{"type":"string"}}}]},"proposal":{"description":"Somente na análise de uma melhoria; nas demais etapas e demandas, null.","anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["understanding","proposal","impacts","affected_routines","acceptance_criteria"],"properties":{"understanding":{"type":"string"},"proposal":{"type":"string"},"impacts":{"type":"array","items":{"type":"string"}},"affected_routines":{"type":"array","items":{"type":"string"}},"acceptance_criteria":{"type":"array","items":{"type":"string"}}}}]},"verdict":{"type":"string","enum":["passed","changes_requested","blocked"]},"summary":{"type":"string"},"plan":{"type":"array","items":{"type":"string"}},"assumptions":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"string"}},"evidence":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["criterion","action","result","artifact"],"properties":{"criterion":{"type":"string"},"action":{"type":"string"},"result":{"type":"string"},"artifact":{"type":"string"}}}},"tests":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","command","status"],"properties":{"name":{"type":"string"},"command":{"type":"string"},"status":{"type":"string","enum":["passed","failed","not_run"]}}}}}}`

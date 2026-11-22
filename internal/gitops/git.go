@@ -358,6 +358,49 @@ func (g *Git) Apply(ctx context.Context, d *core.Demand, patch []byte, message s
 	d.ReviewedSHA = ""
 	return err
 }
+// Restart discards the work of the demand: its own branch, in its own worktree, goes back to
+// the origin commit (BaseSHA). Nothing outside that worktree and branch is touched, and
+// nothing is pushed. A target the branch had already integrated (MergeTarget) is merged
+// again, so that TargetSHA keeps describing the branch; if that merge fails, the branch
+// returns to where it was and the demand does not change.
+func (g *Git) Restart(ctx context.Context, d *core.Demand) error {
+	if d.Branch != "codex/demand-"+d.ID || d.Workspace == "" || d.BaseSHA == "" {
+		return errors.New("branch fora do escopo da demanda")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	head, err := Head(ctx, d.Workspace)
+	if err != nil {
+		return err
+	}
+	if head != d.CandidateSHA {
+		return errors.New("worktree mudou fora do controlador")
+	}
+	branch, err := Run(ctx, d.Workspace, "", "", nil, "symbolic-ref", "--short", "HEAD")
+	if err != nil || strings.TrimSpace(string(branch)) != d.Branch {
+		return errors.New("worktree fora da branch da demanda")
+	}
+	contains := func(commit, sha string) bool {
+		b, err := Run(ctx, d.Workspace, "", "", nil, "merge-base", sha, commit)
+		return err == nil && strings.TrimSpace(string(b)) == sha
+	}
+	integrated := d.TargetSHA != "" && contains(head, d.TargetSHA) && !contains(d.BaseSHA, d.TargetSHA)
+	if _, err = Run(ctx, d.Workspace, "", "", nil, "reset", "--hard", d.BaseSHA); err != nil {
+		return err
+	}
+	if integrated {
+		if _, err = Run(ctx, d.Workspace, "", "", nil, "merge", "--no-edit", d.TargetSHA); err != nil {
+			Run(ctx, d.Workspace, "", "", nil, "merge", "--abort")
+			Run(ctx, d.Workspace, "", "", nil, "reset", "--hard", head)
+			return fmt.Errorf("conflito ao reintegrar a branch de destino: %w", err)
+		}
+	}
+	d.CandidateSHA, err = Head(ctx, d.Workspace)
+	d.TestedSHA = ""
+	d.ReviewedSHA = ""
+	return err
+}
+
 func (g *Git) Push(ctx context.Context, d core.Demand, token string) error {
 	if d.Branch != "codex/demand-"+d.ID {
 		return errors.New("branch fora do escopo da demanda")

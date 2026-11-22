@@ -3,7 +3,7 @@ const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Internal stage identifiers do not change; only the names shown in the panel do.
 const stageNames = {analysis:'Análise de produto',development:'Desenvolvimento',testing:'Testes independentes',review:'Homologação',publish:'Pull request'};
-const statusNames = {queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',awaiting_approval:'Aguardando aprovação',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR disponível',passed:'Aprovado',changes_requested:'Correções solicitadas',blocked:'Bloqueado',interrupted:'Interrompido'};
+const statusNames = {queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: regra de negócio',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR disponível',passed:'Aprovado',changes_requested:'Correções solicitadas',blocked:'Bloqueado',interrupted:'Interrompido'};
 const icons = {
  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
  layers:'<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
@@ -104,7 +104,7 @@ function table(ds){
   return `<div class="table-wrap"><table><thead><tr><th>Demanda</th><th>Produto</th><th>Situação</th><th>Etapa</th><th>Recebida em</th></tr></thead><tbody>${ds.map(d=>`<tr><td><a class="demand-title" href="#/demands/${d.id}">${esc(d.title)}</a><div class="demand-meta">${d.id.slice(0,8)} · Ciclo ${d.iteration}</div></td><td>${esc(d.product.name)}</td><td>${badge(d.status)}</td><td class="stage-label">${stageNames[d.stage]}</td><td class="muted small">${date(d.created_at)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function demandsView(){
-  $('#content').innerHTML=head('Demandas','Do pedido original ao pull request, com cada etapa registrada.',newDemandButton())+`<section class="panel"><div class="toolbar"><label class="search">${icon('search')}<input id="search" placeholder="Buscar por título ou descrição" aria-label="Buscar demandas" value="${esc(state.search)}"></label><select id="filter-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${p.id}" ${state.product===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><select id="filter-status" aria-label="Filtrar situação"><option value="">Todas as situações</option>${['queued','running','waiting_agent','awaiting_approval','pr_open','failed','paused','cancelled'].map(s=>`<option value="${s}" ${state.status===s?'selected':''}>${statusNames[s]}</option>`).join('')}</select></div><div id="demand-table"></div></section>`;
+  $('#content').innerHTML=head('Demandas','Do pedido original ao pull request, com cada etapa registrada.',newDemandButton())+`<section class="panel"><div class="toolbar"><label class="search">${icon('search')}<input id="search" placeholder="Buscar por título ou descrição" aria-label="Buscar demandas" value="${esc(state.search)}"></label><select id="filter-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${p.id}" ${state.product===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><select id="filter-status" aria-label="Filtrar situação"><option value="">Todas as situações</option>${['queued','running','waiting_agent','awaiting_approval','rule_blocked','pr_open','failed','paused','cancelled'].map(s=>`<option value="${s}" ${state.status===s?'selected':''}>${statusNames[s]}</option>`).join('')}</select></div><div id="demand-table"></div></section>`;
   const update=()=>{state.search=$('#search').value;state.product=$('#filter-product').value;state.status=$('#filter-status').value;const term=state.search.toLowerCase();const ds=state.demands.filter(d=>(!term||(d.title+' '+d.description).toLowerCase().includes(term))&&(!state.product||d.product_id===state.product)&&(!state.status||d.status===state.status));$('#demand-table').innerHTML=table(ds)+`<div class="panel-foot">${ds.length} demanda(s) · Atualização automática a cada 5 segundos</div>`;bindNew()};
   $('#search').oninput=update;$('#filter-product').onchange=update;$('#filter-status').onchange=update;update();
 }
@@ -133,7 +133,7 @@ function detailView(){
   $('#content').innerHTML=`<div class="eyebrow"><a href="#/demands">Demandas</a> / ${esc(d.product.name)}</div>`+head(esc(d.title),`${badge(d.status)} ${kindTag(d.kind)} <span class="small muted">Ciclo ${d.iteration} · Recebida em ${date(d.created_at)}</span>`,controls)+
   (d.error?`<div class="banner ${d.status==='failed'?'error':''}">${esc(d.error)}</div>`:'')+
   (d.pr_url?`<div class="banner success">Entrega validada e pull request criado. A aprovação e o merge continuam no seu repositório.</div>`:'')+
-  `<section class="panel"><div class="workflow">${stages.map((s,i)=>`<div class="workflow-step ${i<idx||d.status==='pr_open'?'done':i===idx?'current':''}"><span class="flow-icon">${icon(i<idx||d.status==='pr_open'?'check':['search','code','shield','eye','branch'][i])}</span><span>${stageNames[s]}</span></div>`).join('')}</div></section><div class="detail-grid"><div><section class="panel"><div class="panel-head"><h2>Pedido original</h2><span class="pill">PRESERVADO</span></div><div class="panel-body"><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div>${requestKind(d)}</div></section><section class="panel"><div class="panel-head"><h2>Execuções e evidências<span class="count">${runs.length}</span></h2></div>${runs.length?runs.map(r=>`<article class="run"><div class="run-head"><h3>${stageNames[r.stage]}</h3>${badge(r.status)}</div><div class="run-meta">${esc(r.harness)} · Agente ${esc(state.agents.find(a=>a.id===r.agent_id)?.name||r.agent_id.slice(0,8))} · Ciclo ${r.iteration} · ${date(r.started_at)}</div>${r.status==='running'?`${state.detail.screen?.kind==='stage'?screenButton(state.detail.screen,`${stageNames[r.stage]} · ${d.title}`):''}${liveGateFor(d.id)}<div class="detail-label">Atividade ao vivo</div><div class="activity-box inline" data-live="${esc(r.id)}"></div>`:''}${r.report?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:''}${r.report?.findings?.length?`<details><summary>Pontos encontrados</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.checks?.length?`<details><summary>Verificações automáticas (${r.checks.length})</summary>${r.checks.map(c=>`<p><strong>${esc(c.name)}</strong> · ${c.passed?'Passou':'Falhou'} · ${(c.duration_ms/1000).toFixed(1)}s${c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</p><pre>${esc(c.command)}\n\n${esc(c.output)}</pre>`).join('')}</details>`:''}${r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:''}${guidanceLine(r.guidance)}</article>`).join(''):'<div class="empty"><p>As execuções aparecerão aqui assim que um agente assumir a demanda.</p></div>'}</section></div><aside><section class="panel"><div class="panel-head"><h2>Informações da entrega</h2></div><div class="panel-body"><div class="detail-label">Produto</div><p class="small">${esc(d.product.name)}</p><div class="detail-label">Branch da demanda</div><p class="mono">${esc(d.branch||'Criada ao iniciar')}</p><div class="detail-label">Destino</div><p class="mono">${esc(d.product.target_branch)}</p><div class="detail-label">Commit em validação</div><p class="mono">${esc(d.candidate_sha?.slice(0,12)||'—')}</p><div class="detail-label">Equipe por etapa</div>${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<p class="small">${stageNames[s]}: <strong>${esc(d.stage_harness?.[s]&&d.stage_harness[s]!=='random'?d.stage_harness[s]:'Sorteio automático')}</strong></p>`).join('')}</div></section><section class="panel"><div class="panel-head"><h2>Linha do tempo</h2></div><div class="panel-body"><ol class="timeline">${events.slice().reverse().slice(0,25).map(e=>`<li><p>${esc(e.message)}</p><time>${date(e.created_at)}</time></li>`).join('')}</ol></div></section></aside></div>`;
+  `<section class="panel"><div class="workflow">${stages.map((s,i)=>`<div class="workflow-step ${i<idx||d.status==='pr_open'?'done':i===idx?'current':''}"><span class="flow-icon">${icon(i<idx||d.status==='pr_open'?'check':['search','code','shield','eye','branch'][i])}</span><span>${stageNames[s]}</span></div>`).join('')}</div></section><div class="detail-grid"><div><section class="panel"><div class="panel-head"><h2>Pedido original</h2><span class="pill">PRESERVADO</span></div><div class="panel-body"><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div>${requestKind(d)}</div></section><section class="panel"><div class="panel-head"><h2>Execuções e evidências<span class="count">${runs.length}</span></h2></div>${runs.length?runs.map(r=>`<article class="run"><div class="run-head"><h3>${stageNames[r.stage]}</h3>${badge(r.status)}</div><div class="run-meta">${esc(r.harness)} · Agente ${esc(state.agents.find(a=>a.id===r.agent_id)?.name||r.agent_id.slice(0,8))} · Ciclo ${r.iteration} · ${date(r.started_at)}</div>${r.status==='running'?`${state.detail.screen?.kind==='stage'?screenButton(state.detail.screen,`${stageNames[r.stage]} · ${d.title}`):''}${liveGateFor(d.id)}<div class="detail-label">Atividade ao vivo</div><div class="activity-box inline" data-live="${esc(r.id)}"></div>`:''}${r.report?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:''}${r.report?.findings?.length?`<details><summary>Pontos encontrados</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${ruleDetails(r)}${r.checks?.length?`<details><summary>Verificações automáticas (${r.checks.length})</summary>${r.checks.map(c=>`<p><strong>${esc(c.name)}</strong> · ${c.passed?'Passou':'Falhou'} · ${(c.duration_ms/1000).toFixed(1)}s${c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</p><pre>${esc(c.command)}\n\n${esc(c.output)}</pre>`).join('')}</details>`:''}${r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:''}${guidanceLine(r.guidance)}</article>`).join(''):'<div class="empty"><p>As execuções aparecerão aqui assim que um agente assumir a demanda.</p></div>'}</section></div><aside><section class="panel"><div class="panel-head"><h2>Informações da entrega</h2></div><div class="panel-body"><div class="detail-label">Produto</div><p class="small">${esc(d.product.name)}</p><div class="detail-label">Branch da demanda</div><p class="mono">${esc(d.branch||'Criada ao iniciar')}</p><div class="detail-label">Destino</div><p class="mono">${esc(d.product.target_branch)}</p><div class="detail-label">Commit em validação</div><p class="mono">${esc(d.candidate_sha?.slice(0,12)||'—')}</p><div class="detail-label">Equipe por etapa</div>${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<p class="small">${stageNames[s]}: <strong>${esc(d.stage_harness?.[s]&&d.stage_harness[s]!=='random'?d.stage_harness[s]:'Sorteio automático')}</strong></p>`).join('')}</div></section><section class="panel"><div class="panel-head"><h2>Linha do tempo</h2></div><div class="panel-body"><ol class="timeline">${events.slice().reverse().slice(0,25).map(e=>`<li><p>${esc(e.message)}</p><time>${date(e.created_at)}</time></li>`).join('')}</ol></div></section></aside></div>`;
   $$('[data-control]').forEach(b=>b.onclick=async()=>{if(b.dataset.control==='cancel'&&!confirm('Cancelar a execução desta demanda? Os artefatos serão preservados.'))return;try{await send('/demands/'+d.id+'/'+b.dataset.control,{});await refresh()}catch(err){toast(err.message)}});
   mountActivity();
   $$('.run').forEach((article,index)=>{
@@ -152,6 +152,7 @@ function detailView(){
     }).catch(()=>{});
   });
   attachmentPanel(d,state.detail.column==='backlog');
+  rulePanel(d);
   proposalPanel(d);
 }
 // Gallery of the screenshots of one run: thumbnails grouped by folder (one per gate) and,
@@ -250,6 +251,57 @@ function returnProposalForm(d,back){
     '<div class="form-hint">O analista recebe a proposta anterior e todas as devoluções, responde a cada ponto e entrega a proposta completa atualizada.</div>',
     async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/proposal/return',{text:fd.get('text')});toast('Proposta devolvida para a análise.');if(back)setTimeout(back,0);},'Devolver para a análise');
   const t=$('[name=text]',modal);t.required=true;t.maxLength=10000;
+}
+// Business rule of a bug: the declaration that blocked it (analysis or review), the developer's
+// flag and the human decisions. actions: whether the accept and convert buttons are offered.
+const ruleAnswers={no:'Não muda',yes:'Muda',uncertain:'Dúvida'};
+const ruleFields=r=>`<div class="detail-label">Muda regra de negócio?</div><p class="small"><strong>${esc(ruleAnswers[r.changes]||r.changes)}</strong></p><div class="detail-label">Regra atual</div><div class="prose">${esc(r.current_rule)}</div><div class="detail-label">De onde vem</div><div class="prose">${esc(r.source)}</div><div class="detail-label">O que muda</div><div class="prose">${esc(r.change)}</div>`;
+const hasRule=d=>!!(d.rule_block||d.rule_flag||d.rule_decisions?.length);
+// The business rule declaration of one run (analysis, development flag or review of a bug).
+const ruleDetails=r=>{const b=r.report?.business_rule;return b?`<details><summary>Regra de negócio: ${esc(ruleAnswers[b.changes]||b.changes)}</summary>${ruleFields(b)}</details>`:''};
+function ruleBlock(d,actions){
+  if(!hasRule(d))return '';
+  const b=d.rule_block,decisions=d.rule_decisions||[];
+  const situation=d.status==='rule_blocked'&&b?`<div class="banner">Bloqueada na ${esc(stageNames[b.stage]||b.stage)}: ${b.stage==='review'?'a homologação concluiu que as alterações mudam regra de negócio além de uma correção':'a análise concluiu que a correção muda regra de negócio ou tem dúvida'}. Aceite a proposta para seguir como correção, converta em melhoria ou cancele.</div>`:'';
+  const decision=r=>`<li><div class="small"><strong>${r.action==='accepted'?'Aceita':'Convertida em melhoria'} por ${esc(r.by)}</strong> · ${esc(date(r.at))} · bloqueio na ${esc(stageNames[r.stage]||r.stage)}${r.action==='converted'&&r.stage==='review'?(r.keep?' · alterações mantidas':' · recomeçou do zero'):''}</div><div class="small">${esc(ruleAnswers[r.rule?.changes]||'')}: ${esc(r.rule?.change)}</div>${r.text?`<div class="prose">${esc(r.text)}</div>`:''}</li>`;
+  return situation+
+    (b?`<h4 class="rule-title">Declaração que bloqueou</h4>${ruleFields(b)}`:'')+
+    (d.rule_flag?`<h4 class="rule-title">Bandeira do desenvolvimento</h4><p class="muted small">O desenvolvedor sinalizou que a correção mexeu em regra de negócio. A homologação confere contra o diff.</p>${ruleFields(d.rule_flag)}`:'')+
+    (decisions.length?`<div class="detail-label">Decisões humanas (${decisions.length})</div><ol class="proposal-returns">${decisions.map(decision).join('')}</ol>`:'')+
+    (actions?`<div class="actions proposal-actions"><button type="button" class="btn primary" data-rule="accept">${icon('check')}Aceitar proposta</button><button type="button" class="btn" data-rule="convert">${icon('back')}Converter em melhoria</button></div>`:'');
+}
+const rulePill=d=>d.status==='rule_blocked'?'BLOQUEADA':d.rule_decisions?.length?'DECIDIDA':'SINALIZADA';
+function rulePanel(d){
+  const anchor=$('.detail-grid > div > section');if(!anchor||!hasRule(d))return;
+  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="rule-panel"><div class="panel-head"><h2>Regra de negócio</h2><span class="pill">${rulePill(d)}</span></div><div class="panel-body">${ruleBlock(d,canWrite()&&d.status==='rule_blocked'&&!!d.rule_block)}</div></section>`);
+  bindRule($('#rule-panel'),d,null);
+}
+// back reopens the dialog the action came from (the board card).
+function bindRule(root,d,back){
+  if(!root)return;
+  $$('[data-rule]',root).forEach(b=>b.onclick=()=>b.dataset.rule==='accept'?acceptRuleForm(d,back):convertRuleForm(d,back));
+}
+function acceptRuleForm(d,back){
+  const b=d.rule_block;if(!b)return;
+  const next=b.stage==='review'?'A demanda segue para a publicação do mesmo commit homologado: o PR/MR leva esta declaração e o seu aceite, e o merge continua no provedor.':'A demanda segue para o desenvolvimento como correção, com esta mudança de regra aceita.';
+  formDialog('Aceitar a mudança de regra','Você está aceitando que esta correção mude a regra de negócio abaixo, sem convertê-la em melhoria.',
+    `<div class="banner">${esc(next)}</div>${ruleFields(b)}`+area('Observação (opcional)','text','','Ex.: Aceito para o atacado; o varejo continua com 10%.')+
+    '<div class="form-hint">A observação fica no histórico, vai para as próximas etapas e para o texto do PR/MR. Ela orienta, mas não muda as regras da plataforma.</div>',
+    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/rule/accept',{text:fd.get('text')});toast('Mudança de regra aceita.');if(back)setTimeout(back,0);},'Aceitar proposta');
+  $('[name=text]',modal).maxLength=10000;
+}
+function convertRuleForm(d,back){
+  const b=d.rule_block;if(!b)return;
+  const review=b.stage==='review';
+  formDialog('Converter em melhoria','A demanda passa a ser melhoria e volta para a análise de produto, que escreve a proposta para um humano aprovar antes do desenvolvimento.',
+    (review?select('O que fazer com as alterações já feitas','keep',[['','Selecione'],['true','Manter as alterações (todas ou parte, dizendo no texto o que fica)'],['false','Descartar tudo e recomeçar do zero (a branch volta ao commit de origem)']],''):'')+
+    area(review?'Por que converter e o que manter':'Por que converter','text','',review?'Ex.: Fica só o cálculo do desconto; a mudança na tela de pedidos sai.':'Ex.: A regra de desconto do atacado precisa da opinião do comercial.')+
+    `<div class="form-hint">A análise recebe como rascunho o parecer anterior, a declaração que bloqueou${review?', o diff das alterações (se mantidas)':''} e este texto.</div>`,
+    async fd=>{const value={text:fd.get('text')};if(review)value.keep=fd.get('keep')==='true';
+      if(review&&!value.keep&&!confirm('Descartar todas as alterações já feitas nesta demanda? A branch volta ao commit de origem e o ciclo recomeça.'))throw new Error('Nada foi descartado. Escolha manter as alterações ou confirme o descarte.');
+      await send('/demands/'+encodeURIComponent(d.id)+'/rule/convert',value);toast('Convertida em melhoria. A análise prepara a proposta.');if(back)setTimeout(back,0);},'Converter em melhoria');
+  const t=$('[name=text]',modal);t.required=true;t.maxLength=10000;
+  const k=$('[name=keep]',modal);if(k)k.required=true;
 }
 function demandForm(){
   if(!state.products.filter(p=>p.enabled).length){toast('Cadastre um produto ativo antes de abrir uma demanda.');if(admin())location.hash='#/products';return}
@@ -350,15 +402,16 @@ async function integrationsView(){
 }
 // Board: columns, cards and allowed actions come from GET /board (the backend derives
 // them). Columns are engine states: cards are never dragged between them.
-const attentionNames={awaiting_approval:'Aguardando aprovação',cycle_limit:'Limite de ciclos',publish_failed:'Publicação falhou',failed:'Precisa de atenção',no_agent:'Sem conta disponível',product_disabled:'Produto inativo'};
+const attentionNames={awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: muda regra de negócio',cycle_limit:'Limite de ciclos',publish_failed:'Publicação falhou',failed:'Precisa de atenção',no_agent:'Sem conta disponível',product_disabled:'Produto inativo'};
 const shortStage={analysis:'Análise',development:'Dev',testing:'Teste',review:'Homolog.',publish:'PR'};
 const boardEmpty={backlog:'Nenhuma demanda esperando início.',done:'Nenhum PR/MR aberto ainda.',cancelled:'Nenhuma demanda cancelada.'};
-const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',limits:'Aplicar limites do cadastro',approve_proposal:'Aprovar proposta',return_proposal:'Devolver',cancel:'Cancelar demanda'};
-// Waiting for a human approval is not a failure: amber instead of red.
-const attentionTone=c=>c.attention?.kind==='awaiting_approval'?'approval':'attention';
+const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',limits:'Aplicar limites do cadastro',approve_proposal:'Aprovar proposta',return_proposal:'Devolver',accept_rule:'Aceitar proposta',convert_rule:'Converter em melhoria',cancel:'Cancelar demanda'};
+// Waiting for a human decision (proposal, business rule) is not a failure: amber instead of red.
+const humanWait=c=>['awaiting_approval','rule_blocked'].includes(c.attention?.kind);
+const attentionTone=c=>humanWait(c)?'approval':'attention';
 const boardCache={};
 function boardTags(c){
-  return kindTag(c.kind)+(c.priority?`<span class="tag priority">${icon('flag')}Prioridade</span>`:'')+(c.paused?`<span class="tag paused">${icon('pause')}Pausada</span>`:'')+(c.attention?`<span class="tag ${attentionTone(c)}">${icon(c.attention.kind==='awaiting_approval'?'clock':'alert')}${esc(attentionNames[c.attention.kind]||'Atenção')}</span>`:'');
+  return kindTag(c.kind)+(c.priority?`<span class="tag priority">${icon('flag')}Prioridade</span>`:'')+(c.paused?`<span class="tag paused">${icon('pause')}Pausada</span>`:'')+(c.attention?`<span class="tag ${attentionTone(c)}">${icon(c.attention.kind==='awaiting_approval'?'clock':c.attention.kind==='rule_blocked'?'shield':'alert')}${esc(attentionNames[c.attention.kind]||'Atenção')}</span>`:'');
 }
 function holderLine(c){
   const h=c.holder;
@@ -369,7 +422,7 @@ function holderLine(c){
   }
   if(c.column==='done')return `<div class="kc-wait done">${icon('branch')}PR/MR aberto · aceite no provedor</div>`;
   if(c.column==='cancelled')return `<div class="kc-wait">Fora do fluxo</div>`;
-  return `<div class="kc-wait">${icon(c.paused?'pause':'clock')}${c.paused?'Em espera':c.attention?.kind==='awaiting_approval'?'Aguardando aprovação humana':c.attention?'Parada':'Aguardando agente'} · há <span data-since="${esc(c.waiting_since)}"></span></div>`;
+  return `<div class="kc-wait">${icon(c.paused?'pause':'clock')}${c.paused?'Em espera':c.attention?.kind==='awaiting_approval'?'Aguardando aprovação humana':c.attention?.kind==='rule_blocked'?'Aguardando decisão humana':c.attention?'Parada':'Aguardando agente'} · há <span data-since="${esc(c.waiting_since)}"></span></div>`;
 }
 function boardCard(c){
   const steps=c.steps.length?`<ul class="kc-steps">${c.steps.map(s=>`<li><span>${esc(shortStage[s.stage]||s.stage)}</span>${esc(s.agents.join(', ')||'—')}</li>`).join('')}</ul>`:'';
@@ -408,14 +461,14 @@ function drawBoard(){
   if(focused&&!document.activeElement?.closest?.('[data-card]'))$(`[data-card="${CSS.escape(focused)}"]`,root)?.focus({preventScroll:true});
   tick();
 }
-const eventTitles={awaiting_approval:'Proposta aguardando aprovação',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa'};
-const eventIcons={awaiting_approval:'clock',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert'};
+const eventTitles={awaiting_approval:'Proposta aguardando aprovação',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa'};
+const eventIcons={awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 function eventItem(e){
-  let text=esc(e.message),tone=['error','cycle_limit'].includes(e.kind)?'failed':['rework','vm_retry','awaiting_approval'].includes(e.kind)?'warn':'';
+  let text=esc(e.message),tone=['error','cycle_limit'].includes(e.kind)?'failed':['rework','vm_retry','awaiting_approval','rule_blocked','rule_flag'].includes(e.kind)?'warn':'';
   if(e.kind==='pr_open')text=`<a href="${esc(safeURL(e.message))}" target="_blank" rel="noopener noreferrer">${esc(e.message)}</a>`;
   if(e.kind==='check'){const m=/^(.*): (true|false)$/.exec(e.message);if(m){text=`${esc(m[1])} · ${m[2]==='true'?'passou':'falhou'}`;tone=m[2]==='true'?'ok':'failed';}}
-  const human=['control','priority','edited','cycles','limits','proposal_approved','proposal_returned'].includes(e.kind);
+  const human=['control','priority','edited','cycles','limits','proposal_approved','proposal_returned','rule_accepted','converted'].includes(e.kind);
   return `<li class="ctl ${tone}${human?' human':''}"><span class="act-icon">${icon(eventIcons[e.kind]||'info')}</span><div class="ctl-main"><div class="ctl-head"><strong>${esc(eventTitles[e.kind]||e.kind)}</strong><time>${esc(date(e.created_at))}</time></div><p>${text}</p></div></li>`;
 }
 function runItem(r,names){
@@ -423,7 +476,7 @@ function runItem(r,names){
   const when=r.finished_at?`duração ${span(end-start)}`:`em andamento há <span data-since="${esc(r.started_at)}"></span>`;
   const tone=r.status==='passed'?'ok':['failed','blocked','interrupted'].includes(r.status)?'failed':r.status==='changes_requested'?'warn':r.status==='running'?'running':'';
   const checks=r.checks?.length?`<ul class="ctl-checks">${r.checks.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${c.passed?'passou':'falhou'} · ${(c.duration_ms/1000).toFixed(1)} s</span></li>`).join('')}</ul>${r.checks.some(c=>!c.passed)?`<details><summary>Saída das verificações que falharam</summary>${r.checks.filter(c=>!c.passed).map(c=>`<pre>${esc(c.output)}</pre>`).join('')}</details>`:''}`:'';
-  return `<li class="ctl run-entry ${tone}"><span class="act-icon">${icon(stageIcons[r.stage]||'info')}</span><div class="ctl-main"><div class="ctl-head"><strong>${esc(stageNames[r.stage]||r.stage)} · ciclo ${esc(r.iteration)}</strong>${badge(r.status)}</div><p class="ctl-meta">${esc(a.name||'Conta removida')}${a.name&&a.name.toLowerCase().includes(r.harness)?'':' · '+esc(harnessNames[r.harness]||r.harness)} · ${esc(date(r.started_at))} · ${when}</p>${r.report?.summary?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.findings?.length?`<details><summary>Achados (${r.report.findings.length})</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${checks}<button type="button" class="btn text small" data-activity="${esc(r.id)}">${icon('terminal')}Ver atividade da execução</button></div></li>`;
+  return `<li class="ctl run-entry ${tone}"><span class="act-icon">${icon(stageIcons[r.stage]||'info')}</span><div class="ctl-main"><div class="ctl-head"><strong>${esc(stageNames[r.stage]||r.stage)} · ciclo ${esc(r.iteration)}</strong>${badge(r.status)}</div><p class="ctl-meta">${esc(a.name||'Conta removida')}${a.name&&a.name.toLowerCase().includes(r.harness)?'':' · '+esc(harnessNames[r.harness]||r.harness)} · ${esc(date(r.started_at))} · ${when}</p>${r.report?.summary?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.findings?.length?`<details><summary>Achados (${r.report.findings.length})</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${ruleDetails(r)}${checks}<button type="button" class="btn text small" data-activity="${esc(r.id)}">${icon('terminal')}Ver atividade da execução</button></div></li>`;
 }
 // Full path of the demand: events and runs merged in time order. Stage events are
 // covered by the runs; gate events only while the run has not saved its results.
@@ -455,14 +508,16 @@ async function refreshCard(){
   if(live.card!==id||!$('#card-dialog'))return;
   const c=board.cards.find(x=>x.id===id),d=data.demand;if(!c)return;
   const col=board.columns.find(x=>x.id===c.column)?.name||c.column;
-  // Approving or returning the proposal is offered under the proposal, after reading it.
-  const acts=canWrite()?c.actions.filter(a=>!a.endsWith('_proposal')).map(a=>`<button type="button" class="btn small ${a==='cancel'?'danger':a==='cycles'||(a==='retry'&&c.paused)?'primary':''}" data-act="${esc(a)}">${esc(a==='retry'?(c.paused?'Liberar':'Retomar'):actionNames[a]||a)}</button>`).join(''):'';
+  // Approving or returning the proposal, and accepting or converting a rule block, are offered
+  // under what they decide on, after reading it.
+  const acts=canWrite()?c.actions.filter(a=>!a.endsWith('_proposal')&&!a.endsWith('_rule')).map(a=>`<button type="button" class="btn small ${a==='cancel'?'danger':a==='cycles'||(a==='retry'&&c.paused)?'primary':''}" data-act="${esc(a)}">${esc(a==='retry'?(c.paused?'Liberar':'Retomar'):actionNames[a]||a)}</button>`).join(''):'';
   const html=(c.attention?`<div class="banner ${attentionTone(c)==='attention'?'error':''}"><strong>${esc(attentionNames[c.attention.kind]||'Atenção')}.</strong> ${esc(c.attention.reason)}</div>`:c.note?`<div class="banner">${esc(c.note)}</div>`:'')+
     (c.pr_url?`<div class="banner success">PR/MR aberto: <a href="${esc(safeURL(c.pr_url))}" target="_blank" rel="noopener noreferrer">${esc(c.pr_url)}</a>. A aprovação e o merge continuam no provedor.</div>`:'')+
     `<div class="card-facts"><div><span>Coluna</span><strong>${esc(col)}</strong></div><div><span>Ciclo</span><strong>${esc(c.iteration)} de ${esc(c.max_iterations)}</strong></div><div><span>Solicitado por</span><strong>${esc(c.requested_by||'—')}</strong></div><div><span>Recebida em</span><strong>${esc(date(c.created_at))}</strong></div></div>`+
     `<div class="card-now">${holderLine(c)}${c.kind||c.priority||c.paused?`<div class="kc-tags">${boardTags({...c,attention:null})}</div>`:''}</div>`+
     (acts?`<div class="actions card-actions">${acts}</div>`:'')+
     `<h3 class="card-section">Pedido${c.column==='backlog'?' <span class="pill">EDITÁVEL NO BACKLOG</span>':' <span class="pill">PRESERVADO</span>'}</h3><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados.')}</div>${requestKind(d)}`+
+    (hasRule(d)?`<h3 class="card-section">Regra de negócio <span class="pill">${rulePill(d)}</span></h3>${ruleBlock(d,canWrite()&&c.actions.includes('accept_rule'))}`:'')+
     (d.proposal?`<h3 class="card-section">Proposta <span class="pill">${proposalPill(d)}</span></h3>${proposalBlock(d,canWrite()&&c.actions.includes('approve_proposal'))}`:'')+
     attachmentSection(d,c.actions.includes('edit'))+
     `<h3 class="card-section">Linha do tempo</h3>${cardTimeline(data,board.agents||{})}`;
@@ -476,6 +531,7 @@ async function refreshCard(){
   $$('[data-act]',body).forEach(b=>b.onclick=()=>cardAction(c,d,b.dataset.act,b));
   bindAttachment(body,d,()=>{live.cardHTML='';return refreshCard()});
   bindProposal(body,d,()=>{live.cardHTML='';return refreshCard()},()=>openCard(id));
+  bindRule(body,d,()=>openCard(id));
   tick();
 }
 async function cardAction(c,d,act,button){

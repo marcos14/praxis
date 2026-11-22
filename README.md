@@ -44,7 +44,8 @@ controladores sobre a mesma pasta: existe uma trava do sistema operacional.
 3. **Integrações:** crie acessos com papel requester para negócio e integrações.
 4. **Demandas:** informe o tipo (obrigatório, sem padrão) e descreva a necessidade e o
    aceite. **Correção (bug)** restaura um comportamento errado sem mudar regra de negócio e
-   segue o fluxo automático. **Melhoria** muda ou acrescenta comportamento: a análise
+   segue o fluxo automático; se a análise ou a homologação concluir que ela muda regra de
+   negócio, o card é bloqueado até um humano decidir. **Melhoria** muda ou acrescenta comportamento: a análise
    documenta uma proposta e um humano a aprova antes do desenvolvimento (veja o fluxo).
    Melhoria pode pedir proposta visual; por ora a opção só fica registrada. O fluxo começa
    automaticamente quando há conta elegível e capacidade no produto, a menos que a demanda
@@ -130,7 +131,10 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    com o mesmo analista (outro assume se ele não estiver livre); o analista recebe a
    proposta anterior e todas as devoluções, responde a cada ponto e entrega a proposta
    completa atualizada. Aprovada, a proposta passa a fazer parte do pedido nas etapas
-   seguintes. Correções e demandas sem tipo (criadas antes do campo) seguem direto.
+   seguintes. Demandas sem tipo (criadas antes do campo) seguem direto.
+   Numa **correção**, a análise declara no parecer se a correção muda regra de negócio
+   (veja "Regra de negócio nas correções"). "Não" segue direto para o desenvolvimento;
+   "sim" ou dúvida bloqueia a demanda antes de gastar desenvolvimento.
 2. **Desenvolvimento:** recebe pedido, plano e correções; implementa e testa.
    Com plano de várias fases, o desenvolvedor **orquestra**: cada fase vai a um subagente
    dedicado que recebe só o contexto daquela fase (fases independentes em paralelo,
@@ -140,7 +144,10 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    conduzidos pelo desenvolvedor); no container, o mesmo vale para servidores e portas de
    teste. Os subagentes rodam dentro da etapa, com a mesma conta e a mesma máquina: para a
    plataforma continua sendo uma etapa de um agente. Consomem mais tokens da conta.
-   O controlador aplica o patch e cria o commit na worktree.
+   O controlador aplica o patch e cria o commit na worktree. Numa correção, o
+   desenvolvimento vai até o fim, sem parar por causa de regra de negócio: se achar que a
+   correção exigiu mexer em regra, só registra uma bandeira no parecer, que vai para a
+   homologação.
 3. **Testes independentes:** outra identidade recebe pedido original (numa melhoria, com
    a proposta aprovada por um humano), contexto administrado do produto e snapshot do
    código. Sem conversa, plano ou justificativas do desenvolvedor. Pode acrescentar testes
@@ -148,9 +155,46 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
 4. **Gates determinísticos:** comandos do produto rodam em containers sem credenciais
    de harness, no commit que inclui os testes independentes.
 5. **Homologação (revisão final):** terceira identidade, sessão nova, pedido original e
-   código/diff. Confere requisitos e riscos sem as conclusões do desenvolvedor.
+   código/diff. Confere requisitos e riscos sem as conclusões do desenvolvedor. Numa
+   correção, também responde, olhando o diff real, se as alterações mudam regra de negócio
+   além de uma correção e além do que um humano já aceitou; "sim" ou dúvida num parecer
+   aprovado bloqueia a publicação.
 6. **Publicação:** confere hashes, atualiza o destino, faz push somente da branch
    da demanda e cria PR/MR. Repetir publicação consulta o PR existente.
+
+### Regra de negócio nas correções
+
+Correção restaura um comportamento anômalo sem mudar regra de negócio e segue sem
+validação humana. Mudar regra de negócio sem validação humana nunca é aceito. O merge do
+PR/MR continua sempre humano; o bloqueio existe para a decisão acontecer antes, com o
+impacto à vista, e não como aceite apressado no fim.
+
+- **Onde se identifica:** só na análise e na homologação. O parecer traz `business_rule`:
+  `changes` ("no", "yes" ou "uncertain"), `current_rule` (a regra hoje), `source` (de onde
+  ela vem: documento, teste, comportamento coerente em outras rotinas, o próprio pedido) e
+  `change` (o que muda, ou por que não muda). Na análise e na homologação aprovadas de uma
+  correção, a declaração é obrigatória; no desenvolvimento é opcional (a bandeira) e nunca
+  bloqueia.
+- **Critério:** correção faz o código cumprir a regra que já existe; mudança de regra
+  altera o resultado esperado para entradas válidas, validações, valores padrão,
+  permissões, fórmulas, fluxos ou mensagens que expressam política. O critério de cada
+  produto fica em `.orquestrador/instrucoes.md`; o prompt manda usá-lo quando existir.
+  Na dúvida, "uncertain".
+- **Bloqueio:** "yes" ou "uncertain" num parecer aprovado deixa a demanda em
+  `rule_blocked`, na coluna da etapa que bloqueou (Análise de produto ou Homologando), com
+  a tag **Bloqueada: muda regra de negócio**. Nenhum agente a pega; pausar e retomar não
+  se aplicam.
+- **Decisão humana:** **Aceitar proposta** segue como correção: da análise para o
+  desenvolvimento; da homologação para a publicação do mesmo commit homologado. O aceite
+  (quem, quando, a declaração e o texto opcional) vai para as próximas etapas e para o
+  PR/MR. **Converter em melhoria** muda o tipo e devolve a demanda à análise, que escreve
+  a proposta da melhoria a partir do parecer anterior, da declaração que bloqueou e do
+  texto de quem converteu; depois, vale a aprovação da proposta. Bloqueada na homologação,
+  quem converte escolhe **manter as alterações** (a análise recebe também o diff; o texto
+  diz o que fica) ou **recomeçar do zero** (a branch da demanda volta ao commit de origem,
+  com ciclo e achados zerados). **Cancelar** continua disponível.
+- **PR/MR:** o texto de uma correção leva as declarações da análise e da homologação do
+  commit publicado, a bandeira do desenvolvimento e as decisões humanas.
 
 Reprovação devolve achados ao desenvolvimento e invalida os aceites anteriores.
 Limite de ciclos e timeout são configurados por produto. Se a branch destino avançar,
@@ -185,7 +229,9 @@ da etapa e da situação; não há arrastar e soltar.
 Cada card mostra título, produto, ciclo, quem está com ele agora e há quanto tempo (ao
 vivo), quem fez cada etapa anterior e as tags do tipo (**Correção (bug)** ou **Melhoria**),
 **Prioridade**, **Pausada** e de atenção. Uma melhoria com proposta à espera de um humano
-fica em "Análise de produto" com a tag **Aguardando aprovação**.
+fica em "Análise de produto" com a tag **Aguardando aprovação**. Uma correção que muda
+regra de negócio fica na coluna da etapa que a bloqueou (Análise de produto ou
+Homologando) com a tag **Bloqueada: muda regra de negócio**.
 Retrabalho devolvido por teste ou homologação volta para "Aguardando desenvolvimento".
 Cards com problema ficam na coluna onde pararam, com o motivo: falha de etapa, publicação
 que falhou, sem conta elegível, produto inativo; limite de ciclos aparece em "Aguardando
@@ -194,13 +240,16 @@ do fluxo e aparecem com o filtro "Mostrar canceladas".
 
 Cards com anexo mostram a marca "anexo". Ao abrir um card: pedido (com tipo e proposta
 visual), proposta da melhoria (os cinco blocos, situação, quem aprovou e o histórico das
-devoluções, com os botões **Aprovar proposta** e **Devolver**), anexo (nome, tamanho,
+devoluções, com os botões **Aprovar proposta** e **Devolver**), regra de negócio de uma
+correção (a declaração que bloqueou, a bandeira do desenvolvimento e as decisões humanas,
+com os botões **Aceitar proposta** e **Converter em melhoria**), anexo (nome, tamanho,
 arquivos e download; trocar ou remover enquanto estiver no Backlog), ações e a linha do tempo completa (criação, cada etapa com quem,
 quando, duração, veredito e resumo, gates, devoluções com o motivo, ações humanas com o
 nome de quem agiu e erros). De cada etapa é possível abrir a atividade da execução.
 Ações (requester e admin; viewer só acompanha): priorizar ou remover prioridade, pausar,
 liberar/retomar, editar o pedido (inclusive tipo e proposta visual) enquanto estiver no
-Backlog, aprovar ou devolver a proposta de uma melhoria, permitir mais ciclos quando
+Backlog, aprovar ou devolver a proposta de uma melhoria, aceitar a mudança de regra de uma
+correção bloqueada ou convertê-la em melhoria, permitir mais ciclos quando
 a demanda parou pelo limite (só para aquela demanda) e cancelar. Para passar uma demanda
 a um desenvolvedor humano, cancele-a: a branch e os artefatos ficam preservados.
 
@@ -648,6 +697,40 @@ requester ou admin, gravam o nome do acesso e respondem 409 fora de `awaiting_ap
 ou com execução ativa, e 404 para demanda inexistente. Nesse estado, pause e retry são
 recusados; cancel continua disponível.
 
+### Regra de negócio da correção
+
+O parecer tem o objeto anulável `business_rule` (changes, current_rule, source, change),
+obrigatório na análise e na homologação aprovadas de uma correção e opcional no
+desenvolvimento. Quando a análise ou a homologação diz "yes" ou "uncertain", a demanda fica
+com status `rule_blocked` na etapa que bloqueou e a declaração em `rule_block` (com stage,
+run_id, agent_id e created_at). A bandeira do desenvolvimento fica em `rule_flag`. As
+decisões humanas ficam em `rule_decisions` (action "accepted" ou "converted", stage, rule,
+by, at, text e, numa conversão depois do desenvolvimento, keep), da mais antiga para a mais
+recente. No quadro, o card tem atenção `rule_blocked` e as ações accept_rule e convert_rule.
+
+~~~http
+POST /api/v1/demands/{id}/rule/accept
+Content-Type: application/json
+
+{"text": "Aceito para o atacado; o varejo continua com 10%."}
+
+POST /api/v1/demands/{id}/rule/convert
+Content-Type: application/json
+
+{"keep": true, "text": "Fica só o cálculo do desconto; a mudança na tela de pedidos sai."}
+~~~
+
+Aceitar (texto opcional, corpo pode ser vazio) segue como correção: da análise para o
+desenvolvimento; da homologação para a publicação do mesmo commit homologado (evento
+rule_accepted). Converter exige o texto; `keep` é obrigatório quando o bloqueio foi na
+homologação (true mantém as alterações na branch, false volta a branch ao commit de origem
+e zera ciclo e achados) e é ignorado quando foi na análise. A demanda vira melhoria e volta
+à análise na fila (evento converted, com quem, de qual etapa e se manteve as alterações).
+Textos até 10.000 caracteres. As duas rotas exigem papel requester ou admin e respondem 400
+para texto inválido ou keep ausente, 409 fora de `rule_blocked` ou com execução ativa, e
+404 para demanda inexistente. Nesse estado, pause e retry são recusados; cancel continua
+disponível.
+
 ### Anexo (material de apoio)
 
 Uma demanda pode levar um arquivo .zip com logs, prints, exemplos ou protótipos. Os
@@ -721,6 +804,8 @@ aparece enquanto houver diferença.
 | POST | /api/v1/demands/{id}/limits | Trazer para a demanda os limites de tempo atuais do cadastro |
 | POST | /api/v1/demands/{id}/proposal/approve | Aprovar a proposta de uma melhoria e seguir para o desenvolvimento |
 | POST | /api/v1/demands/{id}/proposal/return | Devolver a proposta à análise ({"text": "o que faltou"}) |
+| POST | /api/v1/demands/{id}/rule/accept | Aceitar a mudança de regra de uma correção bloqueada ({"text": "opcional"}) |
+| POST | /api/v1/demands/{id}/rule/convert | Converter uma correção bloqueada em melhoria ({"keep": true/false, "text": "…"}) |
 | POST | /api/v1/demands/{id}/cancel | Cancelar sem apagar entregas |
 | GET / POST | /api/v1/tokens | Administrar acessos; segredo mostrado uma vez |
 | DELETE | /api/v1/tokens/{id} | Revogar token e suas sessões |

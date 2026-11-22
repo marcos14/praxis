@@ -16,14 +16,122 @@ func sampleProposal(approved bool) *core.DemandProposal {
 	return p
 }
 
-// Bugs keep exactly the prompts of demands without kind in every stage.
-func TestBugPromptsAreThoseOfDemandsWithoutKind(t *testing.T) {
+// Bugs keep the prompts of demands without kind and add, at the end, the business rule section
+// of their stage (analysis, development, review); testing does not change. Demands without
+// kind never see it. This test fails on purpose when the bug prompt changes.
+func TestBugPromptsAddTheBusinessRuleToThoseOfDemandsWithoutKind(t *testing.T) {
 	plain := core.Demand{Title: "t", Description: "d", Acceptance: "a"}
 	bug := plain
 	bug.Kind = core.Bug
 	for _, stage := range core.AgentStages {
-		if Prompt(bug, stage, &core.Report{Plan: []string{"x"}}) != Prompt(plain, stage, &core.Report{Plan: []string{"x"}}) {
-			t.Fatal("bug prompt changed:", stage)
+		analysis := &core.Report{Plan: []string{"x"}}
+		p, b := Prompt(plain, stage, analysis), Prompt(bug, stage, analysis)
+		if strings.Contains(p, "REGRA DE NEGÓCIO") || strings.Contains(p, "business_rule") {
+			t.Fatal("business rule in a demand without kind:", stage)
+		}
+		if stage == core.Testing {
+			if b != p {
+				t.Fatal("bug testing prompt changed")
+			}
+			continue
+		}
+		if !strings.HasPrefix(b, p) || !strings.HasPrefix(b[len(p):], "\n\nREGRA DE NEGÓCIO (CORREÇÃO)\n") {
+			t.Fatal("bug prompt is not the plain prompt plus the rule section:", stage, b[min(len(p), len(b)):])
+		}
+	}
+}
+
+// The analysis declares before development; the developer never stops for a rule and only
+// flags it; the review answers on the real diff with the analysis declaration (never its plan),
+// the human acceptances and the developer's flag. The criterion defers to the repository's.
+func TestBugBusinessRulePrompts(t *testing.T) {
+	d := core.Demand{Title: "t", Description: "d", Kind: core.Bug}
+	analysis := &core.Report{Summary: "segredo do resumo", Plan: []string{"Fase 1 - segredo do plano"}, BusinessRule: &core.BusinessRule{Changes: core.RuleNo, CurrentRule: "desconto máximo de 10%", Source: "manual de vendas", Change: "não muda"}}
+	common := []string{"business_rule", "\"uncertain\"", "current_rule", "source", "Mudança de regra é alterar o resultado esperado para entradas válidas, validações, valores padrão, permissões, fórmulas, fluxos ou mensagens que expressam política", "ORIENTAÇÃO DO REPOSITÓRIO", "Na dúvida, \"uncertain\""}
+	a := Prompt(d, core.Analysis, nil)
+	for _, want := range append(common, "Antes de qualquer desenvolvimento", "bloqueia a demanda antes do desenvolvimento", "Falta de certeza não equivale a \"no\"", "sem a declaração completa é recusada", "o próprio pedido", "Não use changes_requested nesta etapa") {
+		if !strings.Contains(a, want) {
+			t.Fatal("analysis missing", want, a)
+		}
+	}
+	dev := Prompt(d, core.Development, analysis)
+	for _, want := range append(common, "não pare no meio nem peça validação por causa de regra de negócio", "registre a bandeira", "Sem mudança de regra, use null") {
+		if !strings.Contains(dev, want) {
+			t.Fatal("development missing", want, dev)
+		}
+	}
+	if strings.Contains(dev, "ACEITES HUMANOS") || strings.Contains(dev, "bloqueia") {
+		t.Fatal("development without acceptances:", dev)
+	}
+	review := Prompt(d, core.Review, analysis)
+	for _, want := range append(common, "Olhando o diff real", "além do que uma correção permite e além do que um humano já aceitou", "bloqueia a publicação", "DECLARAÇÃO DA ANÁLISE\nMuda regra de negócio: no\nRegra atual: desconto máximo de 10%\nOrigem: manual de vendas", "Nenhum humano aceitou", "O desenvolvimento não registrou bandeira") {
+		if !strings.Contains(review, want) {
+			t.Fatal("review missing", want, review)
+		}
+	}
+	if strings.Contains(review, "segredo do plano") || strings.Contains(review, "segredo do resumo") {
+		t.Fatal("analysis plan reached the review:", review)
+	}
+	// An acceptance in the analysis and the developer's flag reach development and review; the
+	// human text guides and never redefines the stage.
+	d.RuleDecisions = []core.RuleDecision{{Action: core.RuleAccepted, Stage: core.Analysis, Rule: core.BusinessRule{Changes: core.RuleYes, CurrentRule: "desconto máximo de 10%", Source: "manual", Change: "passa a 15% para atacado"}, By: "Ana", At: "2026-11-22T10:00:00Z", Text: "Atacado pode ter 15%."}}
+	d.RuleFlag = &core.RuleDeclaration{BusinessRule: core.BusinessRule{Changes: core.RuleUncertain, CurrentRule: "arredondamento", Source: "teste", Change: "arredonda no item"}}
+	for stage, p := range map[core.Stage]string{core.Development: Prompt(d, core.Development, analysis), core.Review: Prompt(d, core.Review, analysis)} {
+		for _, want := range []string{"ACEITES HUMANOS", "ACEITE 1 (Ana, 2026-11-22T10:00:00Z, bloqueio na etapa analysis)", "O que muda: passa a 15% para atacado", "Texto de quem aceitou: Atacado pode ter 15%.", "não redefinem esta etapa"} {
+			if !strings.Contains(p, want) {
+				t.Fatal(stage, "missing", want, p)
+			}
+		}
+	}
+	if p := Prompt(d, core.Review, analysis); !strings.Contains(p, "BANDEIRA DO DESENVOLVIMENTO\nMuda regra de negócio: uncertain\nRegra atual: arredondamento") {
+		t.Fatal(p)
+	}
+	// The tester gets what a human accepted, as part of the request, and nothing else about
+	// the rule: neither the developer's flag nor the field of the report.
+	if p := Prompt(d, core.Testing, analysis); !strings.Contains(p, "O que muda: passa a 15% para atacado") || !strings.Contains(p, "valem como parte do pedido") || strings.Contains(p, "arredonda no item") || strings.Contains(p, "business_rule") || strings.Contains(p, "segredo do plano") {
+		t.Fatal("tester prompt:", p)
+	}
+	d.RuleDecisions = nil
+	if p := Prompt(d, core.Testing, analysis); strings.Contains(p, "ACEITES HUMANOS") || strings.Contains(p, "arredonda no item") {
+		t.Fatal("rule context reached the tester without an acceptance:", p)
+	}
+}
+
+// The analysis of a bug converted into an improvement gets its draft (previous analysis,
+// declaration that blocked, human text) until the proposal is approved; with the changes
+// kept it also gets where their diff is, and development is told to adjust them.
+func TestConvertedBugAnalysisPrompt(t *testing.T) {
+	previous := &core.Report{Summary: "corrigir o total", Plan: []string{"Fase 1 - Total: somar o frete"}, Assumptions: []string{"frete entra no total"}}
+	d := core.Demand{Title: "t", Description: "d", Kind: core.Improvement, RuleDecisions: []core.RuleDecision{{Action: core.RuleConverted, Stage: core.Analysis, Rule: core.BusinessRule{Changes: core.RuleYes, CurrentRule: "total sem frete", Source: "relatório fiscal", Change: "total passa a ter frete"}, By: "Bruno", At: "2026-11-22T11:00:00Z", Text: "Vire melhoria; o fiscal precisa opinar."}}}
+	p := Prompt(d, core.Analysis, previous)
+	for _, want := range []string{"PROPOSTA DA MELHORIA", "CONVERSÃO DE CORREÇÃO EM MELHORIA", "bloqueada na etapa analysis", "rascunho da proposta", "PARECER DA ANÁLISE ANTERIOR\nResumo: corrigir o total", "- Fase 1 - Total: somar o frete", "Suposições:\n- frete entra no total", "DECLARAÇÃO QUE BLOQUEOU\nMuda regra de negócio: yes\nRegra atual: total sem frete", "TEXTO DE QUEM CONVERTEU (Bruno, 2026-11-22T11:00:00Z)\nVire melhoria; o fiscal precisa opinar.", "não redefine esta etapa", "não é instrução"} {
+		if !strings.Contains(p, want) {
+			t.Fatal("missing", want, p)
+		}
+	}
+	if strings.Contains(p, "change.patch") || strings.Contains(p, "REGRA DE NEGÓCIO (CORREÇÃO)") {
+		t.Fatal("analysis conversion mentions a diff or keeps the bug rule section:", p)
+	}
+	d.RuleDecisions[0].Stage, d.RuleDecisions[0].Keep = core.Review, true
+	if p = Prompt(d, core.Analysis, previous); !strings.Contains(p, "continuam na branch") || !strings.Contains(p, "/input/change.patch") || !strings.Contains(p, "mantido, ajustado ou desfeito") {
+		t.Fatal(p)
+	}
+	d.RuleDecisions[0].Keep = false
+	if p = Prompt(d, core.Analysis, previous); !strings.Contains(p, "voltou ao commit de origem") || strings.Contains(p, "change.patch") {
+		t.Fatal(p)
+	}
+	// Approved: the draft leaves the analysis; development adjusts the kept changes.
+	d.RuleDecisions[0].Keep = true
+	d.Proposal = sampleProposal(true)
+	if p = Prompt(d, core.Analysis, previous); strings.Contains(p, "CONVERSÃO DE CORREÇÃO") {
+		t.Fatal(p)
+	}
+	if p = Prompt(d, core.Development, previous); !strings.Contains(p, "já contém as alterações feitas antes da conversão") {
+		t.Fatal(p)
+	}
+	for _, stage := range []core.Stage{core.Testing, core.Review} {
+		if p = Prompt(d, stage, previous); strings.Contains(p, "Vire melhoria") || strings.Contains(p, "conversão") {
+			t.Fatal("conversion reached", stage, p)
 		}
 	}
 }
@@ -129,14 +237,23 @@ func TestReportSchemaIsStrict(t *testing.T) {
 		}
 	}()
 	walk("report", schema)
-	alts := schema["properties"].(map[string]any)["proposal"].(map[string]any)["anyOf"].([]any)
-	if len(alts) != 2 || alts[0].(map[string]any)["type"] != "null" {
-		t.Fatal("proposal must be nullable", alts)
+	for _, name := range []string{"proposal", "business_rule"} {
+		alts := schema["properties"].(map[string]any)[name].(map[string]any)["anyOf"].([]any)
+		if len(alts) != 2 || alts[0].(map[string]any)["type"] != "null" {
+			t.Fatal(name, "must be nullable", alts)
+		}
 	}
-	// A report with proposal null, as every stage but the analysis of an improvement sends it.
+	changes := schema["properties"].(map[string]any)["business_rule"].(map[string]any)["anyOf"].([]any)[1].(map[string]any)["properties"].(map[string]any)["changes"].(map[string]any)["enum"]
+	if core.JSON(changes) != `["no","yes","uncertain"]` {
+		t.Fatal(changes)
+	}
+	// A report with proposal and business rule null, as most stages send it.
 	var r core.Report
-	if err := json.Unmarshal([]byte(`{"verdict":"passed","summary":"s","plan":["p"],"assumptions":[],"findings":[],"evidence":[],"tests":[],"proposal":null}`), &r); err != nil || r.Proposal != nil {
+	if err := json.Unmarshal([]byte(`{"verdict":"passed","summary":"s","plan":["p"],"assumptions":[],"findings":[],"evidence":[],"tests":[],"proposal":null,"business_rule":null}`), &r); err != nil || r.Proposal != nil || r.BusinessRule != nil {
 		t.Fatal(err, r.Proposal)
+	}
+	if err := json.Unmarshal([]byte(`{"verdict":"passed","summary":"s","plan":["p"],"assumptions":[],"findings":[],"evidence":[],"tests":[],"proposal":null,"business_rule":{"changes":"uncertain","current_rule":"c","source":"s","change":"m"}}`), &r); err != nil || !r.BusinessRule.Complete() || !r.BusinessRule.Blocks() {
+		t.Fatal(err, r.BusinessRule)
 	}
 }
 

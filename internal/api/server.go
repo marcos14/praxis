@@ -82,6 +82,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/limits", s.auth("write", http.HandlerFunc(s.applyLimits)))
 	m.Handle("POST /api/v1/demands/{id}/proposal/approve", s.auth("write", http.HandlerFunc(s.approveProposal)))
 	m.Handle("POST /api/v1/demands/{id}/proposal/return", s.auth("write", http.HandlerFunc(s.returnProposal)))
+	m.Handle("POST /api/v1/demands/{id}/rule/accept", s.auth("write", http.HandlerFunc(s.acceptRule)))
+	m.Handle("POST /api/v1/demands/{id}/rule/convert", s.auth("write", http.HandlerFunc(s.convertRule)))
 	m.Handle("GET /api/v1/demands/{id}/attachment", s.auth("", http.HandlerFunc(s.downloadAttachment)))
 	m.Handle("PUT /api/v1/demands/{id}/attachment", s.auth("write", http.HandlerFunc(s.replaceAttachment)))
 	m.Handle("DELETE /api/v1/demands/{id}/attachment", s.auth("write", http.HandlerFunc(s.removeAttachment)))
@@ -593,6 +595,46 @@ func (s *Server) returnProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := s.Engine.ReturnProposal(r.PathValue("id"), text, who(r).Name)
+	proposalResult(w, d, err)
+}
+
+// acceptRule accepts the business rule change of a blocked bug; the text is optional.
+func (s *Server) acceptRule(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Text string `json:"text"`
+	}
+	if r.ContentLength != 0 && !decode(w, r, &in) {
+		return
+	}
+	text, err := core.CleanDecisionText(in.Text, false)
+	if err != nil {
+		problem(w, 400, err)
+		return
+	}
+	d, err := s.Engine.AcceptRule(r.PathValue("id"), text, who(r).Name)
+	proposalResult(w, d, err)
+}
+
+// convertRule turns a blocked bug into an improvement. keep is required when the block is in
+// the review (after development); the text is required.
+func (s *Server) convertRule(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Keep *bool  `json:"keep"`
+		Text string `json:"text"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	text, err := core.CleanDecisionText(in.Text, true)
+	if err != nil {
+		problem(w, 400, err)
+		return
+	}
+	d, err := s.Engine.ConvertRule(r.PathValue("id"), in.Keep, text, who(r).Name)
+	if errors.Is(err, engine.ErrKeepRequired) {
+		problem(w, 400, err)
+		return
+	}
 	proposalResult(w, d, err)
 }
 

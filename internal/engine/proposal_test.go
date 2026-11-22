@@ -255,10 +255,11 @@ func (p pausedMeanwhile) Execute(ctx context.Context, r runner.Request) (runner.
 }
 
 // Bugs and demands without kind keep the flow they had: the approved analysis goes straight to
-// development, with no proposal and the same prompts.
+// development, with no proposal (a bug declares that the rule does not change, rule_test.go).
 func TestBugAndDemandWithoutKindKeepTheirFlow(t *testing.T) {
 	for _, kind := range []string{"", core.Bug} {
 		e, d, a, f, _ := fixture(t)
+		e.Runner = &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: keepsRule()}}
 		d.Kind = kind
 		if err := e.Step(context.Background(), d, a); err != nil {
 			t.Fatal(kind, err)

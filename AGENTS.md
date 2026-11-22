@@ -17,10 +17,12 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
 
 ## Invariantes
 - Pedido original é imutável depois que um agente assume a demanda; antes disso (Backlog),
-  humanos podem editá-lo, sob a mesma trava do agendamento. Produto é congelado na criação
+  humanos podem editá-lo, sob a mesma trava do agendamento. Depois, o tipo só muda quando um
+  humano converte uma correção bloqueada por regra de negócio em melhoria. Produto é congelado na criação
   (só os limites de tempo podem ser trazidos do cadastro depois, por ação humana).
 - Testador recebe pedido original + snapshot (numa melhoria, também a proposta aprovada por um
-  humano, que passa a fazer parte do pedido); não recebe plano ou conversa de desenvolvimento.
+  humano; numa correção, também a mudança de regra que um humano aceitou: ambas passam a
+  fazer parte do pedido); não recebe plano, bandeira ou conversa de desenvolvimento.
 - Desenvolvedor, testador e revisor final têm identidades distintas por demanda.
 - Sorteio ocorre entre harnesses elegíveis e depois entre contas disponíveis.
 - Apenas o controlador cria commits na worktree canônica, faz push e abre PR/MR.
@@ -265,5 +267,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     visual_proposal só gravado; melhoria com proposta estruturada na análise, status
     awaiting_approval e ações aprovar e devolver (proposal/approve e proposal/return), proposta
     aprovada entregue a desenvolvimento, teste e homologação, e engine.waitHuman como ponto
-    único de "passou a esperar um humano". Faltam a regra de negócio nas correções, a
-    conversão entre tipos, o webhook e a geração da proposta visual.
+    único de "passou a esperar um humano". Fase 2 implementada em 2026-11-22: declaração
+    business_rule no parecer da correção (obrigatória na análise e na homologação, bandeira
+    opcional no desenvolvimento), status rule_blocked por waitHuman, ações aceitar e converter
+    em melhoria (rule/accept e rule/convert, mantendo as alterações ou voltando a branch ao
+    commit de origem) e o PR da correção com os pareceres e os aceites. Faltam o webhook e a
+    geração da proposta visual.

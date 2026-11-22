@@ -31,10 +31,13 @@ func TestAnalysisMayListPlannedTests(t *testing.T) {
 // without kind do not need one, and no other stage asks for it.
 func TestImprovementAnalysisRequiresCompleteProposal(t *testing.T) {
 	r := Report{Verdict: "passed", Summary: "Viável", Plan: []string{"Fase 1 - Tudo"}}
-	for _, kind := range []string{"", Bug} {
-		if err := ValidateReport(kind, Analysis, r); err != nil {
-			t.Fatal(kind, err)
-		}
+	if err := ValidateReport("", Analysis, r); err != nil {
+		t.Fatal(err)
+	}
+	bug := r
+	bug.BusinessRule = &BusinessRule{Changes: RuleNo, CurrentRule: "r", Source: "s", Change: "c"}
+	if err := ValidateReport(Bug, Analysis, bug); err != nil {
+		t.Fatal(err)
 	}
 	if ValidateReport(Improvement, Analysis, r) == nil {
 		t.Fatal("improvement approved without proposal")
@@ -61,6 +64,62 @@ func TestImprovementAnalysisRequiresCompleteProposal(t *testing.T) {
 	// A request for changes or a block does not need a proposal.
 	if err := ValidateReport(Improvement, Analysis, Report{Verdict: "blocked", Summary: "Falta acesso"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The approved analysis and review of a bug declare whether the fix changes a business rule;
+// its development may flag it (never required); improvements and demands without kind keep
+// the reports they had.
+func TestBugReportsDeclareTheBusinessRule(t *testing.T) {
+	full := BusinessRule{Changes: RuleNo, CurrentRule: "O total soma os itens", Source: "Teste de vendas", Change: "Não muda: o código volta a cumprir a regra"}
+	reports := map[Stage]Report{
+		Analysis:    {Verdict: "passed", Summary: "Viável", Plan: []string{"Fase 1 - Tudo"}},
+		Development: {Verdict: "passed", Summary: "Feito"},
+		Testing:     {Verdict: "passed", Summary: "Ok", Evidence: []Evidence{{Criterion: "C", Action: "A", Result: "R"}}, Tests: []TestEvidence{{Name: "t", Command: "go test", Status: "passed"}}},
+		Review:      {Verdict: "passed", Summary: "Ok", Evidence: []Evidence{{Criterion: "C", Action: "A", Result: "R"}}},
+	}
+	for stage, r := range reports {
+		required := stage == Analysis || stage == Review
+		if err := ValidateReport(Bug, stage, r); (err != nil) != required {
+			t.Fatal(stage, "without declaration:", err)
+		}
+		for _, kind := range []string{"", Improvement} {
+			if kind == Improvement && stage == Analysis {
+				continue // needs the proposal, covered above
+			}
+			if err := ValidateReport(kind, stage, r); err != nil {
+				t.Fatal(kind, stage, err)
+			}
+		}
+		for name, broken := range map[string]func(*BusinessRule){
+			"answer":  func(b *BusinessRule) { b.Changes = "maybe" },
+			"empty":   func(b *BusinessRule) { b.Changes = "" },
+			"current": func(b *BusinessRule) { b.CurrentRule = " " },
+			"source":  func(b *BusinessRule) { b.Source = "" },
+			"change":  func(b *BusinessRule) { b.Change = "" },
+		} {
+			b := full
+			broken(&b)
+			r.BusinessRule = &b
+			if err := ValidateReport(Bug, stage, r); (err != nil) != required {
+				t.Fatal(stage, "incomplete declaration:", name, err)
+			}
+		}
+		for _, answer := range []string{RuleNo, RuleYes, RuleUncertain} {
+			b := full
+			b.Changes = answer
+			r.BusinessRule = &b
+			if err := ValidateReport(Bug, stage, r); err != nil {
+				t.Fatal(stage, answer, err)
+			}
+		}
+		// Asking for changes or blocking needs no declaration.
+		if err := ValidateReport(Bug, stage, Report{Verdict: "changes_requested", Summary: "Defeito"}); err != nil {
+			t.Fatal(stage, err)
+		}
+	}
+	if (&BusinessRule{Changes: RuleNo}).Blocks() || !(&BusinessRule{Changes: RuleYes}).Blocks() || !(&BusinessRule{Changes: RuleUncertain}).Blocks() || (*BusinessRule)(nil).Blocks() {
+		t.Fatal("Blocks: only yes and uncertain hold a bug")
 	}
 }
 

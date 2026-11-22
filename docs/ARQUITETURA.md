@@ -41,7 +41,10 @@ Uma conta por execução simultânea.
   (bug ou improvement, obrigatório na criação; vazio nas demandas anteriores ao campo, que
   seguem o fluxo antigo), visual_proposal (só melhoria), proposal (proposta da análise de
   uma melhoria, com run, analista e, depois de aprovada, quem aprovou e quando) e
-  proposal_returns (devoluções: autor, data e texto, todas mantidas).
+  proposal_returns (devoluções: autor, data e texto, todas mantidas); numa correção,
+  rule_block (declaração de regra de negócio que bloqueou, com etapa, run e agente),
+  rule_flag (bandeira do desenvolvimento) e rule_decisions (aceites e conversões: ação,
+  etapa, declaração, autor, data, texto e, na conversão depois do desenvolvimento, keep).
 - Run: identidade, etapa, commit de entrada/saída, parecer, resultados dos gates e a
   origem da orientação do repositório (guidance: commit, destino ou não, skills, avisos).
   Em disco (data/runs/ID): run.log e activity.jsonl, gravados durante a execução.
@@ -72,11 +75,22 @@ ter sido validada por um humano; o plano em fases continua só com o desenvolvim
 proposta pendente e as devoluções vão somente à análise. O texto de uma devolução orienta a
 proposta como o pedido, mas não redefine etapa, permissões nem regras.
 
+Numa correção, a regra de negócio circula assim (runner/rule.go): a homologação recebe da
+análise só a declaração `business_rule`, nunca o plano nem o resumo, além dos aceites
+humanos e da bandeira do desenvolvimento; o desenvolvimento recebe os aceites humanos; o
+testador não recebe nada disso. A análise de uma correção convertida em melhoria recebe,
+até a proposta ser aprovada, o parecer da análise anterior, a declaração que bloqueou, o
+texto de quem converteu e, se as alterações ficaram, o diff delas em change.patch. Os
+textos humanos orientam como o pedido, sem redefinir etapa, permissões nem regras.
+
 Parecer: o mesmo schema (runner.ReportSchema) serve às quatro etapas e aos dois harnesses.
 Saída estruturada estrita exige todas as propriedades em required e additionalProperties
-false; por isso `proposal` é obrigatória e anulável (anyOf null ou objeto com os cinco
-campos), null fora da análise de uma melhoria. core.ValidateReport recebe o tipo da
-demanda e recusa a análise aprovada de uma melhoria sem a proposta completa.
+false; por isso `proposal` e `business_rule` são obrigatórias e anuláveis (anyOf null ou
+objeto com todos os campos). `proposal` só vale na análise de uma melhoria;
+`business_rule` (changes no/yes/uncertain, current_rule, source, change) só numa correção.
+core.ValidateReport recebe o tipo da demanda e recusa a análise aprovada de uma melhoria
+sem a proposta completa e a análise ou a homologação aprovadas de uma correção sem a
+declaração completa. No desenvolvimento a declaração é opcional e nunca recusada.
 
 O plano da análise sai em fases autocontidas (um item de plan por fase; trabalho pequeno é
 uma fase). Com mais de uma fase, o prompt do desenvolvimento manda orquestrar: um subagente
@@ -108,6 +122,9 @@ Gates e teste independente precisam desafiar as hipóteses da implementação.
 - candidate_sha = tested_sha = reviewed_sha é obrigatório para publicação.
 - Avanço do destino invalida aceites e reinicia a validação após integração sem conflito.
 - Push apenas para codex/demand-ID, sem force. Nenhuma API de merge é chamada.
+- O texto do PR/MR de uma correção (forge.ruleSection) traz as declarações de regra de
+  negócio da análise e da homologação do commit publicado, a bandeira do desenvolvimento e
+  as decisões humanas, para quem faz o merge ver a justificativa sem abrir o painel.
 - O provedor é consultado antes da criação para evitar PRs duplicados.
 - A branch destino ainda pode avançar depois da conferência: mantenha proteção de
   branch e CI exigindo atualização antes do merge humano.
@@ -517,7 +534,8 @@ flowchart LR
 | Situação | Coluna |
 |---|---|
 | started_at vazio, sem worktree, etapa analysis (qualquer status menos running) | Backlog |
-| analysis iniciada (inclusive falha, pausa e proposta aguardando aprovação) | Análise de produto |
+| analysis iniciada (inclusive falha, pausa, proposta aguardando aprovação e correção bloqueada na análise) | Análise de produto |
+| correção bloqueada na homologação (rule_blocked em review) | Homologando |
 | development / testing / review na fila, aguardando conta ou pausada | Aguardando desenvolvimento / teste / homologação |
 | development / testing / review em execução ou com falha | Desenvolvendo / Testando / Homologando |
 | limite de ciclos atingido | Aguardando desenvolvimento |
@@ -525,7 +543,8 @@ flowchart LR
 | pr_open | Pronto |
 | cancelled | Canceladas (fora do fluxo) |
 
-- **Atenção:** calculada na mesma rota a partir do estado: proposta aguardando aprovação, limite de ciclos, publicação
+- **Atenção:** calculada na mesma rota a partir do estado: proposta aguardando aprovação,
+  correção bloqueada por regra de negócio (rule_blocked), limite de ciclos, publicação
   que falhou, falha de etapa, produto inativo e "sem conta" (aguardando conta e nenhuma
   combinação possível mesmo com todas as contas livres e fora de pausa, engine.Staffable).
   Aguardar uma conta ocupada não é problema e não gera atenção.
@@ -542,11 +561,14 @@ flowchart LR
   etapa; antes disso copia da versão atual os campos que humanos mudam com a etapa em
   andamento (priority), para não desfazer a ação.
 - **Eventos:** ações humanas usam os tipos control, priority, edited, cycles, limits,
-  proposal_approved e proposal_returned, com o nome do acesso autenticado na mensagem, como
-  product_saved e created já faziam. O limite de ciclos gera cycle_limit.
+  proposal_approved, proposal_returned, rule_accepted e converted, com o nome do acesso
+  autenticado na mensagem, como product_saved e created já faziam. O limite de ciclos gera
+  cycle_limit; o bloqueio por regra de negócio, rule_blocked; a bandeira do
+  desenvolvimento, rule_flag.
 - **Espera por humano:** toda transição em que a demanda passa a depender de um humano
-  (proposta aguardando aprovação, limite de ciclos, falha, PR/MR aberto) grava o evento
-  por engine.waitHuman, o ponto único onde um aviso pode se ligar.
+  (proposta aguardando aprovação, correção bloqueada por regra de negócio, limite de
+  ciclos, falha, PR/MR aberto) grava o evento por engine.waitHuman, o ponto único onde um
+  aviso pode se ligar.
 - **Melhoria:** a análise aprovada de uma melhoria grava a proposta na demanda e deixa a
   etapa em analysis com status awaiting_approval, que engine.Queue nunca pega. Pedir
   correções nessa análise é recusado (o retrabalho levaria ao desenvolvimento sem
@@ -555,6 +577,20 @@ flowchart LR
   a devolução, volta a analysis/queued sem mudar o ciclo, e Choose prefere o analista da
   proposta quando ele está elegível e livre. Uma pausa que chega depois de a análise
   terminar não tira a proposta da espera pela aprovação.
+- **Correção e regra de negócio:** a análise ou a homologação aprovadas de uma correção
+  com business_rule.changes diferente de "no" deixam a demanda na própria etapa com status
+  rule_blocked e a declaração em rule_block (engine.blockRule, por waitHuman). Na
+  homologação, reviewed_sha já fica gravado, então aceitar leva direto a publish com o mesmo
+  commit (Push e Open continuam conferindo os três hashes). A bandeira do desenvolvimento
+  só fica em rule_flag e segue para o teste. AcceptRule e ConvertRule agem sob e.mu, só em
+  rule_blocked e sem execução ativa, como as ações da proposta; pausa que chega no fim da
+  etapa não tira o bloqueio da espera. ConvertRule muda kind para improvement, volta a
+  analysis/queued e limpa rule_block, rule_flag, proposta, achados e os aceites de commit.
+  Do zero (keep false, só depois do desenvolvimento), gitops.Restart volta a branch da
+  demanda ao base_sha: confere que a branch é codex/demand-ID, que a worktree está nela e
+  no candidate_sha, faz reset --hard só nessa worktree e, se a branch já tinha integrado o
+  destino (MergeTarget), integra o mesmo target_sha de novo; se essa integração falhar,
+  volta ao commit anterior e a demanda não muda. Nada é enviado ao remoto. O ciclo volta a 1.
 - **Mais ciclos:** altera max_iterations apenas no snapshot do produto guardado na
   demanda e reaproveita o mesmo caminho de retrabalho (ciclo + 1, etapa development).
 - **Limites do cadastro:** core.ApplyLimits copia para o snapshot da demanda só o limite

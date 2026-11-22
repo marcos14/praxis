@@ -441,9 +441,9 @@ func (e *Engine) Tick(ctx context.Context) {
 			if d.PRURL != "" {
 				d.Status = "pr_open"
 				d.Error = ""
-			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval)) {
-				// A proposal that reached a human keeps waiting for one: that already holds
-				// the demand, and pausing it would only send it to a new analysis.
+			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked)) {
+				// A proposal or a business rule block that reached a human keeps waiting for
+				// one: that already holds the demand, and pausing it would only repeat the stage.
 				d.Status = current.Status
 				d.Error = current.Error
 			} else if err != nil && e.retryHungVM(&d, err) {
@@ -680,9 +680,10 @@ func (e *Engine) ApplyLimits(id, by string) (core.Demand, error) {
 	return d, e.Store.Event(id, "limits", message)
 }
 
-// waitHuman records that the demand now waits for a human: a proposal awaiting approval,
-// the cycle limit, a failure or an open PR/MR. Every such transition passes here, so a
-// notification can hook in one place.
+// waitHuman records that the demand now waits for a human: a proposal awaiting approval, a
+// bug blocked because it changes a business rule (kind core.RuleBlocked), the cycle limit, a
+// failure or an open PR/MR. Every such transition passes here, so a notification can hook in
+// one place.
 func (e *Engine) waitHuman(d core.Demand, kind, message string) {
 	e.Store.Event(d.ID, kind, message)
 }
@@ -740,6 +741,135 @@ func (e *Engine) ReturnProposal(id, text, by string) (core.Demand, error) {
 		return d, err
 	}
 	return d, e.Store.Event(id, "proposal_returned", "Proposta devolvida por "+by+": "+text)
+}
+
+var (
+	ErrNoRuleBlock  = errors.New("a demanda não está bloqueada por mudança de regra de negócio")
+	ErrKeepRequired = errors.New("informe se as alterações já feitas ficam (keep true, com o texto dizendo o que fica) ou se a demanda recomeça do zero (keep false)")
+)
+
+// stageLabels are the names of the stages in human events, as the panel shows them.
+var stageLabels = map[core.Stage]string{core.Analysis: "análise de produto", core.Development: "desenvolvimento", core.Testing: "testes", core.Review: "homologação"}
+
+// ruleAnswers are the answers of a business rule declaration in human events.
+var ruleAnswers = map[string]string{core.RuleNo: "não muda", core.RuleYes: "muda", core.RuleUncertain: "dúvida"}
+
+// ruleBlocked loads a bug blocked by a business rule declaration, under the engine lock.
+func (e *Engine) ruleBlocked(id string) (core.Demand, error) {
+	var d core.Demand
+	if err := e.Store.Get("demand", id, &d); err != nil {
+		return d, err
+	}
+	if _, ok := e.active[id]; ok || d.Status != core.RuleBlocked || d.RuleBlock == nil {
+		return d, ErrNoRuleBlock
+	}
+	return d, nil
+}
+
+// blockRule holds a bug for a human: the analysis or the review declared that the fix changes
+// a business rule, or was not sure.
+func (e *Engine) blockRule(d *core.Demand, r core.Run, rule core.BusinessRule) {
+	d.RuleBlock = &core.RuleDeclaration{BusinessRule: rule, Stage: d.Stage, RunID: r.ID, AgentID: r.AgentID, CreatedAt: core.Now()}
+	d.Status, d.Error = core.RuleBlocked, ""
+	e.waitHuman(*d, core.RuleBlocked, fmt.Sprintf("Bloqueada na %s: a correção muda regra de negócio (%s). %s", stageLabels[d.Stage], ruleAnswers[rule.Changes], rule.Change))
+}
+
+// AcceptRule records that a human accepted the business rule change of a blocked bug, which
+// goes on as a bug: from the analysis to development, from the review to the publication of
+// the same reviewed commit (Push and Open still check TestedSHA and ReviewedSHA). text, optional,
+// guides the next stages; it never redefines them.
+func (e *Engine) AcceptRule(id, text, by string) (core.Demand, error) {
+	text, err := core.CleanDecisionText(text, false)
+	if err != nil {
+		return core.Demand{}, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	d, err := e.ruleBlocked(id)
+	if err != nil {
+		return d, err
+	}
+	at := d.Stage
+	switch at {
+	case core.Analysis:
+		d.Stage = core.Development
+	case core.Review:
+		if d.CandidateSHA == "" || d.TestedSHA != d.CandidateSHA || d.ReviewedSHA != d.CandidateSHA {
+			return d, errors.New("o commit homologado não corresponde ao commit da demanda")
+		}
+		d.Stage = core.Publish
+	default:
+		return d, ErrNoRuleBlock
+	}
+	d.RuleDecisions = append(d.RuleDecisions, core.RuleDecision{Action: core.RuleAccepted, Stage: at, Rule: d.RuleBlock.BusinessRule, By: by, At: core.Now(), Text: text})
+	d.RuleBlock = nil
+	d.Status, d.Error = "queued", ""
+	d.UpdatedAt = core.Now()
+	if err = e.Store.Put("demand", id, d); err != nil {
+		return d, err
+	}
+	message := fmt.Sprintf("Mudança de regra de negócio aceita por %s na %s.", by, stageLabels[at])
+	if text != "" {
+		message += " " + text
+	}
+	return d, e.Store.Event(id, "rule_accepted", message)
+}
+
+// ConvertRule turns a blocked bug into an improvement: the demand goes back to the analysis,
+// which writes the proposal a human approves (phase 1), with the previous analysis, the
+// declaration that blocked and the human text as its draft. Blocked in the review, keep says
+// whether the changes already made stay on the branch (the analysis also receives their diff
+// and text says what stays) or the branch goes back to its origin commit, with the cycle and
+// the pending findings cleared.
+func (e *Engine) ConvertRule(id string, keep *bool, text, by string) (core.Demand, error) {
+	text, err := core.CleanDecisionText(text, true)
+	if err != nil {
+		return core.Demand{}, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	d, err := e.ruleBlocked(id)
+	if err != nil {
+		return d, err
+	}
+	at := d.Stage
+	decision := core.RuleDecision{Action: core.RuleConverted, Stage: at, Rule: d.RuleBlock.BusinessRule, By: by, At: core.Now(), Text: text}
+	message := fmt.Sprintf("Convertida em melhoria por %s, bloqueada na %s", by, stageLabels[at])
+	switch at {
+	case core.Analysis:
+		// Nothing was developed: there is nothing to keep.
+		message += "."
+	case core.Review:
+		if keep == nil {
+			return d, ErrKeepRequired
+		}
+		if decision.Keep = *keep; decision.Keep {
+			message += ", mantendo as alterações já feitas."
+		} else {
+			// Not tied to the request: a client that leaves must not cut the reset halfway.
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			err = e.Git.Restart(ctx, &d)
+			cancel()
+			if err != nil {
+				return d, err
+			}
+			d.Iteration, d.CycleLimit = 1, false
+			message += ", descartando as alterações: a branch voltou ao commit de origem e a demanda recomeça do zero."
+		}
+	default:
+		return d, ErrNoRuleBlock
+	}
+	d.RuleDecisions = append(d.RuleDecisions, decision)
+	d.Kind, d.Stage, d.Status, d.Error = core.Improvement, core.Analysis, "queued", ""
+	d.RuleBlock, d.RuleFlag = nil, nil
+	d.Proposal, d.ProposalReturns = nil, nil
+	d.Feedback = []string{}
+	d.TestedSHA, d.ReviewedSHA = "", ""
+	d.UpdatedAt = core.Now()
+	if err = e.Store.Put("demand", id, d); err != nil {
+		return d, err
+	}
+	return d, e.Store.Event(id, "converted", message+" "+text)
 }
 
 // discardCopies removes the repository copies of one run (stage and gates). A failure only
@@ -803,6 +933,17 @@ func (e *Engine) restartDevelopment(d *core.Demand) {
 	d.Error = ""
 	e.Store.Event(d.ID, "rework", fmt.Sprintf("Ciclo %d: %s", d.Iteration, strings.Join(feedback, "; ")))
 }
+// earlier compares two core.Now() instants as times: RFC3339Nano drops trailing zeros, so the
+// strings do not always sort.
+func earlier(a, b string) bool {
+	ta, errA := time.Parse(time.RFC3339Nano, a)
+	tb, errB := time.Parse(time.RFC3339Nano, b)
+	if errA != nil || errB != nil {
+		return a < b
+	}
+	return ta.Before(tb)
+}
+
 // stageMinute is the unit of the product's stage limit; tests shorten it.
 var stageMinute = time.Minute
 
@@ -906,21 +1047,26 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		return err
 	}
+	// The latest approved analysis: the plan of development; for the review of a bug, only its
+	// business rule declaration; for the analysis of a converted bug, the analysis made before
+	// the conversion, as the draft of the proposal.
 	var analysis *core.Report
-	if d.Stage == core.Development {
+	conversion := d.Conversion()
+	drafting := d.Stage == core.Analysis && conversion != nil && !d.Approved()
+	if d.Stage == core.Development || (d.Stage == core.Review && d.Kind == core.Bug) || drafting {
 		runs, err := e.Store.Runs(d.ID)
 		if err != nil {
 			return err
 		}
 		for _, old := range runs {
-			if old.Stage == core.Analysis && old.Status == "passed" {
+			if old.Stage == core.Analysis && old.Status == "passed" && (!drafting || earlier(old.StartedAt, conversion.At)) {
 				analysis = old.Report
 				break
 			}
 		}
 	}
 	var diff []byte
-	if d.Stage == core.Review {
+	if d.Stage == core.Review || (drafting && conversion.Keep) {
 		diff, err = gitops.Run(ctx, d.Workspace, "", "", nil, "diff", "--binary", d.TargetSHA, d.CandidateSHA)
 		if err != nil {
 			return err
@@ -997,6 +1143,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			// Rework goes to development, which an improvement reaches only with an approved proposal.
 			return errors.New("a análise de uma melhoria não pede correções: entregue a proposta (passed) ou explique o impedimento (blocked)")
 		}
+		if d.Stage == core.Analysis && d.Kind == core.Bug {
+			// Nor a bug without the business rule declaration of an approved analysis.
+			return errors.New("a análise de uma correção não pede correções: entregue o parecer com a declaração de regra de negócio (passed) ou explique o impedimento (blocked)")
+		}
 		e.rework(d, append([]string{res.Report.Summary}, res.Report.Findings...))
 		return nil
 	}
@@ -1008,12 +1158,24 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		e.waitHuman(*d, core.AwaitingApproval, "Proposta da análise aguardando aprovação de um humano.")
 		return nil
 	}
+	bug, rule := d.Kind == core.Bug, res.Report.BusinessRule
 	switch d.Stage {
 	case core.Analysis:
+		if bug && rule.Blocks() {
+			// Before any development is spent: a human decides.
+			e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+			e.blockRule(d, r, *rule)
+			return nil
+		}
 		d.Stage = core.Development
 	case core.Development:
 		if d.CandidateSHA == d.BaseSHA {
 			return errors.New("desenvolvimento não produziu alterações")
+		}
+		if bug && rule.Blocks() {
+			// The flag never holds the demand: the review weighs it against the real diff.
+			d.RuleFlag = &core.RuleDeclaration{BusinessRule: *rule, Stage: d.Stage, RunID: r.ID, AgentID: a.ID, CreatedAt: core.Now()}
+			e.Store.Event(d.ID, "rule_flag", fmt.Sprintf("O desenvolvimento sinalizou que a correção mexeu em regra de negócio (%s); a homologação confere o diff. %s", ruleAnswers[rule.Changes], rule.Change))
 		}
 		d.Stage = core.Testing
 	case core.Testing:
@@ -1065,6 +1227,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return errors.New("testes não correspondem ao commit revisado")
 		}
 		d.ReviewedSHA = d.CandidateSHA
+		if bug && rule.Blocks() {
+			// Reviewed, but not published: a human accepts the rule change (the same commit is
+			// published) or converts the demand.
+			e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+			e.blockRule(d, r, *rule)
+			return nil
+		}
 		d.Stage = core.Publish
 	}
 	d.Status = "queued"
