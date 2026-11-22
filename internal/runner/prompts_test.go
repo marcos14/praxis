@@ -117,3 +117,21 @@ func TestDevelopmentPromptOrchestratesPhases(t *testing.T) {
 		}
 	}
 }
+
+// The tester and the reviewer report every material defect at once: the developer only gets the
+// summary and the findings, and each rework costs one of the limited cycles.
+func TestIndependentStagesAskForAllDefectsAtOnce(t *testing.T) {
+	for _, stage := range []core.Stage{core.Testing, core.Review} {
+		p := Prompt(core.Demand{Title: "t"}, stage, nil)
+		for _, want := range []string{"Não pare no primeiro defeito", "liste em findings todos os defeitos materiais encontrados", "como reproduzir", "somente o resumo e os findings", "quantidade de ciclos de correção da demanda é limitada"} {
+			if !strings.Contains(p, want) {
+				t.Fatal("missing", stage, want, p)
+			}
+		}
+	}
+	for _, stage := range []core.Stage{core.Analysis, core.Development} {
+		if strings.Contains(Prompt(core.Demand{Title: "t"}, stage, &core.Report{}), "Não pare no primeiro defeito") {
+			t.Fatal("defect list guidance outside the independent stages:", stage)
+		}
+	}
+}

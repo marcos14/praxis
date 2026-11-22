@@ -54,12 +54,17 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 			base += "\nCORREÇÕES SOLICITADAS\n" + core.JSON(d.Feedback)
 		}
 	case core.Testing:
-		base += "\nVocê não recebe o histórico de desenvolvimento. Derive seus próprios casos do pedido original. Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos, inspecione resultados e vincule evidências aos critérios. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. Defeito pede changes_requested com reprodução. Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
+		base += "\nVocê não recebe o histórico de desenvolvimento. Derive seus próprios casos do pedido original. Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos, inspecione resultados e vincule evidências aos critérios. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. Defeito pede changes_requested com reprodução." + allDefectsNote + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
 	case core.Review:
-		base += "\nFaça a revisão final independente do pedido contra o código entregue. Confira correção funcional, regressões, segurança, manutenção e cobertura. Não recebe conversas nem justificativas do implementador. O diff consolidado está em " + patch + ". Inspecione código e evidências diretamente. Não altere arquivos. Uma falha material pede changes_requested; impossibilidade de comprovar pede blocked. A aprovação é vinculada ao commit, não à opinião de outro agente."
+		base += "\nFaça a revisão final independente do pedido contra o código entregue. Confira correção funcional, regressões, segurança, manutenção e cobertura. Não recebe conversas nem justificativas do implementador. O diff consolidado está em " + patch + ". Inspecione código e evidências diretamente. Não altere arquivos. Uma falha material pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + " A aprovação é vinculada ao commit, não à opinião de outro agente."
 	}
 	return base
 }
+
+// allDefectsNote asks the tester and the reviewer for the whole list of material defects in one
+// verdict: the developer gets only the summary and the findings, and each rework costs one of
+// the limited cycles of the demand.
+const allDefectsNote = " Não pare no primeiro defeito: conclua a avaliação inteira (todos os critérios de aceite, as regras do pedido e as regressões) antes do parecer e liste em findings todos os defeitos materiais encontrados, um por item, cada um com onde ocorre, como reproduzir e o resultado esperado. O desenvolvedor recebe somente o resumo e os findings e precisa corrigir tudo de uma vez, porque a quantidade de ciclos de correção da demanda é limitada: um defeito que você viu e não listou custa um ciclo inteiro depois."
 
 // phasedPlanNote asks the analysis for a plan in self-contained phases (one item of plan per
 // phase), sized by the real work: a small change is a single phase.
