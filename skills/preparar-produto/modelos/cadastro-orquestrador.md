@@ -1,4 +1,4 @@
-# Proposta de cadastro do produto {{PRODUTO}} no Orquestrador
+# Proposta de cadastro do produto {{PRODUTO}} no Praxis 2
 
 Gerado pela skill preparar-produto em {{data}}, a partir do commit {{hash curto}} da branch {{branch}}.
 Este arquivo é proposta para quem administra o painel: fica fora do Git (`.git/info/exclude`).
@@ -189,7 +189,7 @@ painel depois de criado (a API recusa nomes de variável sem valor). Vem com
 `"enabled": false`; ative no painel depois de completar os segredos.
 
 ```sh
-curl -X POST {{URL do Orquestrador}}/api/v1/products -H "Authorization: Bearer <chave de administrador>" -H "Content-Type: application/json" --data-binary @cadastro-orquestrador.json
+curl -X POST {{URL do Praxis 2}}/api/v1/products -H "Authorization: Bearer <chave de administrador>" -H "Content-Type: application/json" --data-binary @cadastro-orquestrador.json
 ```
 
 No PowerShell do Windows, use `curl.exe` (o `curl` do PowerShell 5.1 é outro comando). A

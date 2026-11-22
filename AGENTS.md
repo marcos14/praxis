@@ -1,7 +1,13 @@
-# Orquestrador Harness
+# Praxis 2
 
-Projeto independente da StackPonno, do Runner de Suporte e do Praxis. Nunca alterar esses
-projetos ou suas credenciais como efeito colateral de trabalho aqui.
+Projeto independente da StackPonno, do Runner de Suporte e do Praxis anterior (versão 1).
+Nunca alterar esses projetos ou suas credenciais como efeito colateral de trabalho aqui.
+
+Nome: Praxis 2 (até 2026-11-22, "Orquestrador Harness"). O nome novo vale para o painel,
+as mensagens, a documentação e a skill. Os identificadores técnicos mantêm o nome antigo,
+porque são contratos em uso: módulo Go, binário `orquestrador`, imagens
+`orquestrador-runner` e `orquestrador-controller`, variáveis `ORCH_`, pasta `.orquestrador`
+dos produtos e os nomes gravados nas imagens de VM (tarefa e regra de firewall).
 
 ## Objetivo
 Receber demandas de negócio pela web/API e conduzir análise, desenvolvimento, testes

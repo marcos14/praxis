@@ -1,6 +1,6 @@
-# Referência da plataforma Orquestrador Harness
+# Referência da plataforma Praxis 2
 
-Tudo aqui foi conferido no código da plataforma (repositório do Orquestrador, branch
+Tudo aqui foi conferido no código da plataforma (repositório do Praxis 2, branch
 praxis_v2, commit 8c00c49, 2026-11-22). Entre parênteses, o arquivo de origem, para quem
 tiver o código e quiser reconferir depois de uma atualização. O que o código não confirma
 está marcado como "não confirmado".

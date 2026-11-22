@@ -1,4 +1,4 @@
-# Harness — Orquestrador
+# Praxis 2
 
 Aplicação independente para transformar demandas de produto e negócio em pull requests
 verificados por um time de agentes. Entrada pela web ou API, execução em Docker,

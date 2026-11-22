@@ -1,4 +1,4 @@
-# Preparação de {{PRODUTO}} para o Orquestrador
+# Preparação de {{PRODUTO}} para o Praxis 2
 
 Skill preparar-produto, {{data}}, commit {{hash curto}} da branch {{branch}}. Fora do Git
 (`.git/info/exclude`). Nada foi commitado.

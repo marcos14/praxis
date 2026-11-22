@@ -138,7 +138,7 @@ func (e *Engine) TestNotice(ctx context.Context, productID, by string) (string, 
 		}
 		states = strings.Join(names, ", ")
 	}
-	text := fmt.Sprintf("*Aviso de teste* do Orquestrador Harness\nProduto: %s\nEnviado por %s pelo cadastro do produto (webhook do %s).\nEstados que avisam: %s.", notify.Plain(p.Name), notify.Plain(by), destination, states)
+	text := fmt.Sprintf("*Aviso de teste* do Praxis 2\nProduto: %s\nEnviado por %s pelo cadastro do produto (webhook do %s).\nEstados que avisam: %s.", notify.Plain(p.Name), notify.Plain(by), destination, states)
 	ctx, cancel := context.WithTimeout(ctx, noticeTimeout)
 	defer cancel()
 	err = notify.GoogleChat{URL: hook, Client: e.NotifyClient}.Send(ctx, text)
