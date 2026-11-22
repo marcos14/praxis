@@ -84,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/limits", s.auth("write", http.HandlerFunc(s.applyLimits)))
 	m.Handle("POST /api/v1/demands/{id}/proposal/approve", s.auth("write", http.HandlerFunc(s.approveProposal)))
 	m.Handle("POST /api/v1/demands/{id}/proposal/return", s.auth("write", http.HandlerFunc(s.returnProposal)))
+	m.Handle("GET /api/v1/demands/{id}/proposal/returns/{rid}/{name}", s.auth("", http.HandlerFunc(s.returnImage)))
 	m.Handle("POST /api/v1/demands/{id}/rule/accept", s.auth("write", http.HandlerFunc(s.acceptRule)))
 	m.Handle("POST /api/v1/demands/{id}/rule/convert", s.auth("write", http.HandlerFunc(s.convertRule)))
 	m.Handle("GET /api/v1/demands/{id}/attachment", s.auth("", http.HandlerFunc(s.downloadAttachment)))
@@ -625,23 +626,6 @@ func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
 // approveProposal approves the proposal of an improvement waiting for a human.
 func (s *Server) approveProposal(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Engine.ApproveProposal(r.PathValue("id"), who(r).Name)
-	proposalResult(w, d, err)
-}
-
-// returnProposal sends the proposal of an improvement back to the analysis with what was missing.
-func (s *Server) returnProposal(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Text string `json:"text"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	text, err := core.CleanReturn(in.Text)
-	if err != nil {
-		problem(w, 400, err)
-		return
-	}
-	d, err := s.Engine.ReturnProposal(r.PathValue("id"), text, who(r).Name)
 	proposalResult(w, d, err)
 }
 

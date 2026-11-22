@@ -266,10 +266,14 @@ func (s *Server) attachmentResult(w http.ResponseWriter, d core.Demand, err erro
 	}
 }
 
-// limits tells the panel and integrations the attachment limits in force.
+// limits tells the panel and integrations the limits in force: the attachment and the images of a
+// returned proposal.
 func (s *Server) limits(w http.ResponseWriter, r *http.Request) {
 	l := attachment.FromEnv()
-	respond(w, 200, map[string]any{"attachment": map[string]any{"max_zip": l.MaxZip, "max_uncompressed": l.MaxUncompressed, "max_files": l.MaxFiles, "text": l.Describe()}})
+	respond(w, 200, map[string]any{
+		"attachment":    map[string]any{"max_zip": l.MaxZip, "max_uncompressed": l.MaxUncompressed, "max_files": l.MaxFiles, "text": l.Describe()},
+		"return_images": map[string]any{"max_files": core.MaxReturnImages, "max_file": core.MaxReturnImage, "max_total": core.MaxReturnImageSize, "types": []string{"png", "jpg", "webp", "gif"}, "text": returnLimits()},
+	})
 }
 
 // downloadAttachment serves the zip to whoever can read the demand.

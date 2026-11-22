@@ -29,12 +29,21 @@ type Request struct {
 	// Config is the repository guidance (core.ConfigDir) of the commit this stage follows,
 	// copied read-only into input/configuracao; nil or empty when there is none.
 	Config *repoconfig.Config
+	// Screens is the output folder of the run that produced the proposal (runs/ID/output), whose
+	// screens are copied into input/proposta-visual (visual.go); empty when it has none.
+	Screens string
+	// Returns is the folder of the images of the returned proposals (core.ReturnImagesDir),
+	// copied into input/devolucoes of the analysis; empty when there are none.
+	Returns string
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv TestEnv
 }
 type Result struct {
 	Report              core.Report
 	RefreshedCredential string
+	// Screens are the validated screens of a visual proposal (analysis of an improvement that
+	// asked for one), with paths relative to the run's output.
+	Screens []core.Screen
 }
 type Executor interface {
 	Execute(context.Context, Request) (Result, error)

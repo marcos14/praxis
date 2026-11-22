@@ -73,6 +73,11 @@ func (s *Server) artifact(w http.ResponseWriter, r *http.Request) {
 	disposition, kind := "attachment", "application/octet-stream"
 	if image := imageTypes[strings.ToLower(filepath.Ext(file))]; image != "" && r.URL.Query().Get("inline") == "1" {
 		disposition, kind = "inline", image
+		if run.FinishedAt != "" {
+			// The artifacts of a finished run do not change: the page of the demand, redrawn every
+			// few seconds, does not download the screens of the proposal again each time.
+			w.Header().Set("Cache-Control", "private, max-age=3600")
+		}
 	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": filepath.Base(file)}))
 	w.Header().Set("Content-Type", kind)

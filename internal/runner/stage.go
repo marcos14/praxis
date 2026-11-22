@@ -44,6 +44,12 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	if err = stageAttachment(in, r); err != nil {
 		return
 	}
+	if err = stageScreens(in, r); err != nil {
+		return
+	}
+	if err = stageReturns(in, r); err != nil {
+		return
+	}
 	err = stageConfig(in, r)
 	return
 }
@@ -74,6 +80,9 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	var result Result
 	// The extracted attachment is a copy: the zip stays in the data directory.
 	os.RemoveAll(filepath.Join(root, "input", core.AttachmentsDir))
+	// So are the screens of the proposal and the images of the returns.
+	os.RemoveAll(filepath.Join(root, "input", core.VisualDir))
+	os.RemoveAll(filepath.Join(root, "input", core.ReturnsDir))
 	// So is the repository guidance: the run records the commit it came from.
 	os.RemoveAll(filepath.Join(root, "input", core.ConfigInputDir))
 	os.RemoveAll(filepath.Join(root, "input", claudeSkillsDir))
@@ -131,5 +140,22 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if r.Demand.Kind != core.Bug || r.Run.Stage == core.Testing {
 		result.Report.BusinessRule = nil
 	}
-	return result, core.ValidateReport(r.Demand.Kind, r.Run.Stage, result.Report)
+	// Nor is a proposal: only the analysis of an improvement writes one.
+	if r.Demand.Kind != core.Improvement || r.Run.Stage != core.Analysis {
+		result.Report.Proposal = nil
+	}
+	if err = core.ValidateReport(r.Demand.Kind, r.Run.Stage, result.Report); err != nil || result.Report.Verdict != "passed" {
+		return result, err
+	}
+	// A visual proposal asked for and not validly delivered is not an approval; nor is a review
+	// that does not show the comparison with the approved screens.
+	if r.Run.Stage == core.Analysis && r.Demand.Kind == core.Improvement && r.Demand.VisualProposal {
+		if result.Screens, err = visualScreens(out, result.Report.Proposal); err != nil {
+			return result, fmt.Errorf("proposta visual pedida e não entregue de forma válida: %w", err)
+		}
+	}
+	if n := len(deliveredScreens(r.Demand, core.Review)); r.Run.Stage == core.Review && n > 0 {
+		return result, reviewComparison(out, result.Report, n)
+	}
+	return result, nil
 }

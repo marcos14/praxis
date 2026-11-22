@@ -301,16 +301,22 @@ type DemandProposal struct {
 	CreatedAt  string `json:"created_at"`
 	ApprovedBy string `json:"approved_by,omitempty"`
 	ApprovedAt string `json:"approved_at,omitempty"`
+	// Screens are the validated screens of a visual proposal (visual.go), in the output of RunID.
+	Screens []Screen `json:"screens,omitempty"`
 }
 
 // Approved reports whether a human approved the proposal of the demand.
 func (d Demand) Approved() bool { return d.Proposal != nil && d.Proposal.ApprovedAt != "" }
 
-// ProposalReturn is a proposal sent back by a human, with what was missing.
+// ProposalReturn is a proposal sent back by a human, with what was missing and, optionally,
+// images (kept in ReturnImagesDir/ID) and the request for a visual proposal from then on.
 type ProposalReturn struct {
-	By   string `json:"by"`
-	At   string `json:"at"`
-	Text string `json:"text"`
+	By     string        `json:"by"`
+	At     string        `json:"at"`
+	Text   string        `json:"text"`
+	ID     string        `json:"id,omitempty"`
+	Images []ReturnImage `json:"images,omitempty"`
+	Visual bool          `json:"visual,omitempty"`
 }
 
 // MaxReturnText bounds the text of a returned proposal, in characters.
@@ -393,6 +399,9 @@ type Run struct {
 	FinishedAt string        `json:"finished_at,omitempty"`
 	// Guidance is the commit the repository guidance (ConfigDir) of this run came from.
 	Guidance *Guidance `json:"guidance,omitempty"`
+	// Screens are the validated screens of the visual proposal of this analysis (visual.go): each
+	// analysis that delivered a proposal is one version of it.
+	Screens []Screen `json:"screens,omitempty"`
 }
 type Event struct {
 	ID        int64  `json:"id"`

@@ -41,13 +41,16 @@ Uma conta por execução simultânea.
   de apoio: nome, tamanhos, lista de arquivos, sha256, autor; o zip fica no disco); kind
   (bug ou improvement, obrigatório na criação; vazio nas demandas anteriores ao campo, que
   seguem o fluxo antigo), visual_proposal (só melhoria), proposal (proposta da análise de
-  uma melhoria, com run, analista e, depois de aprovada, quem aprovou e quando) e
-  proposal_returns (devoluções: autor, data e texto, todas mantidas); numa correção,
+  uma melhoria, com run, analista, screens da proposta visual e, depois de aprovada, quem
+  aprovou e quando) e proposal_returns (devoluções: autor, data, texto e, quando houver,
+  id, images com nome e tamanho e visual, todas mantidas); numa correção,
   rule_block (declaração de regra de negócio que bloqueou, com etapa, run e agente),
   rule_flag (bandeira do desenvolvimento) e rule_decisions (aceites e conversões: ação,
   etapa, declaração, autor, data, texto e, na conversão depois do desenvolvimento, keep).
 - Run: identidade, etapa, commit de entrada/saída, parecer, resultados dos gates e a
-  origem da orientação do repositório (guidance: commit, destino ou não, skills, avisos).
+  origem da orientação do repositório (guidance: commit, destino ou não, skills, avisos) e,
+  numa análise com proposta visual, as telas validadas (screens): cada análise que entregou
+  proposta é uma versão dela.
   Em disco (data/runs/ID): run.log e activity.jsonl, gravados durante a execução.
 - Event: trilha cronológica.
 - secrets: AES-256-GCM, com ID como AAD.
@@ -74,7 +77,10 @@ desenvolvimento, o teste e a homologação a recebem numa seção "PROPOSTA APRO
 (runner.approvedProposalSection). É a única peça da análise que chega ao testador, e só por
 ter sido validada por um humano; o plano em fases continua só com o desenvolvimento. A
 proposta pendente e as devoluções vão somente à análise. O texto de uma devolução orienta a
-proposta como o pedido, mas não redefine etapa, permissões nem regras.
+proposta como o pedido, mas não redefine etapa, permissões nem regras. As telas aprovadas
+da proposta visual seguem o mesmo caminho da proposta aprovada (input/proposta-visual nas
+três etapas seguintes); as telas da versão pendente e os prints das devoluções
+(input/devolucoes/N) vão só à análise seguinte.
 
 Numa correção, a regra de negócio circula assim (runner/rule.go): a homologação recebe da
 análise só a declaração `business_rule`, nunca o plano nem o resumo, além dos aceites
@@ -135,7 +141,7 @@ Gates e teste independente precisam desafiar as hipóteses da implementação.
 | Montagem no runner | Conteúdo |
 |---|---|
 | /workspace | snapshot da etapa |
-| /input (leitura) | pedido, schema, configuração, diff permitido, anexo extraído (/input/anexos) e orientação do repositório (/input/configuracao) |
+| /input (leitura) | pedido, schema, configuração, diff permitido, anexo extraído (/input/anexos), orientação do repositório (/input/configuracao), telas da proposta (/input/proposta-visual) e prints das devoluções (/input/devolucoes/N) |
 | /out | parecer e evidências |
 | /auth | credencial da conta, apagada após uso |
 | /home/agent e /tmp | tmpfs descartado ao encerrar |
@@ -577,7 +583,33 @@ flowchart LR
   execução ativa: aprovar grava autor e data e leva a development/queued; devolver acrescenta
   a devolução, volta a analysis/queued sem mudar o ciclo, e Choose prefere o analista da
   proposta quando ele está elegível e livre. Uma pausa que chega depois de a análise
-  terminar não tira a proposta da espera pela aprovação.
+  terminar não tira a proposta da espera pela aprovação. Devolver com visual_proposal liga
+  a proposta visual da demanda (a devolução guarda visual=true).
+- **Proposta visual:** com visual_proposal, collect (runner/stage.go, comum aos dois
+  executores) valida a pasta proposta-visual da saída da análise aprovada
+  (runner.visualScreens): manifesto telas.json de até 256 KB, 1 a 5 telas, title e
+  description, after obrigatório, imagens por security.SafeFile (sem "..", caminho
+  absoluto, barra invertida nem link), PNG ou JPG pelos bytes iniciais com a extensão do
+  tipo, até 5 MB cada e 30 MB no total, marcações com n entre 1 e o número de impactos e
+  x/y juntos entre 0 e 100. Falha vira erro da etapa; o motor ainda recusa uma análise
+  aprovada de melhoria visual sem telas. As telas validadas vão para run.screens e
+  proposal.screens, com caminhos relativos à saída da execução (sem copiar arquivo). Depois
+  da aprovação, stage() copia as telas do run da proposta para input/proposta-visual de
+  desenvolvimento, testes e homologação, com o manifesto; na homologação aprovada, collect
+  exige uma evidência por tela aprovada cujo artifact aponte para uma captura PNG ou JPG
+  verdadeira em homologacao-visual (runner.reviewComparison). Sem visual_proposal, a pasta
+  é ignorada e o parecer não muda. collect também descarta proposal fora da análise de uma
+  melhoria.
+- **Prints na devolução:** POST proposal/return aceita JSON ou multipart (text,
+  visual_proposal, images). As imagens são conferidas pelos bytes iniciais
+  (attachment.ImageExt: PNG, JPEG, GIF, WebP), gravadas em data/attachments/.upload e
+  movidas para data/attachments/ID-DA-DEMANDA/devolucoes/ID-DA-DEVOLUÇÃO antes de
+  ReturnProposal; se a devolução for recusada, a pasta é apagada. stage() as copia para
+  input/devolucoes/N da análise seguinte e falha a etapa se faltarem. A leitura no painel
+  (GET proposal/returns/{rid}/{nome}) só serve imagens listadas na devolução, inline, com o
+  tipo da extensão (que é a do tipo real). Essas imagens e as imagens inline de execuções
+  encerradas saem com Cache-Control private, max-age=3600, no lugar do no-store das demais
+  rotas: a página da demanda é redesenhada a cada 5 s e não baixa as telas de novo.
 - **Correção e regra de negócio:** a análise ou a homologação aprovadas de uma correção
   com business_rule.changes diferente de "no" deixam a demanda na própria etapa com status
   rule_blocked e a declaração em rule_block (engine.blockRule, por waitHuman). Na
@@ -619,15 +651,18 @@ flowchart LR
   e caminhos acima de 200 caracteres (cabem em C:\w\input\anexos sem passar de MAX_PATH).
   Nomes fora de UTF-8 são recusados com orientação para recompactar.
 - **Tempo de envio:** o servidor mantém ReadTimeout e WriteTimeout de 30 s; só as rotas de
-  envio e download do anexo, depois da autenticação, estendem os prazos da própria
-  requisição (http.ResponseController) para 1 minuto mais o tamanho máximo a 64 KiB/s.
+  envio e download do anexo e a devolução da proposta com prints (multipart), depois da
+  autenticação, estendem os prazos da própria requisição (http.ResponseController) para 1
+  minuto mais o tamanho máximo a 64 KiB/s.
 - **Entrega aos agentes:** o motor passa o caminho do zip em runner.Request.Attachment.
   stage() confere o sha256 gravado no envio, extrai de novo com as mesmas regras (e com os
   totais registrados como limite) em input/anexos e falha a etapa se o zip faltar ou
   divergir. Linux: /input é montado somente leitura. Windows: a entrada é copiada para
   C:\w\input pelo run.cmd. O workspace não recebe nada, então o anexo não entra no patch
   nem no commit. A cópia extraída é apagada ao fim da execução (collect); o zip continua
-  em data/attachments. Os gates só montam o workspace e não recebem anexos.
+  em data/attachments. Os gates só montam o workspace e não recebem anexos. Os prints das
+  devoluções e as telas da proposta seguem o mesmo caminho (input/devolucoes,
+  input/proposta-visual), também apagados no collect.
 - **Prompt:** com anexo, a seção ANEXOS DO SOLICITANTE diz onde ele está, lista até 50
   arquivos com tamanho e orienta a consultá-lo; afirma que o conteúdo é dado do
   solicitante e, como o pedido, não redefine permissões nem instruções. Sem anexo o prompt
@@ -713,7 +748,8 @@ Precisam ser resolvidas antes de abrir o sistema a solicitantes de áreas difere
   zip a qualquer acesso autenticado, inclusive viewer, de qualquer produto. O conteúdo não
   é mascarado: um log com dados pessoais ou segredo enviado por engano fica exposto a
   todos esses acessos e aos agentes. Qualquer requester troca ou remove o anexo de
-  demandas de outros solicitantes enquanto estão no Backlog.
+  demandas de outros solicitantes enquanto estão no Backlog. O mesmo vale para os prints
+  das devoluções e as telas da proposta visual: qualquer acesso autenticado os vê.
 
 - **Tela de qualquer VM visível a qualquer papel de leitura.** GET /api/v1/screens/{id}/frame
   atende qualquer acesso autenticado, inclusive viewer, para qualquer execução de qualquer

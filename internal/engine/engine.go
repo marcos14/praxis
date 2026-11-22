@@ -741,10 +741,12 @@ func (e *Engine) ApproveProposal(id, by string) (core.Demand, error) {
 }
 
 // ReturnProposal sends the proposal of an improvement back to the analysis with what was
-// missing. It does not count a development cycle; the analyst who wrote the proposal is
-// preferred (Choose).
-func (e *Engine) ReturnProposal(id, text, by string) (core.Demand, error) {
-	text, err := core.CleanReturn(text)
+// missing (ret: text and author; with images, their ID and list, already stored in
+// core.ReturnImagesDir). visual asks for a visual proposal from the next analysis on, when the
+// demand did not have one. It does not count a development cycle; the analyst who wrote the
+// proposal is preferred (Choose).
+func (e *Engine) ReturnProposal(id string, ret core.ProposalReturn, visual bool) (core.Demand, error) {
+	text, err := core.CleanReturn(ret.Text)
 	if err != nil {
 		return core.Demand{}, err
 	}
@@ -754,13 +756,22 @@ func (e *Engine) ReturnProposal(id, text, by string) (core.Demand, error) {
 	if err != nil {
 		return d, err
 	}
-	d.ProposalReturns = append(d.ProposalReturns, core.ProposalReturn{By: by, At: core.Now(), Text: text})
+	ret.Text, ret.At, ret.Visual = text, core.Now(), visual && !d.VisualProposal
+	message := "Proposta devolvida por " + ret.By
+	if len(ret.Images) > 0 {
+		message += fmt.Sprintf(", com %d imagem(ns)", len(ret.Images))
+	}
+	if ret.Visual {
+		d.VisualProposal = true
+		message += ", pedindo proposta visual a partir da próxima rodada"
+	}
+	d.ProposalReturns = append(d.ProposalReturns, ret)
 	d.Status, d.Error = "queued", ""
 	d.UpdatedAt = core.Now()
 	if err = e.Store.Put("demand", id, d); err != nil {
 		return d, err
 	}
-	return d, e.Store.Event(id, "proposal_returned", "Proposta devolvida por "+by+": "+text)
+	return d, e.Store.Event(id, "proposal_returned", message+": "+text)
 }
 
 var (
@@ -1109,7 +1120,15 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// The stage and, in testing, the gates receive the test environment through the context.
 	ctx = runner.WithTestEnv(ctx, env)
 	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names())
-	res, err := e.Runner.Execute(ctx, runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance})
+	req := runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance}
+	if d.Proposal != nil && len(d.Proposal.Screens) > 0 {
+		// The screens stay in the artifacts of the analysis that produced them (no copy in the data).
+		req.Screens = filepath.Join(e.Root, "runs", d.Proposal.RunID, "output")
+	}
+	if len(d.ProposalReturns) > 0 {
+		req.Returns = core.ReturnImagesDir(e.Root, d.ID)
+	}
+	res, err := e.Runner.Execute(ctx, req)
 	if res.RefreshedCredential != "" {
 		if _, saveErr := e.Vault.Put(a.CredentialID, res.RefreshedCredential); saveErr != nil {
 			return saveErr
@@ -1171,8 +1190,14 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		return nil
 	}
 	if improvement {
+		if d.VisualProposal && len(res.Screens) == 0 {
+			// The executor validates the screens (runner.visualScreens); none is no visual proposal.
+			return errors.New("proposta visual pedida e não entregue: a análise aprovada precisa das telas validadas")
+		}
+		// Each analysis that delivers a proposal is one version of it; its screens stay in its run.
+		r.Screens = res.Screens
 		// The proposal waits for a human; development starts only once it is approved.
-		d.Proposal = &core.DemandProposal{Proposal: *res.Report.Proposal, RunID: r.ID, AgentID: a.ID, CreatedAt: core.Now()}
+		d.Proposal = &core.DemandProposal{Proposal: *res.Report.Proposal, RunID: r.ID, AgentID: a.ID, CreatedAt: core.Now(), Screens: res.Screens}
 		d.Status, d.Error = core.AwaitingApproval, ""
 		e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
 		e.waitHuman(*d, core.AwaitingApproval, "Proposta da análise aguardando aprovação de um humano.")

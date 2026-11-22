@@ -61,14 +61,14 @@ func TestImprovementWaitsForProposalApprovalAndFollowsIt(t *testing.T) {
 		t.Fatal("scheduler took a proposal awaiting approval", saved.Status, pr.analyses)
 	}
 
-	returned, err := e.ReturnProposal(d.ID, "  Faltou o relatório de comissões.  ", "Ana")
+	returned, err := e.ReturnProposal(d.ID, core.ProposalReturn{Text: "  Faltou o relatório de comissões.  ", By: "Ana"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if returned.Status != "queued" || returned.Stage != core.Analysis || returned.Iteration != 1 || len(returned.ProposalReturns) != 1 || returned.ProposalReturns[0].Text != "Faltou o relatório de comissões." || returned.ProposalReturns[0].By != "Ana" {
 		t.Fatalf("%+v", returned)
 	}
-	if _, err = e.ReturnProposal(d.ID, "outra", "Ana"); !errors.Is(err, ErrNoProposal) {
+	if _, err = e.ReturnProposal(d.ID, core.ProposalReturn{Text: "outra", By: "Ana"}, false); !errors.Is(err, ErrNoProposal) {
 		t.Fatal("returned twice", err)
 	}
 	*d = returned
@@ -197,16 +197,16 @@ func TestProposalActionsAreRefusedOutsideTheirState(t *testing.T) {
 	if _, err := e.ApproveProposal("queued", "Ana"); !errors.Is(err, ErrNoProposal) {
 		t.Fatal("approved a demand without a waiting proposal", err)
 	}
-	if _, err := e.ReturnProposal("queued", "faltou", "Ana"); !errors.Is(err, ErrNoProposal) {
+	if _, err := e.ReturnProposal("queued", core.ProposalReturn{Text: "faltou", By: "Ana"}, false); !errors.Is(err, ErrNoProposal) {
 		t.Fatal("returned a demand without a waiting proposal", err)
 	}
-	if _, err := e.ReturnProposal("waiting", "  ", "Ana"); err == nil {
+	if _, err := e.ReturnProposal("waiting", core.ProposalReturn{Text: "  ", By: "Ana"}, false); err == nil {
 		t.Fatal("return without text accepted")
 	}
 	e.active["waiting"] = active{cancel: func() {}}
 	for name, act := range map[string]func() error{
 		"approve": func() error { _, err := e.ApproveProposal("waiting", "Ana"); return err },
-		"return":  func() error { _, err := e.ReturnProposal("waiting", "faltou", "Ana"); return err },
+		"return":  func() error { _, err := e.ReturnProposal("waiting", core.ProposalReturn{Text: "faltou", By: "Ana"}, false); return err },
 	} {
 		if !errors.Is(act(), ErrNoProposal) {
 			t.Fatal(name, "accepted during an execution")

@@ -45,7 +45,13 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 		base += "\nAnalise o pedido e o código. Produza plano de implementação, critérios verificáveis e suposições. Não implemente. Não peça aprovação de plano. Se viável, verdict=passed."
 		base += phasedPlanNote
 		if d.Kind == core.Improvement {
-			base += improvementProposalNote + conversionSection(d, analysis, patch) + returnedProposalSection(d)
+			base += improvementProposalNote
+			if d.VisualProposal {
+				base += visualProposalNote(d)
+			} else {
+				base += noVisualNote
+			}
+			base += conversionSection(d, analysis, patch) + returnedProposalSection(d)
 		}
 		if d.Kind == core.Bug {
 			base += bugAnalysisRuleNote
@@ -53,7 +59,7 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 	case core.Development:
 		base += "\nImplemente a demanda completa, incluindo testes unitários. Execute testes disponíveis. Não salve conversas, plano ou relatórios de coordenação no código. Não altere configurações de CI para enfraquecer verificações."
 		if d.Approved() {
-			base += " Siga a proposta aprovada: o que ela descreve faz parte do pedido, inclusive os impactos e as rotinas afetadas." + convertedChangesNote(d)
+			base += " Siga a proposta aprovada: o que ela descreve faz parte do pedido, inclusive os impactos e as rotinas afetadas." + approvedScreensNote(d, core.Development) + convertedChangesNote(d)
 		}
 		base += phasedDevelopmentNote(d, analysis)
 		if analysis != nil {
@@ -66,14 +72,14 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 			base += bugDevelopmentRuleNote + acceptedRulesSection(d)
 		}
 	case core.Testing:
-		base += "\nVocê não recebe o histórico de desenvolvimento. Derive seus próprios casos do pedido original" + approvedCasesNote(d) + ". Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos, inspecione resultados e vincule evidências aos critérios. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. Defeito pede changes_requested com reprodução." + allDefectsNote + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
+		base += "\nVocê não recebe o histórico de desenvolvimento. Derive seus próprios casos do pedido original" + approvedCasesNote(d) + "." + approvedScreensNote(d, core.Testing) + " Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos, inspecione resultados e vincule evidências aos critérios. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. Defeito pede changes_requested com reprodução." + allDefectsNote + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
 		if d.Kind == core.Bug {
 			// A rule change a human accepted is part of the request: without it the tester
 			// would report the accepted behavior as a defect. Declarations and flags stay out.
 			base += acceptedRulesSection(d)
 		}
 	case core.Review:
-		base += "\nFaça a revisão final independente do pedido" + approvedCasesNote(d) + " contra o código entregue. Confira correção funcional, regressões, segurança, manutenção e cobertura. Não recebe conversas nem justificativas do implementador. O diff consolidado está em " + patch + ". Inspecione código e evidências diretamente. Não altere arquivos. Uma falha material pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + " A aprovação é vinculada ao commit, não à opinião de outro agente."
+		base += "\nFaça a revisão final independente do pedido" + approvedCasesNote(d) + " contra o código entregue. Confira correção funcional, regressões, segurança, manutenção e cobertura. Não recebe conversas nem justificativas do implementador. O diff consolidado está em " + patch + ". Inspecione código e evidências diretamente. Não altere arquivos. Uma falha material pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + " A aprovação é vinculada ao commit, não à opinião de outro agente." + reviewVisualNote(d)
 		if d.Kind == core.Bug {
 			base += bugReviewRuleSection(d, analysis)
 		}

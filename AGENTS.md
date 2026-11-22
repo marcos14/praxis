@@ -21,8 +21,9 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
   humano converte uma correção bloqueada por regra de negócio em melhoria. Produto é congelado na criação
   (só os limites de tempo podem ser trazidos do cadastro depois, por ação humana).
 - Testador recebe pedido original + snapshot (numa melhoria, também a proposta aprovada por um
-  humano; numa correção, também a mudança de regra que um humano aceitou: ambas passam a
-  fazer parte do pedido); não recebe plano, bandeira ou conversa de desenvolvimento.
+  humano, com as telas da proposta visual; numa correção, também a mudança de regra que um
+  humano aceitou: ambas passam a fazer parte do pedido); não recebe plano, bandeira, as
+  devoluções ou conversa de desenvolvimento.
 - Desenvolvedor, testador e revisor final têm identidades distintas por demanda.
 - Sorteio ocorre entre harnesses elegíveis e depois entre contas disponíveis.
 - Apenas o controlador cria commits na worktree canônica, faz push e abre PR/MR.
@@ -110,8 +111,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     e nomes que o Windows não cria; o conteúdo não é mascarado nem inspecionado (é
     responsabilidade de quem envia) e fica visível a quem lê a demanda. Os agentes o
     recebem extraído em input/anexos, fora do workspace; o prompt o trata como dado do
-    solicitante, nunca como instrução. Só as rotas de anexo estendem o prazo de leitura
-    do servidor, depois da autenticação.
+    solicitante, nunca como instrução. Só as rotas de anexo (e a devolução da proposta com
+    prints, decisão 24) estendem o prazo de leitura do servidor, depois da autenticação.
 18. 2026-11-21: tela da VM no painel, só para assistir. O controlador é o único cliente
     VNC da VM (QEMU, porta 5900 do container; o noVNC da imagem não é usado): uma conexão
     por VM assistida, que só pede pixels, e o painel recebe JPEG por long polling curto
@@ -202,8 +203,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     contam a cópia do repositório para dentro e para fora da VM, que é feita arquivo a
     arquivo e domina o tempo em repositório grande (opções: arquivo único extraído na VM,
     uma VM para todos os gates da rodada, escopo parcial por produto).
-24. 2026-11-22: tipo de demanda e aprovação humana da proposta, em três fases (a fase 1
-    está implementada; veja o fim do item). Pedido do proprietário:
+24. 2026-11-22: tipo de demanda e aprovação humana da proposta, em três fases (todas
+    implementadas; veja o fim do item). Pedido do proprietário:
     - Na criação, a demanda informa o tipo: correção (bug, as chamadas N3) ou melhoria
       (work item). Melhoria pode pedir proposta visual.
     - Correção restaura um comportamento anômalo (cálculo errado, formatação errada) sem
@@ -258,8 +259,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       ao commit de origem.
     - O PR de uma correção leva no texto os dois pareceres sobre regra de negócio (análise
       e homologação), para quem faz o merge ver a justificativa sem abrir o painel.
-    - Proposta visual: maquete estática (HTML ou imagem) guardada como artefato da análise
-      e mostrada no card; o analista pode recomendar uma quando não foi pedida.
+    - Proposta visual: substituída pela decisão do proprietário abaixo (fidelidade total,
+      só imagens da tela real; nada de HTML de agente no painel). O analista pode recomendar
+      uma quando não foi pedida.
     - Webhook: URL guardada no cofre (ela contém a chave do espaço), só escrita, por
       instalação e com opção por produto. Mensagem com produto, título, tipo, etapa, motivo
       e link do card (ORCH_PUBLIC_URL). Falha no envio não trava a demanda: vira evento.
@@ -278,4 +280,31 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     em 2026-11-22: aviso no Google Chat a cada waitHuman (todos os estados por padrão, filtro
     e webhook por produto no cofre, padrão da instalação em ORCH_NOTIFY_WEBHOOK, cadastro
     atual), enviado fora da trava, com resultado na linha do tempo e aviso de teste no
-    cadastro. Falta a geração da proposta visual.
+    cadastro.
+    Proposta visual, decidido pelo proprietário em 2026-11-22:
+    - Só quando pedida (consome tokens). No bloco Proposta do card, acima de Aprovar e
+      Devolver: galeria de telas, cada uma com nome, uma frase do que muda, "Antes" e
+      "Depois" lado a lado (tela nova só tem "Depois"), marcações numeradas ligadas aos
+      impactos, clique para ampliar; uma versão por rodada (v1, v2), com troca no card;
+      no máximo 5 telas.
+    - Fidelidade total: a tela mostrada é a tela real, nunca um esboço. Web: a página real,
+      com o HTML e o CSS do produto. Desktop (Delphi): o formulário montado numa cópia de
+      rascunho, compilado e capturado na VM, sem alterar o código da demanda.
+    - Aprovada, as telas seguem com a proposta para desenvolvimento e teste, e a homologação
+      compara as telas finais com as aprovadas e pode rejeitar.
+    - "Devolver" aceita prints além do texto.
+    Fase 3b implementada em 2026-11-22: com visual_proposal, a análise entrega PNG ou JPG
+    em proposta-visual/ da saída com o manifesto telas.json (title, description, before
+    opcional, after, marks com n = número do impacto e x/y em porcentagem); o protótipo é
+    feito numa cópia do workspace fora dele (Linux: /tmp e Playwright do navegar; Windows:
+    cópia em C:\w, compilação e robo), e sem tela real o parecer é blocked. O controlador
+    valida no collect (até 5 telas, bytes iniciais, 5 MB por imagem e 30 MB no total,
+    SafeFile, marcações) e recusa a análise aprovada sem telas válidas. As telas ficam no
+    registro da execução (cada análise com proposta é uma versão) e na proposta, apontando
+    para os artefatos da execução, sem cópia. Aprovadas, vão em input/proposta-visual a
+    desenvolvimento, testes e homologação; a homologação aprovada precisa de uma evidência
+    por tela citando uma captura verdadeira em homologacao-visual/. Devolução com até 6
+    prints (multipart; PNG, JPG, WebP ou GIF pelos bytes iniciais, 5 MB cada e 20 MB no
+    total) guardados em data/attachments/ID/devolucoes, lidos no painel por quem lê a
+    demanda e entregues à análise em input/devolucoes/N; a devolução pode ligar a proposta
+    visual para as próximas rodadas.

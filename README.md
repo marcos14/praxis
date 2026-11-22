@@ -47,7 +47,8 @@ controladores sobre a mesma pasta: existe uma trava do sistema operacional.
    segue o fluxo automático; se a análise ou a homologação concluir que ela muda regra de
    negócio, o card é bloqueado até um humano decidir. **Melhoria** muda ou acrescenta comportamento: a análise
    documenta uma proposta e um humano a aprova antes do desenvolvimento (veja o fluxo).
-   Melhoria pode pedir proposta visual; por ora a opção só fica registrada. O fluxo começa
+   Melhoria pode pedir **proposta visual**: a análise entrega também as telas novas ou
+   alteradas, capturadas do produto real (veja "Proposta visual"). O fluxo começa
    automaticamente quando há conta elegível e capacidade no produto, a menos que a demanda
    seja criada **em espera** (campo paused); nesse caso alguém a libera depois, no Quadro.
 
@@ -127,11 +128,12 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    aceite verificáveis. Parecer aprovado sem a proposta completa é recusado. A demanda fica
    em "Aguardando aprovação" na coluna Análise de produto e nenhum agente a pega. Um humano
    **aprova** (segue para o desenvolvimento) ou **devolve** com um texto dizendo o que
-   faltou. Devolvida, volta à análise sem contar ciclo de desenvolvimento, de preferência
-   com o mesmo analista (outro assume se ele não estiver livre); o analista recebe a
-   proposta anterior e todas as devoluções, responde a cada ponto e entrega a proposta
-   completa atualizada. Aprovada, a proposta passa a fazer parte do pedido nas etapas
-   seguintes. Demandas sem tipo (criadas antes do campo) seguem direto.
+   faltou, e prints se ajudarem (veja "Proposta visual"). Devolvida, volta à análise sem
+   contar ciclo de desenvolvimento, de preferência com o mesmo analista (outro assume se
+   ele não estiver livre); o analista recebe a proposta anterior e todas as devoluções,
+   com os prints, responde a cada ponto e entrega a proposta completa atualizada. Aprovada,
+   a proposta (com as telas, se houver) passa a fazer parte do pedido nas etapas seguintes.
+   Demandas sem tipo (criadas antes do campo) seguem direto.
    Numa **correção**, a análise declara no parecer se a correção muda regra de negócio
    (veja "Regra de negócio nas correções"). "Não" segue direto para o desenvolvimento;
    "sim" ou dúvida bloqueia a demanda antes de gastar desenvolvimento.
@@ -158,9 +160,53 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    código/diff. Confere requisitos e riscos sem as conclusões do desenvolvedor. Numa
    correção, também responde, olhando o diff real, se as alterações mudam regra de negócio
    além de uma correção e além do que um humano já aceitou; "sim" ou dúvida num parecer
-   aprovado bloqueia a publicação.
+   aprovado bloqueia a publicação. Numa melhoria com telas aprovadas, abre cada tela no
+   produto entregue, captura a tela final e compara com a aprovada.
 6. **Publicação:** confere hashes, atualiza o destino, faz push somente da branch
    da demanda e cria PR/MR. Repetir publicação consulta o PR existente.
+
+### Proposta visual
+
+Só quando pedida na criação da melhoria (ou numa devolução), porque consome tokens.
+
+- **Fidelidade total.** A tela mostrada é a tela real do produto, nunca um esboço. A análise
+  continua sem poder alterar o workspace: monta o protótipo numa cópia de rascunho fora
+  dele, só o suficiente para a tela existir. Em produto Linux/web, sobe a aplicação da cópia
+  e captura no Chromium da imagem pelo Playwright (`navegar`). Em produto Windows, monta o
+  formulário na cópia, compila na VM e captura com o `robo`. O "antes" vem de uma cópia
+  intacta. A cópia de rascunho nunca entra na entrega. Sem como mostrar a tela real, o
+  parecer é blocked com o impedimento.
+- **Entrega.** Imagens PNG ou JPG em `proposta-visual/` da saída da etapa (/out ou
+  C:\w\out) e o manifesto `telas.json`:
+  `{"screens":[{"title","description","before","after","marks":[{"n","text","x","y"}]}]}`.
+  `before` é opcional (tela nova), `after` é obrigatório. Cada marcação aponta pelo número
+  `n` o item de impactos que mostra; `x` e `y` são a posição na imagem "depois", em
+  porcentagem a partir do canto superior esquerdo (sem eles, a marcação é só texto).
+- **Validação pelo controlador** ao fim da etapa: manifesto legível, de 1 a 5 telas, só PNG
+  ou JPG verdadeiros (pelos bytes iniciais, com a extensão do tipo), até 5 MB por imagem e
+  30 MB no total, caminhos dentro da pasta, sem ".." e sem link, marcações com número de
+  impacto válido e posição entre 0 e 100. Proposta visual pedida e não entregue de forma
+  válida num parecer aprovado: a etapa é recusada com o motivo.
+- **Versões.** Cada análise que entregou proposta é uma versão (v1, v2...). As telas
+  validadas ficam no registro da execução (`screens`) e os arquivos ficam nos artefatos dela,
+  sem cópia. No card, o bloco Proposta alterna entre as versões (a mais recente é a padrão)
+  e mostra cada tela com nome, o que muda, "Antes" e "Depois" lado a lado e as marcações
+  numeradas; um clique amplia, com as marcações sobre a imagem.
+- **Depois de aprovada,** as telas vão com a proposta para o desenvolvimento, os testes e a
+  homologação, em `input/proposta-visual` (com o manifesto). A homologação abre cada tela
+  no produto entregue, captura a tela final em `homologacao-visual/` da saída (aparece em
+  "Imagens da execução") e compara com a aprovada. Diferença material é defeito
+  (changes_requested), salvo o que o pedido ou a proposta justificarem. O parecer aprovado
+  precisa citar, no artifact de uma evidência por tela, uma captura PNG ou JPG verdadeira
+  dessa pasta; sem isso é recusado.
+- **Prints na devolução.** "Devolver" aceita, além do texto, até 6 imagens (PNG, JPG, WebP
+  ou GIF verdadeiros, até 5 MB cada e 20 MB no total), coladas com Ctrl+V, arrastadas ou
+  escolhidas, com miniatura e remoção antes de enviar. Ficam em
+  `data/attachments/ID-DA-DEMANDA/devolucoes/ID-DA-DEVOLUÇÃO`, fora do banco; a devolução
+  guarda nome e tamanho. O analista as recebe em `input/devolucoes/N` (N é o número da
+  devolução), listadas no prompt com a orientação de abrir cada uma. No histórico de
+  devoluções, as miniaturas ampliam. A caixa "Pedir proposta visual na próxima rodada"
+  liga a proposta visual de uma melhoria que não a tinha.
 
 ### Regra de negócio nas correções
 
@@ -241,8 +287,9 @@ desenvolvimento", que é para onde a demanda volta se ganhar mais ciclos. Cancel
 do fluxo e aparecem com o filtro "Mostrar canceladas".
 
 Cards com anexo mostram a marca "anexo". Ao abrir um card: pedido (com tipo e proposta
-visual), proposta da melhoria (os cinco blocos, situação, quem aprovou e o histórico das
-devoluções, com os botões **Aprovar proposta** e **Devolver**), regra de negócio de uma
+visual), proposta da melhoria (os cinco blocos, as telas da proposta visual, as versões
+v1, v2..., situação, quem aprovou e o histórico das devoluções com os prints, com os
+botões **Aprovar proposta** e **Devolver**), regra de negócio de uma
 correção (a declaração que bloqueou, a bandeira do desenvolvimento e as decisões humanas,
 com os botões **Aceitar proposta** e **Converter em melhoria**), anexo (nome, tamanho,
 arquivos e download; trocar ou remover enquanto estiver no Backlog), ações e a linha do tempo completa (criação, cada etapa com quem,
@@ -724,8 +771,15 @@ O PUT substitui o pedido inteiro: kind também é obrigatório nele, com as mesm
 Quando a análise de uma melhoria é aprovada, a demanda fica com status
 `awaiting_approval` (etapa analysis) e a proposta em `proposal` (understanding, proposal,
 impacts, affected_routines, acceptance_criteria, run_id, agent_id, created_at e, depois da
-aprovação, approved_by e approved_at). As devoluções ficam em `proposal_returns` (by, at,
-text), da mais antiga para a mais recente.
+aprovação, approved_by e approved_at; com proposta visual, `screens`). As devoluções ficam
+em `proposal_returns` (by, at, text e, quando houver, id, images com name e size, e visual),
+da mais antiga para a mais recente.
+
+Proposta visual: `screens` é a lista de telas validadas (title, description, before,
+after, marks com n, text, x e y), com before e after relativos à saída da execução
+`proposal.run_id`. Cada execução de análise aprovada guarda as suas em `screens` do
+registro da execução (GET /api/v1/demands/{id} traz as execuções): são as versões da
+proposta. As imagens saem pela rota de artefatos da execução, com `?inline=1`.
 
 ~~~http
 POST /api/v1/demands/{id}/proposal/approve
@@ -733,8 +787,25 @@ POST /api/v1/demands/{id}/proposal/approve
 POST /api/v1/demands/{id}/proposal/return
 Content-Type: application/json
 
-{"text": "Faltou considerar o relatório de comissões, que usa o mesmo cálculo."}
+{"text": "Faltou considerar o relatório de comissões, que usa o mesmo cálculo.", "visual_proposal": false}
 ~~~
+
+Com prints, a devolução vai em multipart/form-data: `text` (obrigatório), `visual_proposal`
+(true, 1 ou on liga a proposta visual a partir da próxima análise) e `images` repetido,
+até 6 imagens PNG, JPG, WebP ou GIF verdadeiras (pelos bytes iniciais), até 5 MB cada e
+20 MB no total (GET /api/v1/limits, em return_images). Excesso de imagens, tipo falso,
+texto ausente ou campo desconhecido respondem 400; tamanho acima do limite, 413. O nome é
+saneado e leva o número da imagem e a extensão do tipo real. As imagens são gravadas antes
+de a devolução ser registrada; devolução recusada não deixa arquivo.
+
+~~~bash
+curl -X POST "$ORCH/api/v1/demands/ID/proposal/return" -H "Authorization: Bearer $TOKEN" \
+  -F 'text=A coluna de comissão precisa ficar ao lado do total, como no print.' \
+  -F 'visual_proposal=true' -F 'images=@print.png'
+~~~
+
+GET /api/v1/demands/{id}/proposal/returns/{id-da-devolução}/{nome} mostra a imagem no
+lugar, a qualquer papel que lê a demanda; só imagens listadas na devolução.
 
 Aprovar leva a demanda ao desenvolvimento (evento proposal_approved). Devolver exige o
 texto (sem espaços nas pontas, até 10.000 caracteres; senão 400) e a devolve à análise
@@ -836,7 +907,7 @@ aparece enquanto houver diferença.
 | PUT | /api/v1/demands/{id} | Editar o pedido enquanto está no Backlog (requester/admin) |
 | GET | /api/v1/demands/{id}/attachment | Baixar o zip anexado (qualquer papel) |
 | PUT / DELETE | /api/v1/demands/{id}/attachment | Incluir ou trocar / remover o anexo enquanto está no Backlog (requester/admin) |
-| GET | /api/v1/limits | Limites do anexo |
+| GET | /api/v1/limits | Limites do anexo e das imagens de uma devolução |
 | GET | /api/v1/board | Quadro: colunas, cards (dono atual, etapas anteriores, tags, motivo de atenção, ações permitidas) e nomes dos agentes |
 | GET | /api/v1/runs/{id}/artifacts | Lista de evidências para download |
 | GET | /api/v1/runs/{id}/artifacts/{arquivo} | Baixar evidência autenticada; com `?inline=1`, um print (png, jpg, gif, webp) é exibido no lugar, para a galeria "Imagens da execução" da página da demanda |
@@ -850,7 +921,8 @@ aparece enquanto houver diferença.
 | POST | /api/v1/demands/{id}/cycles | Permitir mais ciclos após o limite ({"additional": N}) |
 | POST | /api/v1/demands/{id}/limits | Trazer para a demanda os limites de tempo atuais do cadastro |
 | POST | /api/v1/demands/{id}/proposal/approve | Aprovar a proposta de uma melhoria e seguir para o desenvolvimento |
-| POST | /api/v1/demands/{id}/proposal/return | Devolver a proposta à análise ({"text": "o que faltou"}) |
+| POST | /api/v1/demands/{id}/proposal/return | Devolver a proposta à análise ({"text": "o que faltou"}, ou multipart com prints) |
+| GET | /api/v1/demands/{id}/proposal/returns/{rid}/{nome} | Imagem de uma devolução, exibida no lugar |
 | POST | /api/v1/demands/{id}/rule/accept | Aceitar a mudança de regra de uma correção bloqueada ({"text": "opcional"}) |
 | POST | /api/v1/demands/{id}/rule/convert | Converter uma correção bloqueada em melhoria ({"keep": true/false, "text": "…"}) |
 | POST | /api/v1/demands/{id}/cancel | Cancelar sem apagar entregas |
@@ -888,7 +960,10 @@ quando há webhook) e `notify_states`.
   automática. As cópias do repositório de cada execução são apagadas quando ela termina
   e na recuperação após reinício.
 - Anexos ficam em data/attachments/ID-DA-DEMANDA (fora do banco); inclua a pasta no
-  backup. ORCH_ATTACHMENT_MAX_MB (padrão 50) limita o zip enviado.
+  backup. ORCH_ATTACHMENT_MAX_MB (padrão 50) limita o zip enviado. Os prints das
+  devoluções ficam na mesma pasta, em devolucoes/. As telas da proposta visual ficam nos
+  artefatos da execução de análise (data/runs/ID/output/proposta-visual): também entram
+  no backup.
 - HTTP fica no loopback por padrão. Para acesso em rede, use proxy TLS e
   ORCH_PUBLIC_URL=https://...; o cookie passa a usar Secure. ORCH_PUBLIC_URL também é o
   endereço do link nos avisos.

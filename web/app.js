@@ -35,6 +35,8 @@ const icons = {
 };
 icons.clip='<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1L13.3 4a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>';
 icons.monitor='<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>';
+icons.book='<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5v-15Z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19M9 7h6"/>';
+icons.image='<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>';
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.file}</svg>`;
 const badge = status => `<span class="badge ${esc(status)}">${esc(statusNames[status] || status)}</span>`;
 // Kind of demand, required at creation; demands created before the field have none.
@@ -156,8 +158,9 @@ function detailView(){
   proposalPanel(d);
 }
 // Gallery of the screenshots of one run: thumbnails grouped by folder (one per gate) and,
-// on click, the image enlarged with previous/next. Images come from the artifacts route.
-function openGallery(title,images){
+// on click, the image enlarged with previous/next. Images come from the artifacts route (or the
+// images of a returned proposal). back, when given, returns to the dialog that opened it (the card).
+function openGallery(title,images,back){
   let current=-1;
   const src=f=>esc(f.url)+'?inline=1',label=f=>f.name.split('/').pop().replace(/\.[a-z]+$/i,'').replace(/_/g,' ');
   const folder=f=>f.name.split('/').slice(0,-1).filter(p=>p!=='prints').join(' / ')||'Execução';
@@ -168,9 +171,10 @@ function openGallery(title,images){
     current=-1;sub.textContent=`${title} · ${images.length} imagem(ns). Clique para ampliar.`;
     const groups=[];images.forEach((f,i)=>{const k=folder(f);let g=groups.find(x=>x.k===k);if(!g)groups.push(g={k,items:[]});g.items.push([f,i]);});
     body.innerHTML=groups.map(g=>`<h3 class="gallery-group">${esc(g.k)}</h3><div class="gallery-grid">${g.items.map(([f,i])=>`<button type="button" class="thumb" data-shot="${i}" title="${esc(f.name)}"><img loading="lazy" src="${src(f)}" alt="${esc(label(f))}"><span>${esc(label(f))}</span></button>`).join('')}</div>`).join('');
-    foot.innerHTML='<button class="btn" type="button" data-dismiss>Fechar</button>';
+    foot.innerHTML=(back?`<button class="btn" type="button" data-back>${icon('back')}Voltar ao card</button>`:'')+'<button class="btn" type="button" data-dismiss>Fechar</button>';
     $$('[data-shot]',body).forEach(b=>b.onclick=()=>show(Number(b.dataset.shot)));
     $$('[data-dismiss]',foot).forEach(b=>b.onclick=()=>modal.close());
+    if(back)$('[data-back]',foot).onclick=back;
   };
   const show=i=>{
     current=(i+images.length)%images.length;const f=images[current];
@@ -211,46 +215,148 @@ function bindKind(){
 function requestKind(d){
   return `<div class="detail-label">Tipo da demanda</div><p class="small">${esc(demandKinds[d.kind]||'Não informado (demanda anterior ao campo)')}${d.kind==='improvement'?` · Proposta visual: ${d.visual_proposal?'pedida':'não pedida'}`:''}</p>`;
 }
+// Versions of the proposal: each analysis that delivered one is a version (v1, v2...), with its
+// text and its screens; the demand's proposal is the latest.
+function proposalVersions(d,runs){
+  const vs=(runs||[]).filter(r=>r.stage==='analysis'&&r.status==='passed'&&r.report?.proposal).sort((a,b)=>Date.parse(a.started_at)-Date.parse(b.started_at)).map(r=>({proposal:r.report.proposal,screens:r.screens||[],run:r.id,at:r.finished_at||r.started_at}));
+  if(!vs.length||vs[vs.length-1].run!==d.proposal.run_id)vs.push({proposal:d.proposal,screens:d.proposal.screens||[],run:d.proposal.run_id,at:d.proposal.created_at});
+  return vs;
+}
+// The version shown per demand (index); without a choice, the latest.
+const proposalView={};
+const shotURL=(run,file)=>'/api/v1/runs/'+encodeURIComponent(run)+'/artifacts/'+encodeURIComponent(file)+'?inline=1';
+const returnImageURL=(d,r,img)=>'/api/v1/demands/'+encodeURIComponent(d.id)+'/proposal/returns/'+encodeURIComponent(r.id)+'/'+encodeURIComponent(img.name);
+// Screens of a visual proposal: title, what changes, before and after side by side (a new screen
+// has only after), the numbered marks tied to the impacts. A click enlarges (openProposalShot).
+function screensBlock(v){
+  if(!v.screens.length)return '';
+  const thumb=(file,label,k,side)=>`<button type="button" class="thumb pv-thumb" data-pshot="${k}:${side}" title="Ampliar"><img loading="lazy" src="${esc(shotURL(v.run,file))}" alt="${esc(label)}"><span>${esc(label)}</span></button>`;
+  return `<div class="detail-label">Proposta visual (${v.screens.length} tela${v.screens.length>1?'s':''})</div><div class="pv-screens">${v.screens.map((s,k)=>`<article class="pv-screen"><h4>${k+1}. ${esc(s.title)}</h4><p class="small">${esc(s.description)}</p><div class="pv-pair">${s.before?thumb(s.before,'Antes',k,'before'):'<div class="pv-new">Tela nova: não há antes</div>'}${thumb(s.after,'Depois',k,'after')}</div>${marksList(s,v.proposal.impacts,false)}</article>`).join('')}</div>`;
+}
+function marksList(s,impacts,full){
+  if(!s.marks?.length)return '';
+  return `<ol class="pv-marks">${s.marks.map(m=>`<li><span class="pv-n">${esc(m.n)}</span><div>${esc(m.text)}${full&&impacts?.[m.n-1]?`<small>Impacto ${esc(m.n)}: ${esc(impacts[m.n-1])}</small>`:''}</div></li>`).join('')}</ol>`;
+}
 // Proposal of an improvement: written by the analysis for business people; approved or sent
-// back by a human. actions: whether the approve and return buttons are offered.
-function proposalBlock(d,actions){
-  const p=d.proposal;if(!p)return '';
-  const list=items=>(items||[]).length?`<ul class="proposal-list">${items.map(i=>`<li>${esc(i)}</li>`).join('')}</ul>`:'<p class="muted small">Nada informado.</p>';
-  const situation=p.approved_at?`<div class="banner success">Aprovada por ${esc(p.approved_by)} em ${esc(date(p.approved_at))}. Faz parte do pedido: o desenvolvimento, o teste e a homologação seguem esta proposta.</div>`:
+// back by a human. actions: whether the approve and return buttons are offered. runs: the runs of
+// the demand, from which the versions come.
+function proposalBlock(d,actions,runs){
+  if(!d.proposal)return '';
+  const vs=proposalVersions(d,runs),last=vs.length-1;
+  let i=proposalView[d.id];if(i==null||i>last)i=last;
+  const v=vs[i],p=v.proposal,latest=i===last,cur=d.proposal;
+  const list=(items,ordered)=>(items||[]).length?`<${ordered?'ol':'ul'} class="proposal-list">${items.map(x=>`<li>${esc(x)}</li>`).join('')}</${ordered?'ol':'ul'}>`:'<p class="muted small">Nada informado.</p>';
+  const situation=!latest?`<div class="banner">Você está vendo a v${i+1}, de ${esc(date(v.at))}. A versão atual é a v${last+1}.</div>`:
+    cur.approved_at?`<div class="banner success">Aprovada por ${esc(cur.approved_by)} em ${esc(date(cur.approved_at))}. Faz parte do pedido: o desenvolvimento, o teste e a homologação seguem esta proposta${v.screens.length?', inclusive as telas, que a homologação compara com as telas finais':''}.</div>`:
     d.status==='awaiting_approval'?'<div class="banner">Leia a proposta. Aprove para o desenvolvimento começar, ou devolva dizendo o que faltou: a análise aprofunda e entrega uma versão completa.</div>':
     '<div class="banner">Proposta devolvida. A análise está preparando uma versão atualizada; abaixo, a versão anterior.</div>';
+  const switcher=vs.length>1?`<div class="pv-switch" role="group" aria-label="Versões da proposta">${vs.map((x,k)=>`<button type="button" class="btn small${k===i?' primary':''}" data-pversion="${k}" aria-pressed="${k===i}">v${k+1}</button>`).join('')}<span class="small muted">${esc(date(v.at))}</span></div>`:'';
   const returns=d.proposal_returns||[];
-  return situation+
+  const returnItem=(r,k)=>`<li><div class="small"><strong>${esc(r.by)}</strong> · ${esc(date(r.at))}${k<vs.length?` · sobre a v${k+1}`:''}${r.visual?' · pediu proposta visual':''}</div><div class="prose">${esc(r.text)}</div>${r.images?.length?`<div class="gallery-grid rimg-thumbs">${r.images.map((img,j)=>`<button type="button" class="thumb" data-rimg="${k}:${j}" title="Ampliar"><img loading="lazy" src="${esc(returnImageURL(d,r,img))}" alt="${esc(img.name)}"><span>${esc(img.name)}</span></button>`).join('')}</div>`:''}</li>`;
+  return switcher+situation+
     `<div class="detail-label">Entendimento do pedido</div><div class="prose">${esc(p.understanding)}</div>`+
     `<div class="detail-label">Proposta</div><div class="prose">${esc(p.proposal)}</div>`+
-    `<div class="detail-label">Impactos</div>${list(p.impacts)}`+
+    `<div class="detail-label">Impactos</div>${list(p.impacts,true)}`+
     `<div class="detail-label">Rotinas, telas e relatórios afetados</div>${list(p.affected_routines)}`+
     `<div class="detail-label">Critérios de aceite</div>${list(p.acceptance_criteria)}`+
-    (returns.length?`<div class="detail-label">Devoluções (${returns.length})</div><ol class="proposal-returns">${returns.map(r=>`<li><div class="small"><strong>${esc(r.by)}</strong> · ${esc(date(r.at))}</div><div class="prose">${esc(r.text)}</div></li>`).join('')}</ol>`:'')+
-    (actions?`<div class="actions proposal-actions"><button type="button" class="btn primary" data-proposal="approve">${icon('check')}Aprovar proposta</button><button type="button" class="btn" data-proposal="return">${icon('back')}Devolver</button></div>`:'');
+    screensBlock(v)+
+    (returns.length?`<div class="detail-label">Devoluções (${returns.length})</div><ol class="proposal-returns">${returns.map(returnItem).join('')}</ol>`:'')+
+    (actions&&latest?`<div class="actions proposal-actions"><button type="button" class="btn primary" data-proposal="approve">${icon('check')}Aprovar proposta</button><button type="button" class="btn" data-proposal="return">${icon('back')}Devolver</button></div>`:actions?`<p class="small muted">Para aprovar ou devolver, volte à versão atual (v${last+1}).</p>`:'');
 }
 const proposalPill=d=>d.proposal?.approved_at?'APROVADA':d.status==='awaiting_approval'?'AGUARDANDO APROVAÇÃO':'EM REVISÃO';
 function proposalPanel(d){
   const anchor=$('.detail-grid > div > section');if(!anchor||!d.proposal)return;
-  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="proposal-panel"><div class="panel-head"><h2>Proposta</h2><span class="pill">${proposalPill(d)}</span></div><div class="panel-body">${proposalBlock(d,canWrite()&&d.status==='awaiting_approval')}</div></section>`);
-  bindProposal($('#proposal-panel'),d,refresh,null);
+  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="proposal-panel"><div class="panel-head"><h2>Proposta</h2><span class="pill">${proposalPill(d)}</span></div><div class="panel-body">${proposalBlock(d,canWrite()&&d.status==='awaiting_approval',state.detail.runs)}</div></section>`);
+  bindProposal($('#proposal-panel'),d,refresh,null,state.detail.runs);
 }
 // back reopens the dialog the action came from (the board card); done refreshes the view.
-function bindProposal(root,d,done,back){
-  if(!root)return;
+function bindProposal(root,d,done,back,runs){
+  if(!root||!d.proposal)return;
   const path='/demands/'+encodeURIComponent(d.id)+'/proposal/';
   $$('[data-proposal]',root).forEach(b=>b.onclick=async()=>{
     if(b.dataset.proposal==='return')return returnProposalForm(d,back);
     if(!confirm('Aprovar a proposta? A demanda segue para o desenvolvimento e a proposta passa a fazer parte do pedido, também para o teste e a homologação.'))return;
     b.disabled=true;try{await send(path+'approve',{});toast('Proposta aprovada. A demanda segue para o desenvolvimento.');await done()}catch(err){toast(err.message)}finally{b.disabled=false}
   });
+  const vs=proposalVersions(d,runs),shown=()=>vs[Math.min(proposalView[d.id]??vs.length-1,vs.length-1)];
+  $$('[data-pversion]',root).forEach(b=>b.onclick=()=>{const k=Number(b.dataset.pversion);proposalView[d.id]=k===vs.length-1?null:k;done();});
+  $$('[data-pshot]',root).forEach(b=>b.onclick=()=>{const [k,side]=b.dataset.pshot.split(':');openProposalShot(shown(),Number(k),side,back,vs.indexOf(shown())+1);});
+  $$('[data-rimg]',root).forEach(b=>b.onclick=()=>{const [k,j]=b.dataset.rimg.split(':').map(Number),r=(d.proposal_returns||[])[k];if(!r)return;
+    const images=r.images.map(img=>({name:img.name,url:returnImageURL(d,r,img)}));openGallery(`Devolução ${k+1} · ${r.by}`,images,back);setTimeout(()=>$(`[data-shot="${j}"]`,modal)?.click(),0);});
 }
+// One screen of a visual proposal, enlarged: before or after, the marks over the after image (placed
+// by script: the CSP forbids style attributes) and the list tied to the impacts.
+function openProposalShot(v,index,side,back,number){
+  let cur=index,face=side;
+  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Proposta visual · v${esc(number)}</h2><p id="pv-sub"></p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body gallery-body" id="pv-body"></div><div class="modal-foot" id="pv-foot"></div>`;
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  const body=$('#pv-body'),foot=$('#pv-foot'),sub=$('#pv-sub');
+  const draw=()=>{
+    const s=v.screens[cur];if(face==='before'&&!s.before)face='after';
+    const after=face==='after',pins=after?(s.marks||[]).filter(m=>m.x!=null&&m.y!=null):[];
+    sub.textContent=`Tela ${cur+1} de ${v.screens.length} · ${s.title} · ${after?'Depois':'Antes'}`;
+    body.innerHTML=`<div class="pv-view"><figure class="shot"><div class="pv-stage"><img src="${esc(shotURL(v.run,after?s.after:s.before))}" alt="${esc(s.title+(after?' (depois)':' (antes)'))}">${pins.map(m=>`<span class="pv-pin" data-x="${esc(m.x)}" data-y="${esc(m.y)}" title="${esc(m.text)}">${esc(m.n)}</span>`).join('')}</div><figcaption>${esc(s.description)}${!after&&s.marks?.length?' · as marcações aparecem na imagem Depois':''}</figcaption></figure>${marksList(s,v.proposal.impacts,true)}</div>`;
+    $$('.pv-pin',body).forEach(p=>{p.style.left=p.dataset.x+'%';p.style.top=p.dataset.y+'%';});
+    foot.innerHTML=(back?`<button class="btn" type="button" data-back>${icon('back')}Voltar ao card</button>`:'')+(s.before?`<span class="gallery-nav"><button class="btn${after?'':' primary'}" type="button" data-face="before">Antes</button><button class="btn${after?' primary':''}" type="button" data-face="after">Depois</button></span>`:'<span class="gallery-nav small muted">Tela nova</span>')+(v.screens.length>1?`<button class="btn" type="button" data-step="-1">Tela anterior</button><button class="btn" type="button" data-step="1">Próxima tela</button>`:'')+'<button class="btn" type="button" data-dismiss>Fechar</button>';
+    $$('[data-face]',foot).forEach(b=>b.onclick=()=>{face=b.dataset.face;draw();});
+    $$('[data-step]',foot).forEach(b=>b.onclick=()=>{cur=(cur+Number(b.dataset.step)+v.screens.length)%v.screens.length;draw();});
+    $$('[data-dismiss]',foot).forEach(b=>b.onclick=()=>modal.close());
+    if(back)$('[data-back]',foot).onclick=back;
+  };
+  draw();if(!modal.open)modal.showModal();
+}
+// Limits of the images of a return (GET /limits); the server checks them again.
+let returnLimitsCache=null;
+async function loadReturnLimits(){if(!returnLimitsCache){try{returnLimitsCache=(await request('/limits')).return_images}catch{}}return returnLimitsCache||{max_files:6,max_file:5<<20,max_total:20<<20,text:'até 6 imagens PNG, JPG, WebP ou GIF'};}
+const returnImageTypes={'image/png':'.png','image/jpeg':'.jpg','image/webp':'.webp','image/gif':'.gif'};
 function returnProposalForm(d,back){
+  const images=[],previews=new Map();
   formDialog('Devolver a proposta','A análise volta a trabalhar na proposta, de preferência com o mesmo analista, sem contar ciclo de desenvolvimento.',
     area('O que faltou na proposta?','text','','Ex.: Não considerou o relatório de comissões, que usa o mesmo cálculo. Detalhe o impacto na integração com o financeiro.')+
-    '<div class="form-hint">O analista recebe a proposta anterior e todas as devoluções, responde a cada ponto e entrega a proposta completa atualizada.</div>',
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/proposal/return',{text:fd.get('text')});toast('Proposta devolvida para a análise.');if(back)setTimeout(back,0);},'Devolver para a análise');
+    `<div class="field"><span>Prints (opcional)</span><div class="rimg-drop" id="rimg-drop" tabindex="0">${icon('image')}<div>Cole um print com <strong>Ctrl+V</strong> (aqui ou no texto), arraste imagens ou <button type="button" class="btn small" id="rimg-pick">escolha arquivos</button><small data-rlimits></small></div></div><div class="rimg-list" id="rimg-list"></div></div>`+
+    (d.visual_proposal?'':'<label class="checkbox-label"><input type="checkbox" name="visual_proposal">Pedir proposta visual na próxima rodada (telas reais do produto; consome mais tokens)</label>')+
+    '<div class="form-hint">O analista recebe a proposta anterior e todas as devoluções, com os prints, responde a cada ponto e entrega a proposta completa atualizada.</div>',
+    async fd=>{
+      const value={text:fd.get('text'),visual_proposal:fd.has('visual_proposal')},path='/demands/'+encodeURIComponent(d.id)+'/proposal/return';
+      if(images.length){const body=new FormData();body.append('text',value.text);body.append('visual_proposal',String(value.visual_proposal));images.forEach(f=>body.append('images',f,f.name));await upload(path,body);}
+      else await send(path,value);
+      toast('Proposta devolvida para a análise.');if(back)setTimeout(back,0);
+    },'Devolver para a análise');
   const t=$('[name=text]',modal);t.required=true;t.maxLength=10000;
+  const list=$('#rimg-list'),drop=$('#rimg-drop'),err=$('#form-error');
+  loadReturnLimits().then(l=>{const el=$('[data-rlimits]',modal);if(el)el.textContent='Limite: '+l.text+'.';});
+  const draw=()=>{
+    list.innerHTML=images.map((f,i)=>`<figure class="rimg"><img alt="${esc(f.name)}" data-preview="${i}"><figcaption>${esc(f.name)} · ${esc(fileSize(f.size))}</figcaption><button type="button" class="btn text small danger" data-rm="${i}">Remover</button></figure>`).join('');
+    $$('[data-preview]',list).forEach(img=>{img.src=previews.get(images[Number(img.dataset.preview)])||'';});
+    $$('[data-rm]',list).forEach(b=>b.onclick=()=>{images.splice(Number(b.dataset.rm),1);draw();});
+  };
+  const add=async files=>{
+    const l=await loadReturnLimits();err.textContent='';
+    for(let f of files){
+      const ext=returnImageTypes[f.type];
+      if(!ext){err.textContent=`"${f.name}" não é uma imagem PNG, JPG, WebP ou GIF.`;continue;}
+      if(images.length>=l.max_files){err.textContent=`Envie no máximo ${l.max_files} imagens.`;break;}
+      if(f.size>l.max_file){err.textContent=`"${f.name}" excede ${fileSize(l.max_file)}.`;continue;}
+      if(images.reduce((n,x)=>n+x.size,0)+f.size>l.max_total){err.textContent=`As imagens passariam de ${fileSize(l.max_total)} no total.`;break;}
+      // A pasted screenshot arrives as "image.png": give it a readable name.
+      if(!f.name||/^image\.\w+$/i.test(f.name))f=new File([f],`print-${images.length+1}${ext}`,{type:f.type});
+      images.push(f);
+      // data: URLs (the CSP allows data: images, not blob:).
+      previews.set(f,await new Promise(res=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>res('');r.readAsDataURL(f);}));
+    }
+    draw();
+  };
+  // A screenshot pastes as an image only. Text copied from a spreadsheet may carry a picture of
+  // itself too: in the text box, text wins.
+  $('#modal-form').addEventListener('paste',e=>{
+    const files=[...(e.clipboardData?.files||[])].filter(f=>f.type.startsWith('image/'));if(!files.length)return;
+    if([...(e.clipboardData.types||[])].includes('text/plain')&&e.target.closest?.('textarea,input'))return;
+    e.preventDefault();add(files);
+  });
+  drop.ondragover=e=>{e.preventDefault();drop.classList.add('over');};
+  drop.ondragleave=()=>drop.classList.remove('over');
+  drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');add([...(e.dataTransfer?.files||[])]);};
+  $('#rimg-pick').onclick=()=>{const input=document.createElement('input');input.type='file';input.multiple=true;input.accept='image/png,image/jpeg,image/webp,image/gif';input.onchange=()=>add([...input.files]);input.click();};
 }
 // Business rule of a bug: the declaration that blocked it (analysis or review), the developer's
 // flag and the human decisions. actions: whether the accept and convert buttons are offered.
@@ -405,7 +511,7 @@ function agentForm(a={}){
 }
 async function integrationsView(){
   $('#content').innerHTML=head('Integrações e acessos','Receba demandas dos seus sistemas e compartilhe acesso com seu time.')+
-    `<div class="two-col"><section class="panel"><div class="panel-head"><h2>API de demandas</h2><span class="pill">REST · v1</span></div><div class="panel-body"><p class="small muted">Use uma chave com o papel “Produto e negócio”. A resposta contém o ID para consultar o andamento e o link do PR ao final.</p><pre id="api-example"></pre><p class="small muted">Envie Idempotency-Key para que uma repetição da mesma requisição não crie outra demanda.</p><pre>GET /api/v1/demands/{id}\nPUT /api/v1/demands/{id}  (somente no Backlog)\nGET /api/v1/products\nGET /api/v1/board\nPOST /api/v1/demands/{id}/pause\nPOST /api/v1/demands/{id}/retry\nPOST /api/v1/demands/{id}/prioritize\nPOST /api/v1/demands/{id}/deprioritize\nPOST /api/v1/demands/{id}/cycles\nPOST /api/v1/demands/{id}/proposal/approve\nPOST /api/v1/demands/{id}/proposal/return  {"text": "..."}\nPOST /api/v1/demands/{id}/cancel\nGET /api/v1/team\nGET /api/v1/runs/{id}/activity?after=N</pre></div></section><section class="panel"><div class="panel-head"><h2>Chaves de acesso</h2><button class="btn small" id="new-token">${icon('plus')}Criar acesso</button></div><div id="tokens-list" class="panel-body">Carregando…</div></section></div><div class="form-hint">O login da interface usa uma sessão protegida por cookie. Tokens de API e credenciais de harness têm funções diferentes: as contas dos agentes são cadastradas em “Agentes”.</div>`;
+    `<div class="two-col"><section class="panel"><div class="panel-head"><h2>API de demandas</h2><span class="pill">REST · v1</span></div><div class="panel-body"><p class="small muted">Use uma chave com o papel “Produto e negócio”. A resposta contém o ID para consultar o andamento e o link do PR ao final.</p><pre id="api-example"></pre><p class="small muted">Envie Idempotency-Key para que uma repetição da mesma requisição não crie outra demanda.</p><pre>GET /api/v1/demands/{id}\nPUT /api/v1/demands/{id}  (somente no Backlog)\nGET /api/v1/products\nGET /api/v1/board\nPOST /api/v1/demands/{id}/pause\nPOST /api/v1/demands/{id}/retry\nPOST /api/v1/demands/{id}/prioritize\nPOST /api/v1/demands/{id}/deprioritize\nPOST /api/v1/demands/{id}/cycles\nPOST /api/v1/demands/{id}/proposal/approve\nPOST /api/v1/demands/{id}/proposal/return  {"text": "...", "visual_proposal": false}\n  (ou multipart: text, visual_proposal e images, até 6 prints)\nPOST /api/v1/demands/{id}/cancel\nGET /api/v1/team\nGET /api/v1/runs/{id}/activity?after=N</pre></div></section><section class="panel"><div class="panel-head"><h2>Chaves de acesso</h2><button class="btn small" id="new-token">${icon('plus')}Criar acesso</button></div><div id="tokens-list" class="panel-body">Carregando…</div></section></div><div class="form-hint">O login da interface usa uma sessão protegida por cookie. Tokens de API e credenciais de harness têm funções diferentes: as contas dos agentes são cadastradas em “Agentes”.</div>`;
   $('#api-example').textContent='POST /api/v1/demands\nAuthorization: Bearer SUA_CHAVE\nIdempotency-Key: demanda-123\nContent-Type: application/json\n\n'+JSON.stringify({product_id:state.products[0]?.id||'ID_DO_PRODUTO',kind:'improvement',visual_proposal:false,title:'Exportar relatório de vendas',description:'O time financeiro precisa baixar as vendas do período em CSV.',acceptance:'O CSV respeita os filtros e contém as mesmas informações da tela.',stage_harness:{analysis:'random',development:'claude',testing:'codex',review:'random'},paused:false,priority:false},null,2);
   $('#new-token').onclick=()=>formDialog('Criar acesso','A chave será mostrada uma única vez.',field('Nome da pessoa ou integração','name','','Ex.: Integração do backlog')+select('Papel','role',[['requester','Produto e negócio — cria demandas'],['viewer','Consulta — acompanha demandas'],['admin','Administrador — configura o sistema']],'requester'),async fd=>{
     const data=await send('/tokens',Object.fromEntries(fd));
@@ -477,8 +583,8 @@ function drawBoard(){
   if(focused&&!document.activeElement?.closest?.('[data-card]'))$(`[data-card="${CSS.escape(focused)}"]`,root)?.focus({preventScroll:true});
   tick();
 }
-const eventTitles={awaiting_approval:'Proposta aguardando aprovação',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado'};
-const eventIcons={awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message'};
+const eventTitles={awaiting_approval:'Proposta aguardando aprovação',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório'};
+const eventIcons={guidance:'book',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 function eventItem(e){
   let text=esc(e.message),tone=['error','cycle_limit'].includes(e.kind)?'failed':['rework','vm_retry','awaiting_approval','rule_blocked','rule_flag','notice_failed'].includes(e.kind)?'warn':'';
@@ -534,7 +640,7 @@ async function refreshCard(){
     (acts?`<div class="actions card-actions">${acts}</div>`:'')+
     `<h3 class="card-section">Pedido${c.column==='backlog'?' <span class="pill">EDITÁVEL NO BACKLOG</span>':' <span class="pill">PRESERVADO</span>'}</h3><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados.')}</div>${requestKind(d)}`+
     (hasRule(d)?`<h3 class="card-section">Regra de negócio <span class="pill">${rulePill(d)}</span></h3>${ruleBlock(d,canWrite()&&c.actions.includes('accept_rule'))}`:'')+
-    (d.proposal?`<h3 class="card-section">Proposta <span class="pill">${proposalPill(d)}</span></h3>${proposalBlock(d,canWrite()&&c.actions.includes('approve_proposal'))}`:'')+
+    (d.proposal?`<h3 class="card-section">Proposta <span class="pill">${proposalPill(d)}</span></h3>${proposalBlock(d,canWrite()&&c.actions.includes('approve_proposal'),data.runs)}`:'')+
     attachmentSection(d,c.actions.includes('edit'))+
     `<h3 class="card-section">Linha do tempo</h3>${cardTimeline(data,board.agents||{})}`;
   $('#modal-title').textContent=d.title;
@@ -546,7 +652,7 @@ async function refreshCard(){
   $$('[data-activity]',body).forEach(b=>b.onclick=()=>openActivity(b.dataset.activity,()=>openCard(id)));
   $$('[data-act]',body).forEach(b=>b.onclick=()=>cardAction(c,d,b.dataset.act,b));
   bindAttachment(body,d,()=>{live.cardHTML='';return refreshCard()});
-  bindProposal(body,d,()=>{live.cardHTML='';return refreshCard()},()=>openCard(id));
+  bindProposal(body,d,()=>{live.cardHTML='';return refreshCard()},()=>openCard(id),data.runs);
   bindRule(body,d,()=>openCard(id));
   tick();
 }
