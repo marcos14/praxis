@@ -213,15 +213,29 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       Aprovada, segue para desenvolvimento e o fluxo continua como hoje.
     - Proposta visual (telas novas ou alteradas) só quando pedida na criação, porque
       consome tokens e nem sempre é útil.
-    Proposta de desenho, a confirmar com o proprietário antes de implementar:
-    - Onde identificar a mudança de regra numa correção: em dois pontos. Na análise, antes
-      de gastar desenvolvimento, o analista declara num campo estruturado do parecer se a
-      correção muda regra de negócio, qual é a regra atual, de onde ela vem (documento,
-      teste, comportamento coerente em outras rotinas, o próprio pedido) e o que mudaria.
-      Na homologação, o agente independente responde a mesma pergunta olhando o diff real,
-      porque o desenvolvimento pode ir além do planejado. O desenvolvedor não é o juiz,
-      mas pode levantar a bandeira se descobrir no meio que a correção exige mudar a regra.
-      Qualquer "sim" ou dúvida bloqueia: falta de certeza não equivale a aprovação.
+    Decidido pelo proprietário em 2026-11-22:
+    - O merge do PR continua sempre humano, também nas correções. O risco a mitigar é o
+      aceite superficial sob pressão, depois de tudo pronto: por isso a mudança de regra é
+      identificada pela plataforma, antes do PR, e o card bloqueado expõe o impacto.
+    - Onde identificar a mudança de regra numa correção: na análise e na homologação, só
+      nessas duas. Na análise, antes de gastar desenvolvimento, o analista declara num
+      campo estruturado do parecer se a correção muda regra de negócio, qual é a regra
+      atual, de onde ela vem (documento, teste, comportamento coerente em outras rotinas,
+      o próprio pedido) e o que mudaria; "sim" ou dúvida bloqueia ali. Passou para o
+      desenvolvimento, é desenvolvido até o fim, sem bloqueio no meio: o desenvolvedor só
+      registra a bandeira no parecer, se achar que a correção exigiu mexer em regra. A
+      homologação recebe a bandeira e o diff real e decide se as alterações foram além de
+      uma correção; se foram, bloqueia. Falta de certeza não equivale a aprovação.
+    - Correção bloqueada: o humano aceita a proposta (segue como correção), converte em
+      melhoria ou cancela. Ao converter depois do desenvolvimento, decide se mantém as
+      alterações já feitas (ou parte delas, dizendo em texto o que fica) ou se descarta
+      tudo e recomeça do zero.
+    - O tipo é obrigatório na criação, no painel e na API (sem valor padrão). Demandas
+      criadas antes do campo seguem no fluxo atual.
+    - Aviso por webhook quando uma demanda for bloqueada, com o motivo. Google Chat por
+      ora (webhook de entrada do espaço).
+    Desenho proposto para a implementação (interpretação do agente, a validar na revisão
+    do plano):
     - O critério do que é regra de negócio em cada produto fica no repositório do produto
       (`.orquestrador/instrucoes.md`), com um critério geral no prompt da plataforma.
     - Estados novos derivados no backend: "aguardando aprovação da proposta" (melhoria) e
@@ -232,7 +246,17 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       pedido original (hoje ele não recebe o plano). É mudança de invariante, justificada
       por a proposta ter sido validada por um humano.
     - Ao converter correção em melhoria, a análise já feita vira o rascunho da proposta.
+      "Manter as alterações" deixa o trabalho na branch da demanda e a proposta parte
+      dele; "manter parte" é o mesmo caminho com o texto do humano dizendo o que fica, e o
+      desenvolvimento ajusta depois de a proposta ser aprovada; "do zero" volta a branch
+      ao commit de origem.
+    - O PR de uma correção leva no texto os dois pareceres sobre regra de negócio (análise
+      e homologação), para quem faz o merge ver a justificativa sem abrir o painel.
     - Proposta visual: maquete estática (HTML ou imagem) guardada como artefato da análise
       e mostrada no card; o analista pode recomendar uma quando não foi pedida.
-    Em aberto: quem faz o merge do PR de uma correção sem humano no fluxo (hoje o merge é
-    sempre humano); tipo padrão para demandas criadas pela API sem o campo.
+    - Webhook: URL guardada no cofre (ela contém a chave do espaço), só escrita, por
+      instalação e com opção por produto. Mensagem com produto, título, tipo, etapa, motivo
+      e link do card (ORCH_PUBLIC_URL). Falha no envio não trava a demanda: vira evento.
+      Enviado por uma interface de notificação, para outros destinos entrarem depois. A
+      confirmar: avisar também nos outros estados que já pedem um humano (proposta
+      aguardando aprovação, limite de ciclos, falha), configurável.
