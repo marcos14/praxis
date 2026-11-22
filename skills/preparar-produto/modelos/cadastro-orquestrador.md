@@ -124,6 +124,19 @@ em `.orquestrador/ambiente-teste.env`.
 |---|---|---|
 | `{{NOME}}` | {{descrição}} | {{time ou sistema}} |
 
+## Avisos no Google Chat
+
+### Webhook de entrada do espaço (opcional)
+
+**SEGREDO**: cole no painel a URL do webhook de entrada do espaço do Google Chat que deve
+receber os avisos deste produto. Em branco, vale o webhook da instalação, se houver.
+
+### Estados que avisam
+
+```text
+Todos (padrão)
+```
+
 ## Independência e capacidade
 
 ### Padrões de arquivos que o testador pode alterar (um por linha)

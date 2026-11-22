@@ -189,7 +189,8 @@ Use as seções 3, 8 e 9 da referência.
    verificações (o que a imagem tem e não tem, escopo coberto) e a indicação de
    `.orquestrador/instrucoes.md`. O resto fica no repositório.
 4. `cadastro-orquestrador.json` equivalente (exemplos em `modelos/cadastro-*.json`): sem
-   `credential`, `test_env` e `test_env_values`, com `"enabled": false`.
+   `credential`, `test_env`, `test_env_values` e `notify_webhook` (segredos, preenchidos só
+   no painel), com `"enabled": false`.
 5. Exclusão local: `git rev-parse --git-path info/exclude` dá o arquivo; acrescente
    `cadastro-orquestrador.md`, `cadastro-orquestrador.json` e `preparacao-orquestrador.md`
    se ainda não estiverem lá. Esses arquivos são proposta de fiscalização para quem

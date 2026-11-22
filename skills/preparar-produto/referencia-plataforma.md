@@ -1,7 +1,7 @@
 # Referência da plataforma Orquestrador Harness
 
 Tudo aqui foi conferido no código da plataforma (repositório do Orquestrador, branch
-praxis_v2, commit 4fe7fa4, 2026-11-22). Entre parênteses, o arquivo de origem, para quem
+praxis_v2, commit 8c00c49, 2026-11-22). Entre parênteses, o arquivo de origem, para quem
 tiver o código e quiser reconferir depois de uma atualização. O que o código não confirma
 está marcado como "não confirmado".
 
@@ -68,6 +68,9 @@ ValidateProduct).
 | 14 | Verificações (uma linha por verificação): Nome, Tipo, Comando no container, Tempo limite (s) | `checks[]`: `name`, `kind`, `command`, `timeout_seconds` | Pelo menos uma. Nome único. Tipo: `unit` (Testes unitários), `api` (API), `browser` (Navegação), `build` (Build), `integration` (Integração). Tempo: padrão 600, de 1 a 7200 |
 | | *Seção "Ambiente de teste (segredos)"* | | |
 | 15 | Nome da variável / Valor | `test_env` (nomes) e `test_env_values` (valores) | **Segredo**. Ver seção 7 |
+| | *Seção "Avisos no Google Chat"* | | |
+| 15a | Webhook de entrada do espaço (opcional) | `notify_webhook` | **Segredo** (a URL traz a chave do espaço). HTTPS em `chat.googleapis.com`. Sem webhook próprio, vale o da instalação, se houver |
+| 15b | Estados que avisam | `notify_states[]` | Vazio ou ausente: todos. Valores: `awaiting_approval` (proposta aguardando aprovação), `rule_blocked` (bloqueada: muda regra de negócio), `cycle_limit`, `error` (falha), `pr_open` |
 | | *Seção "Independência e capacidade"* | | |
 | 16 | Padrões de arquivos que o testador pode alterar (um por linha) | `test_patterns[]` | Padrão: `tests/**`, `test/**`, `**/*_test.go`, `**/*.test.*`, `**/*.spec.*`. Sem `..`, sem `/` no início, sem `\` |
 | 17 | Demandas simultâneas | `max_concurrent` | Padrão 2, de 1 a 16 |
