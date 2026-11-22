@@ -461,6 +461,44 @@ Corrigidos depois do teste, cobertos por testes automatizados (sem nova rodada c
 Não verificado: qualquer módulo que dependa do jCommon; testes funcionais ou de navegação
 (sem banco); telas do ERP com o `robo`; publicação.
 
+## Tipos de demanda com agentes reais (2026-11-22)
+
+Controlador nativo, produto web "Clientes" em Linux, contas Claude e Codex reais. Todas as
+demandas pararam na publicação por falta de credencial de PR, como esperado neste ambiente.
+
+**Melhoria: proposta, devolução e aprovação.**
+
+| Verificação | Resultado |
+|---|---|
+| Criação sem tipo pela API | Recusada com 400 e a mensagem do tipo obrigatório |
+| Análise com proposta estruturada, uma no Codex e uma no Claude | As duas em cerca de 2 min, com os cinco blocos preenchidos; os dois harnesses aceitaram o parecer com campo anulável (`anyOf` com null) |
+| Devolver com texto ("a busca não deve distinguir acentos; clientes sem cidade precisam ser encontrados") | Nova análise pelo mesmo analista; a proposta voltou completa e respondeu aos dois pontos; a devolução ficou no card com autor e horário |
+| Aprovar | Desenvolvimento, testes e homologação com a proposta aprovada como parte do pedido, aprovados no primeiro ciclo |
+| Painel | Etiqueta do tipo, aviso "Aguardando aprovação", bloco da proposta e botões no card, conferidos num navegador |
+
+**Correção: regra de negócio.**
+
+| Demanda | O que aconteceu |
+|---|---|
+| "Excluir cliente inexistente responde 204" (correção pura) | Análise e homologação declararam que não muda regra (a alteração já responde 404 nesse caso); seguiu sem humano |
+| "Sistema aceita cliente sem e-mail" (muda regra) | Bloqueou na análise com "dúvida": o e-mail é opcional no código e só o pedido afirma o contrário. Aceita por um humano, foi desenvolvida e testada; o testador recebeu o aceite e não apontou o comportamento aceito como defeito |
+| "Nome com uma letra só é aceito" (muda regra) | Passou pela análise como "não muda" (primeiro defeito abaixo), bloqueou na homologação, foi convertida em melhoria mantendo as alterações, teve a proposta escrita a partir do diff e do texto do humano, foi aprovada e concluiu o fluxo |
+
+Defeitos que o teste real mostrou e que foram corrigidos:
+
+- O critério aceitava "o próprio pedido" como origem da regra: bastava o pedido dizer
+  "deveria exigir" para uma mudança de regra passar como correção. Agora o pedido sozinho
+  não prova a regra.
+- A homologação bloqueou de novo a mudança que um humano já tinha aceitado na análise. O
+  prompt passou a dizer que o que está coberto por um aceite não pede nova decisão.
+- O testador preencheu a declaração de regra sem ser perguntado, e ela aparecia na
+  execução. Declaração em etapa que não a pede é descartada.
+
+Não verificado com agentes reais: conversão na análise; conversão recomeçando do zero;
+se a homologação, com o prompt corrigido, deixa passar a mudança já aceita (o bloqueio
+repetido foi resolvido aceitando de novo); correção e melhoria em produto Windows; aviso
+por webhook num espaço real do Google Chat (só testes automatizados).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
