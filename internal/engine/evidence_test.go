@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/internal/core"
 	"os"
 	"path/filepath"
 	"strings"

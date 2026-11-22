@@ -5,7 +5,7 @@ $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 10)
 $testRoot = Join-Path $projectRoot "data/qa-controller-$suffix"
 $source = Join-Path $testRoot 'source'
 $remote = Join-Path $testRoot 'remote.git'
-$containerName = "orquestrador-qa-$suffix"
+$containerName = "praxis-qa-$suffix"
 New-Item -ItemType Directory -Force -Path $source | Out-Null
 Set-Content -LiteralPath (Join-Path $source 'README.md') -Value 'Synthetic test product'
 git -C $source init --initial-branch=main | Out-Null
@@ -14,7 +14,7 @@ git -C $source -c user.name=QA -c user.email=qa@localhost commit -m initial | Ou
 git clone --bare $source $remote
 if ($LASTEXITCODE -ne 0) { throw 'Could not prepare temporary Git repository' }
 $hostPath = $testRoot.Replace('\', '/')
-docker run -d --name $containerName --label orquestrador.qa=true -p "127.0.0.1:${Port}:8095" --mount "type=bind,source=$hostPath,target=/data" --mount 'type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock' -e "ORCH_HOST_DATA_DIR=$hostPath" -e "ORCH_PUBLIC_URL=http://localhost:$Port" orquestrador-controller:local | Out-Null
+docker run -d --name $containerName --label praxis.qa=true -p "127.0.0.1:${Port}:8095" --mount "type=bind,source=$hostPath,target=/data" --mount 'type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock' -e "PRAXIS_HOST_DATA_DIR=$hostPath" -e "PRAXIS_PUBLIC_URL=http://localhost:$Port" praxis-controller:local | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not start QA controller' }
 try {
     $baseURL = "http://localhost:$Port"
@@ -34,7 +34,7 @@ try {
         name = 'Docker controller QA'; repo_url = '/data/remote.git'
         base_branch = 'main'; target_branch = 'main'; provider = 'github'
         repository = 'synthetic/repo'; forge_url = 'https://example.invalid'
-        runner_image = 'orquestrador-runner:test'; enabled = $true
+        runner_image = 'praxis-runner:test'; enabled = $true
         checks = @(@{ name = 'Unit + credential isolation'; kind = 'unit'; command = 'test ! -e /auth/credential.json && node --test'; timeout_seconds = 60 })
         test_patterns = @('**/*.test.*')
         stage_harness = @{ analysis = 'claude'; development = 'claude'; testing = 'codex'; review = 'claude' }

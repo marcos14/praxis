@@ -1,7 +1,7 @@
 // Navigation suite of the example product. One case fails on purpose: the Docker test of the
 // platform checks that the failure is detected, with screenshot, trace and video.
 const { test, expect } = require('@playwright/test');
-const { conferir } = require(process.env.ORCH_NAVEGADOR + '/conferir.cjs');
+const { conferir } = require(process.env.PRAXIS_NAVEGADOR + '/conferir.cjs');
 
 async function incluir(page, nome, email, cidade) {
   await page.getByLabel('Nome').fill(nome);

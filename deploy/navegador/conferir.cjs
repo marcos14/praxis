@@ -1,6 +1,6 @@
 // Optional checkpoint screenshot for product suites run by navegar:
 //
-//   const { conferir } = require(process.env.ORCH_NAVEGADOR + '/conferir.cjs');
+//   const { conferir } = require(process.env.PRAXIS_NAVEGADOR + '/conferir.cjs');
 //   await conferir(page, 'lista com o cliente incluído');
 //
 // It shows up as a step in the progress and in the HTML report, and the screenshot goes to

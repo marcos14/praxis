@@ -1,6 +1,6 @@
 // navegar: web navigation tests of Linux products, with Playwright and the evidence contract of
 // the platform (the web counterpart of the robo of Windows products). The controller delivers
-// this folder to every container (stages and gates) at /opt/orchestrator/navegador; the runner
+// this folder to every container (stages and gates) at /opt/praxis/navegador; the runner
 // image brings Node, @playwright/test, Chromium and Xvnc, and a `navegar` launcher on the PATH.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -39,7 +39,7 @@ const USAGE = `navegar: testes de navegação em produtos web (Playwright, Chrom
 
 Sem configuração do produto, informe a pasta das suítes (ex.: navegar executar --servidor
 "node servidor.js" --url http://127.0.0.1:3000 testes/navegacao).
-Evidências (--saida; padrão: $ORCH_EVIDENCE ou ./navegar-evidencias): xunit.xml, relatorio/
+Evidências (--saida; padrão: $PRAXIS_EVIDENCE ou ./navegar-evidencias): xunit.xml, relatorio/
 (relatório HTML do Playwright, com trace e vídeo das falhas), prints/, resumo.json e
 resumo.txt. Se a pasta já tiver uma execução, a nova vai para uma subpasta execucao-N.
 Guia para escrever testes: ${GUIDE}
@@ -172,9 +172,9 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Live screen: a virtual X screen that is also a VNC server (TigerVNC Xvnc), listening only on
 // 127.0.0.1 inside the container, without password and refusing keyboard, mouse, clipboard and
 // resize from any client. The controller reaches it through ponte.cjs (docker exec) and serves
-// the panel JPEG images only. It is on when the controller registered a screen (ORCH_TELA=1).
+// the panel JPEG images only. It is on when the controller registered a screen (PRAXIS_TELA=1).
 async function startScreen(o) {
-  if (process.env.ORCH_TELA !== '1') return null;
+  if (process.env.PRAXIS_TELA !== '1') return null;
   if (o.semTela || process.env.NAVEGAR_TELA === '0') {
     log('Tela ao vivo desligada nesta execução.');
     return null;
@@ -228,7 +228,7 @@ async function executar(args) {
   const folderArg = config ? '' : takeFolder(o.rest);
   if (!config && !folderArg) fail('navegar executar: informe a pasta das suítes ou tenha um playwright.config na pasta atual.\n\n' + USAGE);
   if (o.servidor && !o.url) fail('navegar: --servidor precisa de --url (endereço que indica que a aplicação subiu).');
-  const folder = runFolder(path.resolve(o.saida || process.env.ORCH_EVIDENCE || 'navegar-evidencias'));
+  const folder = runFolder(path.resolve(o.saida || process.env.PRAXIS_EVIDENCE || 'navegar-evidencias'));
   fs.mkdirSync(folder, {recursive: true});
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'navegar-'));
   const fromEnv = Number(process.env.NAVEGAR_PRINTS || 'x');

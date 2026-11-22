@@ -2,13 +2,13 @@ package api
 
 import (
 	"context"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/engine"
-	"github.com/junsoft/orquestrador-harness/internal/gitops"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
-	"github.com/junsoft/orquestrador-harness/internal/security"
-	"github.com/junsoft/orquestrador-harness/internal/store"
-	"github.com/junsoft/orquestrador-harness/web"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/engine"
+	"github.com/junsoft/praxis/internal/gitops"
+	"github.com/junsoft/praxis/internal/runner"
+	"github.com/junsoft/praxis/internal/security"
+	"github.com/junsoft/praxis/internal/store"
+	"github.com/junsoft/praxis/web"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,33 +20,33 @@ import (
 )
 
 // Watches the browser of a web product's navigation gate from the panel. Starts a controller
-// with the real API, panel, engine and Docker executor on ORCH_ADDR (data in ORCH_DATA_DIR) and
+// with the real API, panel, engine and Docker executor on PRAXIS_ADDR (data in PRAXIS_DATA_DIR) and
 // drives one demand of the example web product (internal/runner/testdata/web). Every stage and
 // gate runs in a real container of the test image, whose harness is the explicit fake CLI (no
 // model, no account); the tester and the gate run `navegar` with the live screen on.
 // test/screen-web.cjs, run at the same time, logs in with data/viewer-token.txt, clicks
 // "Ver tela" and captures the panel. The gate output goes to data/gate-output.txt.
 //
-//	docker build -f deploy/runner.Dockerfile -t orquestrador-runner:local .
-//	docker build -f test/runner.Dockerfile -t orquestrador-runner:test .
-//	ORCH_SCREEN_BROWSER_REAL=1 ORCH_DATA_DIR=<pasta nova> ORCH_ADDR=127.0.0.1:18100 [ORCH_SCREEN_HOLD=30]
+//	docker build -f deploy/runner.Dockerfile -t praxis-runner:local .
+//	docker build -f test/runner.Dockerfile -t praxis-runner:test .
+//	PRAXIS_SCREEN_BROWSER_REAL=1 PRAXIS_DATA_DIR=<pasta nova> PRAXIS_ADDR=127.0.0.1:18100 [PRAXIS_SCREEN_HOLD=30]
 //	go test -v ./internal/api -run TestScreenRealBrowser -count=1 -timeout 30m
 func TestScreenRealBrowser(t *testing.T) {
-	if os.Getenv("ORCH_SCREEN_BROWSER_REAL") != "1" {
+	if os.Getenv("PRAXIS_SCREEN_BROWSER_REAL") != "1" {
 		t.Skip("explicit test with real containers and the panel; build the runner images first")
 	}
-	data, address := os.Getenv("ORCH_DATA_DIR"), os.Getenv("ORCH_ADDR")
+	data, address := os.Getenv("PRAXIS_DATA_DIR"), os.Getenv("PRAXIS_ADDR")
 	if data == "" || address == "" {
-		t.Fatal("defina ORCH_DATA_DIR e ORCH_ADDR")
+		t.Fatal("defina PRAXIS_DATA_DIR e PRAXIS_ADDR")
 	}
-	hold, _ := strconv.Atoi(os.Getenv("ORCH_SCREEN_HOLD"))
+	hold, _ := strconv.Atoi(os.Getenv("PRAXIS_SCREEN_HOLD"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	data, _ = filepath.Abs(data)
 	if err := os.MkdirAll(data, 0700); err != nil {
 		t.Fatal(err)
 	}
-	s, err := store.Open(filepath.Join(data, "orquestrador.db"))
+	s, err := store.Open(filepath.Join(data, "praxis.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestScreenRealBrowser(t *testing.T) {
 
 	credential, _ := v.Put("", "credencial-falsa-do-teste")
 	product := core.Product{ID: core.ID(), Name: "Produto web de exemplo", RepoURL: remote, BaseBranch: "main", TargetBranch: "main", Provider: "github", Repository: "teste/web", CredentialID: credential,
-		RunnerImage: "orquestrador-runner:test", MaxConcurrent: 1, MaxIterations: 1, StageTimeoutMinutes: 20, TestPatterns: []string{"**/*.test.*", "testes/**"}, Enabled: true,
+		RunnerImage: "praxis-runner:test", MaxConcurrent: 1, MaxIterations: 1, StageTimeoutMinutes: 20, TestPatterns: []string{"**/*.test.*", "testes/**"}, Enabled: true,
 		Checks: []core.Check{{Name: "Navegação", Kind: "browser", Command: "navegar executar --lento 400", TimeoutSeconds: 600}}}
 	if err := s.Put("product", product.ID, product); err != nil {
 		t.Fatal(err)
@@ -108,11 +108,11 @@ func TestScreenRealBrowser(t *testing.T) {
 	defer func() {
 		cancel()
 		<-done
-		if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=orquestrador.instance="+instance).Output(); strings.TrimSpace(string(out)) != "" {
+		if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=praxis.instance="+instance).Output(); strings.TrimSpace(string(out)) != "" {
 			t.Error("container left behind: " + string(out))
 		}
 	}()
-	a := &Server{Store: s, Vault: v, Engine: e, PublicURL: envOr("ORCH_PUBLIC_URL", "http://"+address), Web: web.Handler(), Screens: screens}
+	a := &Server{Store: s, Vault: v, Engine: e, PublicURL: envOr("PRAXIS_PUBLIC_URL", "http://"+address), Web: web.Handler(), Screens: screens}
 	server := &http.Server{Addr: address, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
 	go server.ListenAndServe()
 	defer server.Close()

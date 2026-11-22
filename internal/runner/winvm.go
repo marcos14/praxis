@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/deploy"
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/deploy"
+	"github.com/junsoft/praxis/internal/core"
 	"golang.org/x/crypto/ssh"
 	"io"
 	"net"
@@ -42,7 +42,7 @@ type WinVM struct {
 	User, Password           string
 	Boot                     time.Duration
 	// Hang is how long the heartbeat of a session job may stay unchanged before the VM is
-	// declared hung (ORCH_VM_HANG_MINUTES); zero means defaultHang.
+	// declared hung (PRAXIS_VM_HANG_MINUTES); zero means defaultHang.
 	Hang    time.Duration
 	Screens *ScreenHub // VMs in progress, watchable from the panel (screen.go); nil: none
 	// Channel is how the command reaches the guest: ChannelSSH (default) or ChannelSession.
@@ -81,8 +81,8 @@ const guestShare = `\\host.lan\Data`
 // The image keeps the installation settings it was created with; a different
 // VERSION or LANGUAGE makes the container reinstall Windows instead of booting.
 const vmEntry = `set -e
-img="/images/$ORCH_IMAGE"
-[ -f "$img/storage/data.qcow2" ] || { echo "imagem de VM nao encontrada: $ORCH_IMAGE"; exit 64; }
+img="/images/$PRAXIS_IMAGE"
+[ -f "$img/storage/data.qcow2" ] || { echo "imagem de VM nao encontrada: $PRAXIS_IMAGE"; exit 64; }
 if [ -f "$img/template.env" ]; then
   tr -d '\r' < "$img/template.env" | grep -E '^[A-Z][A-Z0-9_]*=[A-Za-z0-9._-]*$' > /tmp/template.env || true
   set -a; . /tmp/template.env; set +a
@@ -94,7 +94,7 @@ exec /usr/bin/tini -s /run/entry.sh`
 const guestCopy = ` /R:2 /W:2 /NFL /NDL /NJH /NJS /NP >nul`
 
 // guestScript wraps a job: workspace in and out, and the interface robot (deploy/robo) on
-// the PATH as the robo command. evidence is the folder robo writes to by default (ORCH_EVIDENCE).
+// the PATH as the robo command. evidence is the folder robo writes to by default (PRAXIS_EVIDENCE).
 func guestScript(evidence, body string) []byte {
 	lines := []string{
 		"@echo off",
@@ -104,9 +104,9 @@ func guestScript(evidence, body string) []byte {
 		"if errorlevel 8 (echo Falha ao copiar o workspace para a VM. & exit /b 90)",
 		`robocopy %S%\robo C:\w\robo /MIR` + guestCopy,
 		"if errorlevel 8 (echo Falha ao copiar o robo de testes para a VM. & exit /b 92)",
-		`set "ORCH_ROBO=C:\w\robo"`,
+		`set "PRAXIS_ROBO=C:\w\robo"`,
 		`set "PATH=C:\w\robo;%PATH%"`,
-		`set "ORCH_EVIDENCE=` + evidence + `"`,
+		`set "PRAXIS_EVIDENCE=` + evidence + `"`,
 		// The product's test environment (TestEnv.guestFile), read whole-line so values keep
 		// leading "=" and special characters; FOR values are not expanded again by cmd.
 		`if exist %S%\testenv.txt for /f "usebackq delims=" %%L in ("%S%\testenv.txt") do set "%%L"`,
@@ -127,10 +127,10 @@ var executeScript = guestScript(`C:\w\out\robo`, strings.Join([]string{
 	`robocopy %S%\input C:\w\input /E` + guestCopy,
 	`robocopy %S%\auth C:\w\auth /E` + guestCopy,
 	`if not exist C:\w\out mkdir C:\w\out`,
-	`set ORCH_INPUT=C:\w\input`,
-	`set ORCH_OUT=C:\w\out`,
-	`set ORCH_AUTH=C:\w\auth`,
-	`set ORCH_WORKSPACE=C:\w\workspace`,
+	`set PRAXIS_INPUT=C:\w\input`,
+	`set PRAXIS_OUT=C:\w\out`,
+	`set PRAXIS_AUTH=C:\w\auth`,
+	`set PRAXIS_WORKSPACE=C:\w\workspace`,
 	`node %S%\adapter.mjs`,
 	"set ARC=%ERRORLEVEL%",
 	`robocopy C:\w\out %S%\output /E` + guestCopy,
@@ -150,8 +150,8 @@ var checkScript = guestScript(`C:\w\workspace\`+core.EvidenceDir, `call %S%\chec
 var sessionScript = []byte(strings.Join([]string{
 	"@echo off",
 	"chcp 65001 >nul",
-	"title Orquestrador",
-	"echo Executando o trabalho do orquestrador; a saida segue para o controlador.",
+	"title Praxis",
+	"echo Executando o trabalho do Praxis; a saida segue para o controlador.",
 	"set S=" + guestShare,
 	`cd /d C:\`,
 	`if not exist C:\w mkdir C:\w`,
@@ -199,7 +199,7 @@ func (w *WinVM) ensureKVM(ctx context.Context) error {
 
 func (w *WinVM) launch(ctx context.Context, name, image string, share Share) (Guest, func(), error) {
 	if w.ImagesDir == "" {
-		return nil, nil, errors.New("execução Windows não configurada: defina ORCH_VM_IMAGES_DIR")
+		return nil, nil, errors.New("execução Windows não configurada: defina PRAXIS_VM_IMAGES_DIR")
 	}
 	if strings.ContainsAny(w.ImagesDir, ",\r\n") {
 		return nil, nil, errors.New("pasta de imagens de VM contém caracteres não suportados")
@@ -218,9 +218,9 @@ func (w *WinVM) launch(ctx context.Context, name, image string, share Share) (Gu
 	if err := os.MkdirAll(storage, 0700); err != nil {
 		return nil, nil, err
 	}
-	args := []string{"run", "-d", "--name", name, "--label", "orquestrador.instance=" + w.Instance,
+	args := []string{"run", "-d", "--name", name, "--label", "praxis.instance=" + w.Instance,
 		"--device", "/dev/kvm", "--device", "/dev/net/tun", "--cap-add", "NET_ADMIN",
-		"--env", "ORCH_IMAGE=" + image, "--env", "DISK_FMT=qcow2",
+		"--env", "PRAXIS_IMAGE=" + image, "--env", "DISK_FMT=qcow2",
 		"--mount", "type=bind,source=" + w.ImagesDir + ",target=/images,readonly"}
 	if w.Network != "" {
 		args = append(args, "--network", w.Network)
@@ -322,7 +322,7 @@ func (w *WinVM) awaitSession(ctx context.Context, name, dir string) error {
 			up = time.Now()
 		}
 		if !up.IsZero() && time.Since(up) > sessionGrace {
-			return fmt.Errorf("a imagem não tem o agente de sessão: o Windows respondeu, mas o marcador de pronto (session.ready) não apareceu em %s; prepare a imagem com o prepare-runner.cmd atual ou use ORCH_VM_CHANNEL=ssh", sessionGrace)
+			return fmt.Errorf("a imagem não tem o agente de sessão: o Windows respondeu, mas o marcador de pronto (session.ready) não apareceu em %s; prepare a imagem com o prepare-runner.cmd atual ou use PRAXIS_VM_CHANNEL=ssh", sessionGrace)
 		}
 		select {
 		case <-ctx.Done():
@@ -335,6 +335,10 @@ func (w *WinVM) awaitSession(ctx context.Context, name, dir string) error {
 	}
 }
 
+// sessionTaskQuery shows the logon task of the session agent. It finds the task by what it
+// runs, not by its name: images prepared before the project was renamed carry another name.
+const sessionTaskQuery = `powershell -NoProfile -Command "$t = Get-ScheduledTask | Where-Object { $_.Actions.Arguments -like '*session-agent.cmd*' }; if ($t) { $t | ForEach-Object { schtasks /query /tn ($_.TaskPath + $_.TaskName) /v /fo list } } else { 'nenhuma tarefa agendada executa session-agent.cmd' }"`
+
 // diagnosticCommand explains, over SSH, why the session agent did not take the job or
 // why the job hangs: sessions, the agent's task and log, the processes of the desktop
 // session with their command lines (what the job is running or waiting on) and the share
@@ -345,7 +349,7 @@ var diagnosticCommand = strings.Join([]string{
 	"echo == processos da sessao 1",
 	`powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter 'SessionId=1' | Sort-Object ProcessId | Format-Table ProcessId,ParentProcessId,Name,CommandLine -AutoSize | Out-String -Stream -Width 300 | ForEach-Object { $_.TrimEnd() }"`,
 	"echo == compartilhamento", "dir " + guestShare,
-	"echo == tarefa do agente de sessao", `schtasks /query /tn "Orquestrador Sessao" /v /fo list`,
+	"echo == tarefa do agente de sessao", sessionTaskQuery,
 	"echo == log do agente de sessao", `type C:\OEM\session-agent.log`,
 	"echo == query session", "query session",
 }, " & ")
@@ -698,7 +702,7 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	name := "oh-" + w.Instance + "-vm-" + r.Run.ID
+	name := "praxis-" + w.Instance + "-vm-" + r.Run.ID
 	defer w.watchScreen(name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
 	err = w.run(ctx, name, r.Demand.Product.VMImage, share, 0, stream)
 	return collect(root, out, auth, stream, err, r)
@@ -727,8 +731,8 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 	}
 	stream := NewStream(TestEnvFrom(ctx).Values(), live)
 	if err == nil {
-		defer w.watchScreen("oh-"+w.Instance+"-vm-check-"+id, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
-		err = w.run(ctx, "oh-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}}, time.Duration(c.TimeoutSeconds)*time.Second, stream)
+		defer w.watchScreen("praxis-"+w.Instance+"-vm-check-"+id, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
+		err = w.run(ctx, "praxis-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}}, time.Duration(c.TimeoutSeconds)*time.Second, stream)
 	}
 	stream.Close()
 	result.Passed = err == nil

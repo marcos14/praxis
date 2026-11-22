@@ -4,16 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/api"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/engine"
-	"github.com/junsoft/orquestrador-harness/internal/forge"
-	"github.com/junsoft/orquestrador-harness/internal/gitops"
-	"github.com/junsoft/orquestrador-harness/internal/notify"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
-	"github.com/junsoft/orquestrador-harness/internal/security"
-	"github.com/junsoft/orquestrador-harness/internal/store"
-	"github.com/junsoft/orquestrador-harness/web"
+	"github.com/junsoft/praxis/internal/api"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/engine"
+	"github.com/junsoft/praxis/internal/forge"
+	"github.com/junsoft/praxis/internal/gitops"
+	"github.com/junsoft/praxis/internal/notify"
+	"github.com/junsoft/praxis/internal/runner"
+	"github.com/junsoft/praxis/internal/security"
+	"github.com/junsoft/praxis/internal/store"
+	"github.com/junsoft/praxis/web"
 	"log/slog"
 	"net/http"
 	"os"
@@ -33,13 +33,16 @@ func env(k, def string) string {
 }
 func main() {
 	if err := run(); err != nil {
-		slog.Error("orquestrador", "erro", err)
+		slog.Error("praxis", "erro", err)
 		os.Exit(1)
 	}
 }
 func run() error {
-	root, err := filepath.Abs(env("ORCH_DATA_DIR", "data"))
+	root, err := filepath.Abs(env("PRAXIS_DATA_DIR", "data"))
 	if err != nil {
+		return err
+	}
+	if err = legacy(root, os.Environ()); err != nil {
 		return err
 	}
 	if err = os.MkdirAll(root, 0700); err != nil {
@@ -50,12 +53,12 @@ func run() error {
 		return fmt.Errorf("outro controlador está usando esta pasta de dados: %w", err)
 	}
 	defer unlock()
-	s, err := store.Open(filepath.Join(root, "orquestrador.db"))
+	s, err := store.Open(filepath.Join(root, "praxis.db"))
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	v, err := security.NewVault(s, root, os.Getenv("ORCH_MASTER_KEY"))
+	v, err := security.NewVault(s, root, os.Getenv("PRAXIS_MASTER_KEY"))
 	if err != nil {
 		return err
 	}
@@ -64,9 +67,9 @@ func run() error {
 		return err
 	}
 	if count == 0 {
-		value := env("ORCH_BOOTSTRAP_TOKEN", security.Token())
+		value := env("PRAXIS_BOOTSTRAP_TOKEN", security.Token())
 		if len(value) < 24 {
-			return errors.New("ORCH_BOOTSTRAP_TOKEN deve ter ao menos 24 caracteres")
+			return errors.New("PRAXIS_BOOTSTRAP_TOKEN deve ter ao menos 24 caracteres")
 		}
 		_, err = s.DB.Exec("INSERT INTO tokens(id,name,hash,role,created) VALUES(?,?,?,?,?)", core.ID(), "Administrador inicial", security.Hash(value), "admin", core.Now())
 		if err != nil {
@@ -87,35 +90,35 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	docker := &runner.Docker{Root: root, HostRoot: os.Getenv("ORCH_HOST_DATA_DIR"), Instance: strings.TrimSpace(string(b))}
-	// Windows products run in disposable VMs cloned from images in ORCH_VM_IMAGES_DIR.
-	// ORCH_VM_CHANNEL=session runs on the VM desktop and needs an image with the session agent.
-	channel := env("ORCH_VM_CHANNEL", runner.ChannelSession)
+	docker := &runner.Docker{Root: root, HostRoot: os.Getenv("PRAXIS_HOST_DATA_DIR"), Instance: strings.TrimSpace(string(b))}
+	// Windows products run in disposable VMs cloned from images in PRAXIS_VM_IMAGES_DIR.
+	// PRAXIS_VM_CHANNEL=session runs on the VM desktop and needs an image with the session agent.
+	channel := env("PRAXIS_VM_CHANNEL", runner.ChannelSession)
 	if channel != runner.ChannelSSH && channel != runner.ChannelSession {
-		return fmt.Errorf("ORCH_VM_CHANNEL deve ser %s ou %s", runner.ChannelSSH, runner.ChannelSession)
+		return fmt.Errorf("PRAXIS_VM_CHANNEL deve ser %s ou %s", runner.ChannelSSH, runner.ChannelSession)
 	}
 	// The screens of the VMs in progress are watched from the panel, through the API only.
 	screens := &runner.ScreenHub{}
 	docker.Screens = screens // and the browser of web products in Linux containers
-	vm := &runner.WinVM{Root: root, HostRoot: docker.HostRoot, Instance: docker.Instance, ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: env("ORCH_VM_CONTAINER_IMAGE", "dockurr/windows"), Network: os.Getenv("ORCH_VM_NETWORK"), User: env("ORCH_VM_USER", "Docker"), Password: env("ORCH_VM_PASSWORD", "admin"), Channel: channel, Screens: screens}
+	vm := &runner.WinVM{Root: root, HostRoot: docker.HostRoot, Instance: docker.Instance, ImagesDir: os.Getenv("PRAXIS_VM_IMAGES_DIR"), Image: env("PRAXIS_VM_CONTAINER_IMAGE", "dockurr/windows"), Network: os.Getenv("PRAXIS_VM_NETWORK"), User: env("PRAXIS_VM_USER", "Docker"), Password: env("PRAXIS_VM_PASSWORD", "admin"), Channel: channel, Screens: screens}
 	// A session job whose heartbeat stops for this long is a hung VM (session channel only).
-	if n, err := strconv.Atoi(os.Getenv("ORCH_VM_HANG_MINUTES")); err == nil && n > 0 {
+	if n, err := strconv.Atoi(os.Getenv("PRAXIS_VM_HANG_MINUTES")); err == nil && n > 0 {
 		vm.Hang = time.Duration(n) * time.Minute
 	}
 	e := engine.New(s, v, &gitops.Git{Root: root}, &runner.Router{Linux: docker, Windows: vm}, forge.New(), root)
-	if n, err := strconv.Atoi(os.Getenv("ORCH_MAX_VMS")); err == nil && n > 0 {
+	if n, err := strconv.Atoi(os.Getenv("PRAXIS_MAX_VMS")); err == nil && n > 0 {
 		e.MaxVMs = n
 	}
 	// Notices: the link goes to the public URL only when it was set; the installation webhook
 	// holds the key of the space, so it leaves the environment of the child processes and the
 	// error never repeats it.
-	e.PublicURL = os.Getenv("ORCH_PUBLIC_URL")
-	if hook := os.Getenv("ORCH_NOTIFY_WEBHOOK"); hook != "" {
+	e.PublicURL = os.Getenv("PRAXIS_PUBLIC_URL")
+	if hook := os.Getenv("PRAXIS_NOTIFY_WEBHOOK"); hook != "" {
 		if err = notify.ValidateGoogleChat(hook); err != nil {
-			return fmt.Errorf("ORCH_NOTIFY_WEBHOOK: %w", err)
+			return fmt.Errorf("PRAXIS_NOTIFY_WEBHOOK: %w", err)
 		}
 		e.NotifyDefault = hook
-		os.Unsetenv("ORCH_NOTIFY_WEBHOOK")
+		os.Unsetenv("PRAXIS_NOTIFY_WEBHOOK")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -136,8 +139,8 @@ func run() error {
 			}
 		}
 	}()
-	address := env("ORCH_ADDR", "127.0.0.1:8095")
-	public := env("ORCH_PUBLIC_URL", "http://localhost:8095")
+	address := env("PRAXIS_ADDR", "127.0.0.1:8095")
+	public := env("PRAXIS_PUBLIC_URL", "http://localhost:8095")
 	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler(), Screens: screens}
 	server := &http.Server{Addr: address, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
 	errs := make(chan error, 1)

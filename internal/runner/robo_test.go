@@ -3,7 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/internal/core"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,7 +12,7 @@ import (
 )
 
 // Every boot receives the interface robot from the controller (not from the image), with
-// the command on the PATH and the evidence folder of the gate in ORCH_EVIDENCE.
+// the command on the PATH and the evidence folder of the gate in PRAXIS_EVIDENCE.
 func TestWindowsVMReceivesTheRobot(t *testing.T) {
 	w, _, _ := fakeVM(t, func(s Share, out io.Writer) error {
 		cmd, err := os.ReadFile(filepath.Join(s.Root, "robo", "robo.cmd"))
@@ -32,7 +32,7 @@ func TestWindowsVMReceivesTheRobot(t *testing.T) {
 		t.Fatal(res, err)
 	}
 	for script, evidence := range map[string]string{string(checkScript): `C:\w\workspace\` + core.EvidenceDir, string(executeScript): `C:\w\out\robo`} {
-		for _, want := range []string{`robocopy %S%\robo C:\w\robo /MIR`, `set "PATH=C:\w\robo;%PATH%"`, `set "ORCH_ROBO=C:\w\robo"`, `set "ORCH_EVIDENCE=` + evidence + `"`} {
+		for _, want := range []string{`robocopy %S%\robo C:\w\robo /MIR`, `set "PATH=C:\w\robo;%PATH%"`, `set "PRAXIS_ROBO=C:\w\robo"`, `set "PRAXIS_EVIDENCE=` + evidence + `"`} {
 			if !strings.Contains(script, want) {
 				t.Fatal("missing", want, script)
 			}

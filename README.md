@@ -27,8 +27,8 @@ docker compose stop controller
 Para desenvolvimento nativo, com Go 1.26 e Git:
 
 ~~~powershell
-docker build -f deploy/runner.Dockerfile -t orquestrador-runner:local .
-go run ./cmd/orquestrador
+docker build -f deploy/runner.Dockerfile -t praxis-runner:local .
+go run ./cmd/praxis
 ~~~
 
 O controlador nativo usa data/ e escuta somente em 127.0.0.1:8095.
@@ -86,7 +86,7 @@ o arquivo auth.json completo:
 
 ~~~powershell
 # Execute em um terminal dedicado à configuração desta conta.
-$env:CODEX_HOME = Join-Path $env:USERPROFILE '.codex-orquestrador-conta1'
+$env:CODEX_HOME = Join-Path $env:USERPROFILE '.codex-praxis-conta1'
 codex -c cli_auth_credentials_store=file login --device-auth
 # Importe o auth.json desse diretório no formulário do agente.
 ~~~
@@ -226,7 +226,7 @@ impacto à vista, e não como aceite apressado no fim.
 - **Critério:** correção faz o código cumprir a regra que já existe; mudança de regra
   altera o resultado esperado para entradas válidas, validações, valores padrão,
   permissões, fórmulas, fluxos ou mensagens que expressam política. O critério de cada
-  produto fica em `.orquestrador/instrucoes.md`; o prompt manda usá-lo quando existir.
+  produto fica em `.praxis/instrucoes.md`; o prompt manda usá-lo quando existir.
   Na dúvida, "uncertain".
 - **Bloqueio:** "yes" ou "uncertain" num parecer aprovado deixa a demanda em
   `rule_blocked`, na coluna da etapa que bloqueou (Análise de produto ou Homologando), com
@@ -347,20 +347,20 @@ webhook é segredo (a URL leva a chave e o token do espaço): vai para o cofre, 
 nunca volta em consulta, evento, log ou mensagem de erro. Vazio mantém o atual; "Remover o
 webhook deste produto" apaga. Só é aceita a URL `https://chat.googleapis.com/v1/spaces/.../messages?key=...&token=...`.
 Os estados vêm todos marcados; nenhum listado na API equivale a todos. Produto sem webhook
-próprio usa o da instalação (ORCH_NOTIFY_WEBHOOK), com o filtro de estados do produto; sem
+próprio usa o da instalação (PRAXIS_NOTIFY_WEBHOOK), com o filtro de estados do produto; sem
 nenhum dos dois, nada é enviado. Webhook e estados valem do **cadastro atual**, como o
 ambiente de teste: uma troca vale para as demandas em andamento. "Enviar aviso de teste"
 manda uma mensagem ao webhook já salvo e mostra o resultado.
 
 A mensagem é texto simples: estado, título, produto, tipo, etapa, motivo (até 1.000
-caracteres) e o link `ORCH_PUBLIC_URL/#/demands/ID`. Sem ORCH_PUBLIC_URL definida, vai o ID
+caracteres) e o link `PRAXIS_PUBLIC_URL/#/demands/ID`. Sem PRAXIS_PUBLIC_URL definida, vai o ID
 da demanda no lugar do link. Exemplo:
 
 ```
 *Bloqueada: muda regra de negócio*: Desconto do atacado errado
 Produto: ERP · Tipo: Correção · Etapa: Análise de produto
 Motivo: Bloqueada na análise de produto: a correção muda regra de negócio (muda). Atacado passa a 15%
-<https://orquestrador.exemplo/#/demands/0f3c…|Abrir a demanda>
+<https://praxis.exemplo/#/demands/0f3c…|Abrir a demanda>
 ```
 
 O motivo é o mesmo texto do evento, já mascarado, e também passa pelo mascaramento com os
@@ -372,7 +372,7 @@ falha no envio nunca muda a demanda. No encerramento, o controlador espera até 
 avisos pendentes e cancela o resto. Situações calculadas só no quadro (sem conta disponível,
 produto inativo) não são transições gravadas e não geram aviso.
 
-## Configuração do produto no repositório (.orquestrador)
+## Configuração do produto no repositório (.praxis)
 
 A plataforma atende produtos diferentes (ERP em Delphi, Gourmet, futuramente C# e web).
 A regra é: **o que orienta e ajuda fica numa pasta dentro do repositório do produto; o que
@@ -380,7 +380,7 @@ fiscaliza e o que é segredo fica na plataforma.** Assim as instruções e skill
 versionadas junto com o código, passam por revisão no PR, podem ser criadas e ajustadas
 por pessoas e agentes durante o desenvolvimento, e o cadastro no painel fica menor.
 
-| No repositório (`.orquestrador/`) | Na plataforma (cadastro do produto) |
+| No repositório (`.praxis/`) | Na plataforma (cadastro do produto) |
 |---|---|
 | Instruções do produto (`instrucoes.md`) | Verificações obrigatórias (gates) |
 | Skills: roteiros, referências e scripts (`skills/<nome>/`) | Padrões de arquivos que o testador pode alterar |
@@ -392,7 +392,7 @@ O campo **Instruções do produto** do cadastro continua valendo, como complemen
 Exemplo (o mesmo em internal/repoconfig/testdata/exemplo, usado nos testes):
 
 ~~~text
-.orquestrador/
+.praxis/
 ├── instrucoes.md              instruções para todas as etapas
 ├── ambiente-teste.env         variáveis do ambiente de teste: nomes e descrições, sem valores
 └── skills/
@@ -474,7 +474,7 @@ um valor (de 8 caracteres ou mais) é recusada. O prompt lista só os nomes, com
 do `ambiente-teste.env`, e aponta os descritos no repositório que não estão cadastrados.
 As variáveis valem do **cadastro atual** do produto, não do snapshot da demanda: trocar
 uma senha ou incluir uma variável vale para a próxima etapa, sem recriar demandas. Nomes
-de sistema e da plataforma são recusados (PATH, HOME, TEMP, `ORCH_*`, `CLAUDE*`, `GIT_*`
+de sistema e da plataforma são recusados (PATH, HOME, TEMP, `PRAXIS_*`, `CLAUDE*`, `GIT_*`
 etc.). Limites: valores com até 4 caracteres não são mascarados; prints e outros arquivos
 binários não são inspecionados; o robô não deve registrar senhas no log (use as variáveis
 sem imprimi-las).
@@ -488,7 +488,7 @@ a pasta do repositório dele).
 **Preparar um repositório para virar produto.** A skill [skills/preparar-produto](skills/preparar-produto/SKILL.md)
 leva um agente (Claude Code, Codex ou outro) a analisar um repositório e gerar a proposta de
 cadastro (textos campo a campo com os rótulos do painel e o JSON de `POST /api/v1/products`,
-fora do Git), a pasta `.orquestrador` vinculando a orientação que o repositório já tem, e as
+fora do Git), a pasta `.praxis` vinculando a orientação que o repositório já tem, e as
 propostas de build, testes e `.gitignore` que tornam as verificações possíveis, sem alterar
 código de produção nem commitar. A pasta é autossuficiente (contrato da plataforma,
 modelos e scripts de levantamento e conferência em Node): copie-a para o repositório ou
@@ -512,7 +512,7 @@ Comandos não devem alterar arquivos versionáveis. Todos os gates são obrigat�
 
 A imagem padrão contém Node 24, Go 1.26, Python 3 e Playwright/Chromium.
 deploy/runner-java.Dockerfile exemplifica Java/Maven. Imagens próprias precisam preservar
-Node, o adaptador /opt/orchestrator/adapter.mjs e usuário uid 1000.
+Node, o adaptador /opt/praxis/adapter.mjs e usuário uid 1000.
 Cada produto precisa de ambiente de teste configurado; não há conexão automática a produção.
 
 ### Testes de navegação web (navegar)
@@ -537,7 +537,7 @@ navegar executar --servidor "node servidor.js" --url http://127.0.0.1:3000 teste
   mostra a configuração da plataforma e as variáveis que ela lê.
 - **Servidor da aplicação:** sobe e desce pelo `webServer` do Playwright (na configuração do
   produto ou com `--servidor`/`--url`); nada fica rodando entre comandos do gate.
-- **Evidências** em ORCH_EVIDENCE (que o controlador recolhe para `gates/NN-nome/`):
+- **Evidências** em PRAXIS_EVIDENCE (que o controlador recolhe para `gates/NN-nome/`):
   `xunit.xml`, `relatorio/index.html` (relatório HTML do Playwright, com trace e vídeo das
   falhas), `prints/` (um print do estado final de cada caso e um em toda falha, com `FALHA`
   no nome), `resumo.json` e `resumo.txt`, no mesmo formato do robo. Volume contido: até 20
@@ -555,7 +555,7 @@ navegar executar --servidor "node servidor.js" --url http://127.0.0.1:3000 teste
   sem janela.
 - **Imagem e entrega:** a imagem padrão traz Node, `@playwright/test` 1.58.2, Chromium e o
   Xvnc; o controlador entrega a ferramenta a cada execução (somente leitura em
-  `/opt/orchestrator/navegador`), então ela evolui sem imagem nova. Se o produto instalar o
+  `/opt/praxis/navegador`), então ela evolui sem imagem nova. Se o produto instalar o
   próprio `@playwright/test`, o `navegar` usa o dele; prefira a versão da imagem, porque com
   outra o Chromium daquela versão é baixado na execução (rede, cerca de 600 MB em
   node_modules/.cache). Firefox e WebKit não estão na imagem. Imagens próprias de produto precisam do
@@ -584,7 +584,7 @@ automática, a suspensão e a proteção de tela, e instala o **agente de sessã
 compartilhamento). Pode ser executado de novo numa imagem já preparada. A pasta das
 imagens é IMAGES_DIR em deploy/windows/config.env.
 
-**Canal de execução** (ORCH_VM_CHANNEL). Com `session`, etapas e verificações rodam na
+**Canal de execução** (PRAXIS_VM_CHANNEL). Com `session`, etapas e verificações rodam na
 área de trabalho do usuário que o Windows loga automaticamente no boot: programas com
 janela aparecem, automação de interface e capturas de tela funcionam. O controlador
 grava o trabalho no compartilhamento antes de subir a VM; o agente de sessão (tarefa
@@ -611,7 +611,7 @@ janela nova nem roubo de foco) que regrava a cada 5 s um contador em `session.al
 compartilhamento, com ou sem saída do comando, e para quando o código de saída aparece.
 O controlador só verifica que o conteúdo mudou entre leituras, medindo o tempo pelo
 próprio relógio (o relógio do Windows na VM difere do host, em geral por horas, e para
-num congelamento). Sinal parado por mais de ORCH_VM_HANG_MINUTES depois de o agente de
+num congelamento). Sinal parado por mais de PRAXIS_VM_HANG_MINUTES depois de o agente de
 sessão assumir: o controlador declara **"VM travada: sem sinal de vida há N min"**, coleta
 o diagnóstico, destrói a VM e falha a etapa ou a verificação, sem esperar o limite de
 tempo. Uma compilação longa e silenciosa não é afetada. VM travada é falha de
@@ -630,20 +630,20 @@ produzem um disco único, mesmo quando a origem é uma sobreposição sobre outr
 **2. Apontar o controlador** para a mesma pasta, em .env (Docker) ou no ambiente:
 
 ~~~
-ORCH_VM_IMAGES_DIR=D:/Windows_vm
+PRAXIS_VM_IMAGES_DIR=D:/Windows_vm
 ~~~
 
 **3. Cadastrar o produto** com plataforma Windows e o nome da imagem (delphi-12).
 
 | Variável | Padrão | Uso |
 |---|---|---|
-| ORCH_VM_IMAGES_DIR | vazio (desativado) | Pasta das imagens, como o daemon Docker a enxerga |
-| ORCH_MAX_VMS | 2 | Demandas Windows simultâneas; cada VM usa a RAM/CPU do template |
-| ORCH_VM_USER / ORCH_VM_PASSWORD | Docker / admin | Usuário do Windows criado pelo template |
-| ORCH_VM_NETWORK | vazio | Rede Docker entre controlador e VMs; o compose já define |
-| ORCH_VM_CONTAINER_IMAGE | dockurr/windows | Imagem do container que hospeda a VM |
-| ORCH_VM_CHANNEL | session | `session` (área de trabalho; exige o agente de sessão na imagem) ou `ssh` (sessão 0, para imagens sem o agente) |
-| ORCH_VM_HANG_MINUTES | 5 | Minutos sem sinal de vida para declarar a VM travada (canal `session`) |
+| PRAXIS_VM_IMAGES_DIR | vazio (desativado) | Pasta das imagens, como o daemon Docker a enxerga |
+| PRAXIS_MAX_VMS | 2 | Demandas Windows simultâneas; cada VM usa a RAM/CPU do template |
+| PRAXIS_VM_USER / PRAXIS_VM_PASSWORD | Docker / admin | Usuário do Windows criado pelo template |
+| PRAXIS_VM_NETWORK | vazio | Rede Docker entre controlador e VMs; o compose já define |
+| PRAXIS_VM_CONTAINER_IMAGE | dockurr/windows | Imagem do container que hospeda a VM |
+| PRAXIS_VM_CHANNEL | session | `session` (área de trabalho; exige o agente de sessão na imagem) ou `ssh` (sessão 0, para imagens sem o agente) |
+| PRAXIS_VM_HANG_MINUTES | 5 | Minutos sem sinal de vida para declarar a VM travada (canal `session`) |
 
 As verificações do produto são executadas pelo **cmd**, dentro de C:\w\workspace,
 como um arquivo .cmd: várias linhas são aceitas e o código de saída decide o gate.
@@ -683,9 +683,9 @@ resumo e sai com código diferente de zero se algum caso falhou. `robo inspecion
 App.exe` mostra o que o robô enxerga em cada janela; `robo palavras` lista as palavras-chave.
 Chame-o com `call` dentro do comando do gate (é um .cmd).
 
-**Contrato de evidência** (vale para qualquer ferramenta): o gate recebe em ORCH_EVIDENCE uma
-pasta (no Windows, `C:\w\workspace\.orquestrador-evidencias`; no Linux,
-`/workspace/.orquestrador-evidencias`). Ao fim de cada gate o controlador move o que estiver
+**Contrato de evidência** (vale para qualquer ferramenta): o gate recebe em PRAXIS_EVIDENCE uma
+pasta (no Windows, `C:\w\workspace\.praxis-evidencias`; no Linux,
+`/workspace/.praxis-evidencias`). Ao fim de cada gate o controlador move o que estiver
 nela para os artefatos da execução de testes, em `gates/NN-nome/`, e põe o `resumo.txt` na
 saída do gate se a ferramenta não o imprimiu. A pasta nunca conta como alteração do produto.
 O robo grava ali xunit.xml (resultado por caso), resumo.json e resumo.txt, log.html,
@@ -707,7 +707,7 @@ transferência de quem assiste nunca chegam à VM. Qualquer papel, inclusive vie
 (veja as pendências de acesso em docs/ARQUITETURA.md: a tela pode mostrar dados do
 ambiente de teste). Nenhuma porta da VM fica exposta na rede: no controlador nativo a porta
 VNC do container é publicada só em 127.0.0.1, como o SSH; no compose, o controlador usa a
-rede interna ORCH_VM_NETWORK. Com ORCH_VM_CHANNEL=ssh a tela existe, mas o trabalho roda
+rede interna PRAXIS_VM_NETWORK. Com PRAXIS_VM_CHANNEL=ssh a tela existe, mas o trabalho roda
 na sessão 0 e não aparece nela.
 
 Requisitos e limites: virtualização (KVM) no host Docker; a VM tem saída de rede e o
@@ -799,7 +799,7 @@ saneado e leva o número da imagem e a extensão do tipo real. As imagens são g
 de a devolução ser registrada; devolução recusada não deixa arquivo.
 
 ~~~bash
-curl -X POST "$ORCH/api/v1/demands/ID/proposal/return" -H "Authorization: Bearer $TOKEN" \
+curl -X POST "$PRAXIS/api/v1/demands/ID/proposal/return" -H "Authorization: Bearer $TOKEN" \
   -F 'text=A coluna de comissão precisa ficar ao lado do total, como no print.' \
   -F 'visual_proposal=true' -F 'images=@print.png'
 ~~~
@@ -861,7 +861,7 @@ zip no campo `attachment`. A demanda e o anexo são gravados juntos: um agente n
 começa sem o anexo. Idempotency-Key considera também o conteúdo do zip.
 
 ~~~bash
-curl -X POST https://orquestrador.exemplo/api/v1/demands \
+curl -X POST https://praxis.exemplo/api/v1/demands \
   -H "Authorization: Bearer CHAVE" \
   -H "Idempotency-Key: minha-demanda-124" \
   -F 'demand={"product_id":"ID_DO_PRODUTO","kind":"bug","title":"Erro 500 ao salvar pedido","description":"Logs e print no anexo."};type=application/json' \
@@ -874,7 +874,7 @@ Enquanto a demanda está no Backlog, o anexo pode ser incluído ou trocado
 fica preservado como o pedido. Cada inclusão, troca ou remoção entra na linha do tempo com
 o nome de quem agiu. GET na mesma rota baixa o zip; GET /api/v1/limits informa os limites.
 
-Validação no envio: zip legível e sem senha; até ORCH_ATTACHMENT_MAX_MB (padrão 50 MB)
+Validação no envio: zip legível e sem senha; até PRAXIS_ATTACHMENT_MAX_MB (padrão 50 MB)
 compactado, cinco vezes esse valor descompactado e 500 arquivos. São recusados caminhos
 absolutos ou com "..", links simbólicos, nomes repetidos (ignorando maiúsculas), nomes
 inválidos no Windows (CON, NUL, `: * ? " < > |`, ponto ou espaço no fim) e caminhos com
@@ -948,7 +948,7 @@ quando há webhook) e `notify_states`.
 
 - SQLite WAL e um controlador. Concorrência global de quatro demandas, também limitada
   pelo produto e pela disponibilidade de contas. Uma conta por etapa simultânea.
-- Faça backup consistente do banco **e de master.key**, ou configure ORCH_MASTER_KEY
+- Faça backup consistente do banco **e de master.key**, ou configure PRAXIS_MASTER_KEY
   como base64 de 32 bytes em um cofre externo. Sem a chave, segredos não são recuperáveis.
 - Containers: uid 1000, sem capabilities/socket Docker, raiz somente leitura,
   tmpfs temporário e limites de CPU, memória e processos.
@@ -960,17 +960,39 @@ quando há webhook) e `notify_states`.
   automática. As cópias do repositório de cada execução são apagadas quando ela termina
   e na recuperação após reinício.
 - Anexos ficam em data/attachments/ID-DA-DEMANDA (fora do banco); inclua a pasta no
-  backup. ORCH_ATTACHMENT_MAX_MB (padrão 50) limita o zip enviado. Os prints das
+  backup. PRAXIS_ATTACHMENT_MAX_MB (padrão 50) limita o zip enviado. Os prints das
   devoluções ficam na mesma pasta, em devolucoes/. As telas da proposta visual ficam nos
   artefatos da execução de análise (data/runs/ID/output/proposta-visual): também entram
   no backup.
 - HTTP fica no loopback por padrão. Para acesso em rede, use proxy TLS e
-  ORCH_PUBLIC_URL=https://...; o cookie passa a usar Secure. ORCH_PUBLIC_URL também é o
+  PRAXIS_PUBLIC_URL=https://...; o cookie passa a usar Secure. PRAXIS_PUBLIC_URL também é o
   endereço do link nos avisos.
-- ORCH_NOTIFY_WEBHOOK (opcional): webhook do Google Chat usado pelos produtos sem webhook
+- PRAXIS_NOTIFY_WEBHOOK (opcional): webhook do Google Chat usado pelos produtos sem webhook
   próprio. Mesma validação do cadastro; inválido, o controlador não inicia, e o erro não
   repete a URL. É lido na partida e retirado do ambiente dos processos filhos. Nunca vai
   para log.
+
+### Instalação criada antes da troca de nome
+
+Até 2026-11-22 os identificadores eram `orquestrador` e `ORCH_`. Para trazer uma instalação
+daquela época, com o controlador parado:
+
+1. Renomeie `data/orquestrador.db` para `data/praxis.db` (e os arquivos `-wal` e `-shm`, se
+   existirem). `master.key`, `instance`, anexos e execuções não mudam.
+2. Troque o prefixo `ORCH_` por `PRAXIS_` no .env e nos scripts de partida.
+3. Construa as imagens com os nomes novos (`praxis-runner:local`, `praxis-controller:local`)
+   e troque "Imagem Docker de execução" nos produtos Linux que apontam para
+   `orquestrador-runner:local`. Imagens próprias derivadas do runner precisam ser
+   reconstruídas: o adaptador passou a ficar em `/opt/praxis`.
+4. Nos repositórios dos produtos, renomeie a pasta `.orquestrador` para `.praxis` e, onde
+   houver, `ORCH_EVIDENCE` e as demais variáveis `ORCH_` em scripts e suítes de teste.
+
+O controlador não inicia enquanto houver variável `ORCH_*` definida ou `orquestrador.db` sem
+`praxis.db` na pasta de dados, e diz o que renomear. Demanda aberta antes da troca guarda a
+imagem antiga no produto congelado: crie de novo as demandas Linux que ainda não terminaram.
+Imagens de VM Windows continuam válidas sem novo preparo. As chaves de acesso emitidas antes
+continuam valendo; o painel pede a chave de novo uma vez, porque o cookie de sessão mudou de
+nome.
 
 ## Testes
 
@@ -983,24 +1005,24 @@ node --check web/app.js
 node --check deploy/adapter.mjs
 
 # Integração real Docker/Git/adaptadores/gates, sem consumo de contas.
-docker build -f deploy/runner.Dockerfile -t orquestrador-runner:local .
-docker build -f test/runner.Dockerfile -t orquestrador-runner:test .
-$env:ORCH_DOCKER_TEST='1'
+docker build -f deploy/runner.Dockerfile -t praxis-runner:local .
+docker build -f test/runner.Dockerfile -t praxis-runner:test .
+$env:PRAXIS_DOCKER_TEST='1'
 go test -v ./internal/engine -run TestDockerPipeline -count=1
-# Inclui TestDockerPipelineInputs: anexo, .orquestrador e skills, ambiente de teste
+# Inclui TestDockerPipelineInputs: anexo, .praxis e skills, ambiente de teste
 # mascarado e evidências de gate, em containers reais.
 
 # Gate de Navegação real (navegar + Playwright + tela ao vivo) no produto web de exemplo
-# (internal/runner/testdata/web); $env:ORCH_DOCKER_TEST_EVIDENCE='<pasta>' guarda evidências
+# (internal/runner/testdata/web); $env:PRAXIS_DOCKER_TEST_EVIDENCE='<pasta>' guarda evidências
 # e quadros da tela:
 go test -v ./internal/runner -run TestDockerBrowserGate -count=1
 # Testes do navegar sem navegador (configuração, resumo, limite de prints):
 node --test deploy/navegador/tests/navegador.test.cjs
 # Tela do navegador no painel: controlador de teste (API, painel, motor e containers reais;
-# etapas com o harness falso da imagem de teste) em ORCH_ADDR, e o navegador do teste:
-$env:ORCH_SCREEN_BROWSER_REAL='1'; $env:ORCH_DATA_DIR='<pasta nova>'; $env:ORCH_ADDR='127.0.0.1:18100'
+# etapas com o harness falso da imagem de teste) em PRAXIS_ADDR, e o navegador do teste:
+$env:PRAXIS_SCREEN_BROWSER_REAL='1'; $env:PRAXIS_DATA_DIR='<pasta nova>'; $env:PRAXIS_ADDR='127.0.0.1:18100'
 go test -v ./internal/api -run TestScreenRealBrowser -count=1 -timeout 30m
-$env:NODE_PATH='<pasta>\node_modules'; node test/screen-web.cjs $env:ORCH_DATA_DIR http://127.0.0.1:18100 <capturas>
+$env:NODE_PATH='<pasta>\node_modules'; node test/screen-web.cjs $env:PRAXIS_DATA_DIR http://127.0.0.1:18100 <capturas>
 ~~~
 
 go test também roda o adaptador com node sobre saídas gravadas de Claude (stream-json) e
@@ -1019,28 +1041,28 @@ Chamadas pagas a modelos e PRs reais dependem das contas configuradas.
 
 ~~~powershell
 # VMs Windows reais, sem consumo de contas. Requer uma imagem preparada.
-$env:ORCH_WINVM_TEST='1'; $env:ORCH_VM_IMAGES_DIR='D:/Windows_vm'; $env:ORCH_VM_TEST_IMAGE='win11-runner'
+$env:PRAXIS_WINVM_TEST='1'; $env:PRAXIS_VM_IMAGES_DIR='D:/Windows_vm'; $env:PRAXIS_VM_TEST_IMAGE='win11-runner'
 go test -v ./internal/runner -run TestWindowsVMReal -count=1 -timeout 30m
-# Canal de sessão: $env:ORCH_VM_TEST_CHANNEL='session' no teste acima; janela e captura de tela:
+# Canal de sessão: $env:PRAXIS_VM_TEST_CHANNEL='session' no teste acima; janela e captura de tela:
 go test -v ./internal/runner -run TestWindowsVMDesktop -count=1 -timeout 30m
-# Diagnóstico de imagem sem agente de sessão: $env:ORCH_VM_TEST_OLD_IMAGE='<imagem antiga>'
+# Diagnóstico de imagem sem agente de sessão: $env:PRAXIS_VM_TEST_OLD_IMAGE='<imagem antiga>'
 go test -v ./internal/runner -run TestWindowsVMSessionWithoutAgent -count=1 -timeout 30m
 # Robô de navegação numa aplicação Delphi (imagem com Delphi e agente de sessão);
-# $env:ORCH_VM_TEST_EVIDENCE='<pasta>' guarda prints e relatórios:
-$env:ORCH_VM_TEST_IMAGE='delphi12-session'
+# $env:PRAXIS_VM_TEST_EVIDENCE='<pasta>' guarda prints e relatórios:
+$env:PRAXIS_VM_TEST_IMAGE='delphi12-session'
 go test -v ./internal/runner -run TestWindowsVMRobo -count=1 -timeout 40m
 # Sinal de vida (canal de sessão, limite de 1 min no teste): gate silencioso não é
 # interrompido; VM congelada com docker pause é declarada travada e removida:
-$env:ORCH_VM_TEST_IMAGE='delphi12-v2'
+$env:PRAXIS_VM_TEST_IMAGE='delphi12-v2'
 go test -v ./internal/runner -run TestWindowsVMHeartbeat -count=1 -timeout 40m
 # Tela da VM no painel: controlador de teste (API, painel, motor e VM reais; etapas com
-# harness falso) em ORCH_ADDR; o gate abre uma janela que conta teclas e cliques.
-$env:ORCH_SCREEN_REAL='1'; $env:ORCH_VM_TEST_IMAGE='delphi12-v2'; $env:ORCH_DATA_DIR='<pasta nova>'
-$env:ORCH_ADDR='127.0.0.1:18098'; $env:ORCH_PUBLIC_URL='http://127.0.0.1:18098'
+# harness falso) em PRAXIS_ADDR; o gate abre uma janela que conta teclas e cliques.
+$env:PRAXIS_SCREEN_REAL='1'; $env:PRAXIS_VM_TEST_IMAGE='delphi12-v2'; $env:PRAXIS_DATA_DIR='<pasta nova>'
+$env:PRAXIS_ADDR='127.0.0.1:18098'; $env:PRAXIS_PUBLIC_URL='http://127.0.0.1:18098'
 go test -v ./internal/api -run TestScreenRealVM -count=1 -timeout 60m
 # Em paralelo, o navegador (playwright-core e um Chrome local): clica em "Ver tela", envia
 # entrada pelo painel e o controle positivo direto no VNC (test/rawvnc.cjs):
-$env:NODE_PATH='<pasta>\node_modules'; node test/screen.cjs $env:ORCH_DATA_DIR http://127.0.0.1:18098 <capturas>
+$env:NODE_PATH='<pasta>\node_modules'; node test/screen.cjs $env:PRAXIS_DATA_DIR http://127.0.0.1:18098 <capturas>
 ~~~
 
 Os testes do núcleo do robô que não precisam de área de trabalho (.dfm, localizador com

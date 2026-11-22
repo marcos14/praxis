@@ -11,7 +11,7 @@ import (
 // guides the agents (instructions, skills, description of the test environment), versioned
 // and reviewed with the code. What enforces (gates, test patterns, limits) and what is
 // secret (values of the test environment) stays on the platform.
-const ConfigDir = ".orquestrador"
+const ConfigDir = ".praxis"
 
 // ConfigInputDir is the folder of the stage input with the copy of ConfigDir that the
 // stage follows: /input/configuracao in containers, C:\w\input\configuracao in Windows VMs.
@@ -41,7 +41,7 @@ var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 // script (S, RC, ARC) rely on: a product variable must never replace them.
 var reservedEnv = map[string]bool{"PATH": true, "PATHEXT": true, "HOME": true, "USER": true, "USERNAME": true, "USERPROFILE": true, "APPDATA": true, "LOCALAPPDATA": true, "PROGRAMDATA": true, "PROGRAMFILES": true, "SYSTEMROOT": true, "SYSTEMDRIVE": true, "WINDIR": true, "COMSPEC": true, "TEMP": true, "TMP": true, "TMPDIR": true, "PWD": true, "SHELL": true, "LANG": true, "CI": true, "DISABLE_AUTOUPDATER": true, "SSL_CERT_FILE": true, "HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true, "PSMODULEPATH": true, "PYTHONPATH": true, "PYTHONHOME": true, "GOROOT": true, "GOPATH": true, "GOFLAGS": true, "GOCACHE": true, "GOMODCACHE": true, "GOPROXY": true, "S": true, "RC": true, "ARC": true}
 
-var reservedEnvPrefixes = []string{"ORCH_", "CLAUDE", "ANTHROPIC_", "OPENAI_", "CODEX_", "GIT_", "NODE_", "NPM_", "DOCKER_", "PLAYWRIGHT_", "LD_"}
+var reservedEnvPrefixes = []string{"PRAXIS_", "CLAUDE", "ANTHROPIC_", "OPENAI_", "CODEX_", "GIT_", "NODE_", "NPM_", "DOCKER_", "PLAYWRIGHT_", "LD_"}
 
 // ValidateTestEnv checks the name and value of one test environment variable.
 func ValidateTestEnv(name, value string) error {

@@ -1,4 +1,4 @@
-module github.com/junsoft/orquestrador-harness
+module github.com/junsoft/praxis
 
 go 1.26.0
 

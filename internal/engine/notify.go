@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/notify"
-	"github.com/junsoft/orquestrador-harness/internal/security"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/notify"
+	"github.com/junsoft/praxis/internal/security"
 	"strings"
 	"time"
 )
@@ -24,7 +24,7 @@ var noticeStages = map[core.Stage]string{core.Analysis: "Análise de produto", c
 var noticeKinds = map[string]string{core.Bug: "Correção", core.Improvement: "Melhoria"}
 
 // ErrNoWebhook: neither the product nor the installation has a webhook for notices.
-var ErrNoWebhook = errors.New("nenhum webhook de avisos configurado neste produto nem na instalação (ORCH_NOTIFY_WEBHOOK)")
+var ErrNoWebhook = errors.New("nenhum webhook de avisos configurado neste produto nem na instalação (PRAXIS_NOTIFY_WEBHOOK)")
 
 // currentProduct is the product registration as it is now; a demand keeps its frozen copy only
 // as a fallback. Notices follow the current registration, like the Git credential and the test
@@ -152,7 +152,7 @@ func (e *Engine) TestNotice(ctx context.Context, productID, by string) (string, 
 }
 
 // noticeText is the plain text of a notice: state, title, product, kind, stage, reason and the
-// link to the demand page (its ID when ORCH_PUBLIC_URL is not set).
+// link to the demand page (its ID when PRAXIS_PUBLIC_URL is not set).
 func noticeText(d core.Demand, product, kind, reason, public string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "*%s*: %s\n", core.NoticeNames[kind], notify.Plain(d.Title))

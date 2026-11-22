@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/deploy"
+	"github.com/junsoft/praxis/deploy"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,8 +61,8 @@ func runAdapter(t *testing.T, harness, fixture string, extra ...string) adapterR
 	argsFile := filepath.Join(root, "args.json")
 	cmd := exec.Command(node, filepath.Join(root, "adapter.mjs"))
 	cmd.Env = append(os.Environ(), "PATH="+dirs["bin"]+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"ORCH_INPUT="+dirs["input"], "ORCH_OUT="+dirs["out"], "ORCH_AUTH="+dirs["auth"], "ORCH_WORKSPACE="+dirs["work"],
-		"ORCH_FAKE_FIXTURE="+fixturePath, "ORCH_FAKE_ARGS="+argsFile, "ORCH_FAKE_REPORT="+fixtureReport)
+		"PRAXIS_INPUT="+dirs["input"], "PRAXIS_OUT="+dirs["out"], "PRAXIS_AUTH="+dirs["auth"], "PRAXIS_WORKSPACE="+dirs["work"],
+		"PRAXIS_FAKE_FIXTURE="+fixturePath, "PRAXIS_FAKE_ARGS="+argsFile, "PRAXIS_FAKE_REPORT="+fixtureReport)
 	cmd.Env = append(cmd.Env, extra...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -222,7 +222,7 @@ func TestAdapterReportsHarnessFailures(t *testing.T) {
 	dir := t.TempDir()
 	broken := filepath.Join(dir, "broken.jsonl")
 	os.WriteFile(broken, []byte(`{"type":"result","subtype":"error_max_turns","is_error":true,"result":"limite de turnos","num_turns":50}`+"\n"), 0600)
-	run := runAdapter(t, "claude", "claude-stream.jsonl", "ORCH_FAKE_FIXTURE="+broken)
+	run := runAdapter(t, "claude", "claude-stream.jsonl", "PRAXIS_FAKE_FIXTURE="+broken)
 	if run.code != 1 || !strings.Contains(run.stderr, "Claude não retornou structured_output válido") {
 		t.Fatal(run.code, run.stderr)
 	}
@@ -235,7 +235,7 @@ func TestAdapterReportsHarnessFailures(t *testing.T) {
 	// Codex turn failure.
 	failed := filepath.Join(dir, "failed.jsonl")
 	os.WriteFile(failed, []byte(`{"type":"thread.started","thread_id":"x"}`+"\n"+`{"type":"turn.failed","error":{"message":"usage limit reached"}}`+"\n"), 0600)
-	run = runAdapter(t, "codex", "codex-exec.jsonl", "ORCH_FAKE_FIXTURE="+failed)
+	run = runAdapter(t, "codex", "codex-exec.jsonl", "PRAXIS_FAKE_FIXTURE="+failed)
 	if run.code != 1 {
 		t.Fatal(run.code, run.stderr)
 	}
@@ -243,7 +243,7 @@ func TestAdapterReportsHarnessFailures(t *testing.T) {
 	expectEvents(t, events, []string{"info/// Sessão Codex iniciada", "error/// usage limit reached", "error/// Codex reportou falha"}, run.stdout)
 
 	// Non-zero exit of the harness keeps its code and shows its stderr.
-	run = runAdapter(t, "codex", "codex-exec.jsonl", "ORCH_FAKE_EXIT=3")
+	run = runAdapter(t, "codex", "codex-exec.jsonl", "PRAXIS_FAKE_EXIT=3")
 	if run.code != 3 {
 		t.Fatal(run.code)
 	}

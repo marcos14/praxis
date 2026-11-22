@@ -6,13 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/junsoft/orquestrador-harness/internal/attachment"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/engine"
-	"github.com/junsoft/orquestrador-harness/internal/gitops"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
-	"github.com/junsoft/orquestrador-harness/internal/security"
-	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/praxis/internal/attachment"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/engine"
+	"github.com/junsoft/praxis/internal/gitops"
+	"github.com/junsoft/praxis/internal/runner"
+	"github.com/junsoft/praxis/internal/security"
+	"github.com/junsoft/praxis/internal/store"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -216,7 +216,7 @@ func dataRoot(t *testing.T, s *store.Store) string {
 }
 
 func TestAttachmentUploadIsValidated(t *testing.T) {
-	t.Setenv("ORCH_ATTACHMENT_MAX_MB", "1")
+	t.Setenv("PRAXIS_ATTACHMENT_MAX_MB", "1")
 	ts, s := apiFixture(t)
 	data := dataRoot(t, s)
 	p := createProduct(t, ts)

@@ -1,8 +1,8 @@
 package api
 
 import (
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/security"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/security"
 	"io/fs"
 	"mime"
 	"net/http"

@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/repoconfig"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
-	"github.com/junsoft/orquestrador-harness/internal/security"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/repoconfig"
+	"github.com/junsoft/praxis/internal/runner"
+	"github.com/junsoft/praxis/internal/security"
 	"strings"
 )
 

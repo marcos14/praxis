@@ -8,10 +8,10 @@ COPY deploy/robo ./deploy/robo
 COPY deploy/navegador ./deploy/navegador
 COPY internal ./internal
 COPY web ./web
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/orquestrador ./cmd/orquestrador
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/praxis ./cmd/praxis
 FROM docker:29-cli
 RUN apk add --no-cache git ca-certificates
-COPY --from=build /out/orquestrador /usr/local/bin/orquestrador
-ENV ORCH_DATA_DIR=/data ORCH_ADDR=0.0.0.0:8095
+COPY --from=build /out/praxis /usr/local/bin/praxis
+ENV PRAXIS_DATA_DIR=/data PRAXIS_ADDR=0.0.0.0:8095
 EXPOSE 8095
-ENTRYPOINT ["orquestrador"]
+ENTRYPOINT ["praxis"]

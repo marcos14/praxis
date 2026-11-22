@@ -2,8 +2,8 @@ package runner
 
 import (
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/attachment"
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/internal/attachment"
+	"github.com/junsoft/praxis/internal/core"
 	"strings"
 )
 

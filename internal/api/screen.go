@@ -2,7 +2,7 @@ package api
 
 import (
 	"errors"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
+	"github.com/junsoft/praxis/internal/runner"
 	"net/http"
 	"strconv"
 	"time"

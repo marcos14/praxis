@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/security"
+	"github.com/junsoft/praxis/internal/security"
 	"io"
 	"net/http"
 	"net/url"

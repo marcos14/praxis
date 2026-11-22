@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/internal/core"
 	"image"
 	"image/png"
 	"io"
@@ -19,15 +19,15 @@ import (
 	"time"
 )
 
-// realVM is the executor of the explicit VM tests. ORCH_VM_TEST_CHANNEL picks the channel
+// realVM is the executor of the explicit VM tests. PRAXIS_VM_TEST_CHANNEL picks the channel
 // (ssh when empty).
 func realVM(t *testing.T) (*WinVM, string) {
 	t.Helper()
-	root, err := os.MkdirTemp("", "orch-winvm-")
+	root, err := os.MkdirTemp("", "praxis-winvm-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &WinVM{Root: root, Instance: "test" + core.ID()[:8], ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: "dockurr/windows", User: "Docker", Password: "admin", Channel: os.Getenv("ORCH_VM_TEST_CHANNEL")}
+	w := &WinVM{Root: root, Instance: "test" + core.ID()[:8], ImagesDir: os.Getenv("PRAXIS_VM_IMAGES_DIR"), Image: "dockurr/windows", User: "Docker", Password: "admin", Channel: os.Getenv("PRAXIS_VM_TEST_CHANNEL")}
 	t.Cleanup(func() {
 		w.Recover(context.Background())
 		os.RemoveAll(root)
@@ -37,15 +37,15 @@ func realVM(t *testing.T) (*WinVM, string) {
 
 // Runs one product check against an image, to validate a gate command before registering
 // the product. A copy of the directory is the gate workspace; the evidence the gate leaves
-// (robo executar, for instance) is kept in ORCH_VM_TEST_EVIDENCE when set:
+// (robo executar, for instance) is kept in PRAXIS_VM_TEST_EVIDENCE when set:
 //
-//	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=<imagem>
-//	ORCH_VM_CHECK_DIR=<pasta do código> ORCH_VM_CHECK_FILE=<arquivo com o comando>
-//	[ORCH_VM_TEST_CHANNEL=session] [ORCH_VM_TEST_EVIDENCE=<pasta>]
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=<imagem>
+//	PRAXIS_VM_CHECK_DIR=<pasta do código> PRAXIS_VM_CHECK_FILE=<arquivo com o comando>
+//	[PRAXIS_VM_TEST_CHANNEL=session] [PRAXIS_VM_TEST_EVIDENCE=<pasta>]
 //	go test -v ./internal/runner -run TestWindowsVMCheck -count=1 -timeout 30m
 func TestWindowsVMCheck(t *testing.T) {
-	dir, file := os.Getenv("ORCH_VM_CHECK_DIR"), os.Getenv("ORCH_VM_CHECK_FILE")
-	if os.Getenv("ORCH_WINVM_TEST") != "1" || dir == "" || file == "" {
+	dir, file := os.Getenv("PRAXIS_VM_CHECK_DIR"), os.Getenv("PRAXIS_VM_CHECK_FILE")
+	if os.Getenv("PRAXIS_WINVM_TEST") != "1" || dir == "" || file == "" {
 		t.Skip("explicit Windows VM check; needs a prepared image, a directory and a command file")
 	}
 	command, err := os.ReadFile(file)
@@ -60,11 +60,11 @@ func TestWindowsVMCheck(t *testing.T) {
 	if err = os.CopyFS(gates, os.DirFS(dir)); err != nil {
 		t.Fatal(err)
 	}
-	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
-	// ORCH_VM_TEST_ENV="NOME=valor;OUTRA=valor" delivers test environment secrets to the
+	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("PRAXIS_VM_TEST_IMAGE")}}
+	// PRAXIS_VM_TEST_ENV="NOME=valor;OUTRA=valor" delivers test environment secrets to the
 	// gate; their values must reach the command and never appear in its stored output.
 	ctx, env := context.Background(), TestEnv{}
-	for _, pair := range strings.Split(os.Getenv("ORCH_VM_TEST_ENV"), ";") {
+	for _, pair := range strings.Split(os.Getenv("PRAXIS_VM_TEST_ENV"), ";") {
 		if name, value, ok := strings.Cut(pair, "="); ok {
 			env[name] = value
 		}
@@ -89,10 +89,10 @@ func TestWindowsVMCheck(t *testing.T) {
 	}
 }
 
-// keepTestEvidence copies the gate evidence and output to ORCH_VM_TEST_EVIDENCE, for a person
+// keepTestEvidence copies the gate evidence and output to PRAXIS_VM_TEST_EVIDENCE, for a person
 // to look at the screenshots and reports of a real run.
 func keepTestEvidence(t *testing.T, gates string, res core.CheckResult) {
-	keep := os.Getenv("ORCH_VM_TEST_EVIDENCE")
+	keep := os.Getenv("PRAXIS_VM_TEST_EVIDENCE")
 	if keep == "" {
 		return
 	}
@@ -111,16 +111,16 @@ func keepTestEvidence(t *testing.T, gates string, res core.CheckResult) {
 
 // Boots real disposable VMs. Requires Docker with KVM and a prepared image:
 //
-//	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=<imagem>
-//	[ORCH_VM_TEST_CHANNEL=session]
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=<imagem>
+//	[PRAXIS_VM_TEST_CHANNEL=session]
 //	go test -v ./internal/runner -run TestWindowsVMReal -count=1 -timeout 30m
 func TestWindowsVMReal(t *testing.T) {
-	if os.Getenv("ORCH_WINVM_TEST") != "1" {
+	if os.Getenv("PRAXIS_WINVM_TEST") != "1" {
 		t.Skip("explicit Windows VM integration test; needs a prepared image")
 	}
 	w, root := realVM(t)
-	t.Logf("channel %q, image %s", w.Channel, os.Getenv("ORCH_VM_TEST_IMAGE"))
-	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
+	t.Logf("channel %q, image %s", w.Channel, os.Getenv("PRAXIS_VM_TEST_IMAGE"))
+	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("PRAXIS_VM_TEST_IMAGE")}}
 	gates := filepath.Join(root, "runs", "r1", "gates")
 	os.MkdirAll(filepath.Join(gates, "src"), 0700)
 	os.WriteFile(filepath.Join(gates, "src", "entrada.txt"), []byte("conteudo-do-snapshot\r\n"), 0600)
@@ -154,7 +154,7 @@ func TestWindowsVMReal(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || res.Passed || strings.Contains(res.Output, "nunca") {
 		t.Fatal("time limit not enforced", err)
 	}
-	if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=orquestrador.instance="+w.Instance).Output(); strings.TrimSpace(string(out)) != "" {
+	if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=praxis.instance="+w.Instance).Output(); strings.TrimSpace(string(out)) != "" {
 		t.Fatal("VM container survived the time limit: " + string(out))
 	}
 
@@ -212,15 +212,15 @@ if (-not $w) { exit 5 }
 
 // The session channel runs gates on the desktop. Also measures how fast output arrives.
 //
-//	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=<imagem com agente de sessão>
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=<imagem com agente de sessão>
 //	go test -v ./internal/runner -run TestWindowsVMDesktop -count=1 -timeout 30m
 func TestWindowsVMDesktop(t *testing.T) {
-	if os.Getenv("ORCH_WINVM_TEST") != "1" {
+	if os.Getenv("PRAXIS_WINVM_TEST") != "1" {
 		t.Skip("explicit Windows VM integration test; needs an image with the session agent")
 	}
 	w, root := realVM(t)
 	w.Channel = ChannelSession
-	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
+	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("PRAXIS_VM_TEST_IMAGE")}}
 	gates := filepath.Join(root, "runs", "r1", "gates")
 	os.MkdirAll(gates, 0700)
 	os.WriteFile(filepath.Join(gates, "tela.ps1"), []byte(desktopScript), 0600)
@@ -262,7 +262,7 @@ func TestWindowsVMDesktop(t *testing.T) {
 		if img.Bounds().Dx() < 800 || colors < 50 {
 			t.Fatal("blank screenshot: " + name)
 		}
-		if keep := os.Getenv("ORCH_VM_TEST_SHOTS"); keep != "" {
+		if keep := os.Getenv("PRAXIS_VM_TEST_SHOTS"); keep != "" {
 			b, _ := os.ReadFile(filepath.Join(gates, name))
 			os.WriteFile(filepath.Join(keep, name), b, 0600)
 		}
@@ -313,11 +313,11 @@ func distinctColors(img image.Image) int {
 
 // An image without the session agent fails with that diagnosis, not with a bare timeout:
 //
-//	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_OLD_IMAGE=<imagem sem agente>
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_OLD_IMAGE=<imagem sem agente>
 //	go test -v ./internal/runner -run TestWindowsVMSessionWithoutAgent -count=1 -timeout 30m
 func TestWindowsVMSessionWithoutAgent(t *testing.T) {
-	old := os.Getenv("ORCH_VM_TEST_OLD_IMAGE")
-	if os.Getenv("ORCH_WINVM_TEST") != "1" || old == "" {
+	old := os.Getenv("PRAXIS_VM_TEST_OLD_IMAGE")
+	if os.Getenv("PRAXIS_WINVM_TEST") != "1" || old == "" {
 		t.Skip("explicit Windows VM integration test; needs an image without the session agent")
 	}
 	w, root := realVM(t)
@@ -400,16 +400,16 @@ func gaps(at []time.Time) (median, longest time.Duration) {
 // interrupted, and a guest frozen with docker pause during a gate is declared hung within the
 // limit (one minute here), with its diagnostic, and its VM removed.
 //
-//	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=delphi12-v2
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=delphi12-v2
 //	go test -v ./internal/runner -run TestWindowsVMHeartbeat -count=1 -timeout 40m
 func TestWindowsVMHeartbeat(t *testing.T) {
-	if os.Getenv("ORCH_WINVM_TEST") != "1" {
+	if os.Getenv("PRAXIS_WINVM_TEST") != "1" {
 		t.Skip("explicit Windows VM integration test; needs an image with the session agent")
 	}
 	w, root := realVM(t)
 	w.Channel = ChannelSession
 	w.Hang = time.Minute
-	filter := "label=orquestrador.instance=" + w.Instance
+	filter := "label=praxis.instance=" + w.Instance
 	t.Cleanup(func() {
 		ids, _ := exec.Command("docker", "ps", "-aq", "--filter", filter).Output()
 		for _, id := range strings.Fields(string(ids)) {
@@ -424,7 +424,7 @@ func TestWindowsVMHeartbeat(t *testing.T) {
 		}
 		return g, cleanup, err
 	}
-	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
+	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("PRAXIS_VM_TEST_IMAGE")}}
 	runs := filepath.Join(root, "runs", "r1")
 	gates := filepath.Join(runs, "gates")
 	os.MkdirAll(gates, 0700)
@@ -529,7 +529,7 @@ cd app
 dcc32 -B -Q -NSSystem;Winapi;Vcl;Vcl.Imaging;Data -E. Exemplo.dpr
 if errorlevel 1 exit /b 11
 cd ..
-python -m unittest discover -s "%ORCH_ROBO%\tests"
+python -m unittest discover -s "%PRAXIS_ROBO%\tests"
 if errorlevel 1 exit /b 12
 call robo inspecionar --abrir app\Exemplo.exe
 call robo executar testes`
@@ -539,16 +539,16 @@ call robo executar testes`
 // form, tabs, and a case that fails on purpose. Its evidence must come back as artifacts and
 // its progress must arrive while it runs.
 //
-//	ORCH_WINVM_TEST=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=delphi12-session
-//	[ORCH_VM_TEST_EVIDENCE=<pasta para guardar prints e relatórios>]
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=delphi12-session
+//	[PRAXIS_VM_TEST_EVIDENCE=<pasta para guardar prints e relatórios>]
 //	go test -v ./internal/runner -run TestWindowsVMRobo -count=1 -timeout 40m
 func TestWindowsVMRobo(t *testing.T) {
-	if os.Getenv("ORCH_WINVM_TEST") != "1" {
+	if os.Getenv("PRAXIS_WINVM_TEST") != "1" {
 		t.Skip("explicit Windows VM integration test; needs an image with Delphi and the session agent")
 	}
 	w, root := realVM(t)
 	w.Channel = ChannelSession
-	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("ORCH_VM_TEST_IMAGE")}}
+	demand := core.Demand{Product: core.Product{Platform: "windows", VMImage: os.Getenv("PRAXIS_VM_TEST_IMAGE")}}
 	gates := filepath.Join(root, "runs", "r1", "gates")
 	if err := os.CopyFS(gates, os.DirFS(filepath.Join("testdata", "robo"))); err != nil {
 		t.Fatal(err)
@@ -560,7 +560,7 @@ func TestWindowsVMRobo(t *testing.T) {
 	t.Logf("%s: %v\n%s", end.Sub(start).Round(time.Second), err, res.Output)
 	output := filepath.Join(root, "runs", "r1", "output")
 	files, summary, cerr := CollectEvidence(gates, output, 1, res.Name)
-	if keep := os.Getenv("ORCH_VM_TEST_EVIDENCE"); keep != "" {
+	if keep := os.Getenv("PRAXIS_VM_TEST_EVIDENCE"); keep != "" {
 		os.RemoveAll(keep)
 		os.CopyFS(keep, os.DirFS(filepath.Join(output, "gates")))
 		os.WriteFile(filepath.Join(keep, "saida-do-gate.txt"), []byte(res.Output), 0600)

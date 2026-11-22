@@ -9,8 +9,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/store"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -93,10 +93,12 @@ func Token() string {
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
 	}
-	return "oh_" + base64.RawURLEncoding.EncodeToString(b)
+	return "praxis_" + base64.RawURLEncoding.EncodeToString(b)
 }
 
-var secretPattern = regexp.MustCompile(`(?i)(?:sk-ant-[a-z0-9_-]+|sk-[a-z0-9_-]{16,}|oh_[a-z0-9_-]{20,}|(?:authorization|access_token|refresh_token|api_key|oauth_token)\s*["']?\s*[:=]\s*["']?[^"'\s,}]+)`)
+// Keys issued before the project was renamed start with oh_ and stay valid, so they are
+// still masked.
+var secretPattern = regexp.MustCompile(`(?i)(?:sk-ant-[a-z0-9_-]+|sk-[a-z0-9_-]{16,}|(?:praxis|oh)_[a-z0-9_-]{20,}|(?:authorization|access_token|refresh_token|api_key|oauth_token)\s*["']?\s*[:=]\s*["']?[^"'\s,}]+)`)
 
 func Redact(text string, secrets ...string) string {
 	for _, s := range secrets {

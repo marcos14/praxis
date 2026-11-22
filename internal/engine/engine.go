@@ -5,12 +5,12 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/forge"
-	"github.com/junsoft/orquestrador-harness/internal/gitops"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
-	"github.com/junsoft/orquestrador-harness/internal/security"
-	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/forge"
+	"github.com/junsoft/praxis/internal/gitops"
+	"github.com/junsoft/praxis/internal/runner"
+	"github.com/junsoft/praxis/internal/security"
+	"github.com/junsoft/praxis/internal/store"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -42,8 +42,8 @@ type Engine struct {
 	wg            sync.WaitGroup
 
 	// Notices of demands that wait for a human (notify.go).
-	PublicURL     string       // ORCH_PUBLIC_URL, for the link to the demand; empty: the notice carries the ID
-	NotifyDefault string       // ORCH_NOTIFY_WEBHOOK: the webhook of products without their own
+	PublicURL     string       // PRAXIS_PUBLIC_URL, for the link to the demand; empty: the notice carries the ID
+	NotifyDefault string       // PRAXIS_NOTIFY_WEBHOOK: the webhook of products without their own
 	NotifyClient  *http.Client // nil: notify's client; tests route it to a local server
 	noticeMu      sync.Mutex
 	noticeWG      sync.WaitGroup
@@ -927,7 +927,7 @@ func (e *Engine) snapshot(ctx context.Context, d *core.Demand, dest string) (str
 	}
 	return sha, err
 }
-// keepEvidence moves the files a gate left in ORCH_EVIDENCE to the run's artifacts and puts
+// keepEvidence moves the files a gate left in PRAXIS_EVIDENCE to the run's artifacts and puts
 // the evidence summary in the gate output when the tool did not print it already.
 func keepEvidence(cr *core.CheckResult, gateDir, output string, index int) {
 	files, summary, err := runner.CollectEvidence(gateDir, output, index, cr.Name)

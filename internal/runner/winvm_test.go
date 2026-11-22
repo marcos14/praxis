@@ -3,7 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/internal/core"
 	"io"
 	"os"
 	"path/filepath"
@@ -36,7 +36,7 @@ func fakeVM(t *testing.T, act func(Share, io.Writer) error) (*WinVM, *fakeGuest,
 	cleaned := 0
 	w := &WinVM{Root: t.TempDir(), Instance: "test"}
 	w.Launch = func(_ context.Context, name, image string, share Share) (Guest, func(), error) {
-		if image != "win11-delphi" || !strings.HasPrefix(name, "oh-test-vm-") {
+		if image != "win11-delphi" || !strings.HasPrefix(name, "praxis-test-vm-") {
 			t.Fatalf("launch %s %s", name, image)
 		}
 		guest.share = share
@@ -311,12 +311,12 @@ func TestWindowsSSHStageDescribesSessionZero(t *testing.T) {
 func TestWindowsSessionWithoutAgentFailsClearly(t *testing.T) {
 	dir := t.TempDir()
 	w := &WinVM{Channel: ChannelSession, Boot: 3 * time.Second}
-	err := w.awaitSession(context.Background(), "oh-test-missing", dir)
+	err := w.awaitSession(context.Background(), "praxis-test-missing", dir)
 	if err == nil || !strings.Contains(err.Error(), "session.ready") || !strings.Contains(err.Error(), "agente de sessão") {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(dir, "session.ready"), []byte("0\r\n"), 0600)
-	if err = w.awaitSession(context.Background(), "oh-test-missing", dir); err == nil || !strings.Contains(err.Error(), "incompatível") {
+	if err = w.awaitSession(context.Background(), "praxis-test-missing", dir); err == nil || !strings.Contains(err.Error(), "incompatível") {
 		t.Fatal(err)
 	}
 
@@ -512,7 +512,7 @@ func TestUnconfiguredWindowsExecutionFailsExplicitly(t *testing.T) {
 	gates := filepath.Join(w.Root, "gates")
 	os.MkdirAll(gates, 0700)
 	res, err := w.Check(context.Background(), windowsDemand(), gates, core.Check{Name: "t", Command: "x", TimeoutSeconds: 5}, nil)
-	if err == nil || res.Passed || !strings.Contains(err.Error(), "ORCH_VM_IMAGES_DIR") {
+	if err == nil || res.Passed || !strings.Contains(err.Error(), "PRAXIS_VM_IMAGES_DIR") {
 		t.Fatal(res, err)
 	}
 }

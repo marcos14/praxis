@@ -2,8 +2,8 @@ package runner
 
 import (
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/repoconfig"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/repoconfig"
 	"os"
 	"path/filepath"
 	"strings"

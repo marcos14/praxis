@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/gitops"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
-	"github.com/junsoft/orquestrador-harness/internal/security"
-	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/gitops"
+	"github.com/junsoft/praxis/internal/runner"
+	"github.com/junsoft/praxis/internal/security"
+	"github.com/junsoft/praxis/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -97,7 +97,7 @@ func fixture(t *testing.T) (*Engine, *core.Demand, core.Agent, *fakeRunner, *fak
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := core.Product{ID: core.ID(), Name: "Test", RepoURL: remote, BaseBranch: "main", TargetBranch: "main", Provider: "github", Repository: "org/repo", RunnerImage: "orquestrador-runner:test", MaxConcurrent: 2, MaxIterations: 3, StageTimeoutMinutes: 5, Checks: []core.Check{{Name: "unit", Kind: "unit", Command: "node --test", TimeoutSeconds: 60}}, TestPatterns: []string{"**/*_test.go", "**/*.test.*"}, Enabled: true}
+	p := core.Product{ID: core.ID(), Name: "Test", RepoURL: remote, BaseBranch: "main", TargetBranch: "main", Provider: "github", Repository: "org/repo", RunnerImage: "praxis-runner:test", MaxConcurrent: 2, MaxIterations: 3, StageTimeoutMinutes: 5, Checks: []core.Check{{Name: "unit", Kind: "unit", Command: "node --test", TimeoutSeconds: 60}}, TestPatterns: []string{"**/*_test.go", "**/*.test.*"}, Enabled: true}
 	s.Put("product", p.ID, p)
 	d := &core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: "Original demand", Description: "Independent original specification", Status: "running", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), StageHarness: map[core.Stage]string{}}
 	s.Put("demand", d.ID, d)

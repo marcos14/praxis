@@ -2,8 +2,8 @@ package runner
 
 import (
 	"context"
-	"github.com/junsoft/orquestrador-harness/deploy"
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/deploy"
+	"github.com/junsoft/praxis/internal/core"
 	"io"
 	"io/fs"
 	"net"
@@ -21,17 +21,17 @@ import (
 // @playwright/test, Chromium with its libraries, Xvnc) and a `navegar` launcher on the PATH.
 //
 // Live screen: in the containers of products with a navigation gate (stages and the browser
-// gates), ORCH_TELA=1 makes navegar run the browser with a window on a virtual screen (Xvnc,
+// gates), PRAXIS_TELA=1 makes navegar run the browser with a window on a virtual screen (Xvnc,
 // listening only on 127.0.0.1 inside the container, refusing input from any client). The
 // controller is its only viewer: it runs the bridge of the tool (ponte.cjs) with docker exec
 // and speaks RFB over its stdin and stdout, with the same client and routes as the Windows VMs
 // (screen.go). No port is published and no network is shared, so this works the same with the
 // controller native on Windows and in a container.
 
-const navegadorMount = "/opt/orchestrator/navegador"
+const navegadorMount = "/opt/praxis/navegador"
 
 // navegadorNote presents the tool in the prompt of Linux stages.
-const navegadorNote = "\n\nTESTES DE NAVEGAÇÃO WEB (navegar)\nA plataforma traz uma ferramenta pronta para testar aplicações web: o comando `navegar` (Playwright com Chromium, já instalados na imagem padrão). Antes de escrever ou rodar um teste de navegação, leia o guia " + navegadorMount + "/GUIA.md. `navegar executar` roda as suítes Playwright do produto com a configuração da plataforma, que herda o playwright.config do produto (sem ele, informe a pasta das suítes e use --servidor e --url para subir a aplicação); mostra o andamento passo a passo e grava relatório HTML (relatorio/index.html, com trace e vídeo das falhas), resultado por caso (xunit.xml), resumo (resumo.txt e resumo.json) e prints em $ORCH_EVIDENCE (/out/navegar nesta etapa), que voltam como arquivos da execução. Testes de navegação web devem usar essa ferramenta, não navegação improvisada com scripts próprios. Cite os prints e o relatório como evidência; uma falha não é automaticamente defeito do produto: confira o print e a mensagem antes de concluir."
+const navegadorNote = "\n\nTESTES DE NAVEGAÇÃO WEB (navegar)\nA plataforma traz uma ferramenta pronta para testar aplicações web: o comando `navegar` (Playwright com Chromium, já instalados na imagem padrão). Antes de escrever ou rodar um teste de navegação, leia o guia " + navegadorMount + "/GUIA.md. `navegar executar` roda as suítes Playwright do produto com a configuração da plataforma, que herda o playwright.config do produto (sem ele, informe a pasta das suítes e use --servidor e --url para subir a aplicação); mostra o andamento passo a passo e grava relatório HTML (relatorio/index.html, com trace e vídeo das falhas), resultado por caso (xunit.xml), resumo (resumo.txt e resumo.json) e prints em $PRAXIS_EVIDENCE (/out/navegar nesta etapa), que voltam como arquivos da execução. Testes de navegação web devem usar essa ferramenta, não navegação improvisada com scripts próprios. Cite os prints e o relatório como evidência; uma falha não é automaticamente defeito do produto: confira o print e a mensagem antes de concluir."
 
 // webProduct reports whether a product has a navigation gate: its containers get a live screen.
 func webProduct(p core.Product) bool {

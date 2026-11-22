@@ -37,7 +37,7 @@ Um driver novo (por exemplo, UI Automation para C#/WinForms/WPF) implementa `Dri
 ## Entrega
 
 O controlador embute esta pasta (deploy/embed.go) e a copia para `C:\w\robo` a cada boot de VM,
-em etapas e verificações, com `robo` no PATH, `ORCH_ROBO` e `ORCH_EVIDENCE`. Mudar o núcleo não
+em etapas e verificações, com `robo` no PATH, `PRAXIS_ROBO` e `PRAXIS_EVIDENCE`. Mudar o núcleo não
 exige imagem nova. Python 3.12, Robot Framework e Pillow vêm da imagem (prepare-runner.cmd).
 
 ## Testes

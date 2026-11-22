@@ -43,7 +43,7 @@ func allowedTools(args []string) string {
 
 func TestAdapterOffersRepositorySkillsToClaudeCode(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "claude")
-	run := runAdapter(t, "claude", "claude-stream.jsonl", "ORCH_INPUT="+skillInput(t, "claude", true), "ORCH_CLAUDE_CONFIG_DIR="+config)
+	run := runAdapter(t, "claude", "claude-stream.jsonl", "PRAXIS_INPUT="+skillInput(t, "claude", true), "PRAXIS_CLAUDE_CONFIG_DIR="+config)
 	if run.code != 0 {
 		t.Fatalf("exit %d\n%s", run.code, run.stderr)
 	}
@@ -56,7 +56,7 @@ func TestAdapterOffersRepositorySkillsToClaudeCode(t *testing.T) {
 
 	// Without repository skills nothing is copied and the tool list does not change.
 	empty := filepath.Join(t.TempDir(), "claude")
-	run = runAdapter(t, "claude", "claude-stream.jsonl", "ORCH_INPUT="+skillInput(t, "claude", false), "ORCH_CLAUDE_CONFIG_DIR="+empty)
+	run = runAdapter(t, "claude", "claude-stream.jsonl", "PRAXIS_INPUT="+skillInput(t, "claude", false), "PRAXIS_CLAUDE_CONFIG_DIR="+empty)
 	if tools := allowedTools(run.args); run.code != 0 || strings.Contains(tools, "Skill") {
 		t.Fatal(run.code, tools)
 	}

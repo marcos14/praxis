@@ -21,15 +21,15 @@ produto com a configuração da plataforma, que produz o contrato de evidência 
 ## Entrega
 
 O controlador embute esta pasta (deploy/embed.go), grava uma cópia a cada execução e a monta
-somente leitura em `/opt/orchestrator/navegador` em todo container de produto Linux, etapas e
-verificações, com `ORCH_NAVEGADOR` apontando para ela (sem a pasta `tests`). Mudar a ferramenta
+somente leitura em `/opt/praxis/navegador` em todo container de produto Linux, etapas e
+verificações, com `PRAXIS_NAVEGADOR` apontando para ela (sem a pasta `tests`). Mudar a ferramenta
 não exige imagem nova. A imagem (deploy/runner.Dockerfile) traz o que é pesado e estável: Node,
 `@playwright/test` global, Chromium com as bibliotecas do sistema, Xvnc (TigerVNC) e o lançador
-`/usr/local/bin/navegar`, que só chama `node /opt/orchestrator/navegador/navegar.mjs`.
+`/usr/local/bin/navegar`, que só chama `node /opt/praxis/navegador/navegar.mjs`.
 
 ## Evidências
 
-`$ORCH_EVIDENCE` (padrão `./navegar-evidencias`): `xunit.xml`, `relatorio/` (relatório HTML do
+`$PRAXIS_EVIDENCE` (padrão `./navegar-evidencias`): `xunit.xml`, `relatorio/` (relatório HTML do
 Playwright, com prints, trace e vídeo das falhas em `data/`), `prints/NN-caso-final.png` e
 `prints/NN-caso-FALHA.png`, `resumo.json` e `resumo.txt`. Volume padrão: um print por caso
 aprovado até 20 (`--prints`/`NAVEGAR_PRINTS`; além disso o print sai também do relatório HTML),
@@ -38,9 +38,9 @@ todos os prints de falhas, trace e vídeo só de falhas. Saída temporária do P
 
 ## Tela ao vivo
 
-Com `ORCH_TELA=1` (o controlador define nos containers de produtos com verificação de
+Com `PRAXIS_TELA=1` (o controlador define nos containers de produtos com verificação de
 navegação), o `navegar` inicia o Xvnc (`:99`, 1280×800, porta 5900 só em 127.0.0.1 do
 container, sem senha, `AcceptKeyEvents=0`, `AcceptPointerEvents=0`, `AcceptCutText=0`,
 `SendCutText=0`, `AcceptSetDesktopSize=0`) e roda o Chromium com janela nele. O controlador
-alcança o VNC por `docker exec -i <container> node /opt/orchestrator/navegador/ponte.cjs`,
+alcança o VNC por `docker exec -i <container> node /opt/praxis/navegador/ponte.cjs`,
 com o mesmo cliente somente leitura das VMs Windows (internal/runner/screen.go).

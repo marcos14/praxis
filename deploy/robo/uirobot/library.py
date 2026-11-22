@@ -88,7 +88,7 @@ class UIRobot:
         the .dfm files (default: the ROBO_FONTES variable, the demand workspace or the current
         folder). ``timeout``: seconds to wait for the program to open and for dialogs."""
         self.ROBOT_LIBRARY_LISTENER = self
-        self.sources = fontes or os.environ.get('ROBO_FONTES') or os.environ.get('ORCH_WORKSPACE') or os.getcwd()
+        self.sources = fontes or os.environ.get('ROBO_FONTES') or os.environ.get('PRAXIS_WORKSPACE') or os.getcwd()
         self.driver = get_driver(driver, self.sources)
         self.timeout = float(timeout)
         self.app = None

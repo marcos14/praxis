@@ -379,9 +379,9 @@ type CheckResult struct {
 }
 
 // EvidenceDir is where a gate leaves evidence files, relative to its workspace. The gate
-// receives the absolute path in ORCH_EVIDENCE; the controller moves the folder to the run's
+// receives the absolute path in PRAXIS_EVIDENCE; the controller moves the folder to the run's
 // artifacts after each gate, so it never counts as a change to the product.
-const EvidenceDir = ".orquestrador-evidencias"
+const EvidenceDir = ".praxis-evidencias"
 type Run struct {
 	ID         string        `json:"id"`
 	DemandID   string        `json:"demand_id"`
@@ -445,7 +445,7 @@ func ValidateProduct(p *Product) error {
 		return errors.New("identificador do repositório no provedor é obrigatório")
 	}
 	if p.RunnerImage == "" {
-		p.RunnerImage = "orquestrador-runner:local"
+		p.RunnerImage = "praxis-runner:local"
 	}
 	if p.Platform == "" {
 		p.Platform = "linux"

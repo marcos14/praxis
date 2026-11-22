@@ -70,8 +70,8 @@ e não deixa evidência padronizada.
 
 ## Evidências
 
-Em `%ORCH_EVIDENCE%` (nas etapas, `C:\w\out\robo`, que vira arquivo da execução; nas
-verificações do produto, uma pasta que o orquestrador recolhe como artefato do gate):
+Em `%PRAXIS_EVIDENCE%` (nas etapas, `C:\w\out\robo`, que vira arquivo da execução; nas
+verificações do produto, uma pasta que o Praxis recolhe como artefato do gate):
 
 | Arquivo | O que é |
 |---|---|

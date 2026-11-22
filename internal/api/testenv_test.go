@@ -2,10 +2,10 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/engine"
-	"github.com/junsoft/orquestrador-harness/internal/security"
-	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/engine"
+	"github.com/junsoft/praxis/internal/security"
+	"github.com/junsoft/praxis/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -81,7 +81,7 @@ func TestTestEnvironmentIsWriteOnlyAndAdminOnly(t *testing.T) {
 	for _, bad := range []map[string]any{
 		{"test_env": []string{"NOVA"}}, // new variable without value
 		{"test_env": []string{"PATH"}, "test_env_values": map[string]string{"PATH": "x"}},     // reserved
-		{"test_env": []string{"ORCH_X"}, "test_env_values": map[string]string{"ORCH_X": "x"}}, // platform prefix
+		{"test_env": []string{"PRAXIS_X"}, "test_env_values": map[string]string{"PRAXIS_X": "x"}}, // platform prefix
 		{"test_env": []string{"minuscula"}, "test_env_values": map[string]string{"minuscula": "x"}},
 		{"test_env": []string{"A"}, "test_env_values": map[string]string{"A": "linha\nquebrada"}},
 		{"test_env": []string{"A"}, "test_env_values": map[string]string{"A": "x", "B": "y"}}, // value for an unlisted name

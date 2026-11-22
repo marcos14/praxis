@@ -24,7 +24,7 @@
   .\start.ps1 -CompactImage delphi-xe7
   Recompacta uma imagem ja salva (o original so e trocado depois de verificado).
 .EXAMPLE
-  Imagem para o orquestrador: na VM, execute \\host.lan\Data\prepare-runner.cmd como
+  Imagem para o Praxis: na VM, execute \\host.lan\Data\prepare-runner.cmd como
   administrador (SSH, Node, Git e CLIs) e salve com -SaveImage. O nome da imagem e o
   que se informa em "Imagem de VM Windows" no cadastro do produto.
 .EXAMPLE
@@ -215,7 +215,7 @@ if ($SaveImage) {
     }
 
     $inst = Read-EnvFile $InstEnv
-    # O orquestrador sobe VMs descartaveis desta imagem com a mesma configuracao da instalacao.
+    # O Praxis sobe VMs descartaveis desta imagem com a mesma configuracao da instalacao.
     $srcTpl = Join-Path (Join-Path $Templates "$($inst.TEMPLATE)") 'template.env'
     if (Test-Path $srcTpl) { Copy-Item $srcTpl (Join-Path $Dest 'template.env') }
     Write-EnvFile (Join-Path $Dest 'image.env') @{
@@ -268,7 +268,7 @@ if (-not $inst.WEB_PORT -or -not $inst.RDP_PORT) {
 }
 Write-EnvFile $InstEnv $inst
 
-# Deixa o preparo de runner do orquestrador ao alcance da VM: \\host.lan\Data\prepare-runner.cmd
+# Deixa o preparo de runner do Praxis ao alcance da VM: \\host.lan\Data\prepare-runner.cmd
 # (com o agente de sessao, session-agent.cmd, que ele instala).
 $Shared = Join-Path $Root 'shared'
 New-Item -ItemType Directory -Path $Shared -Force | Out-Null

@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/runner"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -181,7 +181,7 @@ func TestEveryHumanWaitSendsANoticeWithItsReason(t *testing.T) {
 	if n := strings.Count(eventKinds(t, e, d.ID), "notice_sent"); n != len(cases) {
 		t.Fatal(eventKinds(t, e, d.ID))
 	}
-	// Without ORCH_PUBLIC_URL the notice carries the demand ID; an improvement says so; the reason
+	// Without PRAXIS_PUBLIC_URL the notice carries the demand ID; an improvement says so; the reason
 	// is bounded.
 	e.PublicURL, d.Kind = "", core.Improvement
 	e.waitHuman(*d, "error", strings.Repeat("x", 3000))

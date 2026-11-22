@@ -22,7 +22,7 @@ USAGE = f"""robo: testes de navegação em programas Windows (Robot Framework + 
   robo palavras              palavras-chave da biblioteca, com a ajuda de cada uma
   robo ajuda                 esta ajuda
 
-Evidências (--saida; padrão: %ORCH_EVIDENCE% ou .\\robo-evidencias): xunit.xml, log.html,
+Evidências (--saida; padrão: %PRAXIS_EVIDENCE% ou .\\robo-evidencias): xunit.xml, log.html,
 report.html, output.xml, prints\\, prints.jsonl, resumo.json e resumo.txt. Se a pasta já tiver
 uma execução, a nova vai para uma subpasta execucao-N.
 Fontes (.dfm) para dar nome aos controles: --fontes, %ROBO_FONTES% ou a pasta atual.
@@ -46,7 +46,7 @@ def _option(args, name, default=None, flag=False):
 
 
 def evidence_base(saida):
-    return os.path.abspath(saida or os.environ.get('ORCH_EVIDENCE') or 'robo-evidencias')
+    return os.path.abspath(saida or os.environ.get('PRAXIS_EVIDENCE') or 'robo-evidencias')
 
 
 def run_folder(base):

@@ -3,11 +3,24 @@
 Projeto independente da StackPonno, do Runner de Suporte e do Praxis anterior (versão 1).
 Nunca alterar esses projetos ou suas credenciais como efeito colateral de trabalho aqui.
 
-Nome: Praxis 2 (até 2026-11-22, "Orquestrador Harness"). O nome novo vale para o painel,
-as mensagens, a documentação e a skill. Os identificadores técnicos mantêm o nome antigo,
-porque são contratos em uso: módulo Go, binário `orquestrador`, imagens
-`orquestrador-runner` e `orquestrador-controller`, variáveis `ORCH_`, pasta `.orquestrador`
-dos produtos e os nomes gravados nas imagens de VM (tarefa e regra de firewall).
+Nome: Praxis 2 no painel, nas mensagens e na documentação; `praxis` nos identificadores
+técnicos: módulo Go `github.com/junsoft/praxis`, binário `praxis` (cmd/praxis), banco
+`praxis.db`, imagens `praxis-runner` e `praxis-controller`, variáveis `PRAXIS_`, pasta
+`.praxis` dos produtos, `/opt/praxis` nos containers, containers e VMs `praxis-<instância>-...`,
+cookie `praxis_session`, chaves de acesso `praxis_...` e a tarefa "Praxis Sessao" das imagens
+de VM. Até 2026-11-22 o projeto se chamava "Orquestrador Harness" e esses nomes eram
+`orquestrador`, `ORCH_` e `oh`. Do nome antigo o código conhece só o necessário para não
+perder dados nem expor segredo: o controlador se recusa a iniciar com variável `ORCH_*`
+definida ou com `orquestrador.db` na pasta de dados sem `praxis.db` (cmd/praxis/legacy.go),
+e as chaves de acesso emitidas antes (`oh_...`) continuam válidas e mascaradas nos
+registros. Não há leitura da pasta `.orquestrador`: repositório preparado antes renomeia a
+pasta. Imagem de VM preparada antes continua válida (o controlador acha a tarefa do agente
+de sessão pelo que ela executa, não pelo nome).
+
+O Praxis versão 1 também se chama `praxis.exe` e pode estar rodando como serviço na mesma
+máquina (outra pasta, outra porta, dados em `%LOCALAPPDATA%\praxis`). Nunca encerre processo
+pelo nome da imagem (`taskkill /im praxis.exe`): encerre o controlador desta pasta pelo PID
+ou pelo terminal que o iniciou.
 
 ## Objetivo
 Receber demandas de negócio pela web/API e conduzir análise, desenvolvimento, testes
@@ -41,7 +54,7 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
 - Testes podem acrescentar arquivos somente nos padrões administrados do produto.
 
 ## Desenvolvimento
-Comandos: go test ./... ; go vet ./... ; go build ./cmd/orquestrador.
+Comandos: go test ./... ; go vet ./... ; go build ./cmd/praxis.
 Frontend: node --check web/app.js. Docker: docker compose config --quiet.
 Teste real do pipeline usa harness falso explícito em imagem de teste, sem simular aprovação
 em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem necessidade.
@@ -73,12 +86,12 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     exclusão no snapshot (gitops.WindowsBuildOutput), sem depender do .gitignore do produto.
 12. Verificações de produtos Windows rodam pelo cmd; PowerShell é chamado pelo comando.
 13. 2026-11-21: atividade ao vivo. O formato de cada harness fica só no adaptador, que
-    emite eventos normalizados (`@@orch-activity {json}`) no mesmo stdout da saída bruta.
+    emite eventos normalizados (`@@praxis-activity {json}`) no mesmo stdout da saída bruta.
     O controlador grava run.log e activity.jsonl por linha completa e mascarada (nunca
     por bloco de leitura) e repete o mascaramento no fim com a credencial renovada.
     O painel consulta por polling curto; as rotas são somente leitura e abertas ao viewer.
     Claude roda com --output-format stream-json --verbose.
-14. 2026-11-21: canal de sessão nas VMs Windows (ORCH_VM_CHANNEL=session|ssh). Etapas e
+14. 2026-11-21: canal de sessão nas VMs Windows (PRAXIS_VM_CHANNEL=session|ssh). Etapas e
     gates rodam na área de trabalho do usuário logado no boot, por arquivos no
     compartilhamento. A imagem guarda só um bootstrap versionado (session-agent.cmd,
     tarefa no logon); script da etapa e adaptador vêm do controlador a cada boot. O SSH
@@ -104,7 +117,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     núcleo. Palavras-chave genéricas mantêm os nomes em português do RobotJunsoft.
     Tecnologias de interface entram como drivers (hoje vcl: janelas + .dfm do snapshot; UI
     Automation para C# depois), sem mudar as palavras-chave. Contrato de evidência
-    independente de ferramenta: o gate grava em ORCH_EVIDENCE (core.EvidenceDir no
+    independente de ferramenta: o gate grava em PRAXIS_EVIDENCE (core.EvidenceDir no
     workspace); o controlador move para output/gates/NN-nome da execução e acrescenta o
     resumo.txt à saída do gate se faltar. Gates de interface usam o tipo browser
     (Navegação). Próxima fase: pasta de configuração do produto no repositório (instruções,
@@ -131,7 +144,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     rotas de anexo, só essa estende os próprios prazos, depois da autenticação, para cobrir
     a espera de até 2 s.
 19. 2026-11-21: configuração do produto no repositório. O que orienta e ajuda fica na pasta
-    `.orquestrador` do repositório do produto (instrucoes.md, skills/<nome>/SKILL.md com
+    `.praxis` do repositório do produto (instrucoes.md, skills/<nome>/SKILL.md com
     arquivos de apoio, ambiente-teste.env só com nomes e descrições); o que fiscaliza (gates,
     padrões de teste, limites, infraestrutura) e o que é segredo fica no cadastro. O kit de
     testes é código comum do repositório. O campo de instruções do cadastro continua como
@@ -155,7 +168,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     de toda falha, no máximo 20 de casos aprovados por execução (excedentes saem também do
     relatório HTML), trace e vídeo só de falhas. A imagem do runner traz o pesado (Node,
     @playwright/test, Chromium, Xvnc e um lançador estável); a ferramenta é embutida no
-    controlador e montada somente leitura em /opt/orchestrator/navegador em todo container
+    controlador e montada somente leitura em /opt/praxis/navegador em todo container
     Linux, etapas e gates, a cada execução, como o robo nas VMs. Tela ao vivo nos produtos
     com gate de Navegação: o navegar roda o Chromium com janela num Xvnc que escuta só em
     127.0.0.1 do container e recusa entrada de qualquer cliente; o controlador é o único
@@ -187,7 +200,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     (session.cmd + alive.cmd) mantém, no mesmo console e sem janela (`start /b`), um contador
     regravado a cada 5 s em session.alive; o controlador só detecta que mudou, pelo próprio
     relógio, nunca compara horários com o da VM. Sinal parado por mais de
-    ORCH_VM_HANG_MINUTES (padrão 5) depois de o agente assumir: "VM travada", diagnóstico
+    PRAXIS_VM_HANG_MINUTES (padrão 5) depois de o agente assumir: "VM travada", diagnóstico
     (SSH e o que o host vê do container) e VM destruída, sem esperar o limite da etapa. O
     diagnóstico tem prazo próprio, então também sai no estouro de tempo; só o cancelamento
     pelo controlador não é diagnosticado. VM travada é falha de infraestrutura: o motor
@@ -250,7 +263,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Desenho proposto para a implementação (interpretação do agente, a validar na revisão
     do plano):
     - O critério do que é regra de negócio em cada produto fica no repositório do produto
-      (`.orquestrador/instrucoes.md`), com um critério geral no prompt da plataforma.
+      (`.praxis/instrucoes.md`), com um critério geral no prompt da plataforma.
     - Estados novos derivados no backend: "aguardando aprovação da proposta" (melhoria) e
       "bloqueada: muda regra de negócio" (correção), com ações aprovar, devolver (texto
       obrigatório) e converter em melhoria; eventos com o autor. Devolver não conta ciclo
@@ -270,7 +283,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       uma quando não foi pedida.
     - Webhook: URL guardada no cofre (ela contém a chave do espaço), só escrita, por
       instalação e com opção por produto. Mensagem com produto, título, tipo, etapa, motivo
-      e link do card (ORCH_PUBLIC_URL). Falha no envio não trava a demanda: vira evento.
+      e link do card (PRAXIS_PUBLIC_URL). Falha no envio não trava a demanda: vira evento.
       Enviado por uma interface de notificação, para outros destinos entrarem depois. A
       confirmar: avisar também nos outros estados que já pedem um humano (proposta
       aguardando aprovação, limite de ciclos, falha), configurável.
@@ -284,7 +297,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     em melhoria (rule/accept e rule/convert, mantendo as alterações ou voltando a branch ao
     commit de origem) e o PR da correção com os pareceres e os aceites. Fase 3a implementada
     em 2026-11-22: aviso no Google Chat a cada waitHuman (todos os estados por padrão, filtro
-    e webhook por produto no cofre, padrão da instalação em ORCH_NOTIFY_WEBHOOK, cadastro
+    e webhook por produto no cofre, padrão da instalação em PRAXIS_NOTIFY_WEBHOOK, cadastro
     atual), enviado fora da trava, com resultado na linha do tempo e aviso de teste no
     cadastro.
     Proposta visual, decidido pelo proprietário em 2026-11-22:

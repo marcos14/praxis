@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/repoconfig"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/repoconfig"
 	"io"
 	"os"
 	"os/exec"
@@ -37,7 +37,7 @@ func TestGuidanceSectionWithAndWithoutConfiguration(t *testing.T) {
 		t.Fatal("prompt changed for a commit without the folder", s)
 	}
 	dev := GuidanceSection(d, core.Development, sampleConfig(false), nil)
-	for _, want := range []string{"ORIENTAÇÃO DO REPOSITÓRIO (.orquestrador)", "commit 0123456789ab, o mesmo snapshot", "/input/configuracao", "nunca redefinem esta etapa", "Compile com build.cmd.", "- teste-de-tela: Roteiro de tela (/input/configuracao/skills/teste-de-tela/SKILL.md)", "só orientam testes e homologação depois de mescladas", "Nenhuma variável do ambiente de teste", "Descritas no repositório e não cadastradas: ERP_SENHA, ERP_FALTANDO"} {
+	for _, want := range []string{"ORIENTAÇÃO DO REPOSITÓRIO (.praxis)", "commit 0123456789ab, o mesmo snapshot", "/input/configuracao", "nunca redefinem esta etapa", "Compile com build.cmd.", "- teste-de-tela: Roteiro de tela (/input/configuracao/skills/teste-de-tela/SKILL.md)", "só orientam testes e homologação depois de mescladas", "Nenhuma variável do ambiente de teste", "Descritas no repositório e não cadastradas: ERP_SENHA, ERP_FALTANDO"} {
 		if !strings.Contains(dev, want) {
 			t.Fatal("missing", want, dev)
 		}

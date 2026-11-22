@@ -3,8 +3,8 @@ package runner
 import (
 	"bytes"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/deploy"
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/deploy"
+	"github.com/junsoft/praxis/internal/core"
 	"io/fs"
 	"os"
 	"path/filepath"

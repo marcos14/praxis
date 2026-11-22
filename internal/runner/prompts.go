@@ -2,7 +2,7 @@ package runner
 
 import (
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/internal/core"
 )
 
 func Prompt(d core.Demand, stage core.Stage, analysis *core.Report) string {
@@ -127,7 +127,7 @@ func windowsSessionNote(desktop bool) string {
 }
 
 // roboNote presents the interface test tool (deploy/robo) that every Windows VM receives.
-const roboNote = "\n\nTESTES DE NAVEGAÇÃO (robo)\nA plataforma traz uma ferramenta pronta para testar telas: o comando `robo` (Robot Framework com a biblioteca uirobot.UIRobot), já no PATH. Antes de escrever um teste de tela, leia o guia C:\\w\\robo\\GUIA.md. `robo inspecionar --abrir <programa.exe>` mostra o que o robô enxerga em cada janela (nome, rótulo, estado e texto dos controles); `robo executar <suíte .robot ou pasta>` roda as suítes, mostra o andamento passo a passo e grava relatório (log.html), resultado por caso (xunit.xml), resumo (resumo.txt e resumo.json) e prints em %ORCH_EVIDENCE% (C:\\w\\out\\robo nesta etapa), que voltam como arquivos da execução; `robo palavras` lista as palavras-chave. Testes de navegação devem usar essa ferramenta, não automação de interface improvisada (PowerShell, SendKeys, scripts próprios). Cite os prints e o relatório como evidência; uma falha do robô não é automaticamente defeito do produto: confira o print antes de concluir."
+const roboNote = "\n\nTESTES DE NAVEGAÇÃO (robo)\nA plataforma traz uma ferramenta pronta para testar telas: o comando `robo` (Robot Framework com a biblioteca uirobot.UIRobot), já no PATH. Antes de escrever um teste de tela, leia o guia C:\\w\\robo\\GUIA.md. `robo inspecionar --abrir <programa.exe>` mostra o que o robô enxerga em cada janela (nome, rótulo, estado e texto dos controles); `robo executar <suíte .robot ou pasta>` roda as suítes, mostra o andamento passo a passo e grava relatório (log.html), resultado por caso (xunit.xml), resumo (resumo.txt e resumo.json) e prints em %PRAXIS_EVIDENCE% (C:\\w\\out\\robo nesta etapa), que voltam como arquivos da execução; `robo palavras` lista as palavras-chave. Testes de navegação devem usar essa ferramenta, não automação de interface improvisada (PowerShell, SendKeys, scripts próprios). Cite os prints e o relatório como evidência; uma falha do robô não é automaticamente defeito do produto: confira o print antes de concluir."
 
 // ReportSchema is the structured report of every stage, handed to Claude Code (--json-schema)
 // and to Codex (--output-schema). Strict structured output requires every property in required

@@ -36,7 +36,7 @@
 ## Ambiente de teste
 
 {{Apague se não houver variáveis.}}
-As variáveis descritas em `.orquestrador/ambiente-teste.env` chegam como variáveis de ambiente. Use-as pelo nome ({{`%NOME%` no cmd, `$NOME` no sh, `process.env.NOME`...}}) e nunca imprima nem copie os valores.
+As variáveis descritas em `.praxis/ambiente-teste.env` chegam como variáveis de ambiente. Use-as pelo nome ({{`%NOME%` no cmd, `$NOME` no sh, `process.env.NOME`...}}) e nunca imprima nem copie os valores.
 
 ## O que é regra de negócio neste produto
 

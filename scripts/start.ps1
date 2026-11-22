@@ -8,10 +8,10 @@ $envFile = Join-Path $projectRoot '.env'
 if (-not (Test-Path -LiteralPath $envFile)) {
     $dockerPath = $dataPath.Replace('\', '/')
     @(
-        "ORCH_HOST_DATA_DIR=$dockerPath"
-        'ORCH_BIND=127.0.0.1'
-        "ORCH_PORT=$Port"
-        "ORCH_PUBLIC_URL=http://localhost:$Port"
+        "PRAXIS_HOST_DATA_DIR=$dockerPath"
+        'PRAXIS_BIND=127.0.0.1'
+        "PRAXIS_PORT=$Port"
+        "PRAXIS_PUBLIC_URL=http://localhost:$Port"
     ) | Set-Content -LiteralPath $envFile -Encoding utf8
 }
 docker compose --profile build build

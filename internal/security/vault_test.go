@@ -2,9 +2,10 @@ package security
 
 import (
 	"bytes"
-	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/praxis/internal/store"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -61,4 +62,15 @@ func TestControllerLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	again()
+}
+
+func TestRedactMasksAccessKeysOfBothPrefixes(t *testing.T) {
+	now, old := Token(), "oh_"+strings.Repeat("a1B-", 8)
+	if !strings.HasPrefix(now, "praxis_") {
+		t.Fatalf("prefixo da chave: %s", now[:8])
+	}
+	got := Redact("chave nova " + now + " e chave antiga " + old + " no mesmo log")
+	if strings.Contains(got, now) || strings.Contains(got, old) || !strings.Contains(got, "no mesmo log") {
+		t.Fatalf("chave à mostra: %s", got)
+	}
 }

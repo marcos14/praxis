@@ -42,7 +42,7 @@ não deixa evidência padronizada e o controlador não a reconhece.
    O andamento aparece linha a linha (`-> Caso`, cada ação e conferência com `ok` ou
    `FALHOU`, `<- APROVADO/REPROVADO`), seguido do resumo. O código de saída é diferente de zero
    se algum caso falhou ou se nada foi executado.
-4. **Confira as evidências** em `$ORCH_EVIDENCE` (nas etapas, `/out/navegar`; nas verificações
+4. **Confira as evidências** em `$PRAXIS_EVIDENCE` (nas etapas, `/out/navegar`; nas verificações
    do produto, a pasta que o controlador recolhe): `resumo.txt`, `prints/` (um print no fim
    de cada caso e em toda falha, com `FALHA` no nome), `relatorio/index.html` e `xunit.xml`.
    Cite-os no parecer. Uma falha não é automaticamente defeito do produto: leia a mensagem
@@ -74,7 +74,7 @@ estado intermediário importante, use a conferência da plataforma, que vira um 
 andamento e um print em `prints/`:
 
 ```js
-const { conferir } = require(process.env.ORCH_NAVEGADOR + '/conferir.cjs');
+const { conferir } = require(process.env.PRAXIS_NAVEGADOR + '/conferir.cjs');
 await conferir(page, 'lista com a cliente incluída');
 ```
 

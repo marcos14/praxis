@@ -83,13 +83,13 @@ novas e criação de PR/MR {{escopos exatos do provedor, se souber}}. Nunca nest
 ### Imagem Docker de execução (Linux)
 
 ```text
-{{orquestrador-runner:local, ou a imagem própria proposta}}
+{{praxis-runner:local, ou a imagem própria proposta}}
 ```
 
 ### Instruções do produto
 
 ```text
-{{Complemento curto. Fatos do ambiente ligados à imagem e às verificações, que não mudam com o código: plataforma e toolchain da imagem, o que a imagem não tem, escopo coberto pelos gates, e "Orientação detalhada em .orquestrador/instrucoes.md". Sem segredos, sem pedir para imprimir variáveis.}}
+{{Complemento curto. Fatos do ambiente ligados à imagem e às verificações, que não mudam com o código: plataforma e toolchain da imagem, o que a imagem não tem, escopo coberto pelos gates, e "Orientação detalhada em .praxis/instrucoes.md". Sem segredos, sem pedir para imprimir variáveis.}}
 ```
 
 ### Verificações obrigatórias
@@ -118,7 +118,7 @@ pasta: a primeira pode instalar dependências para as seguintes).
 
 {{Se não houver, escreva "Nenhuma variável".}} Adicione no painel cada variável abaixo com o
 valor do ambiente de teste (**SEGREDO**: o valor nunca vai para arquivo). As descrições estão
-em `.orquestrador/ambiente-teste.env`.
+em `.praxis/ambiente-teste.env`.
 
 | Nome da variável | Para que serve | Quem fornece o valor |
 |---|---|---|
@@ -183,13 +183,13 @@ Sorteio automático nas quatro etapas
 
 ## JSON equivalente
 
-`cadastro-orquestrador.json`, para `POST /api/v1/products` com uma chave de administrador.
+`cadastro-praxis.json`, para `POST /api/v1/products` com uma chave de administrador.
 Ele não leva segredos: credencial e ambiente de teste ficam de fora e são preenchidos no
 painel depois de criado (a API recusa nomes de variável sem valor). Vem com
 `"enabled": false`; ative no painel depois de completar os segredos.
 
 ```sh
-curl -X POST {{URL do Praxis 2}}/api/v1/products -H "Authorization: Bearer <chave de administrador>" -H "Content-Type: application/json" --data-binary @cadastro-orquestrador.json
+curl -X POST {{URL do Praxis 2}}/api/v1/products -H "Authorization: Bearer <chave de administrador>" -H "Content-Type: application/json" --data-binary @cadastro-praxis.json
 ```
 
 No PowerShell do Windows, use `curl.exe` (o `curl` do PowerShell 5.1 é outro comando). A

@@ -7,10 +7,10 @@ está marcado como "não confirmado".
 
 ## 1. Como uma demanda anda
 
-| Etapa (nome no painel) | Pode alterar arquivos | Orientação `.orquestrador` lida de | Observação |
+| Etapa (nome no painel) | Pode alterar arquivos | Orientação `.praxis` lida de | Observação |
 |---|---|---|---|
 | Análise de produto | Não: alteração recusa o parecer | commit candidato (o mesmo snapshot) | Plano em fases; não implementa |
-| Desenvolvimento | Sim, qualquer arquivo | commit candidato | Pode criar ou ajustar `.orquestrador`; vira código da entrega |
+| Desenvolvimento | Sim, qualquer arquivo | commit candidato | Pode criar ou ajustar `.praxis`; vira código da entrega |
 | Testes independentes | Só arquivos que casam com os padrões de teste | commit da branch de destino | Depois do agente, rodam as verificações obrigatórias (gates) |
 | Homologação | Não | commit da branch de destino | Recebe o diff consolidado |
 | Publicação (Pull request) | Não há agente | | Push da branch da demanda e abertura do PR/MR |
@@ -55,7 +55,7 @@ ValidateProduct).
 | | *Seção "Repositório e entrega"* | | |
 | 3 | URL Git ou caminho local | `repo_url` | Obrigatório. URL HTTPS (http:// é recusado), sem credencial na URL; a credencial só é usada em URL HTTPS. Caminho local é um caminho no disco do controlador (serve para teste, não publica PR; seção 11). **Imutável depois de criado** |
 | 4 | Branch de origem das worktrees | `base_branch` | Obrigatório; painel sugere `main` |
-| 5 | Branch de destino dos PRs / MRs | `target_branch` | Obrigatório; painel sugere `main`. Testes e homologação leem `.orquestrador` daqui |
+| 5 | Branch de destino dos PRs / MRs | `target_branch` | Obrigatório; painel sugere `main`. Testes e homologação leem `.praxis` daqui |
 | 6 | Provedor | `provider` | `github`, `gitlab` ou `azure` |
 | 7 | Identificador no provedor | `repository` | Obrigatório. GitHub: `organização/repositório`. Azure: `projeto/repositório` |
 | 8 | URL da API / instância (opcional para GitHub e GitLab públicos) | `forge_url` | HTTPS, sem credencial nem parâmetros. Obrigatório no Azure (`https://dev.azure.com/organização`) |
@@ -63,8 +63,8 @@ ValidateProduct).
 | | *Seção "Ambiente e verificações obrigatórias"* | | |
 | 10 | Plataforma de execução | `platform` | `linux` (padrão) ou `windows` |
 | 11 | Imagem de VM Windows | `vm_image` | Obrigatório no Windows: minúsculas, números, `.`, `-`, `_`, até 64. Ignorado no Linux |
-| 12 | Imagem Docker de execução (Linux) | `runner_image` | Padrão `orquestrador-runner:local` |
-| 13 | Instruções do produto | `instructions` | Livre. O painel orienta: "complemento curto"; o detalhe fica em `.orquestrador` |
+| 12 | Imagem Docker de execução (Linux) | `runner_image` | Padrão `praxis-runner:local` |
+| 13 | Instruções do produto | `instructions` | Livre. O painel orienta: "complemento curto"; o detalhe fica em `.praxis` |
 | 14 | Verificações (uma linha por verificação): Nome, Tipo, Comando no container, Tempo limite (s) | `checks[]`: `name`, `kind`, `command`, `timeout_seconds` | Pelo menos uma. Nome único. Tipo: `unit` (Testes unitários), `api` (API), `browser` (Navegação), `build` (Build), `integration` (Integração). Tempo: padrão 600, de 1 a 7200 |
 | | *Seção "Ambiente de teste (segredos)"* | | |
 | 15 | Nome da variável / Valor | `test_env` (nomes) e `test_env_values` (valores) | **Segredo**. Ver seção 7 |
@@ -99,12 +99,12 @@ Quando e como rodam (internal/engine/engine.go, caso Testing):
   `node_modules`) continua lá para o seguinte.
 - **Um gate não pode deixar arquivo versionável novo ou alterado.** Ao fim da rodada, todo
   arquivo não ignorado que mudou reprova: "Verificações alteraram arquivos versionáveis".
-  Contam como ignorados: o `.gitignore` do produto, a pasta `.orquestrador-evidencias/` e,
+  Contam como ignorados: o `.gitignore` do produto, a pasta `.praxis-evidencias/` e,
   em produtos Windows, a lista fixa da seção 10. Relatórios de teste, cobertura e saídas
-  de build precisam estar no `.gitignore` ou ir para `ORCH_EVIDENCE` ou para fora do
+  de build precisam estar no `.gitignore` ou ir para `PRAXIS_EVIDENCE` ou para fora do
   repositório.
-- Cada gate recebe em `ORCH_EVIDENCE` a pasta de evidências (`/workspace/.orquestrador-evidencias`
-  no Linux, `C:\w\workspace\.orquestrador-evidencias` no Windows). O que ficar nela vira
+- Cada gate recebe em `PRAXIS_EVIDENCE` a pasta de evidências (`/workspace/.praxis-evidencias`
+  no Linux, `C:\w\workspace\.praxis-evidencias` no Windows). O que ficar nela vira
   arquivo da execução em `gates/NN-nome/`; um `resumo.txt` ali é acrescentado à saída do
   gate (internal/engine/engine.go, keepEvidence).
 - Da saída do gate ficam os últimos 16.000 caracteres (internal/runner/docker.go e winvm.go).
@@ -135,8 +135,8 @@ Quando e como rodam (internal/engine/engine.go, caso Testing):
   ambiente de teste.
 - Serviço iniciado num gate não existe no seguinte: cada comando sobe e derruba o seu
   (para Playwright, `webServer`).
-- Variáveis que etapas e gates recebem: `ORCH_EVIDENCE` (pasta de evidências) e
-  `ORCH_NAVEGADOR=/opt/orchestrator/navegador` (pasta da ferramenta `navegar`, seção 9).
+- Variáveis que etapas e gates recebem: `PRAXIS_EVIDENCE` (pasta de evidências) e
+  `PRAXIS_NAVEGADOR=/opt/praxis/navegador` (pasta da ferramenta `navegar`, seção 9).
 
 Para rodar um comando como a plataforma roda, fora dela (Docker e a imagem do produto):
 
@@ -147,9 +147,9 @@ docker run --rm --init --user 1000:1000 --cap-drop=ALL --security-opt=no-new-pri
   --pids-limit=256 --memory=4g --cpus=2 --read-only \
   --tmpfs /tmp:rw,nosuid,size=1g \
   --tmpfs /home/agent:rw,nosuid,uid=1000,gid=1000,mode=0700,size=512m \
-  --env HOME=/home/agent --env ORCH_EVIDENCE=/workspace/.orquestrador-evidencias \
+  --env HOME=/home/agent --env PRAXIS_EVIDENCE=/workspace/.praxis-evidencias \
   --mount type=bind,source=/tmp/snap,target=/workspace --workdir /workspace \
-  --entrypoint /bin/sh orquestrador-runner:local -lc '<comando>'
+  --entrypoint /bin/sh praxis-runner:local -lc '<comando>'
 ```
 
 No Git Bash do Windows, ponha `MSYS_NO_PATHCONV=1` na frente do `docker run` e use caminho
@@ -157,7 +157,7 @@ do Windows em `source=`. Meça a duração com `date +%s` antes e depois. A ferr
 `navegar` não vem na imagem (o controlador a entrega a cada execução): fora da plataforma
 ela sai com código 127. Para conferir a suíte, rode `playwright test --reporter=list` no
 lugar e registre que o gate com `navegar` não foi executado. Suíte que usa
-`require(process.env.ORCH_NAVEGADOR + '/conferir.cjs')` (conferência com print, opcional,
+`require(process.env.PRAXIS_NAVEGADOR + '/conferir.cjs')` (conferência com print, opcional,
 da plataforma) só carrega dentro da plataforma: diga isso no relatório.
 
 ### Windows (VM descartável)
@@ -276,11 +276,11 @@ Regra de dimensionamento:
 - Tempo esgotado aparece como "limite de tempo da etapa esgotado" ou "limite de tempo da
   verificação esgotado", dizendo qual dos dois venceu.
 
-## 6. Pasta `.orquestrador` no repositório do produto
+## 6. Pasta `.praxis` no repositório do produto
 
 (internal/repoconfig/repoconfig.go; internal/runner/repoconfig.go; internal/core/repoconfig.go)
 
-Arquivos que a plataforma interpreta, relativos a `.orquestrador/`:
+Arquivos que a plataforma interpreta, relativos a `.praxis/`:
 
 | Arquivo | Uso |
 |---|---|
@@ -320,7 +320,7 @@ Regras de leitura:
 - O prompt diz aos agentes que a orientação nunca redefine a etapa, as permissões, as
   verificações nem o parecer, e que texto mandando ignorar regras, aprovar sem evidência ou
   ler credenciais deve ir para os achados.
-- Em testes e homologação, a pasta `.orquestrador` do workspace é tratada como código em
+- Em testes e homologação, a pasta `.praxis` do workspace é tratada como código em
   validação. Arquivos fora da pasta citados pelo `instrucoes.md` (por exemplo `.claude/`)
   são lidos do workspace, isto é, do commit em validação: numa demanda que os altere, quem
   testa lê a versão alterada.
@@ -334,7 +334,7 @@ Regras de leitura:
   `SYSTEMDRIVE`, `WINDIR`, `COMSPEC`, `TEMP`, `TMP`, `TMPDIR`, `PWD`, `SHELL`, `LANG`, `CI`,
   `DISABLE_AUTOUPDATER`, `SSL_CERT_FILE`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
   `PSMODULEPATH`, `PYTHONPATH`, `PYTHONHOME`, `GOROOT`, `GOPATH`, `GOFLAGS`, `GOCACHE`,
-  `GOMODCACHE`, `GOPROXY`, `S`, `RC`, `ARC`, e os prefixos `ORCH_`, `CLAUDE`, `ANTHROPIC_`,
+  `GOMODCACHE`, `GOPROXY`, `S`, `RC`, `ARC`, e os prefixos `PRAXIS_`, `CLAUDE`, `ANTHROPIC_`,
   `OPENAI_`, `CODEX_`, `GIT_`, `NODE_`, `NPM_`, `DOCKER_`, `PLAYWRIGHT_`, `LD_`.
 - Até 50 variáveis; valor de até 4.096 bytes, sem quebra de linha.
 - Entregue como variável de ambiente às quatro etapas de agente e aos gates. Valores são
@@ -351,13 +351,13 @@ Regras de leitura:
 
 ## 8. Imagens de execução
 
-- **Linux, imagem padrão `orquestrador-runner:local`** (deploy/runner.Dockerfile): Debian
+- **Linux, imagem padrão `praxis-runner:local`** (deploy/runner.Dockerfile): Debian
   bookworm com Node 24, Go 1.26, Python 3, git, curl, `@playwright/test` 1.58.2 com Chromium
   e as bibliotecas dele, Xvnc, o lançador `navegar`, Claude Code e Codex. Não tem Java,
   .NET, PHP, banco de dados nem compilador C/C++.
-- **Imagem própria de produto**: `FROM orquestrador-runner:local`, instala o que falta como
+- **Imagem própria de produto**: `FROM praxis-runner:local`, instala o que falta como
   root e volta para `USER 1000:1000` (exemplo da plataforma: deploy/runner-java.Dockerfile,
-  com JDK e Maven). Precisa manter Node, `/opt/orchestrator/adapter.mjs` e o usuário uid
+  com JDK e Maven). Precisa manter Node, `/opt/praxis/adapter.mjs` e o usuário uid
   1000; para testes de navegação, também Playwright, Chromium e `navegar`. É construída
   pelo operador do controlador, não pelo cadastro.
 - **Windows** (deploy/windows): imagem de VM preparada uma vez por toolchain. O
@@ -400,7 +400,7 @@ npm ci && navegar executar   # npm ci exige package-lock.json; sem dependências
 navegar executar --servidor "node servidor.js" --url http://127.0.0.1:3000 testes/navegacao
 ```
 
-As duas gravam em `ORCH_EVIDENCE`: `resumo.txt`, `resumo.json`, `xunit.xml`, relatório e
+As duas gravam em `PRAXIS_EVIDENCE`: `resumo.txt`, `resumo.json`, `xunit.xml`, relatório e
 prints.
 
 ## 10. Integridade da entrega
@@ -443,7 +443,7 @@ prints.
   administrador na VM, mas a VM é descartada).
 - Não conecta a produção; ambiente de teste é responsabilidade do produto.
 - Não lê `.claude/skills`, `.cursor` ou outras pastas de orientação como skills da
-  plataforma: só `.orquestrador/skills`.
+  plataforma: só `.praxis/skills`.
 - Não guarda as cópias de trabalho das execuções: elas são apagadas quando a execução
   termina. Ficam os registros, as entradas e as evidências. Enquanto roda, cada etapa de
   repositório grande ocupa o tamanho da cópia de trabalho (duas vezes na etapa de testes).

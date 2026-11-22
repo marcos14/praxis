@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/engine"
-	"github.com/junsoft/orquestrador-harness/internal/security"
-	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/engine"
+	"github.com/junsoft/praxis/internal/security"
+	"github.com/junsoft/praxis/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -208,7 +208,7 @@ func TestNotifyTestRoute(t *testing.T) {
 	if code, out := req(t, ts, "POST", "/products/inexistente/notify/test", "admin", "", nil); code != 404 {
 		t.Fatal(code, out)
 	}
-	if code, out := req(t, ts, "POST", path, "admin", "", nil); code != 409 || !strings.Contains(out, "ORCH_NOTIFY_WEBHOOK") {
+	if code, out := req(t, ts, "POST", path, "admin", "", nil); code != 409 || !strings.Contains(out, "PRAXIS_NOTIFY_WEBHOOK") {
 		t.Fatal("no webhook", code, out)
 	}
 	e.NotifyDefault = chatHook2

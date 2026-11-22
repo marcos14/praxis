@@ -1,28 +1,28 @@
-name: orquestrador-harness
+name: praxis
 services:
   controller:
     build:
       context: .
       dockerfile: deploy/controller.Dockerfile
-    image: orquestrador-controller:local
+    image: praxis-controller:local
     init: true
     restart: unless-stopped
     ports:
-      - "${ORCH_BIND:-127.0.0.1}:${ORCH_PORT:-8095}:8095"
+      - "${PRAXIS_BIND:-127.0.0.1}:${PRAXIS_PORT:-8095}:8095"
     environment:
-      ORCH_DATA_DIR: /data
-      ORCH_HOST_DATA_DIR: ${ORCH_HOST_DATA_DIR:?Defina ORCH_HOST_DATA_DIR com o caminho absoluto de data}
-      ORCH_PUBLIC_URL: ${ORCH_PUBLIC_URL:-http://localhost:8095}
+      PRAXIS_DATA_DIR: /data
+      PRAXIS_HOST_DATA_DIR: ${PRAXIS_HOST_DATA_DIR:?Defina PRAXIS_HOST_DATA_DIR com o caminho absoluto de data}
+      PRAXIS_PUBLIC_URL: ${PRAXIS_PUBLIC_URL:-http://localhost:8095}
       # Produtos Windows: pasta das imagens prontas de VM, no host. Vazio desativa.
-      ORCH_VM_IMAGES_DIR: ${ORCH_VM_IMAGES_DIR:-}
-      ORCH_VM_NETWORK: orquestrador-vms
-      ORCH_MAX_VMS: ${ORCH_MAX_VMS:-2}
-      ORCH_VM_CHANNEL: ${ORCH_VM_CHANNEL:-session}
-      ORCH_VM_HANG_MINUTES: ${ORCH_VM_HANG_MINUTES:-5}
+      PRAXIS_VM_IMAGES_DIR: ${PRAXIS_VM_IMAGES_DIR:-}
+      PRAXIS_VM_NETWORK: praxis-vms
+      PRAXIS_MAX_VMS: ${PRAXIS_MAX_VMS:-2}
+      PRAXIS_VM_CHANNEL: ${PRAXIS_VM_CHANNEL:-session}
+      PRAXIS_VM_HANG_MINUTES: ${PRAXIS_VM_HANG_MINUTES:-5}
       # Avisos: webhook do Google Chat dos produtos sem webhook próprio (segredo). Vazio desativa.
-      ORCH_NOTIFY_WEBHOOK: ${ORCH_NOTIFY_WEBHOOK:-}
+      PRAXIS_NOTIFY_WEBHOOK: ${PRAXIS_NOTIFY_WEBHOOK:-}
     volumes:
-      - "${ORCH_HOST_DATA_DIR:?Defina ORCH_HOST_DATA_DIR com o caminho absoluto de data}:/data"
+      - "${PRAXIS_HOST_DATA_DIR:?Defina PRAXIS_HOST_DATA_DIR com o caminho absoluto de data}:/data"
       - /var/run/docker.sock:/var/run/docker.sock
     networks: [default, vms]
     stop_grace_period: 45s
@@ -36,9 +36,9 @@ services:
     build:
       context: .
       dockerfile: deploy/runner.Dockerfile
-    image: orquestrador-runner:local
+    image: praxis-runner:local
     entrypoint: ["/bin/true"]
 networks:
   # O controlador alcança o SSH e a tela (VNC) das VMs Windows por esta rede; nada é publicado no host.
   vms:
-    name: orquestrador-vms
+    name: praxis-vms

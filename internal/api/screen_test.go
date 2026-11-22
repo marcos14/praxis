@@ -6,11 +6,11 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/engine"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
-	"github.com/junsoft/orquestrador-harness/internal/security"
-	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/engine"
+	"github.com/junsoft/praxis/internal/runner"
+	"github.com/junsoft/praxis/internal/security"
+	"github.com/junsoft/praxis/internal/store"
 	"image/jpeg"
 	"io"
 	"net"
@@ -133,7 +133,7 @@ func screenFixture(t *testing.T) (*httptest.Server, *store.Store, *runner.Screen
 	hub := &runner.ScreenHub{}
 	a := &Server{Store: s, Vault: v, Engine: engine.New(s, v, nil, nil, nil, dir), Web: http.NotFoundHandler(), Screens: hub}
 	ts := httptest.NewUnstartedServer(a.Handler())
-	// The controller's timeouts (cmd/orquestrador), scaled down: a frame request waits
+	// The controller's timeouts (cmd/praxis), scaled down: a frame request waits
 	// longer than the write timeout and must still be answered.
 	ts.Config.ReadTimeout, ts.Config.WriteTimeout = 200*time.Millisecond, 200*time.Millisecond
 	ts.Start()

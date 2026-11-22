@@ -19,7 +19,7 @@ RE_TEXT = re.compile(r'^\s*(Caption|DataField|Hint|FocusControl|Enabled|Visible|
 RE_PIXELS = re.compile(r'^\s*PixelsPerInch\s*=\s*(\d+)')
 RE_FIRST = re.compile(r'^\s*(?:object|inherited|inline)\s+\w+\s*:\s*(\w+)', re.I)
 BOM = ('\xef\xbb\xbf', '﻿')
-SKIP_DIRS = {'.git', '__history', '__recovery', 'node_modules', 'win32', 'win64', '.orquestrador-evidencias'}
+SKIP_DIRS = {'.git', '__history', '__recovery', 'node_modules', 'win32', 'win64', '.praxis-evidencias'}
 
 
 class DfmObject:

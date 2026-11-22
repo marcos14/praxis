@@ -9,7 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/internal/core"
 	"io"
 	"os"
 	"path"
@@ -36,11 +36,11 @@ const (
 	maxPath            = 200 // characters of a relative path (Windows MAX_PATH under C:\w\input\anexos)
 )
 
-// FromEnv reads ORCH_ATTACHMENT_MAX_MB (zip size in MiB, default 50). The extracted
+// FromEnv reads PRAXIS_ATTACHMENT_MAX_MB (zip size in MiB, default 50). The extracted
 // size may reach five times that; a zip holds up to 500 files.
 func FromEnv() Limits {
 	mb := int64(defaultMaxMB)
-	if n, err := strconv.ParseInt(os.Getenv("ORCH_ATTACHMENT_MAX_MB"), 10, 64); err == nil && n > 0 && n <= 4096 {
+	if n, err := strconv.ParseInt(os.Getenv("PRAXIS_ATTACHMENT_MAX_MB"), 10, 64); err == nil && n > 0 && n <= 4096 {
 		mb = n
 	}
 	return Limits{MaxZip: mb << 20, MaxUncompressed: uncompressedFactor * mb << 20, MaxFiles: maxFiles}

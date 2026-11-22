@@ -4,10 +4,10 @@ import {spawn} from 'node:child_process';
 // Linux runner images use the fixed mounts; a Windows VM receives its directories by environment.
 const win = process.platform === 'win32';
 const dir = {
-  input: process.env.ORCH_INPUT || '/input',
-  out: process.env.ORCH_OUT || '/out',
-  auth: process.env.ORCH_AUTH || '/auth',
-  work: process.env.ORCH_WORKSPACE || '/workspace',
+  input: process.env.PRAXIS_INPUT || '/input',
+  out: process.env.PRAXIS_OUT || '/out',
+  auth: process.env.PRAXIS_AUTH || '/auth',
+  work: process.env.PRAXIS_WORKSPACE || '/workspace',
 };
 const req = JSON.parse(fs.readFileSync(path.join(dir.input, 'request.json'), 'utf8'));
 const schema = fs.readFileSync(path.join(dir.input, 'schema.json'), 'utf8');
@@ -25,9 +25,9 @@ if (req.auth_mode !== 'codex_auth_json') {
 }
 let args;
 if (req.harness === 'claude') {
-  // ORCH_CLAUDE_CONFIG_DIR exists only for the adapter tests.
-  env.CLAUDE_CONFIG_DIR = process.env.ORCH_CLAUDE_CONFIG_DIR || (win ? 'C:\\w\\claude' : '/home/agent/.claude');
-  // Repository skills (.orquestrador/skills of the commit this stage follows) are also offered
+  // PRAXIS_CLAUDE_CONFIG_DIR exists only for the adapter tests.
+  env.CLAUDE_CONFIG_DIR = process.env.PRAXIS_CLAUDE_CONFIG_DIR || (win ? 'C:\\w\\claude' : '/home/agent/.claude');
+  // Repository skills (.praxis/skills of the commit this stage follows) are also offered
   // as Claude Code personal skills, which live under CLAUDE_CONFIG_DIR/skills. The controller
   // prepared them with a header reduced to name and description: no tools or hooks of their own.
   const skills = path.join(dir.input, 'skills-claude');
@@ -80,7 +80,7 @@ function command(name) {
 // output format. Besides passing the raw harness output through (it ends up in
 // run.log), it writes one activity line per action, identical for every harness:
 //
-//   @@orch-activity {"ts":"…","kind":"command","title":"go test ./...","state":"started","ref":"…"}
+//   @@praxis-activity {"ts":"…","kind":"command","title":"go test ./...","state":"started","ref":"…"}
 //
 // Fields (only ts, kind and title are always present):
 //   ts      ISO 8601 UTC time of the event; the controller replaces it on receipt.
@@ -102,7 +102,7 @@ function command(name) {
 // Claude streams the subagent's own actions (parent_tool_use_id); Codex exec streams only
 // the delegation (collab_tool_call: spawn_agent, then wait reports each one's result).
 // ---------------------------------------------------------------------------
-const MARK = '@@orch-activity ';
+const MARK = '@@praxis-activity ';
 const TITLE = 300, DETAIL = 2000;
 function head(text, n) {
   text = String(text ?? '');

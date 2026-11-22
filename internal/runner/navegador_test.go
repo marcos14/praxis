@@ -1,7 +1,7 @@
 package runner
 
 import (
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/internal/core"
 	"os"
 	"os/exec"
 	"path/filepath"

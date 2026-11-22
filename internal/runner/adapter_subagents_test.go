@@ -37,7 +37,7 @@ func (a adapterRun) subagentEvents(t *testing.T) ([]string, []Activity) {
 // tagged with the phase that started it, and the delegation stays open until its result.
 func TestAdapterClaudeSubagentActivity(t *testing.T) {
 	envFile := filepath.Join(t.TempDir(), "env.json")
-	run := runAdapter(t, "claude", "claude-subagents.jsonl", "ORCH_FAKE_ENV="+envFile)
+	run := runAdapter(t, "claude", "claude-subagents.jsonl", "PRAXIS_FAKE_ENV="+envFile)
 	if run.code != 0 {
 		t.Fatalf("exit %d\n%s\n%s", run.code, run.stdout, run.stderr)
 	}
@@ -105,7 +105,7 @@ func TestAdapterClaudeLegacyTaskTool(t *testing.T) {
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_T","content":"pronto"}]},"parent_tool_use_id":null}
 {"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"passed","summary":"ok"}}
 `)
-	run := runAdapter(t, "claude", "claude-stream.jsonl", "ORCH_FAKE_FIXTURE="+fixture)
+	run := runAdapter(t, "claude", "claude-stream.jsonl", "PRAXIS_FAKE_FIXTURE="+fixture)
 	events, _ := run.subagentEvents(t)
 	expectEvents(t, events, []string{
 		"tool/started//Agent Fase única (1)",

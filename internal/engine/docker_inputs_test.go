@@ -3,10 +3,10 @@ package engine
 import (
 	"archive/zip"
 	"context"
-	"github.com/junsoft/orquestrador-harness/internal/attachment"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/gitops"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
+	"github.com/junsoft/praxis/internal/attachment"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/gitops"
+	"github.com/junsoft/praxis/internal/runner"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,9 +16,9 @@ import (
 // TestDockerPipelineInputs runs the pipeline of TestDockerPipeline in real containers with the
 // inputs of the later phases: the demand attachment (/input/anexos), the repository guidance
 // (/input/configuracao and the Claude skills), the product test environment (container
-// variables, masked) and gate evidence (ORCH_EVIDENCE moved to the run's artifacts).
+// variables, masked) and gate evidence (PRAXIS_EVIDENCE moved to the run's artifacts).
 func TestDockerPipelineInputs(t *testing.T) {
-	if os.Getenv("ORCH_DOCKER_TEST") != "1" {
+	if os.Getenv("PRAXIS_DOCKER_TEST") != "1" {
 		t.Skip("explicit Docker integration test; build test/runner.Dockerfile first")
 	}
 	e, d, a, _, pub := fixture(t)
@@ -28,9 +28,9 @@ func TestDockerPipelineInputs(t *testing.T) {
 	// Repository guidance in the product: instructions and one skill, on the base branch.
 	source := filepath.Join(filepath.Dir(d.Product.RepoURL), "source")
 	files := map[string]string{
-		".orquestrador/instrucoes.md":                "Rode node --test antes de concluir.\n",
-		".orquestrador/skills/conferir-soma/SKILL.md": "---\nname: conferir-soma\ndescription: Como conferir a soma\n---\n# Conferir a soma\n",
-		".orquestrador/ambiente-teste.env":           "# Senha do ambiente de teste.\nFIXTURE_SENHA=\n",
+		".praxis/instrucoes.md":                "Rode node --test antes de concluir.\n",
+		".praxis/skills/conferir-soma/SKILL.md": "---\nname: conferir-soma\ndescription: Como conferir a soma\n---\n# Conferir a soma\n",
+		".praxis/ambiente-teste.env":           "# Senha do ambiente de teste.\nFIXTURE_SENHA=\n",
 	}
 	for name, body := range files {
 		os.MkdirAll(filepath.Join(source, filepath.Dir(name)), 0700)
@@ -69,7 +69,7 @@ func TestDockerPipelineInputs(t *testing.T) {
 	e.Store.Put("product", d.ProductID, d.Product)
 	d.Product.Checks = []core.Check{
 		{Name: "Unit", Kind: "unit", Command: "node --test", TimeoutSeconds: 60},
-		{Name: "Evidencias", Kind: "browser", Command: `mkdir -p "$ORCH_EVIDENCE/prints" && echo "senha=$FIXTURE_SENHA" > "$ORCH_EVIDENCE/resumo.txt" && echo png > "$ORCH_EVIDENCE/prints/01.png" && echo "gate viu $FIXTURE_SENHA"`, TimeoutSeconds: 60},
+		{Name: "Evidencias", Kind: "browser", Command: `mkdir -p "$PRAXIS_EVIDENCE/prints" && echo "senha=$FIXTURE_SENHA" > "$PRAXIS_EVIDENCE/resumo.txt" && echo png > "$PRAXIS_EVIDENCE/prints/01.png" && echo "gate viu $FIXTURE_SENHA"`, TimeoutSeconds: 60},
 	}
 	e.Store.Put("demand", d.ID, d)
 

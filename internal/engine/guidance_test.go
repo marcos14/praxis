@@ -2,10 +2,10 @@ package engine
 
 import (
 	"context"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/gitops"
-	"github.com/junsoft/orquestrador-harness/internal/repoconfig"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/gitops"
+	"github.com/junsoft/praxis/internal/repoconfig"
+	"github.com/junsoft/praxis/internal/runner"
 	"io"
 	"io/fs"
 	"os"

@@ -1,5 +1,5 @@
 // Playwright reporter of navegar: prints the progress in readable lines (they reach the live
-// panel of the orchestrator while the suite runs), picks the screenshots that go to prints/ and
+// panel of Praxis while the suite runs), picks the screenshots that go to prints/ and
 // records the result of every case for the summary (resumo.cjs, written by navegar.mjs).
 //
 // Screenshot volume: every failure keeps its screenshots; passing cases keep theirs up to the

@@ -1,11 +1,11 @@
 package api
 
 import (
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/engine"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
-	"github.com/junsoft/orquestrador-harness/internal/security"
-	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/engine"
+	"github.com/junsoft/praxis/internal/runner"
+	"github.com/junsoft/praxis/internal/security"
+	"github.com/junsoft/praxis/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-// Evidence a gate left in ORCH_EVIDENCE is listed and downloaded with the run's artifacts.
+// Evidence a gate left in PRAXIS_EVIDENCE is listed and downloaded with the run's artifacts.
 func TestGateEvidenceIsAnArtifactOfTheRun(t *testing.T) {
 	dir := t.TempDir()
 	s, err := store.Open(filepath.Join(dir, "db"))

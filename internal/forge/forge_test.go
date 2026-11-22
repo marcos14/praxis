@@ -3,7 +3,7 @@ package forge
 import (
 	"context"
 	"encoding/json"
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/internal/core"
 	"net/http"
 	"net/http/httptest"
 	"strings"

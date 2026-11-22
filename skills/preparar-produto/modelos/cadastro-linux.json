@@ -9,8 +9,8 @@
   "forge_url": "",
   "platform": "linux",
   "vm_image": "",
-  "runner_image": "orquestrador-runner:local",
-  "instructions": "Aplicação web em Node 24 com testes em Vitest e suítes Playwright. A imagem padrão já tem Node, Chromium e o navegar; não há banco: os testes usam SQLite em memória. Orientação detalhada em .orquestrador/instrucoes.md.",
+  "runner_image": "praxis-runner:local",
+  "instructions": "Aplicação web em Node 24 com testes em Vitest e suítes Playwright. A imagem padrão já tem Node, Chromium e o navegar; não há banco: os testes usam SQLite em memória. Orientação detalhada em .praxis/instrucoes.md.",
   "checks": [
     {"name": "Testes unitários", "kind": "unit", "command": "npm ci && npm test", "timeout_seconds": 600},
     {"name": "Build", "kind": "build", "command": "npm run build", "timeout_seconds": 600},

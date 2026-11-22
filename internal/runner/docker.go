@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/repoconfig"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/repoconfig"
 	"io"
 	"os"
 	"os/exec"
@@ -87,7 +87,7 @@ func accessible(dir string) error {
 	})
 }
 func (d *Docker) container(ctx context.Context, name, image string, mounts map[string]string, env []string, secret TestEnv, args []string, input string, out io.Writer) error {
-	create := []string{"create", "--name", name, "--label", "orquestrador.instance=" + d.Instance, "--init", "--user", "1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256", "--memory=4g", "--cpus=2", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=1g", "--tmpfs", "/home/agent:rw,nosuid,uid=1000,gid=1000,mode=0700,size=512m", "--workdir", "/workspace", "-i", "--env", "HOME=/home/agent", "--env", "GIT_CONFIG_COUNT=1", "--env", "GIT_CONFIG_KEY_0=safe.directory", "--env", "GIT_CONFIG_VALUE_0=/workspace"}
+	create := []string{"create", "--name", name, "--label", "praxis.instance=" + d.Instance, "--init", "--user", "1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256", "--memory=4g", "--cpus=2", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=1g", "--tmpfs", "/home/agent:rw,nosuid,uid=1000,gid=1000,mode=0700,size=512m", "--workdir", "/workspace", "-i", "--env", "HOME=/home/agent", "--env", "GIT_CONFIG_COUNT=1", "--env", "GIT_CONFIG_KEY_0=safe.directory", "--env", "GIT_CONFIG_VALUE_0=/workspace"}
 	for target, source := range mounts {
 		host, err := d.host(source)
 		if err != nil {
@@ -152,10 +152,10 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	if err = writeNavegador(kit); err != nil {
 		return Result{}, err
 	}
-	name := "oh-" + d.Instance + "-" + r.Run.ID
-	env := []string{"ORCH_NAVEGADOR=" + navegadorMount, "ORCH_EVIDENCE=/out/navegar"}
+	name := "praxis-" + d.Instance + "-" + r.Run.ID
+	env := []string{"PRAXIS_NAVEGADOR=" + navegadorMount, "PRAXIS_EVIDENCE=/out/navegar"}
 	if webProduct(r.Demand.Product) {
-		env = append(env, "ORCH_TELA=1")
+		env = append(env, "PRAXIS_TELA=1")
 		defer d.browserScreen(name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
 	}
 	for _, p := range []string{in, out, auth} {
@@ -167,7 +167,7 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	err = d.container(ctx, name, r.Demand.Product.RunnerImage, map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth, navegadorMount + ":ro": kit}, env, r.testEnv, []string{"node", "/opt/orchestrator/adapter.mjs"}, "", stream)
+	err = d.container(ctx, name, r.Demand.Product.RunnerImage, map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth, navegadorMount + ":ro": kit}, env, r.testEnv, []string{"node", "/opt/praxis/adapter.mjs"}, "", stream)
 	return collect(root, out, auth, stream, err, r)
 }
 func (d *Docker) Check(parent context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
@@ -176,18 +176,18 @@ func (d *Docker) Check(parent context.Context, demand core.Demand, workspace str
 	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	// Gates receive no run credential: the generic secret patterns still apply. Evidence
-	// files go to ORCH_EVIDENCE, which the engine moves to the run's artifacts. The test
+	// files go to PRAXIS_EVIDENCE, which the engine moves to the run's artifacts. The test
 	// environment of the product is passed and masked.
 	env := TestEnvFrom(ctx)
 	stream := NewStream(env.Values(), live)
 	id := core.ID()
-	name := "oh-" + d.Instance + "-check-" + id
+	name := "praxis-" + d.Instance + "-check-" + id
 	// The web navigation tool (navegador.go) and, in a navigation gate, its live screen.
 	kit := filepath.Join(filepath.Dir(workspace), "navegador-"+id)
 	defer os.RemoveAll(kit)
-	vars := []string{"ORCH_EVIDENCE=/workspace/" + core.EvidenceDir, "ORCH_NAVEGADOR=" + navegadorMount}
+	vars := []string{"PRAXIS_EVIDENCE=/workspace/" + core.EvidenceDir, "PRAXIS_NAVEGADOR=" + navegadorMount}
 	if c.Kind == "browser" {
-		vars = append(vars, "ORCH_TELA=1")
+		vars = append(vars, "PRAXIS_TELA=1")
 		defer d.browserScreen(name, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
 	}
 	err := writeNavegador(kit)
@@ -205,7 +205,7 @@ func (d *Docker) Check(parent context.Context, demand core.Demand, workspace str
 	return r, err
 }
 func (d *Docker) Recover(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label=orquestrador.instance="+d.Instance)
+	cmd := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label=praxis.instance="+d.Instance)
 	b, err := cmd.Output()
 	if err != nil {
 		return errors.New("Docker indisponível; verifique o daemon antes de executar demandas")

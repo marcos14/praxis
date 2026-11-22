@@ -2,13 +2,13 @@ package api
 
 import (
 	"context"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/engine"
-	"github.com/junsoft/orquestrador-harness/internal/gitops"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
-	"github.com/junsoft/orquestrador-harness/internal/security"
-	"github.com/junsoft/orquestrador-harness/internal/store"
-	"github.com/junsoft/orquestrador-harness/web"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/engine"
+	"github.com/junsoft/praxis/internal/gitops"
+	"github.com/junsoft/praxis/internal/runner"
+	"github.com/junsoft/praxis/internal/security"
+	"github.com/junsoft/praxis/internal/store"
+	"github.com/junsoft/praxis/web"
 	"io"
 	"net/http"
 	"os"
@@ -47,36 +47,36 @@ func (localPublisher) Open(context.Context, core.Demand, []core.Run, string) (st
 }
 
 // Watches a real VM from the panel. Starts a controller with the real API, panel, engine
-// and Windows executor on ORCH_ADDR (data in ORCH_DATA_DIR) and drives one demand of a
+// and Windows executor on PRAXIS_ADDR (data in PRAXIS_DATA_DIR) and drives one demand of a
 // Windows product. Agent stages use the fake harness above; the gate of the testing stage
 // runs in a real VM and opens a window on its desktop (testdata/tela.ps1) that counts the
-// keys and clicks it receives, for ORCH_SCREEN_SECONDS. test/screen.cjs, run at the same
+// keys and clicks it receives, for PRAXIS_SCREEN_SECONDS. test/screen.cjs, run at the same
 // time, logs in with data/viewer-token.txt, clicks "Ver tela" and sends input from the panel;
 // test/rawvnc.cjs is the positive control. The gate output goes to data/gate-output.txt.
 //
-//	ORCH_SCREEN_REAL=1 ORCH_VM_IMAGES_DIR=D:/Windows_vm ORCH_VM_TEST_IMAGE=delphi12-v2
-//	ORCH_DATA_DIR=<pasta nova> ORCH_ADDR=127.0.0.1:18098 ORCH_PUBLIC_URL=http://127.0.0.1:18098
-//	[ORCH_SCREEN_SECONDS=300] [ORCH_SCREEN_HOLD=60]
+//	PRAXIS_SCREEN_REAL=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=delphi12-v2
+//	PRAXIS_DATA_DIR=<pasta nova> PRAXIS_ADDR=127.0.0.1:18098 PRAXIS_PUBLIC_URL=http://127.0.0.1:18098
+//	[PRAXIS_SCREEN_SECONDS=300] [PRAXIS_SCREEN_HOLD=60]
 //	go test -v ./internal/api -run TestScreenRealVM -count=1 -timeout 60m
 func TestScreenRealVM(t *testing.T) {
-	if os.Getenv("ORCH_SCREEN_REAL") != "1" {
+	if os.Getenv("PRAXIS_SCREEN_REAL") != "1" {
 		t.Skip("explicit test with a real Windows VM and the panel; needs a prepared image")
 	}
-	data, address := os.Getenv("ORCH_DATA_DIR"), os.Getenv("ORCH_ADDR")
+	data, address := os.Getenv("PRAXIS_DATA_DIR"), os.Getenv("PRAXIS_ADDR")
 	if data == "" || address == "" {
-		t.Fatal("defina ORCH_DATA_DIR e ORCH_ADDR")
+		t.Fatal("defina PRAXIS_DATA_DIR e PRAXIS_ADDR")
 	}
-	seconds, _ := strconv.Atoi(os.Getenv("ORCH_SCREEN_SECONDS"))
+	seconds, _ := strconv.Atoi(os.Getenv("PRAXIS_SCREEN_SECONDS"))
 	if seconds <= 0 {
 		seconds = 300
 	}
-	hold, _ := strconv.Atoi(os.Getenv("ORCH_SCREEN_HOLD"))
+	hold, _ := strconv.Atoi(os.Getenv("PRAXIS_SCREEN_HOLD"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := os.MkdirAll(data, 0700); err != nil {
 		t.Fatal(err)
 	}
-	s, err := store.Open(filepath.Join(data, "orquestrador.db"))
+	s, err := store.Open(filepath.Join(data, "praxis.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestScreenRealVM(t *testing.T) {
 
 	credential, _ := v.Put("", "credencial-falsa-do-teste")
 	product := core.Product{ID: core.ID(), Name: "Produto Windows de teste da tela", RepoURL: remote, BaseBranch: "main", TargetBranch: "main", Provider: "github", Repository: "teste/tela", CredentialID: credential,
-		Platform: "windows", VMImage: envOr("ORCH_VM_TEST_IMAGE", "delphi12-v2"), MaxConcurrent: 1, MaxIterations: 1, StageTimeoutMinutes: 50, TestPatterns: []string{"tests/**"}, Enabled: true,
+		Platform: "windows", VMImage: envOr("PRAXIS_VM_TEST_IMAGE", "delphi12-v2"), MaxConcurrent: 1, MaxIterations: 1, StageTimeoutMinutes: 50, TestPatterns: []string{"tests/**"}, Enabled: true,
 		Checks: []core.Check{{Name: "Tela ao vivo", Kind: "browser", Command: "powershell -NoProfile -ExecutionPolicy Bypass -File tela.ps1 -Seconds " + strconv.Itoa(seconds), TimeoutSeconds: seconds + 600}}}
 	if err := s.Put("product", product.ID, product); err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestScreenRealVM(t *testing.T) {
 
 	screens := &runner.ScreenHub{}
 	instance := "tela" + core.ID()[:6]
-	vm := &runner.WinVM{Root: data, Instance: instance, ImagesDir: os.Getenv("ORCH_VM_IMAGES_DIR"), Image: "dockurr/windows", Network: os.Getenv("ORCH_VM_NETWORK"), User: "Docker", Password: "admin", Channel: runner.ChannelSession, Screens: screens}
+	vm := &runner.WinVM{Root: data, Instance: instance, ImagesDir: os.Getenv("PRAXIS_VM_IMAGES_DIR"), Image: "dockurr/windows", Network: os.Getenv("PRAXIS_VM_NETWORK"), User: "Docker", Password: "admin", Channel: runner.ChannelSession, Screens: screens}
 	e := engine.New(s, v, &gitops.Git{Root: data}, gateOnVM{vm}, localPublisher{}, data)
 	if err := e.Recover(ctx); err != nil {
 		t.Fatal(err)
@@ -142,11 +142,11 @@ func TestScreenRealVM(t *testing.T) {
 	defer func() {
 		cancel()
 		<-done
-		if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=orquestrador.instance="+instance).Output(); strings.TrimSpace(string(out)) != "" {
+		if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=praxis.instance="+instance).Output(); strings.TrimSpace(string(out)) != "" {
 			t.Error("VM container left behind: " + string(out))
 		}
 	}()
-	a := &Server{Store: s, Vault: v, Engine: e, PublicURL: envOr("ORCH_PUBLIC_URL", "http://"+address), Web: web.Handler(), Screens: screens}
+	a := &Server{Store: s, Vault: v, Engine: e, PublicURL: envOr("PRAXIS_PUBLIC_URL", "http://"+address), Web: web.Handler(), Screens: screens}
 	server := &http.Server{Addr: address, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
 	go server.ListenAndServe()
 	defer server.Close()

@@ -2,8 +2,8 @@ package engine
 
 import (
 	"context"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/runner"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +11,7 @@ import (
 )
 
 func TestDockerPipeline(t *testing.T) {
-	if os.Getenv("ORCH_DOCKER_TEST") != "1" {
+	if os.Getenv("PRAXIS_DOCKER_TEST") != "1" {
 		t.Skip("explicit Docker integration test; build test/runner.Dockerfile first")
 	}
 	e, d, a, _, pub := fixture(t)

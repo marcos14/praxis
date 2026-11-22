@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/security"
+	"github.com/junsoft/praxis/internal/security"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,7 +18,7 @@ import (
 
 // ActivityPrefix marks a normalized activity line in the adapter's stdout.
 // deploy/adapter.mjs documents the event fields.
-const ActivityPrefix = "@@orch-activity "
+const ActivityPrefix = "@@praxis-activity "
 
 const (
 	maxLine     = 1 << 20  // a longer line is cut; the rest of it is dropped

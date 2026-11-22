@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/praxis/internal/core"
 	"image/jpeg"
 	"image/png"
 	"os"
@@ -23,11 +23,11 @@ import (
 // with its screenshot, the evidence moved to the run's artifacts, the progress streamed while
 // the gate runs and frames of the live screen received through the controller's VNC client.
 //
-//	docker build -f deploy/runner.Dockerfile -t orquestrador-runner:local .
-//	docker build -f test/runner.Dockerfile -t orquestrador-runner:test .
-//	ORCH_DOCKER_TEST=1 [ORCH_DOCKER_TEST_EVIDENCE=<pasta>] go test -v ./internal/runner -run TestDockerBrowserGate -count=1
+//	docker build -f deploy/runner.Dockerfile -t praxis-runner:local .
+//	docker build -f test/runner.Dockerfile -t praxis-runner:test .
+//	PRAXIS_DOCKER_TEST=1 [PRAXIS_DOCKER_TEST_EVIDENCE=<pasta>] go test -v ./internal/runner -run TestDockerBrowserGate -count=1
 func TestDockerBrowserGate(t *testing.T) {
-	if os.Getenv("ORCH_DOCKER_TEST") != "1" {
+	if os.Getenv("PRAXIS_DOCKER_TEST") != "1" {
 		t.Skip("explicit Docker integration test; build deploy/runner.Dockerfile and test/runner.Dockerfile first")
 	}
 	root := t.TempDir()
@@ -39,7 +39,7 @@ func TestDockerBrowserGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	check := core.Check{Name: "navegacao", Kind: "browser", TimeoutSeconds: 600, Command: "navegar executar --lento 300"}
-	demand := core.Demand{ID: "demanda-web", Product: core.Product{RunnerImage: "orquestrador-runner:test", Checks: []core.Check{check}}}
+	demand := core.Demand{ID: "demanda-web", Product: core.Product{RunnerImage: "praxis-runner:test", Checks: []core.Check{check}}}
 
 	// Viewer of the live screen, as the panel route does it (Screen.Frame).
 	var mu sync.Mutex
@@ -90,7 +90,7 @@ func TestDockerBrowserGate(t *testing.T) {
 	t.Logf("%s: %v\n%s", elapsed.Round(time.Second), err, res.Output)
 	output := filepath.Join(root, "runs", "r1", "output")
 	files, summary, cerr := CollectEvidence(gates, output, 1, res.Name)
-	keep := os.Getenv("ORCH_DOCKER_TEST_EVIDENCE")
+	keep := os.Getenv("PRAXIS_DOCKER_TEST_EVIDENCE")
 	if keep != "" {
 		os.RemoveAll(keep)
 		os.CopyFS(keep, os.DirFS(filepath.Join(output, "gates")))
@@ -106,7 +106,7 @@ func TestDockerBrowserGate(t *testing.T) {
 	if cerr != nil {
 		t.Fatal(cerr)
 	}
-	if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=orquestrador.instance="+instance).Output(); strings.TrimSpace(string(out)) != "" {
+	if out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=praxis.instance="+instance).Output(); strings.TrimSpace(string(out)) != "" {
 		t.Fatal("container left behind: " + string(out))
 	}
 	if kits, _ := filepath.Glob(filepath.Join(root, "runs", "r1", "navegador-*")); len(kits) > 0 {

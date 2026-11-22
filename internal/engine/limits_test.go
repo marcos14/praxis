@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/runner"
 )
 
 // slowGateRunner has gates that last until the time of the stage ends.

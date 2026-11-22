@@ -174,7 +174,7 @@ const lower = files.map(f => [f, f.toLowerCase()]);
 const pick = (...res) => lower.filter(([, l]) => !/(^|\/)(node_modules|vendor|\.git)\//.test(l) && res.some(r => r.test(l))).map(([f]) => f);
 const cats = [
   ['Orientação para agentes já existente', pick(/(^|\/)(claude|agents|gemini)\.md$/, /^\.claude\//, /^\.cursor\//, /(^|\/)\.cursorrules$/, /(^|\/)\.windsurfrules$/, /^\.github\/copilot-instructions\.md$/, /^\.github\/(instructions|prompts)\//, /^\.codex\//, /^\.agents\//)],
-  ['Pasta .orquestrador já versionada', pick(/^\.orquestrador\//)],
+  ['Pasta .praxis já versionada', pick(/^\.praxis\//)],
   ['CI e pipelines', pick(/^\.github\/workflows\//, /(^|\/)azure-pipelines[^/]*\.ya?ml$/, /^\.gitlab-ci\.yml$/, /(^|\/)jenkinsfile$/, /^bitbucket-pipelines\.yml$/, /^\.circleci\//, /^\.drone\.yml$/)],
   ['Build e dependências', pick(/(^|\/)(package\.json|go\.mod|pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|makefile|cmakelists\.txt|pyproject\.toml|setup\.py|cargo\.toml|composer\.json|gemfile)$/, /(^|\/)requirements[^/]*\.txt$/, /\.(sln|csproj|groupproj|dproj|dpr|dpk|cbproj)$/, /(^|\/)(dockerfile[^/]*|[^/]*\.dockerfile|docker-compose[^/]*\.ya?ml|compose[^/]*\.ya?ml)$/)],
   ['Scripts na raiz ou em pastas de scripts', pick(/^[^/]+\.(sh|cmd|bat|ps1)$/, /^(scripts?|tools|build|ci)\/[^/]+\.(sh|cmd|bat|ps1|mjs|js|py)$/)],

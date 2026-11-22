@@ -3,8 +3,8 @@ package repoconfig
 import (
 	"context"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/gitops"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/gitops"
 	"io/fs"
 	"os"
 	"path/filepath"

@@ -2,8 +2,8 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/store"
 	"strings"
 	"testing"
 )

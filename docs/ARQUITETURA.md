@@ -111,7 +111,7 @@ parecer e core.ValidateReport também não por causa deles.
 Cada snapshot é um novo repositório de um commit, sem remote, histórico ou sessões
 anteriores. Relatórios ficam fora do código. Instruções versionadas do produto
 continuam disponíveis por serem convenções do projeto. A orientação da pasta
-`.orquestrador` segue o commit candidato em análise e desenvolvimento e o commit de
+`.praxis` segue o commit candidato em análise e desenvolvimento e o commit de
 destino em testes e homologação (veja "Configuração do produto no repositório").
 
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
@@ -145,7 +145,7 @@ Gates e teste independente precisam desafiar as hipóteses da implementação.
 | /out | parecer e evidências |
 | /auth | credencial da conta, apagada após uso |
 | /home/agent e /tmp | tmpfs descartado ao encerrar |
-| /opt/orchestrator/navegador (leitura) | ferramenta `navegar` de testes de navegação web, entregue a cada execução (também nos gates) |
+| /opt/praxis/navegador (leitura) | ferramenta `navegar` de testes de navegação web, entregue a cada execução (também nos gates) |
 
 Sem socket Docker, banco, credencial Git ou diretórios de outras contas.
 O CLI precisa acessar sua própria credencial; não há promessa de escondê-la do processo
@@ -217,7 +217,7 @@ flowchart LR
   relógio monotônico do controlador; nunca compara horários (o relógio da VM difere do
   host e para num congelamento). Leitura vazia conta como escrita em andamento. A contagem
   começa quando o agente assume (session.ready). Sinal parado por mais de WinVM.Hang
-  (ORCH_VM_HANG_MINUTES, padrão 5) devolve runner.ErrVMHung, "VM travada: sem sinal de
+  (PRAXIS_VM_HANG_MINUTES, padrão 5) devolve runner.ErrVMHung, "VM travada: sem sinal de
   vida há N min", distinto de context.DeadlineExceeded; run diagnostica e destrói a VM.
   O canal ssh não tem sinal de vida.
 - **Nova tentativa em VM travada:** engine.retryHungVM recoloca na fila uma etapa que
@@ -229,7 +229,7 @@ flowchart LR
   como qualquer erro: não há laço.
 - **Adaptador:** o mesmo deploy/adapter.mjs, embutido no binário e entregue a cada
   execução; no Windows resolve o alvo dos shims .cmd do npm para não passar por shell.
-- **Capacidade:** ORCH_MAX_VMS limita demandas Windows simultâneas, além dos limites
+- **Capacidade:** PRAXIS_MAX_VMS limita demandas Windows simultâneas, além dos limites
   global e por produto.
 - **Recuperação:** os containers das VMs levam o rótulo da instalação e são removidos
   com os demais; data/vms e as pastas de controle (runs/*/vm, runs/*/vm-*) são apagados
@@ -254,12 +254,12 @@ flowchart LR
     D -->|vcl| V[Janelas Win32 + .dfm do snapshot]
     D -.->|futuro| U[UI Automation: C#, WinForms, WPF]
     L --> A[app.py: processo] & W[win32.py: SendInput, prints, área de transferência]
-    L --> E[ORCH_EVIDENCE: xunit, resumo, log.html, prints]
+    L --> E[PRAXIS_EVIDENCE: xunit, resumo, log.html, prints]
 ~~~
 
 - **Entrega:** como o adaptador, a pasta é embutida no binário (deploy.Robo) e copiada para
   o compartilhamento a cada execução; run.cmd a copia para C:\w\robo, põe no PATH e define
-  ORCH_ROBO e ORCH_EVIDENCE. Evoluir o núcleo não exige imagem nova. A imagem traz só as
+  PRAXIS_ROBO e PRAXIS_EVIDENCE. Evoluir o núcleo não exige imagem nova. A imagem traz só as
   dependências pesadas: Python 3.12, Robot Framework e Pillow (prepare-runner.cmd).
 - **Comando único:** `robo executar` chama o Robot com pythonpath, pasta de saída, xunit e
   um ouvinte que imprime cada passo em linha legível (a saída ao vivo do gate), monta o
@@ -280,7 +280,7 @@ flowchart LR
 - **Mensagens:** caixas do Windows (#32770) são lidas pelos controles Static; diálogos que
   desenham o texto (formulário de mensagem do Delphi, diálogos de tarefa) são lidos por
   Ctrl+C, que todos eles copiam como texto. Botões aceitam o nome em português ou inglês.
-- **Contrato de evidência:** independente de ferramenta. O gate recebe ORCH_EVIDENCE dentro
+- **Contrato de evidência:** independente de ferramenta. O gate recebe PRAXIS_EVIDENCE dentro
   do próprio workspace (core.EvidenceDir); depois de cada gate, runner.CollectEvidence move a
   pasta para output/gates/NN-nome da execução de testes, descartando links, e as rotas de
   artefatos passam a listá-la. O resumo.txt entra na saída do gate se a ferramenta não o
@@ -297,7 +297,7 @@ palavras-chave do produto migradas para o repositório dele.
 ## Configuração do produto no repositório
 
 Regra: o que orienta e ajuda fica no repositório do produto (core.ConfigDir =
-`.orquestrador`: `instrucoes.md`, `skills/<nome>/SKILL.md` e arquivos de apoio,
+`.praxis`: `instrucoes.md`, `skills/<nome>/SKILL.md` e arquivos de apoio,
 `ambiente-teste.env` só com nomes e descrições); o que fiscaliza (gates, padrões de
 teste, limites, infraestrutura) e o que é segredo (valores do ambiente de teste) fica no
 cadastro do produto. O kit de testes é código comum do repositório.
@@ -353,7 +353,7 @@ flowchart LR
 ~~~mermaid
 flowchart LR
     H[Claude stream-json / Codex exec --json] --> A[adapter.mjs]
-    A -->|stdout: saída bruta + linhas @@orch-activity| S[runner.Stream]
+    A -->|stdout: saída bruta + linhas @@praxis-activity| S[runner.Stream]
     S -->|linha completa, mascarada| L[run.log]
     S -->|evento validado| J[activity.jsonl]
     J --> API[GET /runs/ID/activity, GET /team]
@@ -361,7 +361,7 @@ flowchart LR
 ~~~
 
 - **Normalização:** só o adaptador conhece o formato de cada harness. Ele repassa a saída
-  bruta em linhas inteiras e, a cada ação, escreve uma linha `@@orch-activity {json}`
+  bruta em linhas inteiras e, a cada ação, escreve uma linha `@@praxis-activity {json}`
   no mesmo stdout. Campos: ts, kind (text, command, file, tool, result, error, info),
   title (uma linha, até 300 caracteres), detail (até 2.000; saídas guardam o final),
   state (started, done, failed), op (read, edit, create, write, delete; no result, o
@@ -410,7 +410,7 @@ flowchart LR
   senha; o noVNC da imagem (porta 8006) não é usado. Modo nativo: o executor publica a
   5900 só em 127.0.0.1 (porta aleatória, como o SSH) e o controlador a encontra com
   `docker port`. Modo Docker: nada é publicado; o controlador conecta ao IP da VM na rede
-  ORCH_VM_NETWORK. A rede e o navegador nunca falam com a VM: só o controlador.
+  PRAXIS_VM_NETWORK. A rede e o navegador nunca falam com a VM: só o controlador.
 - **Somente observação garantida no servidor:** o navegador não recebe RFB nem WebSocket;
   recebe imagens JPEG. O cliente VNC do controlador (internal/runner/screen.go) só envia
   as três mensagens que pedem pixels (SetPixelFormat, SetEncodings e
@@ -444,7 +444,7 @@ flowchart LR
   mouse não chegam à VM", "A VM está inicializando" enquanto não há imagem e, no fim,
   "A execução terminou e a VM foi descartada" sobre a última imagem. Sem dependências
   novas e sem mudar a CSP: o quadro chega por fetch e vira imagem com createImageBitmap.
-- **Canal ssh:** a tela continua disponível, mas com ORCH_VM_CHANNEL=ssh o trabalho roda
+- **Canal ssh:** a tela continua disponível, mas com PRAXIS_VM_CHANNEL=ssh o trabalho roda
   na sessão 0 e não aparece na área de trabalho.
 
 ## Testes de navegação web (produtos Linux)
@@ -460,8 +460,8 @@ flowchart LR
     N --> C
     C --> PW[Playwright + Chromium da imagem]
     PW --> R[relator.cjs: andamento, prints, casos]
-    PW --> E[ORCH_EVIDENCE: xunit, relatorio/, prints/, resumo]
-    PW -->|ORCH_TELA=1| X[Xvnc :99, só 127.0.0.1 do container]
+    PW --> E[PRAXIS_EVIDENCE: xunit, relatorio/, prints/, resumo]
+    PW -->|PRAXIS_TELA=1| X[Xvnc :99, só 127.0.0.1 do container]
     X -->|docker exec ponte.cjs: RFB por stdin/stdout| SC[runner.Screen]
     SC -->|JPEG| UI[painel: Ver tela]
 ~~~
@@ -469,11 +469,11 @@ flowchart LR
 - **Imagem x entrega:** a imagem do runner traz o que é pesado e muda pouco: Node,
   `@playwright/test` global (1.58.2), Chromium com as bibliotecas do sistema, Xvnc
   (tigervnc-standalone-server, cerca de 5 MB) e o lançador `/usr/local/bin/navegar`, que só
-  executa `node /opt/orchestrator/navegador/navegar.mjs`. A ferramenta (comando,
+  executa `node /opt/praxis/navegador/navegar.mjs`. A ferramenta (comando,
   configuração, reporter, resumo, conferência, ponte VNC e guia) é embutida no binário
   (deploy.Navegador), gravada a cada execução ao lado do run e montada somente leitura em
-  `/opt/orchestrator/navegador` em todos os containers de produto Linux, etapas e gates, com
-  ORCH_NAVEGADOR. Evoluir a ferramenta não exige imagem nova, como o robo e o adaptador nas
+  `/opt/praxis/navegador` em todos os containers de produto Linux, etapas e gates, com
+  PRAXIS_NAVEGADOR. Evoluir a ferramenta não exige imagem nova, como o robo e o adaptador nas
   VMs. A cópia é apagada ao fim do container. O adaptador das etapas Linux continua vindo da
   imagem.
 - **Configuração:** `plataforma.config.cjs` carrega a configuração do produto (TypeScript e
@@ -499,11 +499,11 @@ flowchart LR
   gates. Valores digitados em campos cujo localizador parece senha aparecem como `***`.
 - **Tela ao vivo, só para assistir:** em produtos com gate de Navegação, Docker.Execute e
   Docker.Check (nos gates browser) registram a tela no runner.ScreenHub (source "browser") e
-  definem ORCH_TELA=1. O `navegar` então inicia o Xvnc (`:99`, 1280×800, RFB na porta 5900
+  definem PRAXIS_TELA=1. O `navegar` então inicia o Xvnc (`:99`, 1280×800, RFB na porta 5900
   só de 127.0.0.1 do container, sem senha, com `AcceptKeyEvents=0`,
   `AcceptPointerEvents=0`, `AcceptCutText=0`, `SendCutText=0`, `AcceptSetDesktopSize=0`) e
   roda o Chromium com janela nele. O controlador é o único cliente: a conexão é um
-  `docker exec -i <container> node /opt/orchestrator/navegador/ponte.cjs`, que repassa
+  `docker exec -i <container> node /opt/praxis/navegador/ponte.cjs`, que repassa
   stdin/stdout para 127.0.0.1:5900 dentro do container, e do lado do controlador vira um
   net.Conn para o mesmo cliente VNC das VMs (que só pede pixels). Nenhuma porta é publicada
   e nenhuma rede é compartilhada, então o mesmo caminho vale para o controlador nativo no
@@ -517,8 +517,8 @@ flowchart LR
 - **Container:** o endurecimento não mudou (uid 1000, raiz somente leitura, sem
   capabilities, no-new-privileges, limites de PIDs, memória e CPU): o Xvnc roda como uid
   1000 com o socket X e as chaves compiladas em /tmp (tmpfs). O que mudou: uma montagem
-  somente leitura a mais (a ferramenta) e as variáveis ORCH_NAVEGADOR, ORCH_TELA (produtos
-  web) e, nas etapas, ORCH_EVIDENCE=/out/navegar. O controlador passa a executar
+  somente leitura a mais (a ferramenta) e as variáveis PRAXIS_NAVEGADOR, PRAXIS_TELA (produtos
+  web) e, nas etapas, PRAXIS_EVIDENCE=/out/navegar. O controlador passa a executar
   `docker exec` no container do run, com o mesmo usuário e sem privilégios novos.
 - **Versões e módulos:** sem `@playwright/test` no produto, as suítes usam o da imagem: em
   CommonJS e TypeScript compilado pelo Playwright pelo NODE_PATH da imagem; em ES modules
@@ -643,7 +643,7 @@ flowchart LR
   remoção passam por engine.EditBacklog (mesma trava e mesma regra core.InBacklog da
   edição do pedido) e registram evento edited com o nome do acesso; o zip anterior é
   apagado depois de gravada a demanda, e o novo, se a gravação falhar.
-- **Validação:** zip legível, sem senha, deflate ou store; ORCH_ATTACHMENT_MAX_MB (padrão
+- **Validação:** zip legível, sem senha, deflate ou store; PRAXIS_ATTACHMENT_MAX_MB (padrão
   50) para o arquivo, cinco vezes isso descompactado (tamanhos declarados conferidos antes
   e bytes reais durante a leitura de cada entrada, com CRC) e até 500 arquivos. Recusa
   caminhos absolutos, "..", links simbólicos e outros tipos especiais, nomes repetidos sem
@@ -681,7 +681,7 @@ flowchart LR
 - **Configuração:** do cadastro atual do produto (engine.currentProduct; o snapshot da
   demanda só como reserva), como o ambiente de teste. Webhook no cofre (notify_webhook_id,
   somente escrita, apagado na remoção com security.Vault.Delete); sem ele, o da instalação
-  (ORCH_NOTIFY_WEBHOOK, lido na partida e retirado do ambiente). notify_states filtra;
+  (PRAXIS_NOTIFY_WEBHOOK, lido na partida e retirado do ambiente). notify_states filtra;
   vazio é todos (ValidateProduct grava todos marcados como vazio).
 - **Destino:** internal/notify define a interface Sender e a implementação GoogleChat (POST
   `{"text": ...}`, sem seguir redirecionamentos). ValidateGoogleChat aceita só https,
@@ -690,7 +690,7 @@ flowchart LR
   Os testes trocam o Transport do cliente (Engine.NotifyClient) para um servidor local, sem
   afrouxar a validação.
 - **Mensagem:** texto simples com estado, título, produto, tipo, etapa, motivo (até 1.000
-  caracteres) e `<ORCH_PUBLIC_URL/#/demands/ID|Abrir a demanda>`; sem ORCH_PUBLIC_URL, o ID.
+  caracteres) e `<PRAXIS_PUBLIC_URL/#/demands/ID|Abrir a demanda>`; sem PRAXIS_PUBLIC_URL, o ID.
   Mascarada com security.Redact, a URL do webhook e os valores do ambiente de teste. `<` e
   `>` de textos de pessoas e agentes viram `‹` e `›` (sem links nem menções como
   `<users/all>`).
@@ -771,7 +771,7 @@ solicitante para o papel requester, e projeção reduzida do produto fora do adm
 - **VNC sem senha.** O QEMU aceita teclado e mouse de qualquer cliente VNC que alcance a
   porta 5900 da VM. No modo nativo ela é publicada em 127.0.0.1 (como o SSH): qualquer
   processo local do host pode operar a VM em andamento. No modo Docker, qualquer container
-  da rede ORCH_VM_NETWORK. Nos dois modos, como já acontecia com o SSH e o noVNC (8006)
+  da rede PRAXIS_VM_NETWORK. Nos dois modos, como já acontecia com o SSH e o noVNC (8006)
   antes desta fase, a porta também responde no IP do container na rede Docker, inclusive
   para outra VM em andamento. A restrição de somente visualização vale para o painel, não
   para quem tem acesso ao host ou à rede das VMs. Endurecer depois: senha VNC por VM entregue pelo controlador

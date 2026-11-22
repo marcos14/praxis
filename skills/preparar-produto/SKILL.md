@@ -1,6 +1,6 @@
 ---
 name: preparar-produto
-description: Prepara um repositório para virar produto no Praxis 2 (orquestrador de demandas com agentes). Analisa o código e gera a proposta de cadastro do produto (textos campo a campo com os rótulos do painel e o JSON da API), cria a pasta .orquestrador (instruções, skills e ambiente de teste) vinculando a orientação para agentes que já existe, e propõe os ajustes de build e testes que tornam as verificações obrigatórias possíveis. Use na raiz do repositório quando pedirem para preparar, cadastrar ou integrar um repositório ao Orquestrador.
+description: Prepara um repositório para virar produto no Praxis 2 (plataforma que conduz demandas com agentes). Analisa o código e gera a proposta de cadastro do produto (textos campo a campo com os rótulos do painel e o JSON da API), cria a pasta .praxis (instruções, skills e ambiente de teste) vinculando a orientação para agentes que já existe, e propõe os ajustes de build e testes que tornam as verificações obrigatórias possíveis. Use na raiz do repositório quando pedirem para preparar, cadastrar ou integrar um repositório ao Orquestrador.
 ---
 
 # Preparar um repositório para virar produto do Praxis 2
@@ -11,18 +11,18 @@ produto. Neste texto, `<skill>` é a pasta deste SKILL.md.
 Arquivos de apoio:
 
 - `<skill>/referencia-plataforma.md`: o contrato da plataforma (campos do cadastro,
-  verificações, padrões de teste, tempos, `.orquestrador`, imagens). Leia inteiro antes do
+  verificações, padrões de teste, tempos, `.praxis`, imagens). Leia inteiro antes do
   passo 2. Não afirme nada sobre a plataforma que não esteja lá.
 - `<skill>/modelos/`: modelos de `instrucoes.md`, `ambiente-teste.env`, skill do produto,
-  `cadastro-orquestrador.md`, JSON de exemplo Linux e Windows e relatório.
+  `cadastro-praxis.md`, JSON de exemplo Linux e Windows e relatório.
 - `<skill>/scripts/levantar.mjs` e `<skill>/scripts/conferir.mjs`: levantamento e
   conferência (Node 18 ou mais novo e git; só leem). Sem Node, faça as mesmas conferências
   à mão com os comandos indicados.
 
 ## Regras
 
-1. **Você faz sozinho só isto:** criar ou atualizar `.orquestrador/**`, criar
-   `cadastro-orquestrador.md`, `cadastro-orquestrador.json` e `preparacao-orquestrador.md`
+1. **Você faz sozinho só isto:** criar ou atualizar `.praxis/**`, criar
+   `cadastro-praxis.md`, `cadastro-praxis.json` e `preparacao-praxis.md`
    na raiz, e incluir esses três nomes no arquivo de exclusão local do Git.
 2. **Você só propõe** (no relatório, com a mudança exata): `.gitignore`, scripts de build,
    projetos de teste, CI, Dockerfile, qualquer outro arquivo. Aplique só com aprovação
@@ -34,9 +34,9 @@ Arquivos de apoio:
 5. Segredos: nunca copie um valor (de `.env`, CI, configuração, código) para arquivo nenhum.
    Só nomes. Não escreva instrução que mande imprimir variável de ambiente.
 6. Vincule em vez de duplicar: o que já orienta agentes no repositório é citado pelo
-   caminho; só vai para `.orquestrador` o que a plataforma precisa ter lá (passo 7).
+   caminho; só vai para `.praxis` o que a plataforma precisa ter lá (passo 7).
 7. Nada específico de outro produto: os exemplos dos modelos são ilustrações.
-8. Se `.orquestrador/` já existe, preserve o que pessoas escreveram, mude só o necessário e
+8. Se `.praxis/` já existe, preserve o que pessoas escreveram, mude só o necessário e
    liste as mudanças no relatório. Se ela existiu e foi removida no histórico, não a
    restaure: registre o fato em "Em aberto".
 9. Textos em português do Brasil, frases curtas, sem travessão.
@@ -72,7 +72,7 @@ Use as seções 3, 8 e 9 da referência.
 2. Imagem: compare o que o build e os testes exigem com o que a imagem tem. Liste cada
    dependência externa (componentes de terceiros, SDKs, banco de dados, serviços, licenças)
    como pré-requisito de infraestrutura. Linux sem tudo na imagem padrão: proponha um
-   Dockerfile `FROM orquestrador-runner:local`. Windows: diga o que a imagem de VM precisa
+   Dockerfile `FROM praxis-runner:local`. Windows: diga o que a imagem de VM precisa
    ter instalado.
 3. Escopo: em repositório grande (milhares de arquivos, centenas de MB, muitos projetos),
    escolha o módulo que os gates vão cobrir e que as instruções vão delimitar. Se o pedido
@@ -96,7 +96,7 @@ Use as seções 3, 8 e 9 da referência.
    Windows: a máquina ou a VM que tem o toolchain. Antes e depois de cada comando
    executado, rode `git status --porcelain`: arquivo novo não ignorado reprovaria o gate e
    recusaria a etapa de testes (seções 3 e 4); proponha as linhas de `.gitignore` ou mande
-   relatórios para `ORCH_EVIDENCE`. Anote código de saída e duração. Confira também que o
+   relatórios para `PRAXIS_EVIDENCE`. Anote código de saída e duração. Confira também que o
    comando falha quando deve: quebre algo de propósito numa cópia e veja o código de saída.
 4. Não deu para rodar (por exemplo, produto Windows numa máquina sem o toolchain): derive o
    comando do CI, do README e dos fatos da imagem na seção 3 da referência, escreva
@@ -145,7 +145,7 @@ Use as seções 3, 8 e 9 da referência.
 3. Variável que não é segredo (por exemplo, modo de execução) vai no próprio comando do
    gate, não no ambiente de teste.
 
-## Passo 7. Escrever `.orquestrador/`
+## Passo 7. Escrever `.praxis/`
 
 1. `instrucoes.md` a partir de `<skill>/modelos/instrucoes.md`: curto (bem abaixo de
    24 KB), só fatos conferidos, com escopo, comandos, regra de codificação e fim de linha,
@@ -153,10 +153,10 @@ Use as seções 3, 8 e 9 da referência.
    neste produto" marcada como RASCUNHO. Cite a orientação existente pelo caminho a partir
    da raiz e diga o que ler; o harness não a carrega sozinho (seção 1 da referência).
 2. Skills que já existem (`.claude/skills/*/SKILL.md` e similares): leve para
-   `.orquestrador/skills/<nome>/` as que servem às etapas (convenções de código, build,
+   `.praxis/skills/<nome>/` as que servem às etapas (convenções de código, build,
    testes, revisão, conhecimento do domínio). Não leve as de fluxo pessoal, deploy,
    publicação, commit, ou que dependam de ferramentas e serviços que a etapa não tem.
-   Motivo da cópia: a plataforma só entrega skills de `.orquestrador/skills`, e testes e
+   Motivo da cópia: a plataforma só entrega skills de `.praxis/skills`, e testes e
    homologação leem a pasta da branch de destino, enquanto arquivos fora dela vêm do commit
    em validação (seção 6). Ao copiar:
    - nome da pasta válido (minúsculas, números, hífen) e `SKILL.md` com `description`;
@@ -178,7 +178,7 @@ Use as seções 3, 8 e 9 da referência.
 
 ## Passo 8. Escrever a proposta de cadastro
 
-1. `cadastro-orquestrador.md` a partir de `<skill>/modelos/cadastro-orquestrador.md`: um
+1. `cadastro-praxis.md` a partir de `<skill>/modelos/cadastro-praxis.md`: um
    bloco por campo, com o rótulo exato do painel, na ordem do formulário (seção 2 da
    referência). Em cada verificação, a conferência do passo 3.
 2. URL do repositório: do `git remote get-url origin`, sem credencial; SSH vira HTTPS.
@@ -187,12 +187,12 @@ Use as seções 3, 8 e 9 da referência.
    e item em "Em aberto").
 3. "Instruções do produto": complemento curto com fatos do ambiente ligados à imagem e às
    verificações (o que a imagem tem e não tem, escopo coberto) e a indicação de
-   `.orquestrador/instrucoes.md`. O resto fica no repositório.
-4. `cadastro-orquestrador.json` equivalente (exemplos em `modelos/cadastro-*.json`): sem
+   `.praxis/instrucoes.md`. O resto fica no repositório.
+4. `cadastro-praxis.json` equivalente (exemplos em `modelos/cadastro-*.json`): sem
    `credential`, `test_env`, `test_env_values` e `notify_webhook` (segredos, preenchidos só
    no painel), com `"enabled": false`.
 5. Exclusão local: `git rev-parse --git-path info/exclude` dá o arquivo; acrescente
-   `cadastro-orquestrador.md`, `cadastro-orquestrador.json` e `preparacao-orquestrador.md`
+   `cadastro-praxis.md`, `cadastro-praxis.json` e `preparacao-praxis.md`
    se ainda não estiverem lá. Esses arquivos são proposta de fiscalização para quem
    administra o painel, não orientação versionada: não devem ser commitados.
 
@@ -202,18 +202,18 @@ Use as seções 3, 8 e 9 da referência.
    justifique no relatório. Zero erros quer dizer que os arquivos respeitam as regras da
    plataforma, não que os comandos funcionam: o script avisa das verificações marcadas
    "não executado" e dos campos `A-DEFINIR`, e esses avisos vão para o relatório.
-   Confira você mesmo que `cadastro-orquestrador.md` e o JSON dizem a mesma coisa.
+   Confira você mesmo que `cadastro-praxis.md` e o JSON dizem a mesma coisa.
 2. Sem Node, confira à mão: limites e nomes da pasta (seção 6), cabeçalho de cada
    `SKILL.md`, nomes do `ambiente-teste.env` (seção 7), regras do JSON (seção 2), e
-   `git check-ignore -v cadastro-orquestrador.md`.
+   `git check-ignore -v cadastro-praxis.md`.
 3. Releia `instrucoes.md` e as skills: cada caminho citado existe (`git ls-files <caminho>`),
    nenhum valor secreto, nenhuma ordem de imprimir variável, nada que redefina etapa ou
    aprovação.
 
 ## Passo 10. Relatório
 
-Escreva `preparacao-orquestrador.md` a partir de `<skill>/modelos/relatorio.md` e mostre um
+Escreva `preparacao-praxis.md` a partir de `<skill>/modelos/relatorio.md` e mostre um
 resumo curto na conversa: o que foi criado; o que a pessoa precisa fazer (commit e merge de
-`.orquestrador` nas branches de origem e destino, cadastro no painel, credencial, valores
+`.praxis` nas branches de origem e destino, cadastro no painel, credencial, valores
 do ambiente de teste, imagem); propostas que aguardam aprovação; o que ficou em aberto; o
 que não foi possível verificar.

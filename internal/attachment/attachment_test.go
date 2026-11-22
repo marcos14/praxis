@@ -190,18 +190,18 @@ func TestCleanNameAndLimits(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	t.Setenv("ORCH_ATTACHMENT_MAX_MB", "")
+	t.Setenv("PRAXIS_ATTACHMENT_MAX_MB", "")
 	if l := FromEnv(); l.MaxZip != 50<<20 || l.MaxUncompressed != 250<<20 || l.MaxFiles != 500 {
 		t.Fatalf("%+v", l)
 	}
-	t.Setenv("ORCH_ATTACHMENT_MAX_MB", "10")
+	t.Setenv("PRAXIS_ATTACHMENT_MAX_MB", "10")
 	if l := FromEnv(); l.MaxZip != 10<<20 || l.MaxUncompressed != 50<<20 {
 		t.Fatalf("%+v", l)
 	}
 	if got := FromEnv().Describe(); got != "até 10,0 MB compactado, 50,0 MB descompactado e 500 arquivos" {
 		t.Fatal(got)
 	}
-	t.Setenv("ORCH_ATTACHMENT_MAX_MB", "abc")
+	t.Setenv("PRAXIS_ATTACHMENT_MAX_MB", "abc")
 	if FromEnv().MaxZip != 50<<20 {
 		t.Fatal("invalid value not ignored")
 	}

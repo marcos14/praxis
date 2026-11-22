@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/attachment"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/security"
+	"github.com/junsoft/praxis/internal/attachment"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/security"
 	"os"
 	"path/filepath"
 )

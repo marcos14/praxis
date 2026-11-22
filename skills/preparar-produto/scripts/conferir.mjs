@@ -2,7 +2,7 @@
 // Conferência do que a skill preparar-produto gerou, com as mesmas regras da plataforma.
 // Só lê: não altera nada.
 // Uso: node conferir.mjs [pasta do repositório] [--cadastro arquivo.json] [--padrao p ...] [--caminho p ...]
-//   --cadastro  JSON proposto para POST /api/v1/products (padrão: cadastro-orquestrador.json na raiz)
+//   --cadastro  JSON proposto para POST /api/v1/products (padrão: cadastro-praxis.json na raiz)
 //   --padrao    padrão de teste a conferir no lugar dos do JSON (repetível; serve antes de o JSON existir)
 //   --caminho   caminho hipotético de arquivo para testar contra os padrões (repetível)
 // Sai com código 1 se houver erro; avisos não mudam o código de saída.
@@ -32,7 +32,7 @@ const skillName = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const reservedName = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 const envName = /^[A-Z_][A-Z0-9_]{0,63}$/;
 const reservedEnv = new Set('PATH PATHEXT HOME USER USERNAME USERPROFILE APPDATA LOCALAPPDATA PROGRAMDATA PROGRAMFILES SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC TEMP TMP TMPDIR PWD SHELL LANG CI DISABLE_AUTOUPDATER SSL_CERT_FILE HTTP_PROXY HTTPS_PROXY NO_PROXY PSMODULEPATH PYTHONPATH PYTHONHOME GOROOT GOPATH GOFLAGS GOCACHE GOMODCACHE GOPROXY S RC ARC'.split(' '));
-const reservedPrefixes = ['ORCH_', 'CLAUDE', 'ANTHROPIC_', 'OPENAI_', 'CODEX_', 'GIT_', 'NODE_', 'NPM_', 'DOCKER_', 'PLAYWRIGHT_', 'LD_'];
+const reservedPrefixes = ['PRAXIS_', 'CLAUDE', 'ANTHROPIC_', 'OPENAI_', 'CODEX_', 'GIT_', 'NODE_', 'NPM_', 'DOCKER_', 'PLAYWRIGHT_', 'LD_'];
 function envProblem(name) {
   if (!envName.test(name)) return 'nome inválido (maiúsculas, números e _, começando por letra ou _, até 64)';
   if (reservedEnv.has(name)) return 'nome reservado pela plataforma ou pelo sistema';
@@ -104,18 +104,20 @@ function testPath(patterns, file) {
   return false;
 }
 
-// ---- 1. Pasta .orquestrador da árvore de trabalho ----
-const cfg = path.join(top, '.orquestrador');
+// ---- 1. Pasta .praxis da árvore de trabalho ----
+const cfg = path.join(top, '.praxis');
 const envNames = [];
 if (!fs.existsSync(cfg)) {
-  warn('Não há pasta .orquestrador na raiz.');
+  warn(fs.existsSync(path.join(top, '.orquestrador'))
+    ? 'Não há pasta .praxis na raiz, e há uma .orquestrador (nome antigo): a plataforma só lê .praxis. Renomeie a pasta.'
+    : 'Não há pasta .praxis na raiz.');
 } else {
   const found = [];
   (function walk(dir) {
     for (const d of fs.readdirSync(dir, {withFileTypes: true})) {
       const full = path.join(dir, d.name), rel = path.relative(cfg, full).split(path.sep).join('/');
       const st = fs.lstatSync(full);
-      if (st.isSymbolicLink()) { err(`.orquestrador/${rel}: link simbólico (a plataforma não lê)`); continue; }
+      if (st.isSymbolicLink()) { err(`.praxis/${rel}: link simbólico (a plataforma não lê)`); continue; }
       if (st.isDirectory()) { walk(full); continue; }
       found.push({rel, size: st.size, full});
     }
@@ -124,16 +126,16 @@ if (!fs.existsSync(cfg)) {
   let total = 0;
   for (const f of found) {
     const p = pathProblem(f.rel);
-    if (p) err(`.orquestrador/${f.rel}: ${p}`);
-    if (f.size > MAX_FILE) err(`.orquestrador/${f.rel}: ${Math.ceil(f.size / 1024)} KB, acima de ${MAX_FILE >> 10} KB (ficaria de fora)`);
+    if (p) err(`.praxis/${f.rel}: ${p}`);
+    if (f.size > MAX_FILE) err(`.praxis/${f.rel}: ${Math.ceil(f.size / 1024)} KB, acima de ${MAX_FILE >> 10} KB (ficaria de fora)`);
     total += f.size;
   }
-  if (found.length > MAX_FILES) err(`.orquestrador tem ${found.length} arquivos; a plataforma lê no máximo ${MAX_FILES}`);
-  if (total > MAX_TOTAL) err(`.orquestrador soma ${(total / (1 << 20)).toFixed(2)} MB; a plataforma lê no máximo 2 MB`);
-  note(`.orquestrador: ${found.length} arquivo(s), ${(total / 1024).toFixed(1)} KB.`);
+  if (found.length > MAX_FILES) err(`.praxis tem ${found.length} arquivos; a plataforma lê no máximo ${MAX_FILES}`);
+  if (total > MAX_TOTAL) err(`.praxis soma ${(total / (1 << 20)).toFixed(2)} MB; a plataforma lê no máximo 2 MB`);
+  note(`.praxis: ${found.length} arquivo(s), ${(total / 1024).toFixed(1)} KB.`);
 
   const instr = found.find(f => f.rel === 'instrucoes.md');
-  if (!instr) warn('Falta .orquestrador/instrucoes.md.');
+  if (!instr) warn('Falta .praxis/instrucoes.md.');
   else {
     const t = asText(fs.readFileSync(instr.full));
     if (t === null) err('instrucoes.md não é texto UTF-8 (a plataforma ignora).');
@@ -154,7 +156,7 @@ if (!fs.existsSync(cfg)) {
     else if (!meta.description) err(`skills/${name}/SKILL.md: sem description no cabeçalho`);
     if (ok && meta.name && meta.name !== name) warn(`skills/${name}/SKILL.md: name "${meta.name}" difere da pasta; a plataforma usa o nome da pasta`);
   }
-  for (const f of found.filter(f => f.rel.startsWith('skills/') && f.rel.endsWith('/SKILL.md') && f.rel.split('/').length !== 3)) warn(`.orquestrador/${f.rel}: SKILL.md fora de skills/<nome>/ não vira skill`);
+  for (const f of found.filter(f => f.rel.startsWith('skills/') && f.rel.endsWith('/SKILL.md') && f.rel.split('/').length !== 3)) warn(`.praxis/${f.rel}: SKILL.md fora de skills/<nome>/ não vira skill`);
   note(`Skills: ${[...skillDirs].sort().join(', ') || 'nenhuma'}.`);
 
   const envFile = found.find(f => f.rel === 'ambiente-teste.env');
@@ -185,17 +187,17 @@ if (!fs.existsSync(cfg)) {
     const t = asText(fs.readFileSync(f.full));
     if (t === null) continue;
     t.split('\n').forEach((line, i) => {
-      if (/(senha|password|passwd|token|secret|segredo|api[_-]?key)\s*[:=]\s*["']?[^\s"'<>{}]{4,}/i.test(line) && !/^\s*#/.test(line)) warn(`.orquestrador/${f.rel}:${i + 1}: parece conter um valor secreto`);
-      if (/(imprim|mostr|exib|ecoe|echo|print|log).{0,40}(vari[aá]ve|%[A-Z_]{3,}%|\$\{?[A-Z_]{3,})/i.test(line) && !/nunca|não|nao/i.test(line)) warn(`.orquestrador/${f.rel}:${i + 1}: parece pedir para imprimir variável de ambiente (agentes tratam isso como defeito)`);
-      if (/[\u2014\u2013]/.test(line)) warn(`.orquestrador/${f.rel}:${i + 1}: travessão; prefira dois-pontos, vírgula ou ponto`);
+      if (/(senha|password|passwd|token|secret|segredo|api[_-]?key)\s*[:=]\s*["']?[^\s"'<>{}]{4,}/i.test(line) && !/^\s*#/.test(line)) warn(`.praxis/${f.rel}:${i + 1}: parece conter um valor secreto`);
+      if (/(imprim|mostr|exib|ecoe|echo|print|log).{0,40}(vari[aá]ve|%[A-Z_]{3,}%|\$\{?[A-Z_]{3,})/i.test(line) && !/nunca|não|nao/i.test(line)) warn(`.praxis/${f.rel}:${i + 1}: parece pedir para imprimir variável de ambiente (agentes tratam isso como defeito)`);
+      if (/[\u2014\u2013]/.test(line)) warn(`.praxis/${f.rel}:${i + 1}: travessão; prefira dois-pontos, vírgula ou ponto`);
     });
   }
-  const tracked = (git(['ls-files', '--', '.orquestrador']) || '').trim();
-  note(tracked ? '.orquestrador já tem arquivos versionados; o que mudou ainda precisa de commit e merge.' : '.orquestrador ainda não está versionada: a plataforma só lê do commit (faça commit e merge na branch de destino).');
+  const tracked = (git(['ls-files', '--', '.praxis']) || '').trim();
+  note(tracked ? '.praxis já tem arquivos versionados; o que mudou ainda precisa de commit e merge.' : '.praxis ainda não está versionada: a plataforma só lê do commit (faça commit e merge na branch de destino).');
 }
 
 // ---- 2. Cadastro proposto (JSON) ----
-const cadastro = path.resolve(top, cadastroArg || 'cadastro-orquestrador.json');
+const cadastro = path.resolve(top, cadastroArg || 'cadastro-praxis.json');
 const tracked = (git(['ls-files', '-z']) || '').split('\0').filter(Boolean);
 const DEFAULT_PATTERNS = ['tests/**', 'test/**', '**/*_test.go', '**/*.test.*', '**/*.spec.*'];
 // Padrões de teste: validade, arquivos versionados que casam e caminhos hipotéticos.
@@ -270,16 +272,16 @@ if (product) {
 }
 
 // ---- 3. Conferência declarada no cadastro em texto ----
-const cadastroMd = path.join(top, 'cadastro-orquestrador.md');
+const cadastroMd = path.join(top, 'cadastro-praxis.md');
 if (fs.existsSync(cadastroMd)) {
   const text = fs.readFileSync(cadastroMd, 'utf8');
   const skipped = (text.match(/n[ãa]o executad[oa]/gi) || []).length;
-  if (skipped) warn(`cadastro-orquestrador.md cita "não executado" ${skipped} vez(es): há comando de verificação que ninguém rodou. Rode numa máquina com o toolchain antes de ativar o produto.`);
-  if (/A-DEFINIR/.test(text)) warn('cadastro-orquestrador.md tem campos A-DEFINIR.');
+  if (skipped) warn(`cadastro-praxis.md cita "não executado" ${skipped} vez(es): há comando de verificação que ninguém rodou. Rode numa máquina com o toolchain antes de ativar o produto.`);
+  if (/A-DEFINIR/.test(text)) warn('cadastro-praxis.md tem campos A-DEFINIR.');
 }
 
 // ---- 4. Arquivos de proposta fora do Git ----
-for (const f of ['cadastro-orquestrador.md', 'cadastro-orquestrador.json', 'preparacao-orquestrador.md']) {
+for (const f of ['cadastro-praxis.md', 'cadastro-praxis.json', 'preparacao-praxis.md']) {
   if (!fs.existsSync(path.join(top, f))) continue;
   if (tracked.includes(f)) err(`${f} está versionado; ele é proposta para o painel, não orientação do repositório`);
   else if (git(['check-ignore', '-q', f]) === null) warn(`${f} não está ignorado; inclua em ${(git(['rev-parse', '--git-path', 'info/exclude']) || '.git/info/exclude').trim()}`);

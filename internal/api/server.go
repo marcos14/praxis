@@ -7,14 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/junsoft/orquestrador-harness/internal/core"
-	"github.com/junsoft/orquestrador-harness/internal/engine"
-	"github.com/junsoft/orquestrador-harness/internal/forge"
-	"github.com/junsoft/orquestrador-harness/internal/gitops"
-	"github.com/junsoft/orquestrador-harness/internal/notify"
-	"github.com/junsoft/orquestrador-harness/internal/runner"
-	"github.com/junsoft/orquestrador-harness/internal/security"
-	"github.com/junsoft/orquestrador-harness/internal/store"
+	"github.com/junsoft/praxis/internal/core"
+	"github.com/junsoft/praxis/internal/engine"
+	"github.com/junsoft/praxis/internal/forge"
+	"github.com/junsoft/praxis/internal/gitops"
+	"github.com/junsoft/praxis/internal/notify"
+	"github.com/junsoft/praxis/internal/runner"
+	"github.com/junsoft/praxis/internal/security"
+	"github.com/junsoft/praxis/internal/store"
 	"io"
 	"net"
 	"net/http"
@@ -133,7 +133,7 @@ func (s *Server) auth(role string, next http.Handler) http.Handler {
 		value := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		session := false
 		if value == "" {
-			if c, err := r.Cookie("oh_session"); err == nil {
+			if c, err := r.Cookie("praxis_session"); err == nil {
 				value = c.Value
 				session = true
 			}
@@ -191,14 +191,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		problem(w, 500, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "oh_session", Value: value, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(s.PublicURL, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: 43200})
+	http.SetCookie(w, &http.Cookie{Name: "praxis_session", Value: value, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(s.PublicURL, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: 43200})
 	respond(w, 200, t)
 }
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie("oh_session"); err == nil {
+	if c, err := r.Cookie("praxis_session"); err == nil {
 		s.Store.DB.Exec("DELETE FROM sessions WHERE hash=?", security.Hash(c.Value))
 	}
-	http.SetCookie(w, &http.Cookie{Name: "oh_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: "praxis_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	respond(w, 200, map[string]bool{"ok": true})
 }
 func (s *Server) products(w http.ResponseWriter, r *http.Request) {

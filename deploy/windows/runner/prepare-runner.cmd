@@ -1,5 +1,5 @@
 @echo off
-rem Prepara um Windows para ser usado como runner do orquestrador.
+rem Prepara um Windows para ser usado como runner do Praxis.
 rem Execute como administrador dentro da VM (ex.: \\host.lan\Data\prepare-runner.cmd)
 rem e depois salve a imagem com start.ps1 -SaveImage. Pode ser executado mais de uma vez.
 rem session-agent.cmd deve estar na mesma pasta (start.ps1 copia os dois para o compartilhamento).
@@ -19,8 +19,8 @@ rem Servidor SSH: canal de comando do controlador.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-WindowsCapability -Online -Name 'OpenSSH.Server*').State -ne 'Installed') { Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' }" >> %LOG% 2>&1
 sc config sshd start= auto >> %LOG% 2>&1
 net start sshd >> %LOG% 2>&1
-netsh advfirewall firewall delete rule name="Orquestrador SSH" >nul 2>&1
-netsh advfirewall firewall add rule name="Orquestrador SSH" dir=in action=allow protocol=TCP localport=22 profile=any >> %LOG% 2>&1
+netsh advfirewall firewall delete rule name="Praxis SSH" >nul 2>&1
+netsh advfirewall firewall add rule name="Praxis SSH" dir=in action=allow protocol=TCP localport=22 profile=any >> %LOG% 2>&1
 
 rem Node, Git e as CLIs dos harnesses.
 if not exist "%ProgramData%\chocolatey\bin\choco.exe" (
@@ -60,13 +60,14 @@ reg add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 0 /f >> %L
 
 rem Agente de sessao: no logon automatico do usuario da VM, executa na area de trabalho o
 rem trabalho que o controlador deixou no compartilhamento (session-agent.cmd, protocolo 1).
+rem Uma tarefa anterior que execute o agente (qualquer nome) sai antes: duas rodariam o trabalho duas vezes.
 copy /y "%~dp0session-agent.cmd" C:\OEM\session-agent.cmd >> %LOG% 2>&1
 if errorlevel 1 (
   echo session-agent.cmd deve estar na mesma pasta deste script.
   echo [%date% %time%] session-agent.cmd ausente >> %LOG%
   exit /b 1
 )
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$u = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon').DefaultUserName; if (-not $u) { $u = $env:USERNAME }; $a = New-ScheduledTaskAction -Execute 'C:\Windows\System32\cmd.exe' -Argument '/c C:\OEM\session-agent.cmd'; $t = New-ScheduledTaskTrigger -AtLogOn -User $u; $p = New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Highest; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew; Register-ScheduledTask -TaskName 'Orquestrador Sessao' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null; 'agente de sessao instalado para ' + $u" >> %LOG% 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$u = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon').DefaultUserName; if (-not $u) { $u = $env:USERNAME }; $a = New-ScheduledTaskAction -Execute 'C:\Windows\System32\cmd.exe' -Argument '/c C:\OEM\session-agent.cmd'; $t = New-ScheduledTaskTrigger -AtLogOn -User $u; $p = New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Highest; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew; Get-ScheduledTask | Where-Object { $_.Actions.Arguments -like '*session-agent.cmd*' } | Unregister-ScheduledTask -Confirm:$false; Register-ScheduledTask -TaskName 'Praxis Sessao' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null; 'agente de sessao instalado para ' + $u" >> %LOG% 2>&1
 
 echo [%date% %time%] fim >> %LOG%
 echo pronto> C:\OEM\runner-ready.txt
