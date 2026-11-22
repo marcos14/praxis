@@ -432,8 +432,16 @@ func TestCreationWithAttachmentIsAtomicWithTheScheduler(t *testing.T) {
 	}
 	cancel()
 	<-ticking
-	for _, id := range ids {
-		waitIdle(t, s, id)
+	// A stage cut by the stop leaves its demand as running (the next start queues it again):
+	// what ends is the execution, so the wait is on the engine, not on the status.
+	for range 800 {
+		if live, _ := e.Live(); len(live) == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if live, _ := e.Live(); len(live) != 0 {
+		t.Fatal("stages still running", live)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
