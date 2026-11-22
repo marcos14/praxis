@@ -322,6 +322,15 @@ do cadastro e executados pelos gates. As skills da pasta apontam para eles. Pró
 o kit do ERP (migrar a skill do time de QA e as palavras-chave específicas do produto para
 a pasta do repositório dele).
 
+**Preparar um repositório para virar produto.** A skill [skills/preparar-produto](skills/preparar-produto/SKILL.md)
+leva um agente (Claude Code, Codex ou outro) a analisar um repositório e gerar a proposta de
+cadastro (textos campo a campo com os rótulos do painel e o JSON de `POST /api/v1/products`,
+fora do Git), a pasta `.orquestrador` vinculando a orientação que o repositório já tem, e as
+propostas de build, testes e `.gitignore` que tornam as verificações possíveis, sem alterar
+código de produção nem commitar. A pasta é autossuficiente (contrato da plataforma,
+modelos e scripts de levantamento e conferência em Node): copie-a para o repositório ou
+para as skills do harness e peça ao agente para seguir o `SKILL.md`.
+
 ## Verificações do produto
 
 | Tipo | Exemplo de comando |

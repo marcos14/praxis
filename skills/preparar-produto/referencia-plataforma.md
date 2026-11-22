@@ -1,0 +1,446 @@
+# Referência da plataforma Orquestrador Harness
+
+Tudo aqui foi conferido no código da plataforma (repositório do Orquestrador, branch
+praxis_v2, commit 4fe7fa4, 2026-11-22). Entre parênteses, o arquivo de origem, para quem
+tiver o código e quiser reconferir depois de uma atualização. O que o código não confirma
+está marcado como "não confirmado".
+
+## 1. Como uma demanda anda
+
+| Etapa (nome no painel) | Pode alterar arquivos | Orientação `.orquestrador` lida de | Observação |
+|---|---|---|---|
+| Análise de produto | Não: alteração recusa o parecer | commit candidato (o mesmo snapshot) | Plano em fases; não implementa |
+| Desenvolvimento | Sim, qualquer arquivo | commit candidato | Pode criar ou ajustar `.orquestrador`; vira código da entrega |
+| Testes independentes | Só arquivos que casam com os padrões de teste | commit da branch de destino | Depois do agente, rodam as verificações obrigatórias (gates) |
+| Homologação | Não | commit da branch de destino | Recebe o diff consolidado |
+| Publicação (Pull request) | Não há agente | | Push da branch da demanda e abertura do PR/MR |
+
+(internal/engine/engine.go, Step; internal/repoconfig/repoconfig.go, Source)
+
+- Cada etapa recebe um snapshot do commit: um Git novo com um único commit sintético, sem
+  histórico nem remote. O snapshot sai de `git archive`, então atributos `export-ignore` do
+  `.gitattributes` tiram arquivos dele. Links simbólicos e submódulos versionados fazem a
+  etapa falhar (internal/gitops/git.go, Snapshot e extract).
+- Reprovação em testes, gate ou homologação volta ao desenvolvimento e gasta um ciclo; no
+  limite de ciclos a demanda para.
+- **O produto é congelado na demanda quando ela é criada.** Corrigir o cadastro depois só
+  vale para demandas novas. Exceções: credencial Git e valores do ambiente de teste vêm do
+  cadastro atual; e os limites de tempo (da etapa e de cada verificação de mesmo nome)
+  podem ser trazidos para uma demanda existente pela ação humana "Aplicar limites do
+  cadastro" no card. Comandos e verificações nunca: precisam estar certos antes do
+  primeiro uso (internal/core/board.go, ApplyLimits).
+- O que cada etapa recebe no prompt, nesta ordem: pedido e critérios de aceite; **CONTEXTO
+  ADMINISTRADO DO PRODUTO** (o campo "Instruções do produto" do cadastro); **VERIFICAÇÕES
+  OBRIGATÓRIAS DO PRODUTO** (as verificações em JSON, com os comandos: todas as etapas veem);
+  e, se houver, **ORIENTAÇÃO DO REPOSITÓRIO** (o `instrucoes.md` e a lista de skills) e
+  **AMBIENTE DE TESTE** (só nomes e descrições) (internal/runner/prompts.go;
+  internal/runner/repoconfig.go, GuidanceSection).
+- A plataforma não promete que o harness carregue sozinho `CLAUDE.md`, `AGENTS.md` ou
+  `.claude/` do workspace: o Claude Code roda com `--setting-sources user` e o Codex com
+  `--ignore-user-config` (deploy/adapter.mjs). Os arquivos estão no workspace e podem ser
+  lidos, mas carregamento automático não é confirmado. Por isso o `instrucoes.md` cita os
+  caminhos e manda ler.
+
+## 2. Cadastro do produto (painel, na ordem do formulário)
+
+Formulário "Cadastrar produto" (web/app.js, productForm). API: `POST /api/v1/products`
+(criar) e `PUT /api/v1/products/{id}` (alterar), corpo JSON com os campos abaixo, só para o
+papel admin (internal/api/server.go, saveProduct; validação em internal/core/model.go,
+ValidateProduct).
+
+| # | Rótulo no painel | Campo da API | Obrigatório, padrão e limites |
+|---|---|---|---|
+| 1 | Nome do produto | `name` | Obrigatório |
+| 2 | Descrição para o time de negócio | `description` | Livre |
+| | *Seção "Repositório e entrega"* | | |
+| 3 | URL Git ou caminho local | `repo_url` | Obrigatório. URL HTTPS (http:// é recusado), sem credencial na URL; a credencial só é usada em URL HTTPS. Caminho local é um caminho no disco do controlador (serve para teste, não publica PR; seção 11). **Imutável depois de criado** |
+| 4 | Branch de origem das worktrees | `base_branch` | Obrigatório; painel sugere `main` |
+| 5 | Branch de destino dos PRs / MRs | `target_branch` | Obrigatório; painel sugere `main`. Testes e homologação leem `.orquestrador` daqui |
+| 6 | Provedor | `provider` | `github`, `gitlab` ou `azure` |
+| 7 | Identificador no provedor | `repository` | Obrigatório. GitHub: `organização/repositório`. Azure: `projeto/repositório` |
+| 8 | URL da API / instância (opcional para GitHub e GitLab públicos) | `forge_url` | HTTPS, sem credencial nem parâmetros. Obrigatório no Azure (`https://dev.azure.com/organização`) |
+| 9 | Credencial Git e criação de PR/MR | `credential` | **Segredo**: só escrita, vai ao cofre. Sem ela, repositório privado não clona e o PR não abre |
+| | *Seção "Ambiente e verificações obrigatórias"* | | |
+| 10 | Plataforma de execução | `platform` | `linux` (padrão) ou `windows` |
+| 11 | Imagem de VM Windows | `vm_image` | Obrigatório no Windows: minúsculas, números, `.`, `-`, `_`, até 64. Ignorado no Linux |
+| 12 | Imagem Docker de execução (Linux) | `runner_image` | Padrão `orquestrador-runner:local` |
+| 13 | Instruções do produto | `instructions` | Livre. O painel orienta: "complemento curto"; o detalhe fica em `.orquestrador` |
+| 14 | Verificações (uma linha por verificação): Nome, Tipo, Comando no container, Tempo limite (s) | `checks[]`: `name`, `kind`, `command`, `timeout_seconds` | Pelo menos uma. Nome único. Tipo: `unit` (Testes unitários), `api` (API), `browser` (Navegação), `build` (Build), `integration` (Integração). Tempo: padrão 600, de 1 a 7200 |
+| | *Seção "Ambiente de teste (segredos)"* | | |
+| 15 | Nome da variável / Valor | `test_env` (nomes) e `test_env_values` (valores) | **Segredo**. Ver seção 7 |
+| | *Seção "Independência e capacidade"* | | |
+| 16 | Padrões de arquivos que o testador pode alterar (um por linha) | `test_patterns[]` | Padrão: `tests/**`, `test/**`, `**/*_test.go`, `**/*.test.*`, `**/*.spec.*`. Sem `..`, sem `/` no início, sem `\` |
+| 17 | Demandas simultâneas | `max_concurrent` | Padrão 2, de 1 a 16 |
+| 18 | Limite de ciclos de correção | `max_iterations` | Padrão 3, de 1 a 10 |
+| 19 | Tempo limite por etapa (minutos) | `stage_timeout_minutes` | Padrão 45, de 1 a 240 |
+| 20 | Análise de produto, Desenvolvimento, Testes independentes, Homologação (harness por etapa) | `stage_harness` | Opções: Sorteio automático (`random`), Claude Code (`claude`), Codex (`codex`). `{}` é sorteio em todas |
+| 21 | Produto ativo | `enabled` | Painel marca por padrão; na API, ausente é `false` |
+
+Detalhes que mudam o JSON:
+
+- `test_env` com nomes e sem `test_env_values` é recusado ("informe o valor da variável"):
+  um JSON sem segredos deve **omitir** `test_env` e `test_env_values`; as variáveis são
+  cadastradas no painel (internal/api/testenv.go).
+- `credential` vazio ou ausente mantém o que existe; numa criação, fica sem credencial.
+- Consultas nunca devolvem credencial nem valores; devolvem `credential_id`, `test_env` e
+  `test_env_id`.
+
+## 3. Verificações obrigatórias (gates)
+
+Quando e como rodam (internal/engine/engine.go, caso Testing):
+
+- Depois que o agente de testes aprova, no commit candidato que já inclui os testes que ele
+  acrescentou; **todas, em sequência, na ordem do cadastro**. Qualquer falha devolve ao
+  desenvolvimento com a saída do gate e gasta um ciclo.
+- A pasta dos gates é uma só para a rodada: o que um gate instala ou compila (por exemplo
+  `node_modules`) continua lá para o seguinte.
+- **Um gate não pode deixar arquivo versionável novo ou alterado.** Ao fim da rodada, todo
+  arquivo não ignorado que mudou reprova: "Verificações alteraram arquivos versionáveis".
+  Contam como ignorados: o `.gitignore` do produto, a pasta `.orquestrador-evidencias/` e,
+  em produtos Windows, a lista fixa da seção 10. Relatórios de teste, cobertura e saídas
+  de build precisam estar no `.gitignore` ou ir para `ORCH_EVIDENCE` ou para fora do
+  repositório.
+- Cada gate recebe em `ORCH_EVIDENCE` a pasta de evidências (`/workspace/.orquestrador-evidencias`
+  no Linux, `C:\w\workspace\.orquestrador-evidencias` no Windows). O que ficar nela vira
+  arquivo da execução em `gates/NN-nome/`; um `resumo.txt` ali é acrescentado à saída do
+  gate (internal/engine/engine.go, keepEvidence).
+- Da saída do gate ficam os últimos 16.000 caracteres (internal/runner/docker.go e winvm.go).
+- O gate recebe as variáveis do ambiente de teste e nenhuma credencial de agente ou de Git.
+- No Linux, o tipo `browser` (Navegação) liga a tela ao vivo do navegador no painel, no gate
+  e também nas etapas do produto. Nas VMs Windows a tela existe em toda etapa e todo gate.
+  O tipo não muda como o comando roda.
+- Os comandos aparecem no prompt de todas as etapas, e o desenvolvedor é orientado a
+  executar os testes disponíveis antes de entregar: um comando que ele consiga rodar igual
+  ao gate evita ciclos perdidos.
+
+### Linux (container)
+
+(internal/runner/docker.go, container e Check)
+
+- O comando roda como `/bin/sh -lc "<comando>"` (sh do Debian, não bash), em `/workspace`
+  (a raiz do repositório). Para recursos do bash, use `bash -c '...'`.
+- Várias linhas são aceitas; sem `set -e` ou `&&`, só o código de saída da última linha
+  decide.
+- Usuário uid 1000 sem root, sistema de arquivos raiz somente leitura, `/tmp` em memória
+  (1 GB, sem execução de binários), `HOME=/home/agent` em memória (512 MB), 4 GB de RAM,
+  2 CPUs, 256 processos. Não dá para instalar pacote do sistema nem pacote npm global no
+  gate: o que o build precisa de sistema tem de estar na imagem. Caches de dependências no
+  HOME contam nos 512 MB.
+- Há rede de saída (instalação de dependências funciona). Não há Docker dentro do
+  container nem Docker Compose: banco ou serviço de teste precisa subir pelo próprio
+  comando (instalado na imagem) ou ser um ambiente de teste externo, com acesso pelo
+  ambiente de teste.
+- Serviço iniciado num gate não existe no seguinte: cada comando sobe e derruba o seu
+  (para Playwright, `webServer`).
+- Variáveis que etapas e gates recebem: `ORCH_EVIDENCE` (pasta de evidências) e
+  `ORCH_NAVEGADOR=/opt/orchestrator/navegador` (pasta da ferramenta `navegar`, seção 9).
+
+Para rodar um comando como a plataforma roda, fora dela (Docker e a imagem do produto):
+
+```sh
+# cópia do commit, como o snapshot (sem conversão de fim de linha)
+mkdir /tmp/snap && git -c core.autocrlf=false archive HEAD | tar -x -C /tmp/snap
+docker run --rm --init --user 1000:1000 --cap-drop=ALL --security-opt=no-new-privileges \
+  --pids-limit=256 --memory=4g --cpus=2 --read-only \
+  --tmpfs /tmp:rw,nosuid,size=1g \
+  --tmpfs /home/agent:rw,nosuid,uid=1000,gid=1000,mode=0700,size=512m \
+  --env HOME=/home/agent --env ORCH_EVIDENCE=/workspace/.orquestrador-evidencias \
+  --mount type=bind,source=/tmp/snap,target=/workspace --workdir /workspace \
+  --entrypoint /bin/sh orquestrador-runner:local -lc '<comando>'
+```
+
+No Git Bash do Windows, ponha `MSYS_NO_PATHCONV=1` na frente do `docker run` e use caminho
+do Windows em `source=`. Meça a duração com `date +%s` antes e depois. A ferramenta
+`navegar` não vem na imagem (o controlador a entrega a cada execução): fora da plataforma
+ela sai com código 127. Para conferir a suíte, rode `playwright test --reporter=list` no
+lugar e registre que o gate com `navegar` não foi executado. Suíte que usa
+`require(process.env.ORCH_NAVEGADOR + '/conferir.cjs')` (conferência com print, opcional,
+da plataforma) só carrega dentro da plataforma: diga isso no relatório.
+
+### Windows (VM descartável)
+
+(internal/runner/winvm.go, guestScript, checkScript, Check e run)
+
+- **Uma VM nova por gate** e por etapa, a partir da imagem do cadastro.
+- O comando é gravado num `.cmd` (com `@echo off` na frente) e chamado com `call` pelo cmd,
+  depois de `chcp 65001` e de `cd /d C:\w\workspace` (a raiz do repositório). PowerShell só
+  pelo comando: `powershell -NoProfile -File script.ps1`.
+- Várias linhas são aceitas; só o código de saída da última linha decide. Use
+  `|| exit /b 1` depois de cada passo que importa e `exit /b N`, nunca `exit N` (sem `/b`
+  encerra o script da VM antes da cópia de volta).
+- Chame `.bat` e `.cmd` com `call` (por exemplo `rsvars.bat` e `robo`). Execute programas da
+  pasta atual com `.\` (`.\Testes.exe`). Dentro do `.cmd`, `%` literal vira `%%`.
+- Sem entrada de teclado (a entrada é nula no canal de sessão): janela modal ou pausa à
+  espera de tecla prende o gate até o tempo limite.
+- Canal padrão `session`: o gate roda na área de trabalho do usuário logado, então
+  programas com janela aparecem e testes de tela funcionam. No canal `ssh` (configuração
+  do controlador) não há área de trabalho.
+- O workspace é copiado para a VM arquivo a arquivo (`robocopy /MIR`) no início e copiado
+  de volta no fim; isso conta no tempo do gate (seção 5).
+
+Fatos da imagem Delphi 12 usada na validação da plataforma (confira na sua imagem; outra
+versão do Delphi muda o caminho):
+
+- `rsvars.bat` em `C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat`; depois
+  dele, `msbuild`, `dcc32` e `dcc64` estão no PATH.
+- Projeto de console DUnitX compila pela linha de comando sem `.dproj` e sem apontar para
+  os fontes do DUnitX (as units compiladas vêm com o Delphi). Comandos que rodaram como
+  gate, a partir da raiz, num produto com `App.dpr`, fontes em `src\` e testes em `tests\`:
+
+```bat
+call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"
+dcc32 -B -Q -NSSystem;Winapi;Vcl;Data;Vcl.Imaging;System.Win;Data.Win -U.;src -E. tests\AppTests.dpr || exit /b 1
+.\AppTests.exe
+```
+
+- Com `.dproj`: `msbuild Projeto.dproj /t:Build /p:Config=Release /p:Platform=Win64 /nologo /v:minimal`.
+- O compilador lê fonte sem BOM como ANSI (página de código do Windows) e fonte com BOM
+  UTF-8 como UTF-8: acento em fonte UTF-8 sem BOM vira texto errado em tempo de execução.
+- Sem o toolchain na máquina onde a skill roda, os comandos não são executados: ficam
+  marcados "não executado" e o primeiro passo de quem cadastra é rodá-los numa VM da imagem.
+
+## 4. Padrões de arquivos que o testador pode alterar
+
+O agente de testes só pode criar ou alterar arquivos que casem com algum padrão; um
+arquivo fora deles **recusa a etapa inteira** ("testador alterou arquivo fora dos padrões de
+teste"). Isso inclui saídas de build que ele gerar e que não estejam ignoradas.
+
+Como um padrão casa com um caminho relativo à raiz, com `/` (internal/core/model.go,
+TestPath):
+
+1. Padrão terminado em `/**`: casa com tudo que começa pelo prefixo literal. `tests/**`
+   casa com `tests/a/b.js`.
+2. Padrão começado por `**/`: o resto é comparado só com o **nome do arquivo**, em qualquer
+   profundidade. `**/*.spec.ts` casa com `web/x/a.spec.ts`.
+3. Senão, comparação do caminho inteiro com curingas em que `*` e `?` **não atravessam
+   `/`**.
+
+Consequências conferidas:
+
+| Padrão | Casa | Não casa |
+|---|---|---|
+| `tests/**` | `tests/a.js`, `tests/x/y.js` | `src/tests/a.js` |
+| `**/*_test.go` | `x_test.go`, `a/b/x_test.go` | |
+| `src/**/Testes/**` | `src/m/Testes/T.pas` (um nível só) | `src/m/n/Testes/T.pas` |
+| `**/Testes/**` | `m/Testes/T.pas` (exatamente três partes) | `Testes/T.pas`, `a/b/Testes/T.pas` |
+| `e2e/*.ts` | `e2e/a.ts` | `e2e/b/a.ts` |
+
+Para pastas de teste em profundidade variável, liste cada pasta (`modulo/Testes/**`) ou use
+um nome de arquivo distinguível com `**/` (`**/*Tests.pas`, `**/*.spec.ts`). Nunca use um
+padrão que case com código de produção.
+
+## 5. Limites de tempo
+
+O que cada limite conta (internal/engine/engine.go, Step; internal/runner/winvm.go, run):
+
+- **Tempo limite por etapa:** a etapa inteira, incluindo o snapshot do repositório, a subida
+  da VM ou do container, as cópias, o agente e, **na etapa de testes, todos os gates em
+  sequência**.
+- **Tempo limite (s) de cada verificação:** no Linux, o comando no container; no Windows, a
+  cópia de ida, o comando e a cópia de volta (a subida do Windows tem prazo próprio).
+
+Medidas registradas na validação da plataforma (uma máquina, Windows 11 com Docker
+Desktop; servem de ordem de grandeza, não de garantia):
+
+| Situação | Tempo medido |
+|---|---|
+| Gate Windows simples, repositório pequeno, com subida da VM | 20 a 38 s |
+| Gate Delphi de compilação ou de testes DUnitX, repositório pequeno | 26 a 36 s |
+| Gate de navegação com o robo (6 a 16 casos) | 74 a 193 s |
+| Gate de navegação web com o navegar (6 casos, sem instalar dependências) | 16 s |
+| Etapa de agente, produto pequeno | 2 a 5 min; testes com navegação de 10 a 30 min |
+| Repositório de 2,1 GB e 34 mil arquivos: snapshot | cerca de 4 min |
+| Mesmo repositório: subida da VM e cópia para ela | 10 a 15 min |
+| Mesmo repositório: cópia de volta | cerca de 2 min |
+| Mesmo repositório: cada gate, para uma compilação de segundos | cerca de 15 min |
+
+Regra de dimensionamento:
+
+- Gate Linux: 2 a 3 vezes o tempo medido do comando (com instalação de dependências), no
+  mínimo 300 s.
+- Gate Windows: tempo medido do comando vezes 2, mais a cópia de ida e volta. Repositório
+  pequeno (até algumas centenas de MB): 600 a 900 s bastam. Repositório grande: some
+  cerca de 6 a 7 min por GB da cópia de trabalho.
+- Etapa: maior entre o trabalho esperado do agente (15 min; 30 min com testes de tela) e,
+  na etapa de testes, agente + soma dos limites dos gates + snapshot e cópias da etapa.
+  Máximo 240 min. Se não couber, reduza o escopo dos gates ou registre como pendência de
+  infraestrutura.
+- Sem medição própria (comando não executado), use como ponto de partida: gate Linux
+  600 s; gate Windows em repositório pequeno 900 s; etapa 45 min no Linux e 60 min no
+  Windows. Diga no cadastro que são valores de partida, a rever depois da primeira demanda.
+- Ciclos a mais não dão tempo a mais. Aumentar o tempo no cadastro só alcança uma demanda
+  já aberta quando alguém usa "Aplicar limites do cadastro" no card dela.
+- Tempo esgotado aparece como "limite de tempo da etapa esgotado" ou "limite de tempo da
+  verificação esgotado", dizendo qual dos dois venceu.
+
+## 6. Pasta `.orquestrador` no repositório do produto
+
+(internal/repoconfig/repoconfig.go; internal/runner/repoconfig.go; internal/core/repoconfig.go)
+
+Arquivos que a plataforma interpreta, relativos a `.orquestrador/`:
+
+| Arquivo | Uso |
+|---|---|
+| `instrucoes.md` | Vai para o prompt de todas as etapas (até 24 KB; acima disso, o começo e um aviso apontando para o arquivo completo) |
+| `skills/<nome>/SKILL.md` | Vira skill do produto; os demais arquivos de `skills/<nome>/` são o apoio dela |
+| `ambiente-teste.env` | Descrição das variáveis do ambiente de teste (nomes e comentários, sem valores) |
+
+Qualquer outro arquivo da pasta é entregue como está, para consulta.
+
+Regras de leitura:
+
+- **Lida do Git, nunca do disco**: do commit candidato em análise e desenvolvimento, do
+  commit da branch de destino em testes e homologação. Arquivo não commitado não existe para
+  a plataforma; mudança na pasta só orienta testes e homologação depois do merge na branch de
+  destino.
+- Limites: 200 arquivos, 256 KB por arquivo, 2 MB no total, caminho dentro da pasta com até
+  150 caracteres. O que passa disso fica de fora com aviso no prompt e na linha do tempo,
+  sem parar a etapa.
+- Só arquivos comuns: links e submódulos ficam de fora. Nomes que o Windows não cria
+  (`CON`, `NUL`, `COM1`, `: * ? " < > | \`, ponto ou espaço no fim) ficam de fora.
+- `instrucoes.md`, `SKILL.md` e `ambiente-teste.env` precisam ser texto UTF-8 sem byte nulo;
+  BOM é aceito e CRLF vira LF. Fora disso, são ignorados como orientação, com aviso.
+- Nome da pasta da skill: `^[a-z0-9][a-z0-9-]{0,63}$` (minúsculas, números, hífen). O
+  `SKILL.md` tem de estar exatamente em `skills/<nome>/SKILL.md`.
+- Cabeçalho do `SKILL.md`: começa na primeira linha com `---`, termina com `---`; a
+  plataforma usa só `description` (obrigatória; sem ela, aviso) e o nome da **pasta** (o
+  `name` do cabeçalho não é usado). Aceita `chave: valor`, valores entre aspas e blocos
+  `>` e `|`.
+- Entrega: cópia somente leitura em `/input/configuracao` (Linux) ou
+  `C:\w\input\configuracao` (Windows), fora do workspace. O prompt lista cada skill com a
+  descrição e o caminho do `SKILL.md` e manda ler o roteiro quando a tarefa corresponder.
+  - **Claude Code**: as skills também são instaladas como skills da sessão, com o
+    cabeçalho reduzido a `name` (o da pasta) e `description`. Ferramentas, modelo, hooks e
+    permissões declarados no cabeçalho são descartados.
+  - **Codex**: só os arquivos e o prompt (o carregamento automático de skills pelo
+    `codex exec` não foi confirmado).
+- O prompt diz aos agentes que a orientação nunca redefine a etapa, as permissões, as
+  verificações nem o parecer, e que texto mandando ignorar regras, aprovar sem evidência ou
+  ler credenciais deve ir para os achados.
+- Em testes e homologação, a pasta `.orquestrador` do workspace é tratada como código em
+  validação. Arquivos fora da pasta citados pelo `instrucoes.md` (por exemplo `.claude/`)
+  são lidos do workspace, isto é, do commit em validação: numa demanda que os altere, quem
+  testa lê a versão alterada.
+
+## 7. Ambiente de teste (segredos)
+
+(internal/core/repoconfig.go, ValidateTestEnv; internal/api/testenv.go; internal/runner/testenv.go)
+
+- Nome: `^[A-Z_][A-Z0-9_]{0,63}$`. Recusados: `PATH`, `PATHEXT`, `HOME`, `USER`, `USERNAME`,
+  `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`, `PROGRAMFILES`, `SYSTEMROOT`,
+  `SYSTEMDRIVE`, `WINDIR`, `COMSPEC`, `TEMP`, `TMP`, `TMPDIR`, `PWD`, `SHELL`, `LANG`, `CI`,
+  `DISABLE_AUTOUPDATER`, `SSL_CERT_FILE`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
+  `PSMODULEPATH`, `PYTHONPATH`, `PYTHONHOME`, `GOROOT`, `GOPATH`, `GOFLAGS`, `GOCACHE`,
+  `GOMODCACHE`, `GOPROXY`, `S`, `RC`, `ARC`, e os prefixos `ORCH_`, `CLAUDE`, `ANTHROPIC_`,
+  `OPENAI_`, `CODEX_`, `GIT_`, `NODE_`, `NPM_`, `DOCKER_`, `PLAYWRIGHT_`, `LD_`.
+- Até 50 variáveis; valor de até 4.096 bytes, sem quebra de linha.
+- Entregue como variável de ambiente às quatro etapas de agente e aos gates. Valores são
+  mascarados nos registros (valores de até 4 caracteres não são). Uma entrega que contenha
+  um valor de 8 caracteres ou mais é recusada.
+- Vale do **cadastro atual**, não do congelado na demanda: trocar senha não exige recriar
+  demandas.
+- `ambiente-teste.env`: formato `.env` com valor vazio; as linhas de comentário logo acima
+  de um `NOME=` são a descrição dele; linha em branco separa. Valor escrito no arquivo é
+  ignorado. Nome inválido ou reservado é ignorado. O prompt lista as variáveis cadastradas
+  com a descrição e avisa as descritas no repositório que não estão cadastradas.
+- Instrução que mande imprimir uma variável conflita com a regra dos agentes de não ler
+  credenciais: na validação, um agente de testes tratou isso como defeito.
+
+## 8. Imagens de execução
+
+- **Linux, imagem padrão `orquestrador-runner:local`** (deploy/runner.Dockerfile): Debian
+  bookworm com Node 24, Go 1.26, Python 3, git, curl, `@playwright/test` 1.58.2 com Chromium
+  e as bibliotecas dele, Xvnc, o lançador `navegar`, Claude Code e Codex. Não tem Java,
+  .NET, PHP, banco de dados nem compilador C/C++.
+- **Imagem própria de produto**: `FROM orquestrador-runner:local`, instala o que falta como
+  root e volta para `USER 1000:1000` (exemplo da plataforma: deploy/runner-java.Dockerfile,
+  com JDK e Maven). Precisa manter Node, `/opt/orchestrator/adapter.mjs` e o usuário uid
+  1000; para testes de navegação, também Playwright, Chromium e `navegar`. É construída
+  pelo operador do controlador, não pelo cadastro.
+- **Windows** (deploy/windows): imagem de VM preparada uma vez por toolchain. O
+  `prepare-runner.cmd` instala SSH, Node, Git, Claude Code, Codex, Python 3.12 com Robot
+  Framework e Pillow, desliga a conversão de fim de linha do Git (`core.autocrlf false`),
+  liga caminhos longos e instala o agente de sessão. Delphi, componentes de terceiros, banco
+  de dados e SDKs são instalados **à mão** na VM antes de salvar a imagem; o nome da imagem
+  salva é o `vm_image` do cadastro. Cada VM usa a RAM e as CPUs do modelo (o modelo Delphi
+  da plataforma: 6 GB e 4 núcleos).
+
+## 9. Ferramentas de navegação da plataforma
+
+Entregues pelo controlador a cada execução; o produto só traz as suítes.
+
+**robo** (produtos Windows, programas Delphi/VCL): Robot Framework com a biblioteca
+`uirobot.UIRobot`, no PATH da VM. `robo inspecionar --abrir App.exe` mostra os controles;
+`robo executar <pasta ou .robot>` roda as suítes e sai com código diferente de zero se algum
+caso falhar; `robo palavras` lista as palavras-chave. Acha controles pelo nome do componente
+nos `.dfm` **em texto** do snapshot (`.dfm` binário não é lido). Grades desenhadas
+(TDBGrid, TStringGrid) não são lidas. Só VCL hoje: WinForms, WPF e outras tecnologias não
+têm driver. Palavras-chave do produto (login, abrir tela, preparar banco) ficam em
+`.resource` no repositório do produto. Gate típico (tipo Navegação):
+
+```bat
+call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"
+dcc32 -B -Q -E. App.dpr || exit /b 1
+call robo executar tests\navegacao
+```
+
+**navegar** (produtos Linux com interface web): roda as suítes Playwright do produto com
+uma configuração da plataforma que herda o `playwright.config.*` da pasta atual (pasta de
+testes, `webServer`, `baseURL`, projetos) e só impõe relatórios, prints, trace e vídeo. Sai
+com código diferente de zero se algum caso falhar ou se nada rodar. Só Chromium (Firefox e
+WebKit não estão na imagem). Se o produto instalar outra versão de `@playwright/test`, o
+Chromium dela é baixado na execução (cerca de 600 MB). Gate típico (tipo Navegação):
+
+```sh
+npm ci && navegar executar   # npm ci exige package-lock.json; sem dependências a instalar, só navegar executar
+# sem playwright.config no produto:
+navegar executar --servidor "node servidor.js" --url http://127.0.0.1:3000 testes/navegacao
+```
+
+As duas gravam em `ORCH_EVIDENCE`: `resumo.txt`, `resumo.json`, `xunit.xml`, relatório e
+prints.
+
+## 10. Integridade da entrega
+
+(internal/engine/engine.go; internal/gitops/git.go)
+
+- Patch acima de 20 MB é recusado ("arquivos gerados não devem entrar no código").
+- Desenvolvimento sem alteração nenhuma falha a etapa.
+- Saída de compilação não ignorada entra na entrega em produtos Linux. Em produtos Windows,
+  ficam fora da entrega, mesmo sem `.gitignore`, os arquivos não versionados que casam com:
+  `__history/`, `__recovery/`, `*.dcu`, `*.dcp`, `*.bpl`, `*.drc`, `*.map`, `*.rsm`, `*.tds`,
+  `*.obj`, `*.o`, `*.pdb`, `*.ilk`, `*.exe`, `*.dll`, `*.local`, `*.identcache`,
+  `*.tvsconfig`, `*.dsk`, `*.stat`, `*.~*`, `Win32/`, `Win64/`, `bin/`, `obj/`. Arquivo já
+  versionado com essas extensões continua valendo: alterá-lo entra no patch.
+- Arquivo versionado que o `.gitignore` cobre (adicionado com `git add -f`) chega ao disco
+  da etapa, mas fica fora do commit sintético do snapshot: alteração nele não entra na
+  entrega (conclusão do código de Snapshot, que faz `git add -A` no snapshot extraído; não
+  testada à parte).
+- Entrega que contenha a credencial do agente ou um valor do ambiente de teste é recusada.
+
+## 11. Credencial e provedor
+
+- A credencial (token) é injetada só em URL `https://` (cabeçalho de autenticação básica;
+  Azure DevOps com usuário vazio, os demais com `oauth2`). URL SSH (`git@...`) não recebe
+  credencial (internal/gitops/git.go, Run).
+- O token precisa clonar e buscar as branches de origem e destino, fazer push da branch da
+  demanda (`codex/demand-<id>`) e abrir PR/MR. A plataforma nunca faz merge.
+- Repositório local (caminho no disco do controlador) funciona sem credencial, mas não
+  publica PR: a demanda para na publicação. Provedor e identificador continuam
+  obrigatórios no cadastro mesmo assim (internal/core/model.go, ValidateProduct).
+- Quando o `origin` do repositório é um caminho local ou não existe, a URL real, o
+  provedor e o identificador não se deduzem: pergunte. Sem resposta, deixe no cadastro o
+  marcador `A-DEFINIR` nesses campos (no JSON, `repository` como `A-DEFINIR/nome`) e
+  registre como em aberto.
+
+## 12. O que a plataforma não faz
+
+- Não roda Docker nem Docker Compose dentro do container do produto.
+- Não dá root no container; não instala nada na VM fora do que a imagem tem (o agente é
+  administrador na VM, mas a VM é descartada).
+- Não conecta a produção; ambiente de teste é responsabilidade do produto.
+- Não lê `.claude/skills`, `.cursor` ou outras pastas de orientação como skills da
+  plataforma: só `.orquestrador/skills`.
+- Não guarda as cópias de trabalho das execuções: elas são apagadas quando a execução
+  termina. Ficam os registros, as entradas e as evidências. Enquanto roda, cada etapa de
+  repositório grande ocupa o tamanho da cópia de trabalho (duas vezes na etapa de testes).

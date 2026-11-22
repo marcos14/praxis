@@ -1,0 +1,25 @@
+{
+  "name": "Portal de Pedidos",
+  "description": "Portal web em que os clientes acompanham os pedidos.",
+  "repo_url": "https://github.com/organizacao/portal-pedidos.git",
+  "base_branch": "main",
+  "target_branch": "main",
+  "provider": "github",
+  "repository": "organizacao/portal-pedidos",
+  "forge_url": "",
+  "platform": "linux",
+  "vm_image": "",
+  "runner_image": "orquestrador-runner:local",
+  "instructions": "Aplicação web em Node 24 com testes em Vitest e suítes Playwright. A imagem padrão já tem Node, Chromium e o navegar; não há banco: os testes usam SQLite em memória. Orientação detalhada em .orquestrador/instrucoes.md.",
+  "checks": [
+    {"name": "Testes unitários", "kind": "unit", "command": "npm ci && npm test", "timeout_seconds": 600},
+    {"name": "Build", "kind": "build", "command": "npm run build", "timeout_seconds": 600},
+    {"name": "Navegação", "kind": "browser", "command": "navegar executar", "timeout_seconds": 900}
+  ],
+  "test_patterns": ["tests/**", "e2e/**", "**/*.test.ts", "**/*.spec.ts"],
+  "max_concurrent": 2,
+  "max_iterations": 3,
+  "stage_timeout_minutes": 60,
+  "stage_harness": {},
+  "enabled": false
+}

@@ -1,0 +1,294 @@
+#!/usr/bin/env node
+// Conferência do que a skill preparar-produto gerou, com as mesmas regras da plataforma.
+// Só lê: não altera nada.
+// Uso: node conferir.mjs [pasta do repositório] [--cadastro arquivo.json] [--padrao p ...] [--caminho p ...]
+//   --cadastro  JSON proposto para POST /api/v1/products (padrão: cadastro-orquestrador.json na raiz)
+//   --padrao    padrão de teste a conferir no lugar dos do JSON (repetível; serve antes de o JSON existir)
+//   --caminho   caminho hipotético de arquivo para testar contra os padrões (repetível)
+// Sai com código 1 se houver erro; avisos não mudam o código de saída.
+import {execFileSync} from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const args = process.argv.slice(2);
+let root = '.', cadastroArg = '', extraPaths = [], givenPatterns = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--cadastro') cadastroArg = args[++i];
+  else if (args[i] === '--caminho') extraPaths.push(args[++i]);
+  else if (args[i] === '--padrao') givenPatterns.push(args[++i]);
+  else root = args[i];
+}
+root = path.resolve(root);
+const git = (a, input) => { try { return execFileSync('git', ['-C', root, '-c', 'core.quotepath=off', ...a], {encoding: 'utf8', maxBuffer: 1 << 30, input, stdio: ['pipe', 'pipe', 'pipe']}); } catch { return null; } };
+const top = (git(['rev-parse', '--show-toplevel']) || '').trim();
+if (!top) { console.error('Não é um repositório Git: ' + root); process.exit(2); }
+
+const errors = [], warnings = [], notes = [];
+const err = s => errors.push(s), warn = s => warnings.push(s), note = s => notes.push(s);
+
+// ---- Regras copiadas da plataforma (internal/core e internal/repoconfig) ----
+const MAX_FILES = 200, MAX_FILE = 256 << 10, MAX_TOTAL = 2 << 20, MAX_PATH = 150, PROMPT_INSTR = 24 << 10;
+const skillName = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const reservedName = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+const envName = /^[A-Z_][A-Z0-9_]{0,63}$/;
+const reservedEnv = new Set('PATH PATHEXT HOME USER USERNAME USERPROFILE APPDATA LOCALAPPDATA PROGRAMDATA PROGRAMFILES SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC TEMP TMP TMPDIR PWD SHELL LANG CI DISABLE_AUTOUPDATER SSL_CERT_FILE HTTP_PROXY HTTPS_PROXY NO_PROXY PSMODULEPATH PYTHONPATH PYTHONHOME GOROOT GOPATH GOFLAGS GOCACHE GOMODCACHE GOPROXY S RC ARC'.split(' '));
+const reservedPrefixes = ['ORCH_', 'CLAUDE', 'ANTHROPIC_', 'OPENAI_', 'CODEX_', 'GIT_', 'NODE_', 'NPM_', 'DOCKER_', 'PLAYWRIGHT_', 'LD_'];
+function envProblem(name) {
+  if (!envName.test(name)) return 'nome inválido (maiúsculas, números e _, começando por letra ou _, até 64)';
+  if (reservedEnv.has(name)) return 'nome reservado pela plataforma ou pelo sistema';
+  const p = reservedPrefixes.find(x => name.startsWith(x));
+  return p ? `prefixo ${p} reservado pela plataforma` : '';
+}
+function pathProblem(rel) {
+  if ([...rel].length > MAX_PATH) return `caminho com mais de ${MAX_PATH} caracteres`;
+  for (const part of rel.split('/')) {
+    if (!part || part === '.' || part === '..' || /[\x00-\x1f<>:"\\|?*]/.test(part) || part.endsWith('.') || part.endsWith(' ') || reservedName.test(part)) return 'nome que o Windows não aceita';
+  }
+  return '';
+}
+const decoder = new TextDecoder('utf-8', {fatal: true});
+function asText(buf) {
+  let b = buf;
+  if (b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) b = b.subarray(3);
+  if (b.includes(0)) return null;
+  try { return decoder.decode(b).replace(/\r\n/g, '\n'); } catch { return null; }
+}
+// Mesmo recorte de cabeçalho que repoconfig.frontmatter: só "chave: valor", aspas e blocos > |.
+function frontmatter(s) {
+  const meta = {};
+  if (!s.startsWith('---\n')) return {meta, ok: false};
+  const end = s.indexOf('\n---', 4);
+  if (end < 0) return {meta, ok: false};
+  let key = '';
+  for (const line of s.slice(4, end).split('\n')) {
+    if (key && /^[ \t]/.test(line)) { meta[key] = (meta[key] + ' ' + line.trim()).trim(); continue; }
+    key = '';
+    const c = line.indexOf(':');
+    if (c < 0 || line.startsWith(' ')) continue;
+    const k = line.slice(0, c).trim();
+    let v = line.slice(c + 1).trim();
+    if (['>', '|', '>-', '|-'].includes(v)) { key = k; v = ''; }
+    else if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v.at(-1) === v[0]) v = v[0] === '"' ? (() => { try { return JSON.parse(v); } catch { return v.slice(1, -1); } })() : v.slice(1, -1).replace(/''/g, "'");
+    meta[k] = v;
+  }
+  return {meta, ok: true};
+}
+// path.Match do Go: * e ? não atravessam "/", [classe] com ^ para negar.
+function goMatch(pattern, name) {
+  let re = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === '*') re += '[^/]*';
+    else if (c === '?') re += '[^/]';
+    else if (c === '[') {
+      const j = pattern.indexOf(']', i + 2);
+      if (j < 0) return false; // padrão malformado: o Go não casa
+      let cls = pattern.slice(i + 1, j), neg = false;
+      if (cls[0] === '^') { neg = true; cls = cls.slice(1); }
+      cls = cls.replace(/[\]\\^]/g, '\\$&');
+      re += neg ? `[^/${cls}]` : `(?!/)[${cls}]`;
+      i = j;
+    } else re += c.replace(/[.+^${}()|\\]/g, '\\$&');
+  }
+  return new RegExp('^' + re + '$').test(name);
+}
+// core.TestPath
+function testPath(patterns, file) {
+  file = file.replaceAll('\\', '/');
+  if (file.startsWith('/') || file.includes('..')) return false;
+  for (const p of patterns) {
+    if (p.endsWith('/**') && file.startsWith(p.slice(0, -2))) return true;
+    if (p.startsWith('**/') && goMatch(p.slice(3), path.posix.basename(file))) return true;
+    if (goMatch(p, file)) return true;
+  }
+  return false;
+}
+
+// ---- 1. Pasta .orquestrador da árvore de trabalho ----
+const cfg = path.join(top, '.orquestrador');
+const envNames = [];
+if (!fs.existsSync(cfg)) {
+  warn('Não há pasta .orquestrador na raiz.');
+} else {
+  const found = [];
+  (function walk(dir) {
+    for (const d of fs.readdirSync(dir, {withFileTypes: true})) {
+      const full = path.join(dir, d.name), rel = path.relative(cfg, full).split(path.sep).join('/');
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink()) { err(`.orquestrador/${rel}: link simbólico (a plataforma não lê)`); continue; }
+      if (st.isDirectory()) { walk(full); continue; }
+      found.push({rel, size: st.size, full});
+    }
+  })(cfg);
+  found.sort((a, b) => a.rel.localeCompare(b.rel));
+  let total = 0;
+  for (const f of found) {
+    const p = pathProblem(f.rel);
+    if (p) err(`.orquestrador/${f.rel}: ${p}`);
+    if (f.size > MAX_FILE) err(`.orquestrador/${f.rel}: ${Math.ceil(f.size / 1024)} KB, acima de ${MAX_FILE >> 10} KB (ficaria de fora)`);
+    total += f.size;
+  }
+  if (found.length > MAX_FILES) err(`.orquestrador tem ${found.length} arquivos; a plataforma lê no máximo ${MAX_FILES}`);
+  if (total > MAX_TOTAL) err(`.orquestrador soma ${(total / (1 << 20)).toFixed(2)} MB; a plataforma lê no máximo 2 MB`);
+  note(`.orquestrador: ${found.length} arquivo(s), ${(total / 1024).toFixed(1)} KB.`);
+
+  const instr = found.find(f => f.rel === 'instrucoes.md');
+  if (!instr) warn('Falta .orquestrador/instrucoes.md.');
+  else {
+    const t = asText(fs.readFileSync(instr.full));
+    if (t === null) err('instrucoes.md não é texto UTF-8 (a plataforma ignora).');
+    else {
+      if (Buffer.byteLength(t.trim()) > PROMPT_INSTR) warn(`instrucoes.md passa de ${PROMPT_INSTR >> 10} KB: o prompt leva só o começo e aponta para o arquivo.`);
+      if (!/regra de neg[oó]cio/i.test(t)) warn('instrucoes.md não tem a seção sobre o que é regra de negócio neste produto.');
+    }
+  }
+  const skillDirs = new Set(found.filter(f => f.rel.startsWith('skills/')).map(f => f.rel.split('/')[1]));
+  for (const name of skillDirs) {
+    const file = found.find(f => f.rel === `skills/${name}/SKILL.md`);
+    if (!file) { warn(`skills/${name}: sem SKILL.md (os arquivos são entregues, mas não viram skill)`); continue; }
+    if (!skillName.test(name)) { err(`skills/${name}: nome de skill inválido (minúsculas, números e hífen; até 64)`); continue; }
+    const t = asText(fs.readFileSync(file.full));
+    if (t === null) { err(`skills/${name}/SKILL.md não é texto UTF-8 (a plataforma ignora a skill)`); continue; }
+    const {meta, ok} = frontmatter(t);
+    if (!ok) err(`skills/${name}/SKILL.md: o arquivo precisa começar com um cabeçalho entre linhas "---"`);
+    else if (!meta.description) err(`skills/${name}/SKILL.md: sem description no cabeçalho`);
+    if (ok && meta.name && meta.name !== name) warn(`skills/${name}/SKILL.md: name "${meta.name}" difere da pasta; a plataforma usa o nome da pasta`);
+  }
+  for (const f of found.filter(f => f.rel.startsWith('skills/') && f.rel.endsWith('/SKILL.md') && f.rel.split('/').length !== 3)) warn(`.orquestrador/${f.rel}: SKILL.md fora de skills/<nome>/ não vira skill`);
+  note(`Skills: ${[...skillDirs].sort().join(', ') || 'nenhuma'}.`);
+
+  const envFile = found.find(f => f.rel === 'ambiente-teste.env');
+  if (envFile) {
+    const t = asText(fs.readFileSync(envFile.full));
+    if (t === null) err('ambiente-teste.env não é texto UTF-8 (a plataforma ignora).');
+    else {
+      let pendingNote = false;
+      for (const raw of t.split('\n')) {
+        const line = raw.trim();
+        if (!line) { pendingNote = false; continue; }
+        if (line.startsWith('#')) { pendingNote = true; continue; }
+        const eq = line.replace(/^export /, '');
+        const name = eq.split('=')[0].trim(), value = eq.includes('=') ? eq.slice(eq.indexOf('=') + 1).trim() : '';
+        const p = envProblem(name);
+        if (p) err(`ambiente-teste.env: ${name}: ${p} (a plataforma ignora a linha)`);
+        else envNames.push(name);
+        if (value) err(`ambiente-teste.env: ${name} tem valor; deixe vazio (o valor vai só para o cofre, no painel)`);
+        if (!p && !pendingNote) warn(`ambiente-teste.env: ${name} sem comentário de descrição logo acima`);
+        pendingNote = false;
+      }
+      if (envNames.length > 50) err('ambiente-teste.env: a plataforma aceita no máximo 50 variáveis no cadastro');
+      note(`Variáveis descritas: ${envNames.join(', ') || 'nenhuma'}.`);
+    }
+  }
+  // Texto que não deve existir na orientação.
+  for (const f of found) {
+    const t = asText(fs.readFileSync(f.full));
+    if (t === null) continue;
+    t.split('\n').forEach((line, i) => {
+      if (/(senha|password|passwd|token|secret|segredo|api[_-]?key)\s*[:=]\s*["']?[^\s"'<>{}]{4,}/i.test(line) && !/^\s*#/.test(line)) warn(`.orquestrador/${f.rel}:${i + 1}: parece conter um valor secreto`);
+      if (/(imprim|mostr|exib|ecoe|echo|print|log).{0,40}(vari[aá]ve|%[A-Z_]{3,}%|\$\{?[A-Z_]{3,})/i.test(line) && !/nunca|não|nao/i.test(line)) warn(`.orquestrador/${f.rel}:${i + 1}: parece pedir para imprimir variável de ambiente (agentes tratam isso como defeito)`);
+      if (/[\u2014\u2013]/.test(line)) warn(`.orquestrador/${f.rel}:${i + 1}: travessão; prefira dois-pontos, vírgula ou ponto`);
+    });
+  }
+  const tracked = (git(['ls-files', '--', '.orquestrador']) || '').trim();
+  note(tracked ? '.orquestrador já tem arquivos versionados; o que mudou ainda precisa de commit e merge.' : '.orquestrador ainda não está versionada: a plataforma só lê do commit (faça commit e merge na branch de destino).');
+}
+
+// ---- 2. Cadastro proposto (JSON) ----
+const cadastro = path.resolve(top, cadastroArg || 'cadastro-orquestrador.json');
+const tracked = (git(['ls-files', '-z']) || '').split('\0').filter(Boolean);
+const DEFAULT_PATTERNS = ['tests/**', 'test/**', '**/*_test.go', '**/*.test.*', '**/*.spec.*'];
+// Padrões de teste: validade, arquivos versionados que casam e caminhos hipotéticos.
+function checkPatterns(patterns, origin) {
+  for (const pat of patterns) if (pat.includes('..') || pat.startsWith('/') || pat.includes('\\')) err(`${origin}: padrão de teste inválido: ${pat}`);
+  for (const pat of patterns) if (/.\*\*\/./.test(pat) && !pat.startsWith('**/')) warn(`${origin}: padrão "${pat}": "**" no meio não atravessa pastas na plataforma (vale como um nível só)`);
+  const matched = tracked.filter(f => testPath(patterns, f));
+  const suspicious = matched.filter(f => !/(^|\/)(tests?|testes?|__tests__|specs?|e2e|cypress|ui|navegacao|robo|fixtures?|mocks?)(\/|$)|test|spec|teste/i.test(f));
+  note(`Padrões de teste (${origin}: ${patterns.join(', ')}) casam com ${matched.length} arquivo(s) versionado(s) hoje${matched.length ? ': ' + matched.slice(0, 8).join(', ') + (matched.length > 8 ? ', ...' : '') : ''}.`);
+  if (suspicious.length) warn(`Padrões de teste casam com arquivos que não parecem de teste (confira se são código de produção): ${suspicious.slice(0, 15).join(', ')}`);
+  for (const ep of extraPaths) note(`Caminho "${ep}": ${testPath(patterns, ep) ? 'o testador PODE alterar' : 'o testador NÃO pode alterar'}.`);
+}
+if (givenPatterns.length) checkPatterns(givenPatterns, '--padrao');
+let product = null;
+if (!fs.existsSync(cadastro)) warn(`Não encontrei ${path.relative(top, cadastro) || cadastro}.`);
+else {
+  try { product = JSON.parse(fs.readFileSync(cadastro, 'utf8').replace(/^\uFEFF/, '')); }
+  catch (e) { err(`${path.basename(cadastro)} não é JSON válido: ${e.message}`); }
+}
+if (product) {
+  const p = product, name = path.basename(cadastro);
+  if (!String(p.name || '').trim() || !p.repo_url || !p.base_branch || !p.target_branch) err(`${name}: nome, repositório e branches são obrigatórios`);
+  if (!['github', 'gitlab', 'azure'].includes(p.provider)) err(`${name}: provider deve ser github, gitlab ou azure`);
+  if (!p.repository) err(`${name}: repository (identificador no provedor) é obrigatório`);
+  const parts = String(p.repository || '').split('/');
+  if (p.provider === 'github' && parts.length !== 2) err(`${name}: GitHub pede repository no formato organização/repositório`);
+  if (p.provider === 'azure' && (!p.forge_url || parts.length !== 2)) err(`${name}: Azure pede forge_url https://dev.azure.com/organização e repository projeto/repositório`);
+  if (p.forge_url && !/^https:\/\/[^/@?#]+(\/[^?#]*)?$/.test(p.forge_url)) err(`${name}: forge_url deve ser HTTPS, sem credenciais nem parâmetros`);
+  if (/^http:\/\//.test(p.repo_url || '')) err(`${name}: repo_url com http://; use HTTPS`);
+  if (/\/\/[^/]*@/.test(p.repo_url || '')) err(`${name}: repo_url com credencial; use o campo de credencial no painel`);
+  if (/^git@|^ssh:\/\//.test(p.repo_url || '')) warn(`${name}: repo_url por SSH; a plataforma só injeta a credencial em URL HTTPS`);
+  else if (p.repo_url && !/^https:\/\//.test(p.repo_url)) warn(`${name}: repo_url é um caminho local: só vale no disco do controlador e a demanda para na publicação (sem PR)`);
+  if (/A-DEFINIR/.test(JSON.stringify(p))) warn(`${name}: há campos com o marcador A-DEFINIR; o cadastro não está pronto para ser enviado`);
+  const platform = p.platform || 'linux';
+  if (!['linux', 'windows'].includes(platform)) err(`${name}: platform deve ser linux ou windows`);
+  if (platform === 'windows' && !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(p.vm_image || '')) err(`${name}: produto Windows precisa de vm_image (minúsculas, números, ".", "-" ou "_")`);
+  const range = (k, lo, hi, def) => { const v = p[k] ?? 0; if (v !== 0 && (!Number.isInteger(v) || v < lo || v > hi)) err(`${name}: ${k} deve estar entre ${lo} e ${hi}`); if (!v) note(`${k} ausente: a plataforma usa ${def}.`); };
+  range('max_concurrent', 1, 16, 2); range('max_iterations', 1, 10, 3); range('stage_timeout_minutes', 1, 240, 45);
+  const checks = Array.isArray(p.checks) ? p.checks : [];
+  if (!checks.length) err(`${name}: cadastre pelo menos uma verificação obrigatória`);
+  const seen = new Set();
+  let gateSeconds = 0;
+  for (const c of checks) {
+    if (!String(c.name || '').trim() || !String(c.command || '').trim() || seen.has(c.name)) err(`${name}: verificação "${c.name}": precisa de nome único e comando`);
+    seen.add(c.name);
+    if (!['unit', 'api', 'browser', 'build', 'integration'].includes(c.kind)) err(`${name}: verificação "${c.name}": kind deve ser unit, api, browser, build ou integration`);
+    const t = c.timeout_seconds ?? 0;
+    if (t !== 0 && (!Number.isInteger(t) || t < 1 || t > 7200)) err(`${name}: verificação "${c.name}": timeout_seconds entre 1 e 7200`);
+    gateSeconds += t || 600;
+    const cmd = String(c.command || '');
+    if (platform === 'windows') {
+      if (/(^|\n)\s*exit(?!\s*\/b)\b/i.test(cmd)) warn(`${name}: verificação "${c.name}": use "exit /b N" (o comando roda com call dentro de um .cmd)`);
+      if (/(^|[\s&|])(robo|rsvars\.bat)\b/i.test(cmd) && !/call\s+("[^"]*rsvars\.bat"|\S*rsvars\.bat|robo)/i.test(cmd)) warn(`${name}: verificação "${c.name}": chame .bat/.cmd (rsvars.bat, robo) com call`);
+      // Linhas de preparação (call rsvars, set, cd, rem) não decidem o resultado.
+      const steps = cmd.split('\n').map(l => l.trim()).filter(l => l && !/^(@?echo|rem\b|::|set\s|cd\s|call\s+"?[^"]*rsvars\.bat"?\s*$)/i.test(l));
+      if (steps.slice(0, -1).some(l => !/\|\|\s*exit\s+\/b/i.test(l))) warn(`${name}: verificação "${c.name}": linha sem "|| exit /b 1" antes da última; só o código da última linha decide`);
+    } else {
+      if (/\[\[|set -o pipefail|\bsource\s/.test(cmd)) warn(`${name}: verificação "${c.name}": o comando roda em /bin/sh (não bash); use bash -c '...' para recursos do bash`);
+      const steps = cmd.split('\n').map(l => l.trim()).filter(l => l && !/^(#|cd\s|export\s)/.test(l));
+      if (!/^\s*set -e/m.test(cmd) && steps.slice(0, -1).some(l => !/(&&|\|\|\s*exit\s+\d*)\s*$/.test(l))) warn(`${name}: verificação "${c.name}": linha sem "&&" ou "set -e" antes da última; só o código da última linha decide`);
+    }
+  }
+  if (p.stage_timeout_minutes && gateSeconds / 60 > p.stage_timeout_minutes * 0.7) warn(`${name}: a soma dos limites das verificações (${Math.round(gateSeconds / 60)} min) ocupa mais de 70% do tempo da etapa (${p.stage_timeout_minutes} min), que também cobre o agente de testes e as cópias`);
+  if (!givenPatterns.length && (!Array.isArray(p.test_patterns) || !p.test_patterns.length)) note('test_patterns ausente: a plataforma usa o padrão tests/**, test/**, **/*_test.go, **/*.test.*, **/*.spec.*.');
+  if (!givenPatterns.length) checkPatterns(Array.isArray(p.test_patterns) && p.test_patterns.length ? p.test_patterns : DEFAULT_PATTERNS, name);
+  if ('credential' in p && p.credential) err(`${name}: tem credential; segredo não vai no arquivo (preencha no painel)`);
+  if (p.test_env_values && Object.keys(p.test_env_values).length) err(`${name}: tem test_env_values; segredo não vai no arquivo (preencha no painel)`);
+  if (Array.isArray(p.test_env) && p.test_env.some(n => !(p.test_env_values || {})[n])) err(`${name}: test_env com nome sem valor é recusado no POST ("informe o valor"; num PUT o nome sem valor mantém o atual); deixe test_env fora do JSON e cadastre as variáveis no painel`);
+  // Variáveis descritas no repositório e citadas no cadastro.
+  const text = JSON.stringify(p);
+  for (const n of envNames) if (text.includes(n)) note(`Variável ${n} citada no cadastro (por nome): confira que nenhum valor aparece.`);
+}
+
+// ---- 3. Conferência declarada no cadastro em texto ----
+const cadastroMd = path.join(top, 'cadastro-orquestrador.md');
+if (fs.existsSync(cadastroMd)) {
+  const text = fs.readFileSync(cadastroMd, 'utf8');
+  const skipped = (text.match(/n[ãa]o executad[oa]/gi) || []).length;
+  if (skipped) warn(`cadastro-orquestrador.md cita "não executado" ${skipped} vez(es): há comando de verificação que ninguém rodou. Rode numa máquina com o toolchain antes de ativar o produto.`);
+  if (/A-DEFINIR/.test(text)) warn('cadastro-orquestrador.md tem campos A-DEFINIR.');
+}
+
+// ---- 4. Arquivos de proposta fora do Git ----
+for (const f of ['cadastro-orquestrador.md', 'cadastro-orquestrador.json', 'preparacao-orquestrador.md']) {
+  if (!fs.existsSync(path.join(top, f))) continue;
+  if (tracked.includes(f)) err(`${f} está versionado; ele é proposta para o painel, não orientação do repositório`);
+  else if (git(['check-ignore', '-q', f]) === null) warn(`${f} não está ignorado; inclua em ${(git(['rev-parse', '--git-path', 'info/exclude']) || '.git/info/exclude').trim()}`);
+}
+
+const print = (title, list) => { if (list.length) { console.log(`\n${title}`); for (const s of list) console.log('- ' + s); } };
+console.log('# Conferência preparar-produto');
+print('ERROS', errors);
+print('AVISOS', warnings);
+print('INFORMAÇÕES', notes);
+console.log(`\n${errors.length} erro(s), ${warnings.length} aviso(s).`);
+process.exit(errors.length ? 1 : 0);

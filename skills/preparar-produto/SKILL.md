@@ -1,0 +1,218 @@
+---
+name: preparar-produto
+description: Prepara um repositório para virar produto no Orquestrador Harness. Analisa o código e gera a proposta de cadastro do produto (textos campo a campo com os rótulos do painel e o JSON da API), cria a pasta .orquestrador (instruções, skills e ambiente de teste) vinculando a orientação para agentes que já existe, e propõe os ajustes de build e testes que tornam as verificações obrigatórias possíveis. Use na raiz do repositório quando pedirem para preparar, cadastrar ou integrar um repositório ao Orquestrador.
+---
+
+# Preparar um repositório para virar produto do Orquestrador
+
+Roteiro para qualquer harness (Claude Code, Codex ou outro). Rode na raiz do repositório do
+produto. Neste texto, `<skill>` é a pasta deste SKILL.md.
+
+Arquivos de apoio:
+
+- `<skill>/referencia-plataforma.md`: o contrato da plataforma (campos do cadastro,
+  verificações, padrões de teste, tempos, `.orquestrador`, imagens). Leia inteiro antes do
+  passo 2. Não afirme nada sobre a plataforma que não esteja lá.
+- `<skill>/modelos/`: modelos de `instrucoes.md`, `ambiente-teste.env`, skill do produto,
+  `cadastro-orquestrador.md`, JSON de exemplo Linux e Windows e relatório.
+- `<skill>/scripts/levantar.mjs` e `<skill>/scripts/conferir.mjs`: levantamento e
+  conferência (Node 18 ou mais novo e git; só leem). Sem Node, faça as mesmas conferências
+  à mão com os comandos indicados.
+
+## Regras
+
+1. **Você faz sozinho só isto:** criar ou atualizar `.orquestrador/**`, criar
+   `cadastro-orquestrador.md`, `cadastro-orquestrador.json` e `preparacao-orquestrador.md`
+   na raiz, e incluir esses três nomes no arquivo de exclusão local do Git.
+2. **Você só propõe** (no relatório, com a mudança exata): `.gitignore`, scripts de build,
+   projetos de teste, CI, Dockerfile, qualquer outro arquivo. Aplique só com aprovação
+   explícita de uma pessoa nesta conversa e, depois, refaça o passo 3.
+3. Nunca altere código de produção. Não faça commit nem push.
+4. Verifique antes de escrever: rode os comandos que propõe quando o ambiente permitir;
+   não declare codificação, fim de linha, estrutura ou comando sem conferir. O que não
+   conferiu vai para "Não foi possível verificar", com o motivo.
+5. Segredos: nunca copie um valor (de `.env`, CI, configuração, código) para arquivo nenhum.
+   Só nomes. Não escreva instrução que mande imprimir variável de ambiente.
+6. Vincule em vez de duplicar: o que já orienta agentes no repositório é citado pelo
+   caminho; só vai para `.orquestrador` o que a plataforma precisa ter lá (passo 7).
+7. Nada específico de outro produto: os exemplos dos modelos são ilustrações.
+8. Se `.orquestrador/` já existe, preserve o que pessoas escreveram, mude só o necessário e
+   liste as mudanças no relatório. Se ela existiu e foi removida no histórico, não a
+   restaure: registre o fato em "Em aberto".
+9. Textos em português do Brasil, frases curtas, sem travessão.
+
+## Passo 1. Levantar o repositório
+
+1. Rode `node <skill>/scripts/levantar.mjs .` e guarde a saída. Sem Node:
+   `git ls-files | wc -l`, `git ls-tree -r -l HEAD` (tamanhos e modos `120000` e `160000`),
+   `git ls-files --eol`, `git check-attr -a` nos arquivos principais, `file` numa amostra
+   de fontes, `git ls-files -ci --exclude-standard`.
+2. Leia de verdade, nesta ordem: README e docs de build; arquivos de CI (azure-pipelines,
+   `.github/workflows`, `.gitlab-ci.yml`, Jenkinsfile, Makefile, scripts); manifestos de
+   build (package.json, go.mod, `*.dproj`, `*.sln`, pom.xml...); orientação para agentes
+   (CLAUDE.md, AGENTS.md, `.claude/` com rules, skills, agents e commands, `.cursor/`,
+   `.github/copilot-instructions.md`); pastas de teste existentes; suítes de navegação
+   (`playwright.config.*`, `*.robot`).
+3. Bloqueios da plataforma: links simbólicos ou submódulos versionados fazem toda etapa
+   falhar. Avise a pessoa logo, registre no relatório e siga com o resto. Avise também de
+   `.env` versionado (sem copiar valores) e registre riscos: LFS, `export-ignore`,
+   versionados cobertos pelo `.gitignore`.
+4. Codificação e fim de linha: confirme por tipo de arquivo abrindo arquivos com acento,
+   não só pela amostra. Anote a regra real (inclusive quando for mista). O que vale é o
+   que está no commit (`git ls-files --eol`, coluna `i/`): no Windows com `core.autocrlf`
+   ligado, a cópia de trabalho mostra CRLF em arquivo que está com LF no commit. Em
+   Delphi, veja na seção 3 da referência o efeito de fonte sem BOM.
+
+## Passo 2. Decidir plataforma, imagem e escopo
+
+Use as seções 3, 8 e 9 da referência.
+
+1. Plataforma: `windows` quando o build ou os testes só rodam no Windows (Delphi/VCL,
+   WinForms, WPF, .NET Framework); senão `linux`.
+2. Imagem: compare o que o build e os testes exigem com o que a imagem tem. Liste cada
+   dependência externa (componentes de terceiros, SDKs, banco de dados, serviços, licenças)
+   como pré-requisito de infraestrutura. Linux sem tudo na imagem padrão: proponha um
+   Dockerfile `FROM orquestrador-runner:local`. Windows: diga o que a imagem de VM precisa
+   ter instalado.
+3. Escopo: em repositório grande (milhares de arquivos, centenas de MB, muitos projetos),
+   escolha o módulo que os gates vão cobrir e que as instruções vão delimitar. Se o pedido
+   não disser o módulo, pergunte; sem resposta possível, escolha um que compile com o que a
+   imagem tem e registre a escolha como "em aberto".
+4. Interface: produto com tela precisa de suítes de navegação (robo para VCL no Windows,
+   navegar com Playwright para web no Linux). Se existem, localize; se não, proponha a pasta
+   e a estrutura, sem escrever casos de regra de negócio.
+
+## Passo 3. Definir e conferir os comandos de build e de testes
+
+1. Tire os comandos do CI e do README antes de inventar. Copie também as regras do build
+   que estão lá (por exemplo, alvos proibidos), com a fonte.
+2. Cada comando precisa: rodar da raiz do repositório, sem interação (nada de pausa, tecla
+   ou janela modal), terminar com código diferente de zero em falha (sem `|| true`,
+   `exit 0` no fim ou equivalente), e respeitar o shell da plataforma (seção 3 da
+   referência: `/bin/sh` no Linux, `.cmd` chamado com `call` no Windows).
+3. Rode cada comando no ambiente mais próximo do da plataforma que você tiver. Linux: um
+   container da imagem do produto, com a linha de `docker run` da seção 3 da referência
+   (ela também explica o que fazer com o `navegar`, que não roda fora da plataforma).
+   Windows: a máquina ou a VM que tem o toolchain. Antes e depois de cada comando
+   executado, rode `git status --porcelain`: arquivo novo não ignorado reprovaria o gate e
+   recusaria a etapa de testes (seções 3 e 4); proponha as linhas de `.gitignore` ou mande
+   relatórios para `ORCH_EVIDENCE`. Anote código de saída e duração. Confira também que o
+   comando falha quando deve: quebre algo de propósito numa cópia e veja o código de saída.
+4. Não deu para rodar (por exemplo, produto Windows numa máquina sem o toolchain): derive o
+   comando do CI, do README e dos fatos da imagem na seção 3 da referência, escreva
+   exatamente "não executado" na conferência daquela verificação, com o motivo e o que
+   ficou por conferir, e ponha como primeiro item do "O que você precisa fazer" rodar os
+   comandos numa máquina com o toolchain antes de ativar o produto.
+5. Sem comando único ou sem projeto de testes automatizados: proponha (script de build, ou
+   projeto de testes de console que não abre janela e devolve código de saída em falha, com
+   um teste de fumaça). Não invente testes de regra de negócio.
+
+## Passo 4. Verificações obrigatórias, tempos e capacidade
+
+1. Monte as verificações: no mínimo build e testes automatizados; API, integração e
+   navegação quando o produto tiver e os comandos existirem. Em repositório grande, só o
+   mínimo do módulo escolhido. Ordem: a que instala dependências primeiro. Produto sem
+   etapa de build (por exemplo JavaScript sem empacotamento): use a conferência estática
+   mais leve que exista (sintaxe, tipos, lint) como verificação de build. Suíte de
+   navegação conta como teste automatizado. Verificação que depende de uma proposta ainda
+   não aprovada (um projeto de testes que você propôs, uma suíte de navegação que não
+   existe) fica só no relatório, com o comando pronto: no cadastro entra apenas o que roda
+   no commit atual.
+2. Dimensione "Tempo limite (s)" de cada verificação e "Tempo limite por etapa (minutos)"
+   pela seção 5 da referência, com as medições do passo 3 e o tamanho da cópia de trabalho.
+   Escreva a conta no cadastro proposto.
+3. "Demandas simultâneas": padrão 2; 1 para repositório grande e para produto Windows
+   (cada VM ocupa a RAM do modelo da imagem), a rever conforme a capacidade do servidor.
+   "Limite de ciclos de correção": padrão 3. Harness por etapa: sorteio, salvo pedido.
+
+## Passo 5. Padrões de arquivos que o testador pode alterar
+
+1. Só as pastas e nomes de arquivo de teste (incluindo suítes de navegação e seus
+   recursos). Nunca código de produção, build ou CI.
+2. Atenção à regra de casamento (seção 4 da referência): `**` no meio não atravessa pastas.
+3. Confira antes de escrever o cadastro, passando os padrões na linha de comando:
+   `node <skill>/scripts/conferir.mjs . --padrao "testes/**" --caminho testes/novo.spec.js --caminho src/app.js`
+   (`--padrao` e `--caminho` repetíveis; um caminho de teste novo por pasta de teste e
+   alguns de produção, que não podem casar). Sem Node, aplique as três regras da seção 4 à
+   mão em exemplos reais.
+
+## Passo 6. Ambiente de teste
+
+1. Procure os nomes das variáveis que testes e gates precisam: `.env.example`, modelos de
+   configuração, referências a segredos no CI, leitura de variáveis no código de teste.
+2. Confira cada nome contra a seção 7 da referência (formato, reservados, prefixos). Nome
+   reservado: proponha outro e diga onde o código precisaria mudar.
+3. Variável que não é segredo (por exemplo, modo de execução) vai no próprio comando do
+   gate, não no ambiente de teste.
+
+## Passo 7. Escrever `.orquestrador/`
+
+1. `instrucoes.md` a partir de `<skill>/modelos/instrucoes.md`: curto (bem abaixo de
+   24 KB), só fatos conferidos, com escopo, comandos, regra de codificação e fim de linha,
+   regras do build com a fonte, suítes de navegação e a seção "O que é regra de negócio
+   neste produto" marcada como RASCUNHO. Cite a orientação existente pelo caminho a partir
+   da raiz e diga o que ler; o harness não a carrega sozinho (seção 1 da referência).
+2. Skills que já existem (`.claude/skills/*/SKILL.md` e similares): leve para
+   `.orquestrador/skills/<nome>/` as que servem às etapas (convenções de código, build,
+   testes, revisão, conhecimento do domínio). Não leve as de fluxo pessoal, deploy,
+   publicação, commit, ou que dependam de ferramentas e serviços que a etapa não tem.
+   Motivo da cópia: a plataforma só entrega skills de `.orquestrador/skills`, e testes e
+   homologação leem a pasta da branch de destino, enquanto arquivos fora dela vêm do commit
+   em validação (seção 6). Ao copiar:
+   - nome da pasta válido (minúsculas, números, hífen) e `SKILL.md` com `description`;
+   - texto em UTF-8 (converta se preciso e confira os acentos depois);
+   - tire do cabeçalho o que a plataforma descarta (`allowed-tools`, `model`, hooks);
+   - ajuste referências relativas a arquivos que não vieram junto para caminhos a partir da
+     raiz do repositório;
+   - primeira linha do corpo: "Cópia de `<caminho original>`. Ao mudar a original, atualize
+     esta cópia.";
+   - respeite os limites da pasta (200 arquivos, 256 KB por arquivo, 2 MB no total).
+   Agentes e comandos de outras ferramentas não são entregues como tal: se trazem um
+   procedimento útil, cite no `instrucoes.md` ou converta numa skill.
+3. Skill nova do produto (modelo `SKILL-produto.md`) só para procedimento real e conferido
+   que o agente não deduziria do código (por exemplo, preparar o banco de teste antes das
+   suítes de navegação).
+4. `ambiente-teste.env` a partir do modelo, só se o passo 6 achou variáveis: só nomes, com
+   descrição em comentário logo acima de cada um. Sem variáveis, não crie o arquivo e tire
+   a seção correspondente do `instrucoes.md` e a linha do relatório.
+
+## Passo 8. Escrever a proposta de cadastro
+
+1. `cadastro-orquestrador.md` a partir de `<skill>/modelos/cadastro-orquestrador.md`: um
+   bloco por campo, com o rótulo exato do painel, na ordem do formulário (seção 2 da
+   referência). Em cada verificação, a conferência do passo 3.
+2. URL do repositório: do `git remote get-url origin`, sem credencial; SSH vira HTTPS.
+   Provedor e identificador (obrigatórios) pelo host e caminho. Se o `origin` é um caminho
+   local ou não existe, não invente: siga a seção 11 da referência (marcador `A-DEFINIR`
+   e item em "Em aberto").
+3. "Instruções do produto": complemento curto com fatos do ambiente ligados à imagem e às
+   verificações (o que a imagem tem e não tem, escopo coberto) e a indicação de
+   `.orquestrador/instrucoes.md`. O resto fica no repositório.
+4. `cadastro-orquestrador.json` equivalente (exemplos em `modelos/cadastro-*.json`): sem
+   `credential`, `test_env` e `test_env_values`, com `"enabled": false`.
+5. Exclusão local: `git rev-parse --git-path info/exclude` dá o arquivo; acrescente
+   `cadastro-orquestrador.md`, `cadastro-orquestrador.json` e `preparacao-orquestrador.md`
+   se ainda não estiverem lá. Esses arquivos são proposta de fiscalização para quem
+   administra o painel, não orientação versionada: não devem ser commitados.
+
+## Passo 9. Conferir
+
+1. `node <skill>/scripts/conferir.mjs .` até zero erros; leia cada aviso e resolva ou
+   justifique no relatório. Zero erros quer dizer que os arquivos respeitam as regras da
+   plataforma, não que os comandos funcionam: o script avisa das verificações marcadas
+   "não executado" e dos campos `A-DEFINIR`, e esses avisos vão para o relatório.
+   Confira você mesmo que `cadastro-orquestrador.md` e o JSON dizem a mesma coisa.
+2. Sem Node, confira à mão: limites e nomes da pasta (seção 6), cabeçalho de cada
+   `SKILL.md`, nomes do `ambiente-teste.env` (seção 7), regras do JSON (seção 2), e
+   `git check-ignore -v cadastro-orquestrador.md`.
+3. Releia `instrucoes.md` e as skills: cada caminho citado existe (`git ls-files <caminho>`),
+   nenhum valor secreto, nenhuma ordem de imprimir variável, nada que redefina etapa ou
+   aprovação.
+
+## Passo 10. Relatório
+
+Escreva `preparacao-orquestrador.md` a partir de `<skill>/modelos/relatorio.md` e mostre um
+resumo curto na conversa: o que foi criado; o que a pessoa precisa fazer (commit e merge de
+`.orquestrador` nas branches de origem e destino, cadastro no painel, credencial, valores
+do ambiente de teste, imagem); propostas que aguardam aprovação; o que ficou em aberto; o
+que não foi possível verificar.

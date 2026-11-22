@@ -1,0 +1,184 @@
+# Proposta de cadastro do produto {{PRODUTO}} no Orquestrador
+
+Gerado pela skill preparar-produto em {{data}}, a partir do commit {{hash curto}} da branch {{branch}}.
+Este arquivo é proposta para quem administra o painel: fica fora do Git (`.git/info/exclude`).
+Os campos seguem a ordem e os rótulos do formulário "Cadastrar produto". Copie cada bloco
+para o campo de mesmo nome. Campos marcados **SEGREDO** são preenchidos só no painel.
+
+O produto é congelado em cada demanda quando ela é criada: confira os comandos antes da
+primeira demanda. Corrigir o cadastro depois só vale para demandas novas; só os limites de
+tempo podem ser levados a uma demanda existente, pela ação "Aplicar limites do cadastro".
+
+## Nome do produto
+
+```text
+{{nome}}
+```
+
+## Descrição para o time de negócio
+
+```text
+{{uma ou duas frases sem jargão técnico}}
+```
+
+## Repositório e entrega
+
+### URL Git ou caminho local
+
+```text
+{{https://...}}
+```
+
+{{Se o remote é SSH, diga que foi convertido para HTTPS (a credencial só vale em HTTPS). Imutável depois de criado.}}
+
+### Branch de origem das worktrees
+
+```text
+{{main}}
+```
+
+### Branch de destino dos PRs / MRs
+
+```text
+{{main}}
+```
+
+### Provedor
+
+```text
+{{GitHub | GitLab | Azure DevOps}}
+```
+
+### Identificador no provedor
+
+```text
+{{organização/repositório}}
+```
+
+### URL da API / instância (opcional para GitHub e GitLab públicos)
+
+```text
+{{vazio, ou https://dev.azure.com/organização, ou a URL do GitLab próprio}}
+```
+
+### Credencial Git e criação de PR/MR (SEGREDO)
+
+Preencha no painel: token com leitura das branches de origem e destino, push de branches
+novas e criação de PR/MR {{escopos exatos do provedor, se souber}}. Nunca neste arquivo.
+
+## Ambiente e verificações obrigatórias
+
+### Plataforma de execução
+
+```text
+{{Linux (container) | Windows (VM descartável)}}
+```
+
+### Imagem de VM Windows
+
+```text
+{{nome da imagem pronta, ou vazio no Linux}}
+```
+
+### Imagem Docker de execução (Linux)
+
+```text
+{{orquestrador-runner:local, ou a imagem própria proposta}}
+```
+
+### Instruções do produto
+
+```text
+{{Complemento curto. Fatos do ambiente ligados à imagem e às verificações, que não mudam com o código: plataforma e toolchain da imagem, o que a imagem não tem, escopo coberto pelos gates, e "Orientação detalhada em .orquestrador/instrucoes.md". Sem segredos, sem pedir para imprimir variáveis.}}
+```
+
+### Verificações obrigatórias
+
+Uma subseção por verificação, na ordem em que devem rodar (rodam em sequência, na mesma
+pasta: a primeira pode instalar dependências para as seguintes).
+
+#### Verificação 1
+
+- Nome: `{{Compilar}}`
+- Tipo: `{{Build | Testes unitários | API | Navegação | Integração}}`
+- Tempo limite (s): `{{900}}`
+- Comando no container:
+
+```text
+{{comando exato; em Windows, linhas de cmd com || exit /b 1}}
+```
+
+{{Conferência: "executado em {{onde}} em {{data}}: código de saída 0 em {{tempo}}" ou "não executado: {{motivo}}". Arquivos não ignorados que o comando criou: {{nenhum ou lista}}.}}
+
+#### Verificação 2
+
+{{Repita o bloco.}}
+
+## Ambiente de teste (segredos)
+
+{{Se não houver, escreva "Nenhuma variável".}} Adicione no painel cada variável abaixo com o
+valor do ambiente de teste (**SEGREDO**: o valor nunca vai para arquivo). As descrições estão
+em `.orquestrador/ambiente-teste.env`.
+
+| Nome da variável | Para que serve | Quem fornece o valor |
+|---|---|---|
+| `{{NOME}}` | {{descrição}} | {{time ou sistema}} |
+
+## Independência e capacidade
+
+### Padrões de arquivos que o testador pode alterar (um por linha)
+
+```text
+{{tests/**}}
+```
+
+{{Por que esses padrões, e a conferência: arquivos versionados que casam hoje e caminho de um teste novo testado.}}
+
+### Demandas simultâneas
+
+```text
+{{2}}
+```
+
+### Limite de ciclos de correção
+
+```text
+{{3}}
+```
+
+### Tempo limite por etapa (minutos)
+
+```text
+{{45}}
+```
+
+{{Conta: trabalho do agente + soma dos limites dos gates + snapshot e cópias. Mostre os números usados.}}
+
+### Harness por etapa (Análise de produto, Desenvolvimento, Testes independentes, Homologação)
+
+```text
+Sorteio automático nas quatro etapas
+```
+
+### Produto ativo
+
+{{Marque depois de preencher a credencial e o ambiente de teste e de conferir os comandos.}}
+
+## Pré-requisitos de infraestrutura
+
+{{O que precisa existir antes da primeira demanda e não depende do repositório: imagem Docker própria (com o Dockerfile proposto), imagem de VM com toolchain e componentes de terceiros, banco ou serviço de teste acessível, licenças. "Nenhum além da imagem padrão" se for o caso.}}
+
+## JSON equivalente
+
+`cadastro-orquestrador.json`, para `POST /api/v1/products` com uma chave de administrador.
+Ele não leva segredos: credencial e ambiente de teste ficam de fora e são preenchidos no
+painel depois de criado (a API recusa nomes de variável sem valor). Vem com
+`"enabled": false`; ative no painel depois de completar os segredos.
+
+```sh
+curl -X POST {{URL do Orquestrador}}/api/v1/products -H "Authorization: Bearer <chave de administrador>" -H "Content-Type: application/json" --data-binary @cadastro-orquestrador.json
+```
+
+No PowerShell do Windows, use `curl.exe` (o `curl` do PowerShell 5.1 é outro comando). A
+resposta traz o `id` do produto; para alterar depois, `PUT /api/v1/products/{id}` com o JSON
+completo (a URL do repositório não pode mudar).
