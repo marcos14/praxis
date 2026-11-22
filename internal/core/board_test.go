@@ -17,6 +17,8 @@ func TestBoardColumnDerivation(t *testing.T) {
 		{"agent reserved, preparing", Demand{Stage: Analysis, Status: "running", StartedAt: "x"}, "analysis"},
 		{"legacy demand with worktree", Demand{Stage: Analysis, Status: "queued", Workspace: "ws"}, "analysis"},
 		{"analysis failed", started(Analysis, "failed"), "analysis"},
+		{"proposal awaiting approval", started(Analysis, AwaitingApproval), "analysis"},
+		{"returned proposal back in the queue", started(Analysis, "queued"), "analysis"},
 		{"waiting development", started(Development, "queued"), "awaiting_development"},
 		{"paused before development", started(Development, "paused"), "awaiting_development"},
 		{"developing", started(Development, "running"), "development"},

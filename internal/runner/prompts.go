@@ -31,21 +31,27 @@ PEDIDO ORIGINAL
 %s
 
 CRITÉRIOS DE ACEITE DO SOLICITANTE
-%s
+%s%s
 
 CONTEXTO ADMINISTRADO DO PRODUTO
 %s
 
 VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 %s
-`, stage, work, d.CandidateSHA, out, note, d.Title, d.Description, d.Acceptance, d.Product.Instructions, core.JSON(d.Product.Checks))
+`, stage, work, d.CandidateSHA, out, note, d.Title, d.Description, d.Acceptance, approvedProposalSection(d), d.Product.Instructions, core.JSON(d.Product.Checks))
 	base += attachmentSection(d)
 	switch stage {
 	case core.Analysis:
 		base += "\nAnalise o pedido e o código. Produza plano de implementação, critérios verificáveis e suposições. Não implemente. Não peça aprovação de plano. Se viável, verdict=passed."
 		base += phasedPlanNote
+		if d.Kind == core.Improvement {
+			base += improvementProposalNote + returnedProposalSection(d)
+		}
 	case core.Development:
 		base += "\nImplemente a demanda completa, incluindo testes unitários. Execute testes disponíveis. Não salve conversas, plano ou relatórios de coordenação no código. Não altere configurações de CI para enfraquecer verificações."
+		if d.Approved() {
+			base += " Siga a proposta aprovada: o que ela descreve faz parte do pedido, inclusive os impactos e as rotinas afetadas."
+		}
 		base += phasedDevelopmentNote(d, analysis)
 		if analysis != nil {
 			base += "\nPLANO DA ANÁLISE\n" + core.JSON(analysis)
@@ -54,9 +60,9 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 			base += "\nCORREÇÕES SOLICITADAS\n" + core.JSON(d.Feedback)
 		}
 	case core.Testing:
-		base += "\nVocê não recebe o histórico de desenvolvimento. Derive seus próprios casos do pedido original. Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos, inspecione resultados e vincule evidências aos critérios. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. Defeito pede changes_requested com reprodução." + allDefectsNote + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
+		base += "\nVocê não recebe o histórico de desenvolvimento. Derive seus próprios casos do pedido original" + approvedCasesNote(d) + ". Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos, inspecione resultados e vincule evidências aos critérios. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. Defeito pede changes_requested com reprodução." + allDefectsNote + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
 	case core.Review:
-		base += "\nFaça a revisão final independente do pedido contra o código entregue. Confira correção funcional, regressões, segurança, manutenção e cobertura. Não recebe conversas nem justificativas do implementador. O diff consolidado está em " + patch + ". Inspecione código e evidências diretamente. Não altere arquivos. Uma falha material pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + " A aprovação é vinculada ao commit, não à opinião de outro agente."
+		base += "\nFaça a revisão final independente do pedido" + approvedCasesNote(d) + " contra o código entregue. Confira correção funcional, regressões, segurança, manutenção e cobertura. Não recebe conversas nem justificativas do implementador. O diff consolidado está em " + patch + ". Inspecione código e evidências diretamente. Não altere arquivos. Uma falha material pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + " A aprovação é vinculada ao commit, não à opinião de outro agente."
 	}
 	return base
 }
@@ -103,4 +109,7 @@ func windowsSessionNote(desktop bool) string {
 // roboNote presents the interface test tool (deploy/robo) that every Windows VM receives.
 const roboNote = "\n\nTESTES DE NAVEGAÇÃO (robo)\nA plataforma traz uma ferramenta pronta para testar telas: o comando `robo` (Robot Framework com a biblioteca uirobot.UIRobot), já no PATH. Antes de escrever um teste de tela, leia o guia C:\\w\\robo\\GUIA.md. `robo inspecionar --abrir <programa.exe>` mostra o que o robô enxerga em cada janela (nome, rótulo, estado e texto dos controles); `robo executar <suíte .robot ou pasta>` roda as suítes, mostra o andamento passo a passo e grava relatório (log.html), resultado por caso (xunit.xml), resumo (resumo.txt e resumo.json) e prints em %ORCH_EVIDENCE% (C:\\w\\out\\robo nesta etapa), que voltam como arquivos da execução; `robo palavras` lista as palavras-chave. Testes de navegação devem usar essa ferramenta, não automação de interface improvisada (PowerShell, SendKeys, scripts próprios). Cite os prints e o relatório como evidência; uma falha do robô não é automaticamente defeito do produto: confira o print antes de concluir."
 
-const ReportSchema =`{"type":"object","additionalProperties":false,"required":["verdict","summary","plan","assumptions","findings","evidence","tests"],"properties":{"verdict":{"type":"string","enum":["passed","changes_requested","blocked"]},"summary":{"type":"string"},"plan":{"type":"array","items":{"type":"string"}},"assumptions":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"string"}},"evidence":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["criterion","action","result","artifact"],"properties":{"criterion":{"type":"string"},"action":{"type":"string"},"result":{"type":"string"},"artifact":{"type":"string"}}}},"tests":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","command","status"],"properties":{"name":{"type":"string"},"command":{"type":"string"},"status":{"type":"string","enum":["passed","failed","not_run"]}}}}}}`
+// ReportSchema is the structured report of every stage, handed to Claude Code (--json-schema)
+// and to Codex (--output-schema). Strict structured output requires every property in required
+// and additionalProperties false, so the optional proposal is nullable instead of absent.
+const ReportSchema =`{"type":"object","additionalProperties":false,"required":["verdict","summary","plan","assumptions","findings","evidence","tests","proposal"],"properties":{"proposal":{"description":"Somente na análise de uma melhoria; nas demais etapas e demandas, null.","anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["understanding","proposal","impacts","affected_routines","acceptance_criteria"],"properties":{"understanding":{"type":"string"},"proposal":{"type":"string"},"impacts":{"type":"array","items":{"type":"string"}},"affected_routines":{"type":"array","items":{"type":"string"}},"acceptance_criteria":{"type":"array","items":{"type":"string"}}}}]},"verdict":{"type":"string","enum":["passed","changes_requested","blocked"]},"summary":{"type":"string"},"plan":{"type":"array","items":{"type":"string"}},"assumptions":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"string"}},"evidence":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["criterion","action","result","artifact"],"properties":{"criterion":{"type":"string"},"action":{"type":"string"},"result":{"type":"string"},"artifact":{"type":"string"}}}},"tests":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","command","status"],"properties":{"name":{"type":"string"},"command":{"type":"string"},"status":{"type":"string","enum":["passed","failed","not_run"]}}}}}}`

@@ -19,7 +19,8 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
 - Pedido original é imutável depois que um agente assume a demanda; antes disso (Backlog),
   humanos podem editá-lo, sob a mesma trava do agendamento. Produto é congelado na criação
   (só os limites de tempo podem ser trazidos do cadastro depois, por ação humana).
-- Testador recebe pedido original + snapshot; não recebe plano ou conversa de desenvolvimento.
+- Testador recebe pedido original + snapshot (numa melhoria, também a proposta aprovada por um
+  humano, que passa a fazer parte do pedido); não recebe plano ou conversa de desenvolvimento.
 - Desenvolvedor, testador e revisor final têm identidades distintas por demanda.
 - Sorteio ocorre entre harnesses elegíveis e depois entre contas disponíveis.
 - Apenas o controlador cria commits na worktree canônica, faz push e abre PR/MR.
@@ -198,8 +199,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     contam a cópia do repositório para dentro e para fora da VM, que é feita arquivo a
     arquivo e domina o tempo em repositório grande (opções: arquivo único extraído na VM,
     uma VM para todos os gates da rodada, escopo parcial por produto).
-24. 2026-11-22: planejado, não implementado: tipo de demanda e aprovação humana da
-    proposta. Pedido do proprietário:
+24. 2026-11-22: tipo de demanda e aprovação humana da proposta, em três fases (a fase 1
+    está implementada; veja o fim do item). Pedido do proprietário:
     - Na criação, a demanda informa o tipo: correção (bug, as chamadas N3) ou melhoria
       (work item). Melhoria pode pedir proposta visual.
     - Correção restaura um comportamento anômalo (cálculo errado, formatação errada) sem
@@ -260,3 +261,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       Enviado por uma interface de notificação, para outros destinos entrarem depois. A
       confirmar: avisar também nos outros estados que já pedem um humano (proposta
       aguardando aprovação, limite de ciclos, falha), configurável.
+    Fase 1 implementada em 2026-11-22: kind obrigatório (bug ou improvement) e
+    visual_proposal só gravado; melhoria com proposta estruturada na análise, status
+    awaiting_approval e ações aprovar e devolver (proposal/approve e proposal/return), proposta
+    aprovada entregue a desenvolvimento, teste e homologação, e engine.waitHuman como ponto
+    único de "passou a esperar um humano". Faltam a regra de negócio nas correções, a
+    conversão entre tipos, o webhook e a geração da proposta visual.

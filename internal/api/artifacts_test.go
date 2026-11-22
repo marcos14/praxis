@@ -46,4 +46,30 @@ func TestGateEvidenceIsAnArtifactOfTheRun(t *testing.T) {
 	if code != 200 || !strings.Contains(body, "reprovado") {
 		t.Fatal(code, body)
 	}
+	// A screenshot is flagged in the list and shown in place only when asked; anything else,
+	// and an SVG (which can carry script), is always a download.
+	os.WriteFile(filepath.Join(dir, "runs", "r1", "output", "gates", "01-navegacao", "tela.svg"), []byte("<svg/>"), 0600)
+	_, body = req(t, ts, "GET", "/runs/r1/artifacts", "viewer", "", nil)
+	if !strings.Contains(body, `001_FALHA.png","image":true`) || strings.Contains(body, `tela.svg","image"`) || strings.Contains(body, `resumo.json","image"`) {
+		t.Fatal(body)
+	}
+	header := func(path string) (string, string) {
+		r, _ := http.NewRequest("GET", ts.URL+"/api/v1/runs/r1/artifacts/"+path, nil)
+		r.Header.Set("Authorization", "Bearer viewer-test-token")
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.Header.Get("Content-Type"), res.Header.Get("Content-Disposition")
+	}
+	shot := "gates%2F01-navegacao%2Fprints%2F001_FALHA.png"
+	if kind, disposition := header(shot + "?inline=1"); kind != "image/png" || !strings.HasPrefix(disposition, "inline") {
+		t.Fatal(kind, disposition)
+	}
+	for _, path := range []string{shot, "gates%2F01-navegacao%2Ftela.svg?inline=1", "gates%2F01-navegacao%2Fresumo.json?inline=1"} {
+		if kind, disposition := header(path); kind != "application/octet-stream" || !strings.HasPrefix(disposition, "attachment") {
+			t.Fatal(path, kind, disposition)
+		}
+	}
 }

@@ -32,12 +32,13 @@ type boardStep struct {
 	Status string     `json:"status"` // verdict of the latest finished run of the stage
 }
 type boardAttention struct {
-	Kind   string `json:"kind"` // cycle_limit, publish_failed, failed, no_agent, product_disabled
+	Kind   string `json:"kind"` // awaiting_approval, cycle_limit, publish_failed, failed, no_agent, product_disabled
 	Reason string `json:"reason"`
 }
 type boardCard struct {
 	ID            string          `json:"id"`
 	Title         string          `json:"title"`
+	Kind          string          `json:"kind"` // bug, improvement; empty for demands created before the field
 	ProductID     string          `json:"product_id"`
 	Product       string          `json:"product"`
 	Column        string          `json:"column"`
@@ -116,7 +117,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		list := byDemand[d.ID]
 		sort.SliceStable(list, func(i, j int) bool { return list[i].StartedAt < list[j].StartedAt })
 		agentID, active := live[d.ID]
-		c := boardCard{ID: d.ID, Title: d.Title, ProductID: d.ProductID, Product: d.Product.Name, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: d.Product.MaxIterations, Priority: d.Priority, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
+		c := boardCard{ID: d.ID, Title: d.Title, Kind: d.Kind, ProductID: d.ProductID, Product: d.Product.Name, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: d.Product.MaxIterations, Priority: d.Priority, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
 		var current *core.Run
 		steps := map[core.Stage]*boardStep{}
 		for i, run := range list {
@@ -180,6 +181,8 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boardAttention {
 	waiting := d.Status == "queued" || d.Status == "waiting_agent"
 	switch {
+	case d.Status == core.AwaitingApproval:
+		return &boardAttention{"awaiting_approval", "A análise propôs como atender a melhoria. Um humano aprova a proposta para o desenvolvimento começar ou a devolve dizendo o que faltou."}
 	case core.CycleLimitReached(d):
 		return &boardAttention{"cycle_limit", d.Error}
 	case d.Status == "failed" && d.Stage == core.Publish:
@@ -216,6 +219,9 @@ func actions(d core.Demand, active bool) []string {
 	}
 	if !active && core.CycleLimitReached(d) {
 		out = append(out, "cycles")
+	}
+	if !active && d.Status == core.AwaitingApproval && d.Proposal != nil {
+		out = append(out, "approve_proposal", "return_proposal")
 	}
 	return append(out, "cancel")
 }

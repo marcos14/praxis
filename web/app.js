@@ -3,7 +3,7 @@ const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Internal stage identifiers do not change; only the names shown in the panel do.
 const stageNames = {analysis:'Análise de produto',development:'Desenvolvimento',testing:'Testes independentes',review:'Homologação',publish:'Pull request'};
-const statusNames = {queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR disponível',passed:'Aprovado',changes_requested:'Correções solicitadas',blocked:'Bloqueado',interrupted:'Interrompido'};
+const statusNames = {queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',awaiting_approval:'Aguardando aprovação',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR disponível',passed:'Aprovado',changes_requested:'Correções solicitadas',blocked:'Bloqueado',interrupted:'Interrompido'};
 const icons = {
  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
  layers:'<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
@@ -37,6 +37,9 @@ icons.clip='<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1L13.3 4a3.4 3.4 0 0 1 4.8
 icons.monitor='<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>';
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.file}</svg>`;
 const badge = status => `<span class="badge ${esc(status)}">${esc(statusNames[status] || status)}</span>`;
+// Kind of demand, required at creation; demands created before the field have none.
+const demandKinds = {bug:'Correção (bug)',improvement:'Melhoria'};
+const kindTag = kind => demandKinds[kind] ? `<span class="tag kind-${esc(kind)}">${icon(kind==='bug'?'edit':'plus')}${esc(demandKinds[kind])}</span>` : '';
 const date = v => v ? new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
 const safeURL = v => {try{const u=new URL(v);return ['https:','http:'].includes(u.protocol)?u.href:'#'}catch{return '#'}};
 let state = {user:null,products:[],agents:[],demands:[],page:'overview',detail:null,search:'',status:'',product:'',board:null,boardSearch:'',boardProduct:'',boardCancelled:false};
@@ -93,7 +96,7 @@ function flow(){
 function overviewView(){
   const total=state.demands.length,active=state.demands.filter(d=>['running','queued','waiting_agent'].includes(d.status)).length,ready=state.demands.filter(d=>d.status==='pr_open').length,attention=state.demands.filter(d=>d.status==='failed').length;
   $('#content').innerHTML=head('Seu time de agentes, em movimento.','Acompanhe o caminho entre uma necessidade e uma entrega validada.',newDemandButton())+
-  `<section class="hero"><div><div class="eyebrow">Da intenção à entrega</div><h2>Você descreve o resultado. O time cuida da execução.</h2><p>Análise, desenvolvimento, testes e homologação independentes.<br>Uma branch por demanda. Seu aceite no pull request.</p></div>${flow()}</section><div class="stats">${[[total,'Demandas recebidas','list','Todo o espaço de trabalho'],[active,'Em andamento','clock','Na fila ou em execução'],[ready,'Prontas para seu aceite','branch','Pull requests disponíveis'],[attention,'Precisam de atenção','shield','Impedimentos de execução']].map(([n,t,i,note],idx)=>`<div class="stat ${idx===2?'ready':''}"><div class="stat-top">${t}${icon(i)}</div><div class="stat-number">${n}</div><div class="stat-note">${note}</div></div>`).join('')}</div><section class="panel"><div class="panel-head"><h2>Demandas recentes<span class="count">${total}</span></h2><a href="#/demands" class="small">Ver todas</a></div>${table(state.demands.slice(0,6))}</section><div class="two-col"><section class="panel"><div class="panel-head"><h2>Como sua demanda avança</h2></div><div class="panel-body"><div class="principle">${icon('list')}<div><strong>Um pedido claro, sem precisar falar código</strong><p>Descreva o problema, o comportamento esperado e o que define uma boa entrega.</p></div></div><div class="principle">${icon('shield')}<div><strong>Olhares independentes sobre a mesma entrega</strong><p>Quem testa recebe seu pedido e o código, sem as justificativas de quem desenvolveu.</p></div></div><div class="principle">${icon('branch')}<div><strong>Pronto para revisar, nunca integrado automaticamente</strong><p>O time abre o PR ou MR após as verificações. Você decide o merge no seu repositório.</p></div></div></div></section><section class="panel"><div class="panel-head"><h2>Seu espaço de trabalho</h2></div><div class="panel-body"><ul class="checklist"><li>${icon('box')}${state.products.length} produto(s) cadastrado(s)${admin()?'<a href="#/products">Configurar</a>':''}</li><li>${icon('bot')}${admin()?state.agents.filter(a=>a.enabled).length+' agente(s) ativo(s)':'Time gerenciado pelo administrador'}${admin()?'<a href="#/agents">Gerenciar</a>':''}</li><li>${icon('plug')}Demandas pela web e pela API${admin()?'<a href="#/integrations">Conectar</a>':''}</li></ul><p class="muted small" style="">Cada produto mantém suas regras de execução, branches e verificações obrigatórias.</p></div></section></div>`;
+  `<section class="hero"><div><div class="eyebrow">Da intenção à entrega</div><h2>Você descreve o resultado. O time cuida da execução.</h2><p>Análise, desenvolvimento, testes e homologação independentes.<br>Uma branch por demanda. Seu aceite no pull request.</p></div>${flow()}</section><div class="stats">${[[total,'Demandas recebidas','list','Todo o espaço de trabalho'],[active,'Em andamento','clock','Na fila ou em execução'],[ready,'Prontas para seu aceite','branch','Pull requests disponíveis'],[attention,'Precisam de atenção','shield','Impedimentos de execução']].map(([n,t,i,note],idx)=>`<div class="stat ${idx===2?'ready':''}"><div class="stat-top">${t}${icon(i)}</div><div class="stat-number">${n}</div><div class="stat-note">${note}</div></div>`).join('')}</div><section class="panel"><div class="panel-head"><h2>Demandas recentes<span class="count">${total}</span></h2><a href="#/demands" class="small">Ver todas</a></div>${table(state.demands.slice(0,6))}</section><div class="two-col"><section class="panel"><div class="panel-head"><h2>Como sua demanda avança</h2></div><div class="panel-body"><div class="principle">${icon('list')}<div><strong>Um pedido claro, sem precisar falar código</strong><p>Descreva o problema, o comportamento esperado e o que define uma boa entrega.</p></div></div><div class="principle">${icon('shield')}<div><strong>Olhares independentes sobre a mesma entrega</strong><p>Quem testa recebe seu pedido e o código, sem as justificativas de quem desenvolveu.</p></div></div><div class="principle">${icon('branch')}<div><strong>Pronto para revisar, nunca integrado automaticamente</strong><p>O time abre o PR ou MR após as verificações. Você decide o merge no seu repositório.</p></div></div></div></section><section class="panel"><div class="panel-head"><h2>Seu espaço de trabalho</h2></div><div class="panel-body"><ul class="checklist"><li>${icon('box')}${state.products.length} produto(s) cadastrado(s)${admin()?'<a href="#/products">Configurar</a>':''}</li><li>${icon('bot')}${admin()?state.agents.filter(a=>a.enabled).length+' agente(s) ativo(s)':'Time gerenciado pelo administrador'}${admin()?'<a href="#/agents">Gerenciar</a>':''}</li><li>${icon('plug')}Demandas pela web e pela API${admin()?'<a href="#/integrations">Conectar</a>':''}</li></ul><p class="muted small">Cada produto mantém suas regras de execução, branches e verificações obrigatórias.</p></div></section></div>`;
   bindNew();
 }
 function table(ds){
@@ -101,7 +104,7 @@ function table(ds){
   return `<div class="table-wrap"><table><thead><tr><th>Demanda</th><th>Produto</th><th>Situação</th><th>Etapa</th><th>Recebida em</th></tr></thead><tbody>${ds.map(d=>`<tr><td><a class="demand-title" href="#/demands/${d.id}">${esc(d.title)}</a><div class="demand-meta">${d.id.slice(0,8)} · Ciclo ${d.iteration}</div></td><td>${esc(d.product.name)}</td><td>${badge(d.status)}</td><td class="stage-label">${stageNames[d.stage]}</td><td class="muted small">${date(d.created_at)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function demandsView(){
-  $('#content').innerHTML=head('Demandas','Do pedido original ao pull request, com cada etapa registrada.',newDemandButton())+`<section class="panel"><div class="toolbar"><label class="search">${icon('search')}<input id="search" placeholder="Buscar por título ou descrição" aria-label="Buscar demandas" value="${esc(state.search)}"></label><select id="filter-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${p.id}" ${state.product===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><select id="filter-status" aria-label="Filtrar situação"><option value="">Todas as situações</option>${['queued','running','waiting_agent','pr_open','failed','paused','cancelled'].map(s=>`<option value="${s}" ${state.status===s?'selected':''}>${statusNames[s]}</option>`).join('')}</select></div><div id="demand-table"></div></section>`;
+  $('#content').innerHTML=head('Demandas','Do pedido original ao pull request, com cada etapa registrada.',newDemandButton())+`<section class="panel"><div class="toolbar"><label class="search">${icon('search')}<input id="search" placeholder="Buscar por título ou descrição" aria-label="Buscar demandas" value="${esc(state.search)}"></label><select id="filter-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${p.id}" ${state.product===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><select id="filter-status" aria-label="Filtrar situação"><option value="">Todas as situações</option>${['queued','running','waiting_agent','awaiting_approval','pr_open','failed','paused','cancelled'].map(s=>`<option value="${s}" ${state.status===s?'selected':''}>${statusNames[s]}</option>`).join('')}</select></div><div id="demand-table"></div></section>`;
   const update=()=>{state.search=$('#search').value;state.product=$('#filter-product').value;state.status=$('#filter-status').value;const term=state.search.toLowerCase();const ds=state.demands.filter(d=>(!term||(d.title+' '+d.description).toLowerCase().includes(term))&&(!state.product||d.product_id===state.product)&&(!state.status||d.status===state.status));$('#demand-table').innerHTML=table(ds)+`<div class="panel-foot">${ds.length} demanda(s) · Atualização automática a cada 5 segundos</div>`;bindNew()};
   $('#search').oninput=update;$('#filter-product').onchange=update;$('#filter-status').onchange=update;update();
 }
@@ -127,10 +130,10 @@ function detailView(){
   const {demand:d,runs,events}=state.detail;
   const controls=d.status==='pr_open'?`<a class="btn primary" href="${esc(safeURL(d.pr_url))}" target="_blank" rel="noopener noreferrer">${icon('branch')}Analisar pull request</a>`:canWrite()?`<div class="actions">${['failed','paused','waiting_agent'].includes(d.status)?'<button class="btn" data-control="retry">Retomar</button>':''}${['running','queued','waiting_agent'].includes(d.status)?'<button class="btn" data-control="pause">Pausar</button>':''}${!['cancelled','pr_open'].includes(d.status)?'<button class="btn danger" data-control="cancel">Cancelar demanda</button>':''}</div>`:'';
   const stages=Object.keys(stageNames),idx=stages.indexOf(d.stage);
-  $('#content').innerHTML=`<div class="eyebrow"><a href="#/demands">Demandas</a> / ${esc(d.product.name)}</div>`+head(esc(d.title),`${badge(d.status)} <span class="small muted">Ciclo ${d.iteration} · Recebida em ${date(d.created_at)}</span>`,controls)+
+  $('#content').innerHTML=`<div class="eyebrow"><a href="#/demands">Demandas</a> / ${esc(d.product.name)}</div>`+head(esc(d.title),`${badge(d.status)} ${kindTag(d.kind)} <span class="small muted">Ciclo ${d.iteration} · Recebida em ${date(d.created_at)}</span>`,controls)+
   (d.error?`<div class="banner ${d.status==='failed'?'error':''}">${esc(d.error)}</div>`:'')+
   (d.pr_url?`<div class="banner success">Entrega validada e pull request criado. A aprovação e o merge continuam no seu repositório.</div>`:'')+
-  `<section class="panel"><div class="workflow">${stages.map((s,i)=>`<div class="workflow-step ${i<idx||d.status==='pr_open'?'done':i===idx?'current':''}"><span class="flow-icon">${icon(i<idx||d.status==='pr_open'?'check':['search','code','shield','eye','branch'][i])}</span><span>${stageNames[s]}</span></div>`).join('')}</div></section><div class="detail-grid"><div><section class="panel"><div class="panel-head"><h2>Pedido original</h2><span class="pill">PRESERVADO</span></div><div class="panel-body"><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div></div></section><section class="panel"><div class="panel-head"><h2>Execuções e evidências<span class="count">${runs.length}</span></h2></div>${runs.length?runs.map(r=>`<article class="run"><div class="run-head"><h3>${stageNames[r.stage]}</h3>${badge(r.status)}</div><div class="run-meta">${esc(r.harness)} · Agente ${esc(state.agents.find(a=>a.id===r.agent_id)?.name||r.agent_id.slice(0,8))} · Ciclo ${r.iteration} · ${date(r.started_at)}</div>${r.status==='running'?`${state.detail.screen?.kind==='stage'?screenButton(state.detail.screen,`${stageNames[r.stage]} · ${d.title}`):''}${liveGateFor(d.id)}<div class="detail-label">Atividade ao vivo</div><div class="activity-box inline" data-live="${esc(r.id)}"></div>`:''}${r.report?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:''}${r.report?.findings?.length?`<details><summary>Pontos encontrados</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.checks?.length?`<details><summary>Verificações automáticas (${r.checks.length})</summary>${r.checks.map(c=>`<p><strong>${esc(c.name)}</strong> · ${c.passed?'Passou':'Falhou'} · ${(c.duration_ms/1000).toFixed(1)}s${c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</p><pre>${esc(c.command)}\n\n${esc(c.output)}</pre>`).join('')}</details>`:''}${r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:''}${guidanceLine(r.guidance)}</article>`).join(''):'<div class="empty"><p>As execuções aparecerão aqui assim que um agente assumir a demanda.</p></div>'}</section></div><aside><section class="panel"><div class="panel-head"><h2>Informações da entrega</h2></div><div class="panel-body"><div class="detail-label">Produto</div><p class="small">${esc(d.product.name)}</p><div class="detail-label">Branch da demanda</div><p class="mono">${esc(d.branch||'Criada ao iniciar')}</p><div class="detail-label">Destino</div><p class="mono">${esc(d.product.target_branch)}</p><div class="detail-label">Commit em validação</div><p class="mono">${esc(d.candidate_sha?.slice(0,12)||'—')}</p><div class="detail-label">Equipe por etapa</div>${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<p class="small">${stageNames[s]}: <strong>${esc(d.stage_harness?.[s]&&d.stage_harness[s]!=='random'?d.stage_harness[s]:'Sorteio automático')}</strong></p>`).join('')}</div></section><section class="panel"><div class="panel-head"><h2>Linha do tempo</h2></div><div class="panel-body"><ol class="timeline">${events.slice().reverse().slice(0,25).map(e=>`<li><p>${esc(e.message)}</p><time>${date(e.created_at)}</time></li>`).join('')}</ol></div></section></aside></div>`;
+  `<section class="panel"><div class="workflow">${stages.map((s,i)=>`<div class="workflow-step ${i<idx||d.status==='pr_open'?'done':i===idx?'current':''}"><span class="flow-icon">${icon(i<idx||d.status==='pr_open'?'check':['search','code','shield','eye','branch'][i])}</span><span>${stageNames[s]}</span></div>`).join('')}</div></section><div class="detail-grid"><div><section class="panel"><div class="panel-head"><h2>Pedido original</h2><span class="pill">PRESERVADO</span></div><div class="panel-body"><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div>${requestKind(d)}</div></section><section class="panel"><div class="panel-head"><h2>Execuções e evidências<span class="count">${runs.length}</span></h2></div>${runs.length?runs.map(r=>`<article class="run"><div class="run-head"><h3>${stageNames[r.stage]}</h3>${badge(r.status)}</div><div class="run-meta">${esc(r.harness)} · Agente ${esc(state.agents.find(a=>a.id===r.agent_id)?.name||r.agent_id.slice(0,8))} · Ciclo ${r.iteration} · ${date(r.started_at)}</div>${r.status==='running'?`${state.detail.screen?.kind==='stage'?screenButton(state.detail.screen,`${stageNames[r.stage]} · ${d.title}`):''}${liveGateFor(d.id)}<div class="detail-label">Atividade ao vivo</div><div class="activity-box inline" data-live="${esc(r.id)}"></div>`:''}${r.report?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:''}${r.report?.findings?.length?`<details><summary>Pontos encontrados</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.checks?.length?`<details><summary>Verificações automáticas (${r.checks.length})</summary>${r.checks.map(c=>`<p><strong>${esc(c.name)}</strong> · ${c.passed?'Passou':'Falhou'} · ${(c.duration_ms/1000).toFixed(1)}s${c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</p><pre>${esc(c.command)}\n\n${esc(c.output)}</pre>`).join('')}</details>`:''}${r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:''}${guidanceLine(r.guidance)}</article>`).join(''):'<div class="empty"><p>As execuções aparecerão aqui assim que um agente assumir a demanda.</p></div>'}</section></div><aside><section class="panel"><div class="panel-head"><h2>Informações da entrega</h2></div><div class="panel-body"><div class="detail-label">Produto</div><p class="small">${esc(d.product.name)}</p><div class="detail-label">Branch da demanda</div><p class="mono">${esc(d.branch||'Criada ao iniciar')}</p><div class="detail-label">Destino</div><p class="mono">${esc(d.product.target_branch)}</p><div class="detail-label">Commit em validação</div><p class="mono">${esc(d.candidate_sha?.slice(0,12)||'—')}</p><div class="detail-label">Equipe por etapa</div>${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<p class="small">${stageNames[s]}: <strong>${esc(d.stage_harness?.[s]&&d.stage_harness[s]!=='random'?d.stage_harness[s]:'Sorteio automático')}</strong></p>`).join('')}</div></section><section class="panel"><div class="panel-head"><h2>Linha do tempo</h2></div><div class="panel-body"><ol class="timeline">${events.slice().reverse().slice(0,25).map(e=>`<li><p>${esc(e.message)}</p><time>${date(e.created_at)}</time></li>`).join('')}</ol></div></section></aside></div>`;
   $$('[data-control]').forEach(b=>b.onclick=async()=>{if(b.dataset.control==='cancel'&&!confirm('Cancelar a execução desta demanda? Os artefatos serão preservados.'))return;try{await send('/demands/'+d.id+'/'+b.dataset.control,{});await refresh()}catch(err){toast(err.message)}});
   mountActivity();
   $$('.run').forEach((article,index)=>{
@@ -140,8 +143,47 @@ function detailView(){
       const files=await request('/runs/'+runs[index].id+'/artifacts');
       formDialog('Arquivos da execução','Evidências produzidas pelo agente nesta etapa.',files.length?files.map(f=>`<p><a href="${esc(f.url)}" download>${esc(f.name)}</a> <span class="muted small">${Math.ceil(f.size/1024)} KB</span></p>`).join(''):'<p class="muted">Nenhum arquivo disponível nesta execução.</p>',async()=>{},'Fechar');
     }catch(err){toast(err.message)}};
+    // Screenshots of the run, when there are any: the button appears only then.
+    const run=runs[index];
+    request('/runs/'+run.id+'/artifacts').then(files=>{
+      const images=files.filter(f=>f.image);if(!images.length||!article.isConnected)return;
+      const g=document.createElement('button');g.className='btn text small';g.textContent=`Imagens da execução (${images.length})`;
+      g.onclick=()=>openGallery(`${stageNames[run.stage]||run.stage} · ciclo ${run.iteration}`,images);article.append(g);
+    }).catch(()=>{});
   });
   attachmentPanel(d,state.detail.column==='backlog');
+  proposalPanel(d);
+}
+// Gallery of the screenshots of one run: thumbnails grouped by folder (one per gate) and,
+// on click, the image enlarged with previous/next. Images come from the artifacts route.
+function openGallery(title,images){
+  let current=-1;
+  const src=f=>esc(f.url)+'?inline=1',label=f=>f.name.split('/').pop().replace(/\.[a-z]+$/i,'').replace(/_/g,' ');
+  const folder=f=>f.name.split('/').slice(0,-1).filter(p=>p!=='prints').join(' / ')||'Execução';
+  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Imagens da execução</h2><p id="gallery-sub"></p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body gallery-body" id="gallery-body"></div><div class="modal-foot" id="gallery-foot"></div>`;
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  const body=$('#gallery-body'),foot=$('#gallery-foot'),sub=$('#gallery-sub');
+  const grid=()=>{
+    current=-1;sub.textContent=`${title} · ${images.length} imagem(ns). Clique para ampliar.`;
+    const groups=[];images.forEach((f,i)=>{const k=folder(f);let g=groups.find(x=>x.k===k);if(!g)groups.push(g={k,items:[]});g.items.push([f,i]);});
+    body.innerHTML=groups.map(g=>`<h3 class="gallery-group">${esc(g.k)}</h3><div class="gallery-grid">${g.items.map(([f,i])=>`<button type="button" class="thumb" data-shot="${i}" title="${esc(f.name)}"><img loading="lazy" src="${src(f)}" alt="${esc(label(f))}"><span>${esc(label(f))}</span></button>`).join('')}</div>`).join('');
+    foot.innerHTML='<button class="btn" type="button" data-dismiss>Fechar</button>';
+    $$('[data-shot]',body).forEach(b=>b.onclick=()=>show(Number(b.dataset.shot)));
+    $$('[data-dismiss]',foot).forEach(b=>b.onclick=()=>modal.close());
+  };
+  const show=i=>{
+    current=(i+images.length)%images.length;const f=images[current];
+    sub.textContent=`${title} · ${current+1} de ${images.length}`;
+    body.innerHTML=`<figure class="shot"><img src="${src(f)}" alt="${esc(label(f))}"><figcaption>${esc(f.name)}</figcaption></figure>`;
+    foot.innerHTML=`<button class="btn" type="button" data-grid>Miniaturas</button><span class="gallery-nav"><button class="btn" type="button" data-step="-1">Anterior</button><button class="btn" type="button" data-step="1">Próxima</button></span><a class="btn" href="${esc(f.url)}" download>Baixar</a>`;
+    $('[data-grid]',foot).onclick=grid;
+    $$('[data-step]',foot).forEach(b=>b.onclick=()=>show(current+Number(b.dataset.step)));
+    $('img',body).onclick=()=>show(current+1);
+  };
+  // Replacing the body drops the focus, so the keys are heard on the document while the gallery is open.
+  const keys=e=>{if(current<0)return;if(e.key==='ArrowRight')show(current+1);else if(e.key==='ArrowLeft')show(current-1);else if(e.key==='Backspace')grid();};
+  document.addEventListener('keydown',keys);modal.addEventListener('close',()=>document.removeEventListener('keydown',keys),{once:true});
+  grid();if(!modal.open)modal.showModal();
 }
 function field(label,name,value='',placeholder='',type='text'){return `<label class="field"><span>${label}</span><input type="${type}" name="${name}" value="${esc(value)}" placeholder="${esc(placeholder)}"></label>`;}
 function area(label,name,value='',placeholder=''){return `<label class="field"><span>${label}</span><textarea name="${name}" placeholder="${esc(placeholder)}">${esc(value)}</textarea></label>`;}
@@ -154,10 +196,66 @@ function formDialog(title,subtitle,body,save,button='Salvar'){
   $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());if(!modal.open)modal.showModal();
   $('#modal-form').onsubmit=async e=>{e.preventDefault();const b=$('button[type=submit]',e.target);b.disabled=true;$('#form-error').textContent='';try{await save(new FormData(e.target),e.target);modal.close();await refresh()}catch(err){$('#form-error').textContent=err.message;$('#form-error').scrollIntoView({block:'nearest'})}finally{b.disabled=false}};
 }
+// Kind of demand (required, no default) and the visual proposal, offered only for improvements.
+function kindFields(kind='',visual=false){
+  return select('Tipo da demanda','kind',[['','Selecione o tipo'],['bug',demandKinds.bug],['improvement',demandKinds.improvement]],kind)+
+    '<div class="form-hint">Correção (bug): restaura um comportamento errado (cálculo, formatação) sem mudar regra de negócio, e segue sem aprovação humana. Melhoria: muda ou acrescenta comportamento; a análise documenta proposta, impactos, rotinas afetadas e critérios de aceite, e um humano aprova antes do desenvolvimento.</div>'+
+    `<label class="checkbox-label"><input type="checkbox" name="visual_proposal" ${visual?'checked':''}>Pedir proposta visual (telas novas ou alteradas; só em melhorias)</label>`;
+}
+function bindKind(){
+  const k=$('[name=kind]',modal),v=$('[name=visual_proposal]',modal);if(!k||!v)return;
+  k.required=true;const sync=()=>{v.disabled=k.value!=='improvement';if(v.disabled)v.checked=false;};k.onchange=sync;sync();
+}
+// Kind and visual proposal in the request blocks of the detail page and of the card.
+function requestKind(d){
+  return `<div class="detail-label">Tipo da demanda</div><p class="small">${esc(demandKinds[d.kind]||'Não informado (demanda anterior ao campo)')}${d.kind==='improvement'?` · Proposta visual: ${d.visual_proposal?'pedida':'não pedida'}`:''}</p>`;
+}
+// Proposal of an improvement: written by the analysis for business people; approved or sent
+// back by a human. actions: whether the approve and return buttons are offered.
+function proposalBlock(d,actions){
+  const p=d.proposal;if(!p)return '';
+  const list=items=>(items||[]).length?`<ul class="proposal-list">${items.map(i=>`<li>${esc(i)}</li>`).join('')}</ul>`:'<p class="muted small">Nada informado.</p>';
+  const situation=p.approved_at?`<div class="banner success">Aprovada por ${esc(p.approved_by)} em ${esc(date(p.approved_at))}. Faz parte do pedido: o desenvolvimento, o teste e a homologação seguem esta proposta.</div>`:
+    d.status==='awaiting_approval'?'<div class="banner">Leia a proposta. Aprove para o desenvolvimento começar, ou devolva dizendo o que faltou: a análise aprofunda e entrega uma versão completa.</div>':
+    '<div class="banner">Proposta devolvida. A análise está preparando uma versão atualizada; abaixo, a versão anterior.</div>';
+  const returns=d.proposal_returns||[];
+  return situation+
+    `<div class="detail-label">Entendimento do pedido</div><div class="prose">${esc(p.understanding)}</div>`+
+    `<div class="detail-label">Proposta</div><div class="prose">${esc(p.proposal)}</div>`+
+    `<div class="detail-label">Impactos</div>${list(p.impacts)}`+
+    `<div class="detail-label">Rotinas, telas e relatórios afetados</div>${list(p.affected_routines)}`+
+    `<div class="detail-label">Critérios de aceite</div>${list(p.acceptance_criteria)}`+
+    (returns.length?`<div class="detail-label">Devoluções (${returns.length})</div><ol class="proposal-returns">${returns.map(r=>`<li><div class="small"><strong>${esc(r.by)}</strong> · ${esc(date(r.at))}</div><div class="prose">${esc(r.text)}</div></li>`).join('')}</ol>`:'')+
+    (actions?`<div class="actions proposal-actions"><button type="button" class="btn primary" data-proposal="approve">${icon('check')}Aprovar proposta</button><button type="button" class="btn" data-proposal="return">${icon('back')}Devolver</button></div>`:'');
+}
+const proposalPill=d=>d.proposal?.approved_at?'APROVADA':d.status==='awaiting_approval'?'AGUARDANDO APROVAÇÃO':'EM REVISÃO';
+function proposalPanel(d){
+  const anchor=$('.detail-grid > div > section');if(!anchor||!d.proposal)return;
+  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="proposal-panel"><div class="panel-head"><h2>Proposta</h2><span class="pill">${proposalPill(d)}</span></div><div class="panel-body">${proposalBlock(d,canWrite()&&d.status==='awaiting_approval')}</div></section>`);
+  bindProposal($('#proposal-panel'),d,refresh,null);
+}
+// back reopens the dialog the action came from (the board card); done refreshes the view.
+function bindProposal(root,d,done,back){
+  if(!root)return;
+  const path='/demands/'+encodeURIComponent(d.id)+'/proposal/';
+  $$('[data-proposal]',root).forEach(b=>b.onclick=async()=>{
+    if(b.dataset.proposal==='return')return returnProposalForm(d,back);
+    if(!confirm('Aprovar a proposta? A demanda segue para o desenvolvimento e a proposta passa a fazer parte do pedido, também para o teste e a homologação.'))return;
+    b.disabled=true;try{await send(path+'approve',{});toast('Proposta aprovada. A demanda segue para o desenvolvimento.');await done()}catch(err){toast(err.message)}finally{b.disabled=false}
+  });
+}
+function returnProposalForm(d,back){
+  formDialog('Devolver a proposta','A análise volta a trabalhar na proposta, de preferência com o mesmo analista, sem contar ciclo de desenvolvimento.',
+    area('O que faltou na proposta?','text','','Ex.: Não considerou o relatório de comissões, que usa o mesmo cálculo. Detalhe o impacto na integração com o financeiro.')+
+    '<div class="form-hint">O analista recebe a proposta anterior e todas as devoluções, responde a cada ponto e entrega a proposta completa atualizada.</div>',
+    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/proposal/return',{text:fd.get('text')});toast('Proposta devolvida para a análise.');if(back)setTimeout(back,0);},'Devolver para a análise');
+  const t=$('[name=text]',modal);t.required=true;t.maxLength=10000;
+}
 function demandForm(){
   if(!state.products.filter(p=>p.enabled).length){toast('Cadastre um produto ativo antes de abrir uma demanda.');if(admin())location.hash='#/products';return}
   formDialog('O que seu produto precisa?','Descreva o resultado esperado. O time organiza o trabalho técnico.',
     select('Produto','product_id',state.products.filter(p=>p.enabled).map(p=>[p.id,p.name]),state.products[0]?.id)+
+    kindFields()+
     field('Dê um título para a demanda','title','','Ex.: Permitir exportar o relatório de vendas')+
     area('O que precisa mudar?','description','','Conte o problema, quem é afetado e como você espera que funcione.')+
     area('Como saberemos que está pronto?','acceptance','','Ex.: O usuário consegue exportar o período selecionado. O arquivo contém as mesmas informações da tela.')+
@@ -166,13 +264,14 @@ function demandForm(){
     '<label class="checkbox-label"><input type="checkbox" name="priority">Prioridade: atender antes das demandas sem prioridade</label>'+
     '<div class="form-hint">Enquanto a demanda estiver no Backlog, o pedido ainda pode ser editado. Depois que um agente assumir, ele será preservado e usado em todas as etapas. O teste e a homologação serão feitos por agentes diferentes de quem desenvolveu.</div>'+
     '<details><summary>Preferência de harness por etapa (opcional)</summary>'+routingFields({},true)+'</details>',
-    async fd=>{const value={product_id:fd.get('product_id'),title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd,true),paused:fd.has('paused'),priority:fd.has('priority')};
+    async fd=>{const value={product_id:fd.get('product_id'),kind:fd.get('kind'),visual_proposal:fd.has('visual_proposal'),title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd,true),paused:fd.has('paused'),priority:fd.has('priority')};
       // With a zip the demand and the attachment go in one request: no agent starts without it.
       const file=fd.get('attachment');let d;
       if(file&&file.name){await loadLimits();checkZip(file);const body=new FormData();body.append('demand',JSON.stringify(value));body.append('attachment',file);d=await upload('/demands',body);}
       else d=await send('/demands',value);
       if(state.page!=='board')location.hash='#/demands/'+d.id;
       toast(fd.has('paused')?'Demanda criada em espera. Libere no quadro quando quiser iniciar.':'Demanda recebida. O time iniciará assim que houver uma conta disponível.');},'Enviar para o time');
+  bindKind();
   loadLimits().then(l=>{const el=$('[data-limits]',modal);if(l&&el)el.textContent='Limite: '+l.text+'.';});
 }
 function checkRow(c={}){
@@ -238,8 +337,8 @@ function agentForm(a={}){
 }
 async function integrationsView(){
   $('#content').innerHTML=head('Integrações e acessos','Receba demandas dos seus sistemas e compartilhe acesso com seu time.')+
-    `<div class="two-col"><section class="panel"><div class="panel-head"><h2>API de demandas</h2><span class="pill">REST · v1</span></div><div class="panel-body"><p class="small muted">Use uma chave com o papel “Produto e negócio”. A resposta contém o ID para consultar o andamento e o link do PR ao final.</p><pre id="api-example"></pre><p class="small muted">Envie Idempotency-Key para que uma repetição da mesma requisição não crie outra demanda.</p><pre>GET /api/v1/demands/{id}\nPUT /api/v1/demands/{id}  (somente no Backlog)\nGET /api/v1/products\nGET /api/v1/board\nPOST /api/v1/demands/{id}/pause\nPOST /api/v1/demands/{id}/retry\nPOST /api/v1/demands/{id}/prioritize\nPOST /api/v1/demands/{id}/deprioritize\nPOST /api/v1/demands/{id}/cycles\nPOST /api/v1/demands/{id}/cancel\nGET /api/v1/team\nGET /api/v1/runs/{id}/activity?after=N</pre></div></section><section class="panel"><div class="panel-head"><h2>Chaves de acesso</h2><button class="btn small" id="new-token">${icon('plus')}Criar acesso</button></div><div id="tokens-list" class="panel-body">Carregando…</div></section></div><div class="form-hint">O login da interface usa uma sessão protegida por cookie. Tokens de API e credenciais de harness têm funções diferentes: as contas dos agentes são cadastradas em “Agentes”.</div>`;
-  $('#api-example').textContent='POST /api/v1/demands\nAuthorization: Bearer SUA_CHAVE\nIdempotency-Key: demanda-123\nContent-Type: application/json\n\n'+JSON.stringify({product_id:state.products[0]?.id||'ID_DO_PRODUTO',title:'Exportar relatório de vendas',description:'O time financeiro precisa baixar as vendas do período em CSV.',acceptance:'O CSV respeita os filtros e contém as mesmas informações da tela.',stage_harness:{analysis:'random',development:'claude',testing:'codex',review:'random'},paused:false,priority:false},null,2);
+    `<div class="two-col"><section class="panel"><div class="panel-head"><h2>API de demandas</h2><span class="pill">REST · v1</span></div><div class="panel-body"><p class="small muted">Use uma chave com o papel “Produto e negócio”. A resposta contém o ID para consultar o andamento e o link do PR ao final.</p><pre id="api-example"></pre><p class="small muted">Envie Idempotency-Key para que uma repetição da mesma requisição não crie outra demanda.</p><pre>GET /api/v1/demands/{id}\nPUT /api/v1/demands/{id}  (somente no Backlog)\nGET /api/v1/products\nGET /api/v1/board\nPOST /api/v1/demands/{id}/pause\nPOST /api/v1/demands/{id}/retry\nPOST /api/v1/demands/{id}/prioritize\nPOST /api/v1/demands/{id}/deprioritize\nPOST /api/v1/demands/{id}/cycles\nPOST /api/v1/demands/{id}/proposal/approve\nPOST /api/v1/demands/{id}/proposal/return  {"text": "..."}\nPOST /api/v1/demands/{id}/cancel\nGET /api/v1/team\nGET /api/v1/runs/{id}/activity?after=N</pre></div></section><section class="panel"><div class="panel-head"><h2>Chaves de acesso</h2><button class="btn small" id="new-token">${icon('plus')}Criar acesso</button></div><div id="tokens-list" class="panel-body">Carregando…</div></section></div><div class="form-hint">O login da interface usa uma sessão protegida por cookie. Tokens de API e credenciais de harness têm funções diferentes: as contas dos agentes são cadastradas em “Agentes”.</div>`;
+  $('#api-example').textContent='POST /api/v1/demands\nAuthorization: Bearer SUA_CHAVE\nIdempotency-Key: demanda-123\nContent-Type: application/json\n\n'+JSON.stringify({product_id:state.products[0]?.id||'ID_DO_PRODUTO',kind:'improvement',visual_proposal:false,title:'Exportar relatório de vendas',description:'O time financeiro precisa baixar as vendas do período em CSV.',acceptance:'O CSV respeita os filtros e contém as mesmas informações da tela.',stage_harness:{analysis:'random',development:'claude',testing:'codex',review:'random'},paused:false,priority:false},null,2);
   $('#new-token').onclick=()=>formDialog('Criar acesso','A chave será mostrada uma única vez.',field('Nome da pessoa ou integração','name','','Ex.: Integração do backlog')+select('Papel','role',[['requester','Produto e negócio — cria demandas'],['viewer','Consulta — acompanha demandas'],['admin','Administrador — configura o sistema']],'requester'),async fd=>{
     const data=await send('/tokens',Object.fromEntries(fd));
     setTimeout(()=>{formDialog('Guarde sua chave de acesso','Copie agora. Ela não poderá ser consultada novamente.',`<div class="form-hint">Compartilhe esta chave somente com a pessoa ou sistema de destino.</div>${area('Chave criada','new_token',data.token)}`,async()=>{},'Já guardei');$('[name=new_token]',modal).readOnly=true;},50);
@@ -251,13 +350,15 @@ async function integrationsView(){
 }
 // Board: columns, cards and allowed actions come from GET /board (the backend derives
 // them). Columns are engine states: cards are never dragged between them.
-const attentionNames={cycle_limit:'Limite de ciclos',publish_failed:'Publicação falhou',failed:'Precisa de atenção',no_agent:'Sem conta disponível',product_disabled:'Produto inativo'};
+const attentionNames={awaiting_approval:'Aguardando aprovação',cycle_limit:'Limite de ciclos',publish_failed:'Publicação falhou',failed:'Precisa de atenção',no_agent:'Sem conta disponível',product_disabled:'Produto inativo'};
 const shortStage={analysis:'Análise',development:'Dev',testing:'Teste',review:'Homolog.',publish:'PR'};
 const boardEmpty={backlog:'Nenhuma demanda esperando início.',done:'Nenhum PR/MR aberto ainda.',cancelled:'Nenhuma demanda cancelada.'};
-const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',limits:'Aplicar limites do cadastro',cancel:'Cancelar demanda'};
+const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',limits:'Aplicar limites do cadastro',approve_proposal:'Aprovar proposta',return_proposal:'Devolver',cancel:'Cancelar demanda'};
+// Waiting for a human approval is not a failure: amber instead of red.
+const attentionTone=c=>c.attention?.kind==='awaiting_approval'?'approval':'attention';
 const boardCache={};
 function boardTags(c){
-  return (c.priority?`<span class="tag priority">${icon('flag')}Prioridade</span>`:'')+(c.paused?`<span class="tag paused">${icon('pause')}Pausada</span>`:'')+(c.attention?`<span class="tag attention">${icon('alert')}${esc(attentionNames[c.attention.kind]||'Atenção')}</span>`:'');
+  return kindTag(c.kind)+(c.priority?`<span class="tag priority">${icon('flag')}Prioridade</span>`:'')+(c.paused?`<span class="tag paused">${icon('pause')}Pausada</span>`:'')+(c.attention?`<span class="tag ${attentionTone(c)}">${icon(c.attention.kind==='awaiting_approval'?'clock':'alert')}${esc(attentionNames[c.attention.kind]||'Atenção')}</span>`:'');
 }
 function holderLine(c){
   const h=c.holder;
@@ -268,11 +369,11 @@ function holderLine(c){
   }
   if(c.column==='done')return `<div class="kc-wait done">${icon('branch')}PR/MR aberto · aceite no provedor</div>`;
   if(c.column==='cancelled')return `<div class="kc-wait">Fora do fluxo</div>`;
-  return `<div class="kc-wait">${icon(c.paused?'pause':'clock')}${c.paused?'Em espera':c.attention?'Parada':'Aguardando agente'} · há <span data-since="${esc(c.waiting_since)}"></span></div>`;
+  return `<div class="kc-wait">${icon(c.paused?'pause':'clock')}${c.paused?'Em espera':c.attention?.kind==='awaiting_approval'?'Aguardando aprovação humana':c.attention?'Parada':'Aguardando agente'} · há <span data-since="${esc(c.waiting_since)}"></span></div>`;
 }
 function boardCard(c){
   const steps=c.steps.length?`<ul class="kc-steps">${c.steps.map(s=>`<li><span>${esc(shortStage[s.stage]||s.stage)}</span>${esc(s.agents.join(', ')||'—')}</li>`).join('')}</ul>`:'';
-  return `<article class="kcard${c.attention?' attention':''}${c.priority?' priority':''}${c.paused?' paused':''}" role="button" tabindex="0" data-card="${esc(c.id)}" aria-label="Abrir ${esc(c.title)}">${c.priority||c.paused||c.attention?`<div class="kc-tags">${boardTags(c)}</div>`:''}<h3>${esc(c.title)}</h3><div class="kc-meta">${esc(c.product)} · Ciclo ${esc(c.iteration)}/${esc(c.max_iterations)}${c.attachment?` · <span class="kc-att" title="Anexo: ${esc(c.attachment.name)}">${icon('clip')}anexo</span>`:''}</div>${holderLine(c)}${c.attention?`<p class="kc-reason">${esc(c.attention.reason)}</p>`:''}${steps}</article>`;
+  return `<article class="kcard${c.attention?' '+attentionTone(c):''}${c.priority?' priority':''}${c.paused?' paused':''}" role="button" tabindex="0" data-card="${esc(c.id)}" aria-label="Abrir ${esc(c.title)}">${c.kind||c.priority||c.paused||c.attention?`<div class="kc-tags">${boardTags(c)}</div>`:''}<h3>${esc(c.title)}</h3><div class="kc-meta">${esc(c.product)} · Ciclo ${esc(c.iteration)}/${esc(c.max_iterations)}${c.attachment?` · <span class="kc-att" title="Anexo: ${esc(c.attachment.name)}">${icon('clip')}anexo</span>`:''}</div>${holderLine(c)}${c.attention?`<p class="kc-reason ${attentionTone(c)}">${esc(c.attention.reason)}</p>`:''}${steps}</article>`;
 }
 function boardView(){
   $('#content').innerHTML=head('Quadro','Cada demanda na etapa em que está agora. O time move os cards; aqui você acompanha, prioriza, pausa e libera.',newDemandButton())+
@@ -307,14 +408,14 @@ function drawBoard(){
   if(focused&&!document.activeElement?.closest?.('[data-card]'))$(`[data-card="${CSS.escape(focused)}"]`,root)?.focus({preventScroll:true});
   tick();
 }
-const eventTitles={created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa'};
-const eventIcons={created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert'};
+const eventTitles={awaiting_approval:'Proposta aguardando aprovação',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa'};
+const eventIcons={awaiting_approval:'clock',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 function eventItem(e){
-  let text=esc(e.message),tone=['error','cycle_limit'].includes(e.kind)?'failed':['rework','vm_retry'].includes(e.kind)?'warn':'';
+  let text=esc(e.message),tone=['error','cycle_limit'].includes(e.kind)?'failed':['rework','vm_retry','awaiting_approval'].includes(e.kind)?'warn':'';
   if(e.kind==='pr_open')text=`<a href="${esc(safeURL(e.message))}" target="_blank" rel="noopener noreferrer">${esc(e.message)}</a>`;
   if(e.kind==='check'){const m=/^(.*): (true|false)$/.exec(e.message);if(m){text=`${esc(m[1])} · ${m[2]==='true'?'passou':'falhou'}`;tone=m[2]==='true'?'ok':'failed';}}
-  const human=['control','priority','edited','cycles','limits'].includes(e.kind);
+  const human=['control','priority','edited','cycles','limits','proposal_approved','proposal_returned'].includes(e.kind);
   return `<li class="ctl ${tone}${human?' human':''}"><span class="act-icon">${icon(eventIcons[e.kind]||'info')}</span><div class="ctl-main"><div class="ctl-head"><strong>${esc(eventTitles[e.kind]||e.kind)}</strong><time>${esc(date(e.created_at))}</time></div><p>${text}</p></div></li>`;
 }
 function runItem(r,names){
@@ -354,13 +455,15 @@ async function refreshCard(){
   if(live.card!==id||!$('#card-dialog'))return;
   const c=board.cards.find(x=>x.id===id),d=data.demand;if(!c)return;
   const col=board.columns.find(x=>x.id===c.column)?.name||c.column;
-  const acts=canWrite()?c.actions.map(a=>`<button type="button" class="btn small ${a==='cancel'?'danger':a==='cycles'||(a==='retry'&&c.paused)?'primary':''}" data-act="${esc(a)}">${esc(a==='retry'?(c.paused?'Liberar':'Retomar'):actionNames[a]||a)}</button>`).join(''):'';
-  const html=(c.attention?`<div class="banner error"><strong>${esc(attentionNames[c.attention.kind]||'Atenção')}.</strong> ${esc(c.attention.reason)}</div>`:c.note?`<div class="banner">${esc(c.note)}</div>`:'')+
+  // Approving or returning the proposal is offered under the proposal, after reading it.
+  const acts=canWrite()?c.actions.filter(a=>!a.endsWith('_proposal')).map(a=>`<button type="button" class="btn small ${a==='cancel'?'danger':a==='cycles'||(a==='retry'&&c.paused)?'primary':''}" data-act="${esc(a)}">${esc(a==='retry'?(c.paused?'Liberar':'Retomar'):actionNames[a]||a)}</button>`).join(''):'';
+  const html=(c.attention?`<div class="banner ${attentionTone(c)==='attention'?'error':''}"><strong>${esc(attentionNames[c.attention.kind]||'Atenção')}.</strong> ${esc(c.attention.reason)}</div>`:c.note?`<div class="banner">${esc(c.note)}</div>`:'')+
     (c.pr_url?`<div class="banner success">PR/MR aberto: <a href="${esc(safeURL(c.pr_url))}" target="_blank" rel="noopener noreferrer">${esc(c.pr_url)}</a>. A aprovação e o merge continuam no provedor.</div>`:'')+
     `<div class="card-facts"><div><span>Coluna</span><strong>${esc(col)}</strong></div><div><span>Ciclo</span><strong>${esc(c.iteration)} de ${esc(c.max_iterations)}</strong></div><div><span>Solicitado por</span><strong>${esc(c.requested_by||'—')}</strong></div><div><span>Recebida em</span><strong>${esc(date(c.created_at))}</strong></div></div>`+
-    `<div class="card-now">${holderLine(c)}${c.priority||c.paused?`<div class="kc-tags">${boardTags({...c,attention:null})}</div>`:''}</div>`+
+    `<div class="card-now">${holderLine(c)}${c.kind||c.priority||c.paused?`<div class="kc-tags">${boardTags({...c,attention:null})}</div>`:''}</div>`+
     (acts?`<div class="actions card-actions">${acts}</div>`:'')+
-    `<h3 class="card-section">Pedido${c.column==='backlog'?' <span class="pill">EDITÁVEL NO BACKLOG</span>':' <span class="pill">PRESERVADO</span>'}</h3><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados.')}</div>`+
+    `<h3 class="card-section">Pedido${c.column==='backlog'?' <span class="pill">EDITÁVEL NO BACKLOG</span>':' <span class="pill">PRESERVADO</span>'}</h3><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados.')}</div>${requestKind(d)}`+
+    (d.proposal?`<h3 class="card-section">Proposta <span class="pill">${proposalPill(d)}</span></h3>${proposalBlock(d,canWrite()&&c.actions.includes('approve_proposal'))}`:'')+
     attachmentSection(d,c.actions.includes('edit'))+
     `<h3 class="card-section">Linha do tempo</h3>${cardTimeline(data,board.agents||{})}`;
   $('#modal-title').textContent=d.title;
@@ -372,6 +475,7 @@ async function refreshCard(){
   $$('[data-activity]',body).forEach(b=>b.onclick=()=>openActivity(b.dataset.activity,()=>openCard(id)));
   $$('[data-act]',body).forEach(b=>b.onclick=()=>cardAction(c,d,b.dataset.act,b));
   bindAttachment(body,d,()=>{live.cardHTML='';return refreshCard()});
+  bindProposal(body,d,()=>{live.cardHTML='';return refreshCard()},()=>openCard(id));
   tick();
 }
 async function cardAction(c,d,act,button){
@@ -384,9 +488,11 @@ async function cardAction(c,d,act,button){
 }
 function editDemandForm(d){
   formDialog('Editar pedido','Possível somente enquanto a demanda está no Backlog. A alteração fica registrada na linha do tempo.',
+    kindFields(d.kind||'',!!d.visual_proposal)+
     field('Título','title',d.title)+area('O que precisa mudar?','description',d.description)+area('Critérios de aceite (requisitos adicionais, regras de teste, escopo)','acceptance',d.acceptance)+
     '<details open><summary>Preferência de harness por etapa</summary>'+routingFields(d.stage_harness)+'</details>',
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id),{title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd)},'PUT');toast('Pedido atualizado.');setTimeout(()=>openCard(d.id),0);},'Salvar pedido');
+    async fd=>{await send('/demands/'+encodeURIComponent(d.id),{kind:fd.get('kind'),visual_proposal:fd.has('visual_proposal'),title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd)},'PUT');toast('Pedido atualizado.');setTimeout(()=>openCard(d.id),0);},'Salvar pedido');
+  bindKind();
 }
 function cyclesForm(d){
   formDialog('Permitir mais ciclos',`Ciclo ${d.iteration} de ${d.product.max_iterations}. A demanda volta ao desenvolvimento com os achados pendentes; o limite muda só para esta demanda.`,

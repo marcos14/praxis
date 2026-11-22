@@ -55,7 +55,7 @@ func card(b boardResponse, id string) boardCard {
 func TestCreateOnHoldEditInBacklogAndRelease(t *testing.T) {
 	ts, s := apiFixture(t)
 	p := createProduct(t, ts)
-	code, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "title": "Em espera", "description": "Pedido", "paused": true, "priority": true}), nil)
+	code, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "Em espera", "description": "Pedido", "paused": true, "priority": true}), nil)
 	if code != 201 {
 		t.Fatal(code, body)
 	}
@@ -64,7 +64,7 @@ func TestCreateOnHoldEditInBacklogAndRelease(t *testing.T) {
 	if d.Status != "paused" || !d.Priority {
 		t.Fatal("not created on hold with priority", d.Status, d.Priority)
 	}
-	code, body = req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "title": "Normal", "description": "Pedido"}), nil)
+	code, body = req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "Normal", "description": "Pedido"}), nil)
 	var normal core.Demand
 	json.Unmarshal([]byte(body), &normal)
 	if code != 201 || normal.Status != "queued" || normal.Priority {
@@ -78,7 +78,7 @@ func TestCreateOnHoldEditInBacklogAndRelease(t *testing.T) {
 	if len(b.Columns) != len(core.BoardColumns) || b.Columns[0].ID != "backlog" || b.Columns[8].ID != "done" {
 		t.Fatal(b.Columns)
 	}
-	edit := core.JSON(map[string]any{"title": "Título novo", "description": "Descrição nova", "acceptance": "Aceite novo", "stage_harness": map[string]string{"development": "codex"}})
+	edit := core.JSON(map[string]any{"kind": "bug", "title": "Título novo", "description": "Descrição nova", "acceptance": "Aceite novo", "stage_harness": map[string]string{"development": "codex"}})
 	if code, _ = req(t, ts, "PUT", "/demands/"+d.ID, "viewer", edit, nil); code != 403 {
 		t.Fatal("viewer edited", code)
 	}
@@ -100,7 +100,7 @@ func TestCreateOnHoldEditInBacklogAndRelease(t *testing.T) {
 		t.Fatal(code, body)
 	}
 	_, body = req(t, ts, "GET", "/demands/"+d.ID, "viewer", "", nil)
-	for _, want := range []string{"Demanda recebida de requester, em espera, com prioridade.", "Pedido editado por requester: título, descrição, critérios de aceite, preferência de harness.", "Liberada por requester.", `"column":"backlog"`} {
+	for _, want := range []string{"Demanda recebida de requester, correção (bug), em espera, com prioridade.", "Pedido editado por requester: título, descrição, critérios de aceite, preferência de harness.", "Liberada por requester.", `"column":"backlog"`} {
 		if !strings.Contains(body, want) {
 			t.Fatal("missing", want, body)
 		}
@@ -120,7 +120,7 @@ func TestCreateOnHoldEditInBacklogAndRelease(t *testing.T) {
 func TestPriorityAndMoreCyclesRoutesByRole(t *testing.T) {
 	ts, s := apiFixture(t)
 	p := createProduct(t, ts)
-	_, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "title": "T", "description": "D"}), nil)
+	_, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "T", "description": "D"}), nil)
 	var d core.Demand
 	json.Unmarshal([]byte(body), &d)
 	if code, _ := req(t, ts, "POST", "/demands/"+d.ID+"/prioritize", "viewer", "", nil); code != 403 {
@@ -170,7 +170,7 @@ func TestPriorityAndMoreCyclesRoutesByRole(t *testing.T) {
 func TestApplyLimitsRouteAndCardAction(t *testing.T) {
 	ts, s := apiFixture(t)
 	p := createProduct(t, ts)
-	_, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "title": "T", "description": "D", "paused": true}), nil)
+	_, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "T", "description": "D", "paused": true}), nil)
 	var d core.Demand
 	json.Unmarshal([]byte(body), &d)
 	if c := card(getBoard(t, ts, "viewer"), d.ID); core.Contains(c.Actions, "limits") || len(c.LimitChanges) != 0 {

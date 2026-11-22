@@ -97,7 +97,7 @@ func TestDemandIdempotencyAndFrozenProduct(t *testing.T) {
 	_, body := req(t, ts, "POST", "/products", "admin", productJSON(), nil)
 	var p core.Product
 	json.Unmarshal([]byte(body), &p)
-	payload := core.JSON(map[string]string{"product_id": p.ID, "title": "Feature", "description": "Business need"})
+	payload := core.JSON(map[string]string{"product_id": p.ID, "kind": "improvement", "title": "Feature", "description": "Business need"})
 	headers := map[string]string{"Idempotency-Key": "my-demand"}
 	code, body := req(t, ts, "POST", "/demands", "requester", payload, headers)
 	if code != 201 {

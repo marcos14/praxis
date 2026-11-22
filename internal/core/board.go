@@ -73,14 +73,17 @@ func LimitChanges(snapshot, current Product) []string {
 // Waiting states (queued, waiting_agent, paused) sit in the "awaiting" column of
 // their stage. A failure stays in the column of the stage where it happened. A
 // demand stopped by the cycle limit waits for development (the next step if a
-// human grants more cycles). Publication runs without an agent right after the
-// final review, so it stays in the review column until the PR/MR exists.
+// human grants more cycles). The proposal of an improvement waiting for a human stays
+// in the analysis column, where it was made. Publication runs without an agent right
+// after the final review, so it stays in the review column until the PR/MR exists.
 func Column(d Demand) string {
 	switch {
 	case d.Status == "cancelled":
 		return "cancelled"
 	case d.Status == "pr_open":
 		return "done"
+	case d.Status == AwaitingApproval:
+		return "analysis"
 	case InBacklog(d):
 		return "backlog"
 	case CycleLimitReached(d):

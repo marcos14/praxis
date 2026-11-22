@@ -37,7 +37,11 @@ Uma conta por execução simultânea.
 - Demand: pedido (editável só no Backlog), snapshot do produto, etapa, ciclo, worktree e
   hashes; priority, started_at (primeira reserva de agente) e cycle_limit (parada pelo
   limite de ciclos, com os achados pendentes em feedback); attachment (descrição do zip
-  de apoio: nome, tamanhos, lista de arquivos, sha256, autor; o zip fica no disco).
+  de apoio: nome, tamanhos, lista de arquivos, sha256, autor; o zip fica no disco); kind
+  (bug ou improvement, obrigatório na criação; vazio nas demandas anteriores ao campo, que
+  seguem o fluxo antigo), visual_proposal (só melhoria), proposal (proposta da análise de
+  uma melhoria, com run, analista e, depois de aprovada, quem aprovou e quando) e
+  proposal_returns (devoluções: autor, data e texto, todas mantidas).
 - Run: identidade, etapa, commit de entrada/saída, parecer, resultados dos gates e a
   origem da orientação do repositório (guidance: commit, destino ou não, skills, avisos).
   Em disco (data/runs/ID): run.log e activity.jsonl, gravados durante a execução.
@@ -61,6 +65,19 @@ versionadas, preservando dados e snapshots das demandas.
 O anexo do solicitante faz parte do pedido: as quatro etapas o recebem, inclusive o teste
 independente.
 
+Numa melhoria, a proposta aprovada por um humano também faz parte do pedido: o
+desenvolvimento, o teste e a homologação a recebem numa seção "PROPOSTA APROVADA"
+(runner.approvedProposalSection). É a única peça da análise que chega ao testador, e só por
+ter sido validada por um humano; o plano em fases continua só com o desenvolvimento. A
+proposta pendente e as devoluções vão somente à análise. O texto de uma devolução orienta a
+proposta como o pedido, mas não redefine etapa, permissões nem regras.
+
+Parecer: o mesmo schema (runner.ReportSchema) serve às quatro etapas e aos dois harnesses.
+Saída estruturada estrita exige todas as propriedades em required e additionalProperties
+false; por isso `proposal` é obrigatória e anulável (anyOf null ou objeto com os cinco
+campos), null fora da análise de uma melhoria. core.ValidateReport recebe o tipo da
+demanda e recusa a análise aprovada de uma melhoria sem a proposta completa.
+
 O plano da análise sai em fases autocontidas (um item de plan por fase; trabalho pequeno é
 uma fase). Com mais de uma fase, o prompt do desenvolvimento manda orquestrar: um subagente
 por fase, só com o contexto daquela fase, e o desenvolvedor integra, roda as verificações e
@@ -68,7 +85,7 @@ responde pelo parecer; com uma fase, executa direto (runner.phasedDevelopmentNot
 subagentes são internos à etapa: mesma conta, mesmo container ou VM, mesmo snapshot e as
 mesmas restrições. Para o motor continua sendo uma execução de um agente; a tabela acima, o
 sorteio e a independência entre desenvolvedor, testador e revisor não mudam, e o schema do
-parecer e core.ValidateReport também não.
+parecer e core.ValidateReport também não por causa deles.
 
 Cada snapshot é um novo repositório de um commit, sem remote, histórico ou sessões
 anteriores. Relatórios ficam fora do código. Instruções versionadas do produto
@@ -500,7 +517,7 @@ flowchart LR
 | Situação | Coluna |
 |---|---|
 | started_at vazio, sem worktree, etapa analysis (qualquer status menos running) | Backlog |
-| analysis iniciada (inclusive falha ou pausa) | Análise de produto |
+| analysis iniciada (inclusive falha, pausa e proposta aguardando aprovação) | Análise de produto |
 | development / testing / review na fila, aguardando conta ou pausada | Aguardando desenvolvimento / teste / homologação |
 | development / testing / review em execução ou com falha | Desenvolvendo / Testando / Homologando |
 | limite de ciclos atingido | Aguardando desenvolvimento |
@@ -508,7 +525,7 @@ flowchart LR
 | pr_open | Pronto |
 | cancelled | Canceladas (fora do fluxo) |
 
-- **Atenção:** calculada na mesma rota a partir do estado: limite de ciclos, publicação
+- **Atenção:** calculada na mesma rota a partir do estado: proposta aguardando aprovação, limite de ciclos, publicação
   que falhou, falha de etapa, produto inativo e "sem conta" (aguardando conta e nenhuma
   combinação possível mesmo com todas as contas livres e fora de pausa, engine.Staffable).
   Aguardar uma conta ocupada não é problema e não gera atenção.
@@ -524,9 +541,20 @@ flowchart LR
 - **Campos humanos durante a execução:** o executor grava sua cópia da demanda ao fim da
   etapa; antes disso copia da versão atual os campos que humanos mudam com a etapa em
   andamento (priority), para não desfazer a ação.
-- **Eventos:** ações humanas usam os tipos control, priority, edited, cycles e limits, com o nome
-  do acesso autenticado na mensagem, como product_saved e created já faziam. O limite de
-  ciclos gera cycle_limit.
+- **Eventos:** ações humanas usam os tipos control, priority, edited, cycles, limits,
+  proposal_approved e proposal_returned, com o nome do acesso autenticado na mensagem, como
+  product_saved e created já faziam. O limite de ciclos gera cycle_limit.
+- **Espera por humano:** toda transição em que a demanda passa a depender de um humano
+  (proposta aguardando aprovação, limite de ciclos, falha, PR/MR aberto) grava o evento
+  por engine.waitHuman, o ponto único onde um aviso pode se ligar.
+- **Melhoria:** a análise aprovada de uma melhoria grava a proposta na demanda e deixa a
+  etapa em analysis com status awaiting_approval, que engine.Queue nunca pega. Pedir
+  correções nessa análise é recusado (o retrabalho levaria ao desenvolvimento sem
+  aprovação). ApproveProposal e ReturnProposal agem sob e.mu, só nesse status e sem
+  execução ativa: aprovar grava autor e data e leva a development/queued; devolver acrescenta
+  a devolução, volta a analysis/queued sem mudar o ciclo, e Choose prefere o analista da
+  proposta quando ele está elegível e livre. Uma pausa que chega depois de a análise
+  terminar não tira a proposta da espera pela aprovação.
 - **Mais ciclos:** altera max_iterations apenas no snapshot do produto guardado na
   demanda e reaproveita o mesmo caminho de retrabalho (ciclo + 1, etapa development).
 - **Limites do cadastro:** core.ApplyLimits copia para o snapshot da demanda só o limite

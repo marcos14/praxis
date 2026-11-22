@@ -126,5 +126,5 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if err = os.WriteFile(filepath.Join(out, "report.json"), []byte(clean), 0600); err != nil {
 		return result, err
 	}
-	return result, core.ValidateReport(r.Run.Stage, result.Report)
+	return result, core.ValidateReport(r.Demand.Kind, r.Run.Stage, result.Report)
 }

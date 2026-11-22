@@ -48,7 +48,7 @@ try {
         $account.credential = 'fake-local-test-credential'
         CallAPI POST '/agents' $account | Out-Null
     }
-    $demand = CallAPI POST '/demands' @{ product_id = $product.id; title = 'Addition'; description = 'Provide an addition function'; acceptance = 'Positive, negative and zero cases pass' }
+    $demand = CallAPI POST '/demands' @{ product_id = $product.id; kind = 'bug'; title = 'Addition'; description = 'Provide an addition function'; acceptance = 'Positive, negative and zero cases pass' }
     $deadline = (Get-Date).AddMinutes(3)
     do {
         Start-Sleep -Seconds 2

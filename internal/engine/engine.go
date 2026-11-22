@@ -119,6 +119,10 @@ func Eligible(a core.Agent, d core.Demand, busy map[string]bool) bool {
 func Choose(agents []core.Agent, d core.Demand, busy map[string]bool) (core.Agent, bool) {
 	candidates := []core.Agent{}
 	prior := map[core.Stage][]string{core.Development: d.Authors, core.Testing: d.Testers, core.Review: d.Reviewers}[d.Stage]
+	if d.Stage == core.Analysis && d.Proposal != nil {
+		// A proposal sent back by a human returns, preferably, to the analyst who wrote it.
+		prior = []string{d.Proposal.AgentID}
+	}
 	preferred := []core.Agent{}
 	for _, a := range agents {
 		if Eligible(a, d, busy) && teamPossible(agents, d, a) {
@@ -437,7 +441,9 @@ func (e *Engine) Tick(ctx context.Context) {
 			if d.PRURL != "" {
 				d.Status = "pr_open"
 				d.Error = ""
-			} else if found && (current.Status == "cancelled" || current.Status == "paused") {
+			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval)) {
+				// A proposal that reached a human keeps waiting for one: that already holds
+				// the demand, and pausing it would only send it to a new analysis.
 				d.Status = current.Status
 				d.Error = current.Error
 			} else if err != nil && e.retryHungVM(&d, err) {
@@ -455,7 +461,11 @@ func (e *Engine) Tick(ctx context.Context) {
 					}
 					d.Status = "waiting_agent"
 				}
-				e.Store.Event(d.ID, "error", d.Error)
+				if d.Status == "failed" {
+					e.waitHuman(d, "error", d.Error)
+				} else {
+					e.Store.Event(d.ID, "error", d.Error)
+				}
 			}
 			d.UpdatedAt = core.Now()
 			if err := e.Store.Put("demand", d.ID, d); err != nil {
@@ -670,6 +680,68 @@ func (e *Engine) ApplyLimits(id, by string) (core.Demand, error) {
 	return d, e.Store.Event(id, "limits", message)
 }
 
+// waitHuman records that the demand now waits for a human: a proposal awaiting approval,
+// the cycle limit, a failure or an open PR/MR. Every such transition passes here, so a
+// notification can hook in one place.
+func (e *Engine) waitHuman(d core.Demand, kind, message string) {
+	e.Store.Event(d.ID, kind, message)
+}
+
+var ErrNoProposal = errors.New("a demanda não tem proposta aguardando aprovação")
+
+// pendingProposal loads a demand whose proposal waits for a human, under the engine lock.
+func (e *Engine) pendingProposal(id string) (core.Demand, error) {
+	var d core.Demand
+	if err := e.Store.Get("demand", id, &d); err != nil {
+		return d, err
+	}
+	if _, ok := e.active[id]; ok || d.Status != core.AwaitingApproval || d.Proposal == nil {
+		return d, ErrNoProposal
+	}
+	return d, nil
+}
+
+// ApproveProposal records who approved the proposal of an improvement and sends the demand
+// to development. From now on the proposal is part of the request.
+func (e *Engine) ApproveProposal(id, by string) (core.Demand, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	d, err := e.pendingProposal(id)
+	if err != nil {
+		return d, err
+	}
+	d.Proposal.ApprovedBy, d.Proposal.ApprovedAt = by, core.Now()
+	d.Stage, d.Status, d.Error = core.Development, "queued", ""
+	d.UpdatedAt = d.Proposal.ApprovedAt
+	if err = e.Store.Put("demand", id, d); err != nil {
+		return d, err
+	}
+	return d, e.Store.Event(id, "proposal_approved", "Proposta aprovada por "+by+".")
+}
+
+// ReturnProposal sends the proposal of an improvement back to the analysis with what was
+// missing. It does not count a development cycle; the analyst who wrote the proposal is
+// preferred (Choose).
+func (e *Engine) ReturnProposal(id, text, by string) (core.Demand, error) {
+	text, err := core.CleanReturn(text)
+	if err != nil {
+		return core.Demand{}, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	d, err := e.pendingProposal(id)
+	if err != nil {
+		return d, err
+	}
+	d.ProposalReturns = append(d.ProposalReturns, core.ProposalReturn{By: by, At: core.Now(), Text: text})
+	d.Status, d.Error = "queued", ""
+	d.UpdatedAt = core.Now()
+	if err = e.Store.Put("demand", id, d); err != nil {
+		return d, err
+	}
+	return d, e.Store.Event(id, "proposal_returned", "Proposta devolvida por "+by+": "+text)
+}
+
 // discardCopies removes the repository copies of one run (stage and gates). A failure only
 // leaves disk in use: it is logged and the next start tries again (Recover).
 func discardCopies(run string) {
@@ -716,7 +788,7 @@ func (e *Engine) rework(d *core.Demand, feedback []string) {
 		d.Status = "failed"
 		d.CycleLimit = true
 		d.Error = "Limite de ciclos atingido. " + strings.Join(feedback, "; ")
-		e.Store.Event(d.ID, "cycle_limit", d.Error)
+		e.waitHuman(*d, "cycle_limit", d.Error)
 		return
 	}
 	e.restartDevelopment(d)
@@ -809,7 +881,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return err
 		}
 		d.Status = "pr_open"
-		e.Store.Event(d.ID, "pr_open", d.PRURL)
+		e.waitHuman(*d, "pr_open", d.PRURL)
 		return nil
 	}
 	r := core.Run{ID: core.ID(), DemandID: d.ID, Stage: d.Stage, AgentID: a.ID, Harness: a.Harness, Iteration: d.Iteration, Status: "running", InputSHA: d.CandidateSHA, StartedAt: core.Now(), Checks: []core.CheckResult{}}
@@ -880,7 +952,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		return err
 	}
-	if err = core.ValidateReport(d.Stage, res.Report); err != nil {
+	if err = core.ValidateReport(d.Kind, d.Stage, res.Report); err != nil {
 		return err
 	}
 	r.Report = &res.Report
@@ -919,8 +991,21 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 	}
 	r.OutputSHA = d.CandidateSHA
+	improvement := d.Stage == core.Analysis && d.Kind == core.Improvement
 	if res.Report.Verdict == "changes_requested" {
+		if improvement {
+			// Rework goes to development, which an improvement reaches only with an approved proposal.
+			return errors.New("a análise de uma melhoria não pede correções: entregue a proposta (passed) ou explique o impedimento (blocked)")
+		}
 		e.rework(d, append([]string{res.Report.Summary}, res.Report.Findings...))
+		return nil
+	}
+	if improvement {
+		// The proposal waits for a human; development starts only once it is approved.
+		d.Proposal = &core.DemandProposal{Proposal: *res.Report.Proposal, RunID: r.ID, AgentID: a.ID, CreatedAt: core.Now()}
+		d.Status, d.Error = core.AwaitingApproval, ""
+		e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+		e.waitHuman(*d, core.AwaitingApproval, "Proposta da análise aguardando aprovação de um humano.")
 		return nil
 	}
 	switch d.Stage {

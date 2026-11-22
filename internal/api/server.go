@@ -80,6 +80,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("PUT /api/v1/demands/{id}", s.auth("write", http.HandlerFunc(s.editDemand)))
 	m.Handle("POST /api/v1/demands/{id}/cycles", s.auth("write", http.HandlerFunc(s.moreCycles)))
 	m.Handle("POST /api/v1/demands/{id}/limits", s.auth("write", http.HandlerFunc(s.applyLimits)))
+	m.Handle("POST /api/v1/demands/{id}/proposal/approve", s.auth("write", http.HandlerFunc(s.approveProposal)))
+	m.Handle("POST /api/v1/demands/{id}/proposal/return", s.auth("write", http.HandlerFunc(s.returnProposal)))
 	m.Handle("GET /api/v1/demands/{id}/attachment", s.auth("", http.HandlerFunc(s.downloadAttachment)))
 	m.Handle("PUT /api/v1/demands/{id}/attachment", s.auth("write", http.HandlerFunc(s.replaceAttachment)))
 	m.Handle("DELETE /api/v1/demands/{id}/attachment", s.auth("write", http.HandlerFunc(s.removeAttachment)))
@@ -362,6 +364,9 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		StageHarness map[core.Stage]string `json:"stage_harness"`
 		Paused       bool                  `json:"paused"`   // created on hold: no agent takes it until released
 		Priority     bool                  `json:"priority"` // scheduled before demands without priority
+
+		Kind           string `json:"kind"`            // bug or improvement, required
+		VisualProposal bool   `json:"visual_proposal"` // improvements only
 	}
 	// With an attachment the request is multipart: the same JSON in "demand", the zip in "attachment".
 	var up *upload
@@ -381,12 +386,16 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
+	if err := core.ValidateKind(in.Kind, in.VisualProposal); err != nil {
+		problem(w, 400, err)
+		return
+	}
 	var p core.Product
 	if err := s.Store.Get("product", in.ProductID, &p); err != nil || !p.Enabled {
 		problem(w, 400, errors.New("produto não encontrado ou inativo"))
 		return
 	}
-	d := core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: in.Title, Description: in.Description, Acceptance: in.Acceptance, StageHarness: routing(p, in.StageHarness), Status: "queued", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), UpdatedAt: core.Now(), RequestedBy: who(r).Name, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}, Priority: in.Priority}
+	d := core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: in.Title, Description: in.Description, Acceptance: in.Acceptance, StageHarness: routing(p, in.StageHarness), Status: "queued", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), UpdatedAt: core.Now(), RequestedBy: who(r).Name, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}, Priority: in.Priority, Kind: in.Kind, VisualProposal: in.VisualProposal}
 	if in.Paused {
 		d.Status = "paused"
 		d.Error = "Criada em espera; nenhum agente assume até ser liberada."
@@ -425,7 +434,10 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 	if reused {
 		status = 200
 	} else {
-		message := "Demanda recebida de " + who(r).Name
+		message := "Demanda recebida de " + who(r).Name + ", " + kindNames[in.Kind]
+		if in.VisualProposal {
+			message += " com pedido de proposta visual"
+		}
 		if in.Paused {
 			message += ", em espera"
 		}
@@ -439,6 +451,9 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, status, d)
 }
+
+// kindNames are the labels of the kinds of demand in events.
+var kindNames = map[string]string{core.Bug: "correção (bug)", core.Improvement: "melhoria"}
 
 // cleanRequest trims and validates the fields of a request shared by creation
 // and backlog edition.
@@ -470,6 +485,9 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 		Description  string                `json:"description"`
 		Acceptance   string                `json:"acceptance"`
 		StageHarness map[core.Stage]string `json:"stage_harness"`
+
+		Kind           string `json:"kind"`
+		VisualProposal bool   `json:"visual_proposal"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -478,8 +496,20 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
+	if err := core.ValidateKind(in.Kind, in.VisualProposal); err != nil {
+		problem(w, 400, err)
+		return
+	}
 	d, err := s.Engine.EditBacklog(r.PathValue("id"), who(r).Name, func(d *core.Demand) ([]string, error) {
 		changed := []string{}
+		if d.Kind != in.Kind {
+			d.Kind = in.Kind
+			changed = append(changed, "tipo ("+kindNames[in.Kind]+")")
+		}
+		if d.VisualProposal != in.VisualProposal {
+			d.VisualProposal = in.VisualProposal
+			changed = append(changed, map[bool]string{true: "proposta visual pedida", false: "proposta visual retirada"}[in.VisualProposal])
+		}
 		if d.Title != in.Title {
 			d.Title = in.Title
 			changed = append(changed, "título")
@@ -532,6 +562,41 @@ func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := s.Engine.MoreCycles(r.PathValue("id"), in.Additional, who(r).Name)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			problem(w, 404, errors.New("demanda não encontrada"))
+		} else {
+			problem(w, 409, err)
+		}
+		return
+	}
+	respond(w, 200, d)
+}
+
+// approveProposal approves the proposal of an improvement waiting for a human.
+func (s *Server) approveProposal(w http.ResponseWriter, r *http.Request) {
+	d, err := s.Engine.ApproveProposal(r.PathValue("id"), who(r).Name)
+	proposalResult(w, d, err)
+}
+
+// returnProposal sends the proposal of an improvement back to the analysis with what was missing.
+func (s *Server) returnProposal(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Text string `json:"text"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	text, err := core.CleanReturn(in.Text)
+	if err != nil {
+		problem(w, 400, err)
+		return
+	}
+	d, err := s.Engine.ReturnProposal(r.PathValue("id"), text, who(r).Name)
+	proposalResult(w, d, err)
+}
+
+func proposalResult(w http.ResponseWriter, d core.Demand, err error) {
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			problem(w, 404, errors.New("demanda não encontrada"))

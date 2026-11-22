@@ -55,7 +55,7 @@ for await (const chunk of process.stdin) prompt+=chunk;
 const inputs=['/input/anexos','/input/configuracao',(process.env.CLAUDE_CONFIG_DIR||'/nonexistent')+'/skills'].filter(p=>fs.existsSync(p));
 if(inputs.length)action('ls -R '+inputs.join(' '),execFileSync('ls',['-R',...inputs]).toString());
 for(const name of Object.keys(process.env).filter(k=>k.startsWith('FIXTURE_')).sort())action('echo $'+name,process.env[name]);
-const report={verdict:'passed',summary:'Fixture verificou o comportamento solicitado.',plan:[],assumptions:[],findings:[],evidence:[],tests:[]};
+const report={verdict:'passed',summary:'Fixture verificou o comportamento solicitado.',plan:[],assumptions:[],findings:[],evidence:[],tests:[],proposal:null};
 // A plan in two phases: the development prompt then asks for one subagent per phase.
 if(req.stage==='analysis')report.plan=['Fase 1 - Soma: Implementar soma e testar entradas positivas e negativas em sum.cjs; independente; pronta quando sum(2,3) for 5.','Fase 2 - Testes: teste unitário em unit.test.cjs; depende da fase 1; pronta quando node --test passar.'];
 if(req.stage==='development'){

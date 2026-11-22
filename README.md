@@ -42,9 +42,13 @@ controladores sobre a mesma pasta: existe uma trava do sistema operacional.
 2. **Agentes:** contas e funções. Ative pelo menos três identidades que permitam
    distribuir desenvolvimento, testes e revisão sem reaproveitar o autor.
 3. **Integrações:** crie acessos com papel requester para negócio e integrações.
-4. **Demandas:** descreva a necessidade e o aceite. O fluxo começa automaticamente
-   quando há conta elegível e capacidade no produto, a menos que a demanda seja criada
-   **em espera** (campo paused); nesse caso alguém a libera depois, no Quadro.
+4. **Demandas:** informe o tipo (obrigatório, sem padrão) e descreva a necessidade e o
+   aceite. **Correção (bug)** restaura um comportamento errado sem mudar regra de negócio e
+   segue o fluxo automático. **Melhoria** muda ou acrescenta comportamento: a análise
+   documenta uma proposta e um humano a aprova antes do desenvolvimento (veja o fluxo).
+   Melhoria pode pedir proposta visual; por ora a opção só fica registrada. O fluxo começa
+   automaticamente quando há conta elegível e capacidade no produto, a menos que a demanda
+   seja criada **em espera** (campo paused); nesse caso alguém a libera depois, no Quadro.
 
 | Provedor | URL de instância/API | Identificador |
 |---|---|---|
@@ -116,6 +120,17 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    anteriores e como verificar que ficou pronta); a quantidade segue o tamanho real do
    trabalho, e uma mudança pequena é uma fase única. *Planejado, ainda não implementado:*
    enriquecer a demanda com pesquisa de mercado, além da leitura do código.
+   Numa **melhoria**, a análise também entrega uma **proposta** em linguagem de negócio:
+   entendimento do pedido, o que será feito, impactos (usuários, dados, integrações),
+   demais rotinas, telas e relatórios afetados (com onde ficam no código) e critérios de
+   aceite verificáveis. Parecer aprovado sem a proposta completa é recusado. A demanda fica
+   em "Aguardando aprovação" na coluna Análise de produto e nenhum agente a pega. Um humano
+   **aprova** (segue para o desenvolvimento) ou **devolve** com um texto dizendo o que
+   faltou. Devolvida, volta à análise sem contar ciclo de desenvolvimento, de preferência
+   com o mesmo analista (outro assume se ele não estiver livre); o analista recebe a
+   proposta anterior e todas as devoluções, responde a cada ponto e entrega a proposta
+   completa atualizada. Aprovada, a proposta passa a fazer parte do pedido nas etapas
+   seguintes. Correções e demandas sem tipo (criadas antes do campo) seguem direto.
 2. **Desenvolvimento:** recebe pedido, plano e correções; implementa e testa.
    Com plano de várias fases, o desenvolvedor **orquestra**: cada fase vai a um subagente
    dedicado que recebe só o contexto daquela fase (fases independentes em paralelo,
@@ -126,9 +141,10 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    teste. Os subagentes rodam dentro da etapa, com a mesma conta e a mesma máquina: para a
    plataforma continua sendo uma etapa de um agente. Consomem mais tokens da conta.
    O controlador aplica o patch e cria o commit na worktree.
-3. **Testes independentes:** outra identidade recebe pedido original, contexto
-   administrado do produto e snapshot do código. Sem conversa, plano ou justificativas
-   do desenvolvedor. Pode acrescentar testes nos padrões configurados.
+3. **Testes independentes:** outra identidade recebe pedido original (numa melhoria, com
+   a proposta aprovada por um humano), contexto administrado do produto e snapshot do
+   código. Sem conversa, plano ou justificativas do desenvolvedor. Pode acrescentar testes
+   nos padrões configurados.
 4. **Gates determinísticos:** comandos do produto rodam em containers sem credenciais
    de harness, no commit que inclui os testes independentes.
 5. **Homologação (revisão final):** terceira identidade, sessão nova, pedido original e
@@ -167,19 +183,24 @@ provedor). As colunas são estados conduzidos pelo motor, calculados no backend 
 da etapa e da situação; não há arrastar e soltar.
 
 Cada card mostra título, produto, ciclo, quem está com ele agora e há quanto tempo (ao
-vivo), quem fez cada etapa anterior e as tags **Prioridade**, **Pausada** e de atenção.
+vivo), quem fez cada etapa anterior e as tags do tipo (**Correção (bug)** ou **Melhoria**),
+**Prioridade**, **Pausada** e de atenção. Uma melhoria com proposta à espera de um humano
+fica em "Análise de produto" com a tag **Aguardando aprovação**.
 Retrabalho devolvido por teste ou homologação volta para "Aguardando desenvolvimento".
 Cards com problema ficam na coluna onde pararam, com o motivo: falha de etapa, publicação
 que falhou, sem conta elegível, produto inativo; limite de ciclos aparece em "Aguardando
 desenvolvimento", que é para onde a demanda volta se ganhar mais ciclos. Canceladas saem
 do fluxo e aparecem com o filtro "Mostrar canceladas".
 
-Cards com anexo mostram a marca "anexo". Ao abrir um card: pedido, anexo (nome, tamanho,
+Cards com anexo mostram a marca "anexo". Ao abrir um card: pedido (com tipo e proposta
+visual), proposta da melhoria (os cinco blocos, situação, quem aprovou e o histórico das
+devoluções, com os botões **Aprovar proposta** e **Devolver**), anexo (nome, tamanho,
 arquivos e download; trocar ou remover enquanto estiver no Backlog), ações e a linha do tempo completa (criação, cada etapa com quem,
 quando, duração, veredito e resumo, gates, devoluções com o motivo, ações humanas com o
 nome de quem agiu e erros). De cada etapa é possível abrir a atividade da execução.
 Ações (requester e admin; viewer só acompanha): priorizar ou remover prioridade, pausar,
-liberar/retomar, editar o pedido enquanto estiver no Backlog, permitir mais ciclos quando
+liberar/retomar, editar o pedido (inclusive tipo e proposta visual) enquanto estiver no
+Backlog, aprovar ou devolver a proposta de uma melhoria, permitir mais ciclos quando
 a demanda parou pelo limite (só para aquela demanda) e cancelar. Para passar uma demanda
 a um desenvolvedor humano, cancele-a: a branch e os artefatos ficam preservados.
 
@@ -567,6 +588,8 @@ Content-Type: application/json
 
 {
   "product_id": "ID_DO_PRODUTO",
+  "kind": "improvement",
+  "visual_proposal": false,
   "title": "Exportar as vendas em CSV",
   "description": "O financeiro precisa baixar as vendas do período selecionado.",
   "acceptance": "Filtros e totais devem corresponder aos da tela.",
@@ -583,7 +606,9 @@ Content-Type: application/json
 
 Resposta 201; repetição idempotente responde 200 com o mesmo ID.
 Mesma chave com outro conteúdo responde 409. Chaves são isoladas por acesso de integração.
-paused e priority são opcionais (padrão false). Com "paused": true a demanda nasce em
+kind é obrigatório e não tem padrão: "bug" (correção) ou "improvement" (melhoria); ausente
+ou inválido responde 400. visual_proposal (padrão false) só é aceito numa melhoria; true
+numa correção responde 400. paused e priority são opcionais (padrão false). Com "paused": true a demanda nasce em
 espera e nenhum agente a assume até alguém chamar retry. Com "priority": true ela passa
 à frente das demandas sem prioridade.
 
@@ -594,8 +619,34 @@ depois disso a rota responde 409:
 PUT /api/v1/demands/{id}
 Content-Type: application/json
 
-{"title": "…", "description": "…", "acceptance": "…", "stage_harness": {"development": "codex"}}
+{"kind": "bug", "visual_proposal": false, "title": "…", "description": "…", "acceptance": "…", "stage_harness": {"development": "codex"}}
 ~~~
+
+O PUT substitui o pedido inteiro: kind também é obrigatório nele, com as mesmas regras.
+
+### Proposta da melhoria
+
+Quando a análise de uma melhoria é aprovada, a demanda fica com status
+`awaiting_approval` (etapa analysis) e a proposta em `proposal` (understanding, proposal,
+impacts, affected_routines, acceptance_criteria, run_id, agent_id, created_at e, depois da
+aprovação, approved_by e approved_at). As devoluções ficam em `proposal_returns` (by, at,
+text), da mais antiga para a mais recente.
+
+~~~http
+POST /api/v1/demands/{id}/proposal/approve
+
+POST /api/v1/demands/{id}/proposal/return
+Content-Type: application/json
+
+{"text": "Faltou considerar o relatório de comissões, que usa o mesmo cálculo."}
+~~~
+
+Aprovar leva a demanda ao desenvolvimento (evento proposal_approved). Devolver exige o
+texto (sem espaços nas pontas, até 10.000 caracteres; senão 400) e a devolve à análise
+sem contar ciclo (evento proposal_returned com o texto). As duas rotas exigem papel
+requester ou admin, gravam o nome do acesso e respondem 409 fora de `awaiting_approval`
+ou com execução ativa, e 404 para demanda inexistente. Nesse estado, pause e retry são
+recusados; cancel continua disponível.
 
 ### Anexo (material de apoio)
 
@@ -613,7 +664,7 @@ começa sem o anexo. Idempotency-Key considera também o conteúdo do zip.
 curl -X POST https://orquestrador.exemplo/api/v1/demands \
   -H "Authorization: Bearer CHAVE" \
   -H "Idempotency-Key: minha-demanda-124" \
-  -F 'demand={"product_id":"ID_DO_PRODUTO","title":"Erro 500 ao salvar pedido","description":"Logs e print no anexo."};type=application/json' \
+  -F 'demand={"product_id":"ID_DO_PRODUTO","kind":"bug","title":"Erro 500 ao salvar pedido","description":"Logs e print no anexo."};type=application/json' \
   -F "attachment=@material.zip;type=application/zip"
 ~~~
 
@@ -650,7 +701,7 @@ aparece enquanto houver diferença.
 | PUT | /api/v1/products/{id} | Atualizar configuração para novas demandas |
 | GET / POST | /api/v1/agents | Listar / cadastrar conta |
 | PUT | /api/v1/agents/{id} | Atualizar conta ou rotacionar credencial |
-| GET / POST | /api/v1/demands | Listar / abrir demanda (JSON, ou multipart com anexo) |
+| GET / POST | /api/v1/demands | Listar / abrir demanda (JSON, ou multipart com anexo; kind obrigatório) |
 | GET | /api/v1/demands/{id} | Pedido, coluna do quadro, execuções, gates e eventos |
 | PUT | /api/v1/demands/{id} | Editar o pedido enquanto está no Backlog (requester/admin) |
 | GET | /api/v1/demands/{id}/attachment | Baixar o zip anexado (qualquer papel) |
@@ -658,7 +709,7 @@ aparece enquanto houver diferença.
 | GET | /api/v1/limits | Limites do anexo |
 | GET | /api/v1/board | Quadro: colunas, cards (dono atual, etapas anteriores, tags, motivo de atenção, ações permitidas) e nomes dos agentes |
 | GET | /api/v1/runs/{id}/artifacts | Lista de evidências para download |
-| GET | /api/v1/runs/{id}/artifacts/{arquivo} | Baixar evidência autenticada |
+| GET | /api/v1/runs/{id}/artifacts/{arquivo} | Baixar evidência autenticada; com `?inline=1`, um print (png, jpg, gif, webp) é exibido no lugar, para a galeria "Imagens da execução" da página da demanda |
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
 | GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
@@ -668,6 +719,8 @@ aparece enquanto houver diferença.
 | POST | /api/v1/demands/{id}/deprioritize | Desligar a prioridade |
 | POST | /api/v1/demands/{id}/cycles | Permitir mais ciclos após o limite ({"additional": N}) |
 | POST | /api/v1/demands/{id}/limits | Trazer para a demanda os limites de tempo atuais do cadastro |
+| POST | /api/v1/demands/{id}/proposal/approve | Aprovar a proposta de uma melhoria e seguir para o desenvolvimento |
+| POST | /api/v1/demands/{id}/proposal/return | Devolver a proposta à análise ({"text": "o que faltou"}) |
 | POST | /api/v1/demands/{id}/cancel | Cancelar sem apagar entregas |
 | GET / POST | /api/v1/tokens | Administrar acessos; segredo mostrado uma vez |
 | DELETE | /api/v1/tokens/{id} | Revogar token e suas sessões |

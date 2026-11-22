@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type Stage string
@@ -129,6 +131,98 @@ type Demand struct {
 	CycleLimit bool `json:"cycle_limit,omitempty"`
 	// Attachment is the optional support zip of the request (see attachment.go).
 	Attachment *Attachment `json:"attachment,omitempty"`
+	// Kind is the kind of demand (Bug or Improvement), required at creation. Demands created
+	// before the field have it empty and keep the flow they had.
+	Kind string `json:"kind"`
+	// VisualProposal asks the analysis of an improvement for a visual proposal (phase 3: only
+	// recorded for now).
+	VisualProposal bool `json:"visual_proposal,omitempty"`
+	// Proposal is the latest proposal of the analysis of an improvement: waiting for a human
+	// while Status is AwaitingApproval, part of the request once approved.
+	Proposal *DemandProposal `json:"proposal,omitempty"`
+	// ProposalReturns are the proposals sent back by humans, oldest first.
+	ProposalReturns []ProposalReturn `json:"proposal_returns,omitempty"`
+}
+
+// Kinds of demand.
+const (
+	Bug         = "bug"         // restores an anomalous behavior without changing a business rule
+	Improvement = "improvement" // changes the product: a human approves the proposal before development
+)
+
+// AwaitingApproval is the status of an improvement whose analysis produced a proposal that a
+// human has to approve or send back. The scheduler never takes it.
+const AwaitingApproval = "awaiting_approval"
+
+// Proposal is what the analysis of an improvement proposes, in business language.
+type Proposal struct {
+	Understanding      string   `json:"understanding"`
+	Proposed           string   `json:"proposal"`
+	Impacts            []string `json:"impacts"`
+	AffectedRoutines   []string `json:"affected_routines"`
+	AcceptanceCriteria []string `json:"acceptance_criteria"`
+}
+
+// Complete reports whether every part of the proposal was filled in.
+func (p *Proposal) Complete() bool {
+	if p == nil || strings.TrimSpace(p.Understanding) == "" || strings.TrimSpace(p.Proposed) == "" {
+		return false
+	}
+	for _, list := range [][]string{p.Impacts, p.AffectedRoutines, p.AcceptanceCriteria} {
+		if len(list) == 0 {
+			return false
+		}
+		for _, item := range list {
+			if strings.TrimSpace(item) == "" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// DemandProposal is a proposal kept in the demand, with the run and analyst that produced it
+// and, once approved, who approved it.
+type DemandProposal struct {
+	Proposal
+	RunID      string `json:"run_id"`
+	AgentID    string `json:"agent_id"`
+	CreatedAt  string `json:"created_at"`
+	ApprovedBy string `json:"approved_by,omitempty"`
+	ApprovedAt string `json:"approved_at,omitempty"`
+}
+
+// Approved reports whether a human approved the proposal of the demand.
+func (d Demand) Approved() bool { return d.Proposal != nil && d.Proposal.ApprovedAt != "" }
+
+// ProposalReturn is a proposal sent back by a human, with what was missing.
+type ProposalReturn struct {
+	By   string `json:"by"`
+	At   string `json:"at"`
+	Text string `json:"text"`
+}
+
+// MaxReturnText bounds the text of a returned proposal, in characters.
+const MaxReturnText = 10000
+
+// CleanReturn trims and checks the text a human writes when sending a proposal back.
+func CleanReturn(text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || utf8.RuneCountInString(text) > MaxReturnText {
+		return text, fmt.Errorf("explique o que faltou na proposta (até %d caracteres)", MaxReturnText)
+	}
+	return text, nil
+}
+
+// ValidateKind checks the kind of a new or edited request and the visual proposal option.
+func ValidateKind(kind string, visual bool) error {
+	if kind != Bug && kind != Improvement {
+		return errors.New("informe o tipo da demanda: bug (correção) ou improvement (melhoria)")
+	}
+	if visual && kind != Improvement {
+		return errors.New("proposta visual só pode ser pedida numa melhoria")
+	}
+	return nil
 }
 type Evidence struct {
 	Criterion string `json:"criterion"`
@@ -149,6 +243,8 @@ type Report struct {
 	Findings    []string       `json:"findings"`
 	Evidence    []Evidence     `json:"evidence"`
 	Tests       []TestEvidence `json:"tests"`
+	// Proposal is required in the approved analysis of an improvement; null elsewhere.
+	Proposal *Proposal `json:"proposal,omitempty"`
 }
 type CheckResult struct {
 	Name       string `json:"name"`
@@ -309,13 +405,17 @@ func ValidateAgent(a Agent) error {
 	}
 	return nil
 }
-func ValidateReport(s Stage, r Report) error {
+// ValidateReport checks the report of a stage of a demand of the given kind.
+func ValidateReport(kind string, s Stage, r Report) error {
 	if !Contains([]string{"passed", "changes_requested", "blocked"}, r.Verdict) || strings.TrimSpace(r.Summary) == "" {
 		return errors.New("parecer ausente ou inválido")
 	}
 	if r.Verdict == "passed" {
 		if s == Analysis && len(r.Plan) == 0 {
 			return errors.New("análise sem plano")
+		}
+		if s == Analysis && kind == Improvement && !r.Proposal.Complete() {
+			return errors.New("análise de melhoria sem proposta completa (entendimento, proposta, impactos, rotinas afetadas e critérios de aceite)")
 		}
 		if (s == Testing || s == Review) && len(r.Evidence) == 0 {
 			return errors.New("aprovação sem evidências")
