@@ -322,6 +322,134 @@ espectadores e várias telas ao mesmo tempo; suítes com vários workers ou proj
 (uma janela por worker, sobrepostas; PIDs perto do limite); Firefox e WebKit (não estão na
 imagem); produto real com login e banco de teste.
 
+## Controlador em Docker conduzindo demandas (2026-11-22)
+
+Controlador pelo `docker compose` (imagem orquestrador-controller:local reconstruída do
+commit atual), Windows 11 com Docker Desktop/WSL2, dados numa cópia isolada (banco, chave
+mestra e repositórios de teste em `/data/produtos`), contas Claude e Codex reais,
+`ORCH_VM_IMAGES_DIR=D:/Windows_vm`, canal session, duas demandas em paralelo.
+
+| Verificação | Resultado |
+|---|---|
+| Produto web em Linux ("Contador de clientes na tela") | Análise, desenvolvimento, testes (gates Sintaxe e Navegação com `navegar`) e homologação aprovados no primeiro ciclo, em 9 min (5 deles à espera de conta independente); parou na publicação por falta de credencial de PR, como esperado |
+| Produto Delphi em VM Windows ("Contador de livros na tela") | Todas as etapas aprovadas em 2 ciclos, 24 min; gates Compilar, Testes DUnitX (100 testes) e Navegação (robo, 3 casos) aprovados; 36 prints recolhidos como evidência |
+| VM criada pelo controlador de dentro do container (socket Docker, pasta de dados do host, rede orquestrador-vms) | Uma VM criada e removida por etapa e por rodada de gates; nenhum container deixado ao fim |
+| Tela ao vivo pela rede das VMs | Quadro JPEG 1280×800 obtido pela rota do controlador durante a etapa |
+| Orientação do repositório e skill | Entregues nas etapas, com o commit de origem na linha do tempo |
+
+Observações: a primeira tentativa de `docker compose build` falhou por um arquivo de
+contexto do Docker em uso, e o `docker compose up` seguinte subiu a imagem antiga sem
+aviso; `scripts/start.ps1` interrompe quando o build falha, mas quem roda os comandos à mão
+precisa conferir. O único retrabalho da demanda Delphi veio do repositório de teste: a
+orientação pedia para imprimir a variável de senha (resto do teste de mascaramento), e o
+agente de testes tratou isso como defeito; a linha foi retirada do repositório de teste.
+
+Não verificado: host Linux (permissões dos arquivos no bind mount, que no Docker Desktop
+não se comportam como no Linux); publicação com PR real; reinício do controlador com
+demandas em andamento; `test/controller.ps1`.
+
+## Teste exploratório com o ERP (2026-11-22)
+
+JunsoftERP V2 importado de um zip para um repositório Git local (34.364 arquivos, pack de
+525 MB; cópia de trabalho de 2,1 GB), sem os componentes de terceiros e sem banco. Imagem
+de VM delphi12-v2 (Delphi 12 de fábrica), controlador nativo, contas Claude e Codex reais.
+Teste para ver o que acontece com um produto real e grande, não uma homologação.
+
+**O que compila.** O repositório tem 1.656 pacotes `.dpk` e 47 `.dpr`. Pelas dependências
+declaradas, só 4 pacotes dependem apenas do Delphi de fábrica: jSuperObject, jFrameControls,
+JunsoftUpdateLibrary e PRVComunicador. O InfoPower (`ipstudiowin`) é exigido por 1.631
+pacotes, inclusive o jCommon, base de quase todo o resto; ReportBuilder por 69, DevExpress
+por 6 e ACBr por poucos. Compilação conferida numa VM com o comando do build oficial
+(`msbuild <projeto>.dproj /t:Build /p:Config=Release /p:Platform=Win64
+/p:SkipResGeneration=true`): os 4 compilam; o jCommon para em `E2202: Required package
+'ipstudiowin' not found`.
+
+**Demanda de ponta a ponta.** Função nova na biblioteca de atualização (`ULibVersao.pas`)
+com testes DUnitX de console, gates "Compilar JunsoftUpdateLibrary" (msbuild) e "Testes da
+biblioteca de atualização" (dcc64 e execução), limite de 2 ciclos.
+
+| Ciclo | Etapa | Agente | Duração | Resultado |
+|---|---|---|---|---|
+| 1 | Análise | Codex | 22 min | Aprovada; confirmou na VM que o pacote compila e planejou em uma fase |
+| 1 | Desenvolvimento | Claude | 19 min | Função e 33 testes; as duas verificações rodadas pelo próprio agente |
+| 1 | Testes e gates | Claude | 51 min | Sem defeito; 21 cenários independentes acrescentados (54 testes); os 2 gates aprovados |
+| 1 | Homologação | Codex | 21 min | Correção pedida: `CompararVersaoTexto('2.1'#0, '2.1')` devolvia 0, porque `Trim` descarta o caractere NUL antes da validação; defeito real, fora da suíte |
+| 2 | Desenvolvimento | Claude | 20 min | Corrigido (corte próprio no lugar de `Trim`) e caso acrescentado aos testes |
+| 2 | Testes e gates | Claude | 60 min | Agente aprovou; o primeiro gate ficou sem sinal de vida da VM, foi repetido numa VM nova e os limites de tempo venceram com a cópia do repositório ainda em curso |
+| 2 | Testes e gates (retomada manual) | Claude | 60 min | Agente aprovou de novo; o gate "Compilar" compilou, mas o limite de 15 min do gate venceu na cópia de volta; o gate de testes ainda copiava quando o limite de 60 min da etapa venceu |
+
+A demanda terminou em falha na etapa de testes do ciclo 2, por tempo, sem defeito apontado
+no código: o agente de testes aprovou a correção nas duas tentativas. Não chegou à segunda
+homologação nem à publicação.
+
+O agente leu a orientação de `.orquestrador/instrucoes.md`, que aponta para o guia e as
+regras que o ERP já mantém em `.claude/`, e seguiu a regra de codificação dos fontes.
+
+**Onde o tempo foi gasto.** O trabalho dos agentes levou de 1 a 4 minutos por etapa; o
+resto foi levar o repositório de um lado para o outro:
+
+| Passo | Tempo |
+|---|---|
+| Clone do repositório para a demanda | cerca de 1 min |
+| Snapshot da etapa (`git archive`, extração e commit sintético) | cerca de 4 min (9 a 10 min antes da correção abaixo) |
+| Da criação da VM até o agente começar (subida da VM e `robocopy /MIR` de 2,1 GB, arquivo a arquivo pelo compartilhamento) | 10 a 12 min |
+| Cópia de volta ao fim da etapa | cerca de 2 min |
+| Cada gate, para uma compilação de segundos | cerca de 15 min |
+
+Na etapa de testes do ciclo 1, de 51 min, os dois gates levaram 30 min e o agente menos
+de 4. A subida da VM com a cópia ficou mais lenta ao longo da noite (de 10 para mais de 15
+min), sem causa apurada.
+
+**VM sem sinal de vida num gate.** No ciclo 2, a VM do gate "Compilar" parou de atualizar
+o sinal de vida por 5 min, cerca de 10 min depois de criada. O controlador registrou o
+evento na linha do tempo e repetiu a verificação numa VM nova, sem gastar ciclo: foi a
+primeira vez que esse mecanismo atuou fora de teste. Não ficou apurado se a VM travou de
+fato ou se só a escrita no compartilhamento parou durante a cópia; a VM repetida seguia
+viva e ainda copiando quando o tempo acabou. Nas outras 12 VMs da demanda o sinal de vida
+não falhou.
+
+**Limites de tempo.** O limite de cada gate (15 min neste cadastro) conta a cópia de ida,
+o comando e a cópia de volta; o da etapa (60 min) conta snapshot, cópias, agente e todos
+os gates. No ciclo 1 cada gate levou cerca de 14 min dentro da VM, perto do limite, e a
+etapa 51 min. No ciclo 2, com a cópia mais lenta, nenhum dos dois limites
+bastou. Os limites escolhidos para o teste eram curtos para este repositório, mas o ponto
+é que o tempo de transporte, e não o da verificação, é o que eles medem. A demanda guarda
+a configuração do produto do momento em que foi criada: aumentar os limites no cadastro
+não vale para uma demanda em andamento (a retomada rodou com os mesmos), e a ação de dar
+mais ciclos não dá mais tempo. Quando o limite da etapa vence depois do último gate, o
+erro mostrado é `git add:` sem texto, em vez de dizer que o tempo acabou.
+
+**Disco.** Cada execução mantém sua cópia de trabalho (2,1 GB) em `runs/`, e a de testes
+mantém também a cópia dos gates; nada é removido ao fim. Pela contagem das cópias (não
+medido), esta demanda sozinha deixou mais de 25 GB.
+
+**Defeitos da plataforma encontrados e corrigidos.**
+
+- O snapshot carregava o `git archive` inteiro na memória: o controlador chegou a 4,1 GB.
+  Passou a extrair em fluxo; o pico caiu para 89 MB e o snapshot para cerca de 4 min.
+- O Docker Desktop, no modo de economia, desliga o motor depois de alguns minutos sem
+  containers (o snapshot longo bastou) e, ao voltar, o módulo KVM não está carregado: a VM
+  seguinte falhou com `/dev/kvm: no such file or directory`. O KVM era conferido uma vez por
+  processo; passou a ser conferido antes de cada VM. A demanda foi retomada e seguiu.
+
+**Limites que este teste mostrou.**
+
+- Sem InfoPower, ReportBuilder, ACBr e DevExpress na imagem, só os 4 pacotes acima
+  compilam. O ERP precisa de uma imagem de VM própria, com os componentes e o Firebird, e de
+  preferência com as bibliotecas-base já compiladas (`build\*.dcp`), para que um gate não
+  recompile o jCommon a cada vez.
+- A transferência da cópia de trabalho arquivo a arquivo, na entrada e na saída de cada
+  etapa e de cada gate, é o gargalo com repositório grande. Caminhos possíveis: enviar um
+  único arquivo e extrair dentro da VM, uma VM só para todos os gates da rodada, ou escopo
+  parcial por produto.
+- O ERP tem guia, regras, 13 skills e agentes em `.claude/`; a plataforma lê
+  `.orquestrador/`. Neste teste a ponte foi um `instrucoes.md` que aponta para `.claude/`.
+  As skills de `.claude/skills` não foram entregues como skills da plataforma.
+- Há trilhos que a imagem não cobre: Delphi 2010 (JunsoftNFSe), Java, Angular e Android.
+
+Não verificado: qualquer módulo que dependa do jCommon; testes funcionais ou de navegação
+(sem banco); telas do ERP com o `robo`; publicação.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
