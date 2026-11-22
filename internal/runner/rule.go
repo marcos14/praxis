@@ -28,6 +28,7 @@ const bugDevelopmentRuleNote = "\n\nREGRA DE NEGÓCIO (CORREÇÃO)\nEsta demanda
 func bugReviewRuleSection(d core.Demand, analysis *core.Report) string {
 	var b strings.Builder
 	b.WriteString("\n\nREGRA DE NEGÓCIO (CORREÇÃO)\nEsta demanda é uma correção e não pode mudar regra de negócio sem validação humana. Olhando o diff real e o código, não as declarações abaixo, responda no campo business_rule: as alterações mudam regra de negócio além do que uma correção permite e além do que um humano já aceitou?" + ruleFields + ruleCriterion +
+		"\nO que um humano já aceitou (ACEITES HUMANOS, abaixo) está validado e não pede nova decisão: quando toda mudança de regra presente no diff estiver coberta por um aceite, a resposta é \"no\", e o campo change diz qual aceite a cobre. \"yes\" e \"uncertain\" valem só para o que o diff muda além dos aceites, ou quando não há aceite." +
 		"\nNum parecer passed, \"yes\" ou \"uncertain\" bloqueia a publicação até um humano decidir. A mudança de regra em si não é defeito a corrigir por conta própria: declare-a num parecer passed. Defeitos materiais continuam pedindo changes_requested. Uma aprovação (passed) sem a declaração completa é recusada.\n\nDECLARAÇÃO DA ANÁLISE\n")
 	if analysis != nil && analysis.BusinessRule != nil {
 		b.WriteString(ruleText(*analysis.BusinessRule))

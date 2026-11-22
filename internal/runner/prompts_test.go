@@ -64,7 +64,7 @@ func TestBugBusinessRulePrompts(t *testing.T) {
 		t.Fatal("development without acceptances:", dev)
 	}
 	review := Prompt(d, core.Review, analysis)
-	for _, want := range append(common, "Olhando o diff real", "além do que uma correção permite e além do que um humano já aceitou", "bloqueia a publicação", "DECLARAÇÃO DA ANÁLISE\nMuda regra de negócio: no\nRegra atual: desconto máximo de 10%\nOrigem: manual de vendas", "Nenhum humano aceitou", "O desenvolvimento não registrou bandeira") {
+	for _, want := range append(common, "Olhando o diff real", "além do que uma correção permite e além do que um humano já aceitou", "coberta por um aceite, a resposta é \"no\"", "bloqueia a publicação", "DECLARAÇÃO DA ANÁLISE\nMuda regra de negócio: no\nRegra atual: desconto máximo de 10%\nOrigem: manual de vendas", "Nenhum humano aceitou", "O desenvolvimento não registrou bandeira") {
 		if !strings.Contains(review, want) {
 			t.Fatal("review missing", want, review)
 		}
