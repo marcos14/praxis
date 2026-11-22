@@ -31,8 +31,9 @@ Uma conta por execução simultânea.
 
 ## Modelo
 
-- Product: origem, branches, provedor, checks, limites, imagem, instruções e nomes do
-  ambiente de teste (valores no cofre, em test_env_id).
+- Product: origem, branches, provedor, checks, limites, imagem, instruções, nomes do
+  ambiente de teste (valores no cofre, em test_env_id) e avisos (webhook no cofre, em
+  notify_webhook_id; notify_states, vazio para todos).
 - Agent: conta, harness, funções, modelo e referência de credencial.
 - Demand: pedido (editável só no Backlog), snapshot do produto, etapa, ciclo, worktree e
   hashes; priority, started_at (primeira reserva de agente) e cycle_limit (parada pelo
@@ -634,6 +635,39 @@ flowchart LR
 - **Conteúdo:** o controlador não mascara nem inspeciona o que há dentro dos arquivos; o
   conteúdo é responsabilidade de quem envia. O painel avisa para não incluir senhas nem
   dados pessoais desnecessários. Qualquer acesso que lê a demanda baixa o zip.
+
+## Avisos de demandas que esperam um humano
+
+- **Ponto único:** engine.waitHuman grava o evento da transição e chama engine.notice. Os
+  kinds são core.NoticeKinds (awaiting_approval, rule_blocked, cycle_limit, error, pr_open),
+  com os nomes de negócio em core.NoticeNames. Um aviso por transição; o quadro só lê.
+  Estados calculados só no quadro (sem conta disponível, produto inativo) não passam por
+  waitHuman e não avisam.
+- **Configuração:** do cadastro atual do produto (engine.currentProduct; o snapshot da
+  demanda só como reserva), como o ambiente de teste. Webhook no cofre (notify_webhook_id,
+  somente escrita, apagado na remoção com security.Vault.Delete); sem ele, o da instalação
+  (ORCH_NOTIFY_WEBHOOK, lido na partida e retirado do ambiente). notify_states filtra;
+  vazio é todos (ValidateProduct grava todos marcados como vazio).
+- **Destino:** internal/notify define a interface Sender e a implementação GoogleChat (POST
+  `{"text": ...}`, sem seguir redirecionamentos). ValidateGoogleChat aceita só https,
+  chat.googleapis.com, /v1/spaces/.../messages, key e token. Nenhum erro repete a URL: o
+  *url.Error é desembrulhado e o texto passa por security.Redact com a URL, a chave e o token.
+  Os testes trocam o Transport do cliente (Engine.NotifyClient) para um servidor local, sem
+  afrouxar a validação.
+- **Mensagem:** texto simples com estado, título, produto, tipo, etapa, motivo (até 1.000
+  caracteres) e `<ORCH_PUBLIC_URL/#/demands/ID|Abrir a demanda>`; sem ORCH_PUBLIC_URL, o ID.
+  Mascarada com security.Redact, a URL do webhook e os valores do ambiente de teste. `<` e
+  `>` de textos de pessoas e agentes viram `‹` e `›` (sem links nem menções como
+  `<users/all>`).
+- **Envio fora da trava:** waitHuman roda com ou sem a trava do motor. Só a leitura da
+  configuração (banco e cofre locais) acontece ali; o POST roda numa goroutine com prazo
+  de 10 s (noticeTimeout), contada num WaitGroup próprio. O resultado vira evento
+  notice_sent ou notice_failed, sem a URL; a demanda nunca muda por causa do aviso.
+- **Encerramento:** Loop, depois de esperar as etapas, chama stopNotices: marca o fim
+  (avisos novos viram notice_failed sem envio), espera até 5 s (noticeGrace) e cancela o
+  contexto dos envios restantes, que gravam o evento antes de o banco fechar.
+- **Teste:** POST /api/v1/products/{id}/notify/test (admin) envia uma mensagem ao webhook
+  efetivo do produto, na própria requisição, e grava um evento do cadastro (notice_test).
 
 ## Referências inspecionadas
 

@@ -171,7 +171,9 @@ impacto à vista, e não como aceite apressado no fim.
 
 - **Onde se identifica:** só na análise e na homologação. O parecer traz `business_rule`:
   `changes` ("no", "yes" ou "uncertain"), `current_rule` (a regra hoje), `source` (de onde
-  ela vem: documento, teste, comportamento coerente em outras rotinas, o próprio pedido) e
+  ela vem, fora do pedido: documento, teste, orientação do repositório, comportamento
+  coerente em outras rotinas; o pedido sozinho não prova a regra, e quando só ele a afirma
+  a resposta é "yes" ou "uncertain") e
   `change` (o que muda, ou por que não muda). Na análise e na homologação aprovadas de uma
   correção, a declaração é obrigatória; no desenvolvimento é opcional (a bandeira) e nunca
   bloqueia.
@@ -278,6 +280,50 @@ Cada execução grava, enquanto roda, run.log (saída bruta do harness, para dia
 activity.jsonl (ações normalizadas, iguais para Claude e Codex) em data/runs/ID.
 Segredos são mascarados linha a linha antes da gravação. Execuções anteriores a esta
 versão não têm linha do tempo.
+
+## Avisos no Google Chat
+
+Quando uma demanda passa a esperar um humano, o controlador avisa um espaço do Google Chat
+pelo webhook de entrada do espaço (no Google Chat: Apps e integrações, Webhooks). Os
+estados que avisam são as transições gravadas pelo motor:
+
+| Estado (`notify_states`) | Aviso |
+|---|---|
+| awaiting_approval | Proposta aguardando aprovação |
+| rule_blocked | Bloqueada: muda regra de negócio |
+| cycle_limit | Limite de ciclos atingido |
+| error | Falha |
+| pr_open | PR/MR aberto aguardando merge |
+
+No cadastro do produto, a seção "Avisos no Google Chat" tem o webhook e os estados. O
+webhook é segredo (a URL leva a chave e o token do espaço): vai para o cofre, só é escrito,
+nunca volta em consulta, evento, log ou mensagem de erro. Vazio mantém o atual; "Remover o
+webhook deste produto" apaga. Só é aceita a URL `https://chat.googleapis.com/v1/spaces/.../messages?key=...&token=...`.
+Os estados vêm todos marcados; nenhum listado na API equivale a todos. Produto sem webhook
+próprio usa o da instalação (ORCH_NOTIFY_WEBHOOK), com o filtro de estados do produto; sem
+nenhum dos dois, nada é enviado. Webhook e estados valem do **cadastro atual**, como o
+ambiente de teste: uma troca vale para as demandas em andamento. "Enviar aviso de teste"
+manda uma mensagem ao webhook já salvo e mostra o resultado.
+
+A mensagem é texto simples: estado, título, produto, tipo, etapa, motivo (até 1.000
+caracteres) e o link `ORCH_PUBLIC_URL/#/demands/ID`. Sem ORCH_PUBLIC_URL definida, vai o ID
+da demanda no lugar do link. Exemplo:
+
+```
+*Bloqueada: muda regra de negócio*: Desconto do atacado errado
+Produto: ERP · Tipo: Correção · Etapa: Análise de produto
+Motivo: Bloqueada na análise de produto: a correção muda regra de negócio (muda). Atacado passa a 15%
+<https://orquestrador.exemplo/#/demands/0f3c…|Abrir a demanda>
+```
+
+O motivo é o mesmo texto do evento, já mascarado, e também passa pelo mascaramento com os
+valores do ambiente de teste. `<` e `>` vindos do título ou do motivo são trocados por `‹` e
+`›`, para nenhum texto virar link ou menção. Há um aviso por transição; ler o quadro não
+repete. O envio não segura a demanda: sai em segundo plano, com prazo de 10 s, e o resultado
+entra na linha do tempo ("Aviso enviado" ou "Aviso não enviado", com o erro e sem a URL). Uma
+falha no envio nunca muda a demanda. No encerramento, o controlador espera até 5 s pelos
+avisos pendentes e cancela o resto. Situações calculadas só no quadro (sem conta disponível,
+produto inativo) não são transições gravadas e não geram aviso.
 
 ## Configuração do produto no repositório (.orquestrador)
 
@@ -782,6 +828,7 @@ aparece enquanto houver diferença.
 | GET | /api/v1/me | Acesso autenticado |
 | GET / POST | /api/v1/products | Listar / cadastrar produto |
 | PUT | /api/v1/products/{id} | Atualizar configuração para novas demandas |
+| POST | /api/v1/products/{id}/notify/test | Enviar aviso de teste ao webhook do produto ou da instalação (admin): 200 com `destination` (produto ou instalação), 409 sem webhook, 502 com o erro do destino |
 | GET / POST | /api/v1/agents | Listar / cadastrar conta |
 | PUT | /api/v1/agents/{id} | Atualizar conta ou rotacionar credencial |
 | GET / POST | /api/v1/demands | Listar / abrir demanda (JSON, ou multipart com anexo; kind obrigatório) |
@@ -820,6 +867,10 @@ atual; `[]` remove todas) e `test_env_values` traz só valores novos ou trocados
 (`{"NOME": "valor"}`, somente escrita); um nome listado sem valor mantém o atual. As
 consultas devolvem `test_env` (nomes) e `test_env_id` (referência no cofre). As
 variáveis valem do cadastro atual também para demandas existentes.
+Avisos do produto: `notify_webhook` (somente escrita; vazio mantém), `notify_webhook_remove`
+(true apaga; não junto com um webhook novo) e `notify_states` (lista de estados; `[]` ou
+ausente: todos). As consultas devolvem `notify_webhook_id` (referência no cofre, presente só
+quando há webhook) e `notify_states`.
 
 ## Operação
 
@@ -839,7 +890,12 @@ variáveis valem do cadastro atual também para demandas existentes.
 - Anexos ficam em data/attachments/ID-DA-DEMANDA (fora do banco); inclua a pasta no
   backup. ORCH_ATTACHMENT_MAX_MB (padrão 50) limita o zip enviado.
 - HTTP fica no loopback por padrão. Para acesso em rede, use proxy TLS e
-  ORCH_PUBLIC_URL=https://...; o cookie passa a usar Secure.
+  ORCH_PUBLIC_URL=https://...; o cookie passa a usar Secure. ORCH_PUBLIC_URL também é o
+  endereço do link nos avisos.
+- ORCH_NOTIFY_WEBHOOK (opcional): webhook do Google Chat usado pelos produtos sem webhook
+  próprio. Mesma validação do cadastro; inválido, o controlador não inicia, e o erro não
+  repete a URL. É lido na partida e retirado do ambiente dos processos filhos. Nunca vai
+  para log.
 
 ## Testes
 

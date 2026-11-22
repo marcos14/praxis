@@ -27,7 +27,8 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
 - Sorteio ocorre entre harnesses elegíveis e depois entre contas disponíveis.
 - Apenas o controlador cria commits na worktree canônica, faz push e abre PR/MR.
 - Nenhum merge automático. Publicação exige gates e pareceres sobre o mesmo commit.
-- Segredos são AES-GCM em repouso, nunca retornados pela API, nem enviados no prompt.
+- Segredos são AES-GCM em repouso, nunca retornados pela API, nem enviados no prompt. A URL
+  do webhook de avisos é segredo: também nunca vai para log, evento, mensagem ou erro.
 - Falta de agente, credencial, teste ou evidência não equivale a aprovação.
 - Novos adaptadores implementam o contrato do runner; não aceitar comando arbitrário do solicitante.
 - Testes podem acrescentar arquivos somente nos padrões administrados do produto.
@@ -223,8 +224,10 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Onde identificar a mudança de regra numa correção: na análise e na homologação, só
       nessas duas. Na análise, antes de gastar desenvolvimento, o analista declara num
       campo estruturado do parecer se a correção muda regra de negócio, qual é a regra
-      atual, de onde ela vem (documento, teste, comportamento coerente em outras rotinas,
-      o próprio pedido) e o que mudaria; "sim" ou dúvida bloqueia ali. Passou para o
+      atual, de onde ela vem fora do pedido (documento, teste, orientação do repositório,
+      comportamento coerente em outras rotinas) e o que mudaria; "sim" ou dúvida bloqueia
+      ali. O pedido sozinho não prova a regra: no primeiro teste real, uma "correção" que
+      só pedia validação nova passou como "não muda" porque o pedido era aceito como origem. Passou para o
       desenvolvimento, é desenvolvido até o fim, sem bloqueio no meio: o desenvolvedor só
       registra a bandeira no parecer, se achar que a correção exigiu mexer em regra. A
       homologação recebe a bandeira e o diff real e decide se as alterações foram além de
@@ -271,5 +274,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     business_rule no parecer da correção (obrigatória na análise e na homologação, bandeira
     opcional no desenvolvimento), status rule_blocked por waitHuman, ações aceitar e converter
     em melhoria (rule/accept e rule/convert, mantendo as alterações ou voltando a branch ao
-    commit de origem) e o PR da correção com os pareceres e os aceites. Faltam o webhook e a
-    geração da proposta visual.
+    commit de origem) e o PR da correção com os pareceres e os aceites. Fase 3a implementada
+    em 2026-11-22: aviso no Google Chat a cada waitHuman (todos os estados por padrão, filtro
+    e webhook por produto no cofre, padrão da instalação em ORCH_NOTIFY_WEBHOOK, cadastro
+    atual), enviado fora da trava, com resultado na linha do tempo e aviso de teste no
+    cadastro. Falta a geração da proposta visual.

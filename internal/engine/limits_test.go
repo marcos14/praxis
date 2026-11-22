@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/orquestrador-harness/internal/runner"
 )
 
 // slowGateRunner has gates that last until the time of the stage ends.
@@ -148,5 +149,41 @@ func TestApplyLimitsBringsOnlyTimeLimitsFromTheRegistration(t *testing.T) {
 	e.Store.Put("product", p.ID, p)
 	if _, err = e.ApplyLimits(d.ID, "Ana"); err == nil {
 		t.Fatal("finished demand changed")
+	}
+}
+
+// stopRunner has stages that last until the controller stops.
+type stopRunner struct {
+	*fakeRunner
+	started chan struct{}
+}
+
+func (s *stopRunner) Execute(ctx context.Context, r runner.Request) (runner.Result, error) {
+	close(s.started)
+	<-ctx.Done()
+	return runner.Result{}, ctx.Err()
+}
+
+// A controller that stops in the middle of a stage does not fail the demand nor call a human:
+// the demand stays as running and the next start queues it again.
+func TestControllerStopDoesNotFailTheDemand(t *testing.T) {
+	e, base, _ := boardFixture(t)
+	putDemand(t, e, base, "d1", func(*core.Demand) {})
+	s := &stopRunner{fakeRunner: &fakeRunner{}, started: make(chan struct{})}
+	e.Runner = s
+	ctx, cancel := context.WithCancel(context.Background())
+	e.Tick(ctx)
+	<-s.started
+	cancel()
+	e.wg.Wait()
+	d := load(t, e, "d1")
+	if d.Status != "running" || d.Error != "" || strings.Contains(eventKinds(t, e, "d1"), "error") {
+		t.Fatalf("stopped controller failed the demand: %s %q %s", d.Status, d.Error, eventKinds(t, e, "d1"))
+	}
+	if err := e.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if d = load(t, e, "d1"); d.Status != "queued" || d.Stage != core.Analysis {
+		t.Fatalf("not queued again: %+v", d)
 	}
 }

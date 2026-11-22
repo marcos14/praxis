@@ -9,6 +9,7 @@ import (
 	"github.com/junsoft/orquestrador-harness/internal/engine"
 	"github.com/junsoft/orquestrador-harness/internal/forge"
 	"github.com/junsoft/orquestrador-harness/internal/gitops"
+	"github.com/junsoft/orquestrador-harness/internal/notify"
 	"github.com/junsoft/orquestrador-harness/internal/runner"
 	"github.com/junsoft/orquestrador-harness/internal/security"
 	"github.com/junsoft/orquestrador-harness/internal/store"
@@ -104,6 +105,17 @@ func run() error {
 	e := engine.New(s, v, &gitops.Git{Root: root}, &runner.Router{Linux: docker, Windows: vm}, forge.New(), root)
 	if n, err := strconv.Atoi(os.Getenv("ORCH_MAX_VMS")); err == nil && n > 0 {
 		e.MaxVMs = n
+	}
+	// Notices: the link goes to the public URL only when it was set; the installation webhook
+	// holds the key of the space, so it leaves the environment of the child processes and the
+	// error never repeats it.
+	e.PublicURL = os.Getenv("ORCH_PUBLIC_URL")
+	if hook := os.Getenv("ORCH_NOTIFY_WEBHOOK"); hook != "" {
+		if err = notify.ValidateGoogleChat(hook); err != nil {
+			return fmt.Errorf("ORCH_NOTIFY_WEBHOOK: %w", err)
+		}
+		e.NotifyDefault = hook
+		os.Unsetenv("ORCH_NOTIFY_WEBHOOK")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

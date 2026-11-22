@@ -13,6 +13,7 @@ import (
 	"github.com/junsoft/orquestrador-harness/internal/store"
 	"log/slog"
 	"math/big"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -39,6 +40,16 @@ type Engine struct {
 	active        map[string]active
 	gates         map[string]*gate // product check in progress, by demand
 	wg            sync.WaitGroup
+
+	// Notices of demands that wait for a human (notify.go).
+	PublicURL     string       // ORCH_PUBLIC_URL, for the link to the demand; empty: the notice carries the ID
+	NotifyDefault string       // ORCH_NOTIFY_WEBHOOK: the webhook of products without their own
+	NotifyClient  *http.Client // nil: notify's client; tests route it to a local server
+	noticeMu      sync.Mutex
+	noticeWG      sync.WaitGroup
+	noticeStop    bool
+	noticeCtx     context.Context
+	noticeCancel  context.CancelFunc
 }
 
 type gate struct {
@@ -58,7 +69,9 @@ type LiveGate struct {
 }
 
 func New(s *store.Store, v *security.Vault, g *gitops.Git, r runner.Executor, p forge.Publisher, root string) *Engine {
-	return &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: 4, MaxVMs: 2, active: map[string]active{}, gates: map[string]*gate{}}
+	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: 4, MaxVMs: 2, active: map[string]active{}, gates: map[string]*gate{}}
+	e.noticeCtx, e.noticeCancel = context.WithCancel(context.Background())
+	return e
 }
 
 // Live returns the demands in execution (demand ID -> agent ID; empty agent while
@@ -274,6 +287,8 @@ func (e *Engine) Loop(ctx context.Context) {
 			}
 			e.mu.Unlock()
 			e.wg.Wait()
+			// Stages that ended may have sent notices: wait for them, briefly.
+			e.stopNotices()
 			return
 		case <-ticker.C:
 			e.Tick(ctx)
@@ -446,6 +461,10 @@ func (e *Engine) Tick(ctx context.Context) {
 				// one: that already holds the demand, and pausing it would only repeat the stage.
 				d.Status = current.Status
 				d.Error = current.Error
+			} else if err != nil && runCtx.Err() != nil {
+				// The controller is stopping (a pause or a cancellation was handled above): the
+				// stage did not fail. The demand stays as running and the next start queues it
+				// again (Recover), as after an abrupt stop; no human is called.
 			} else if err != nil && e.retryHungVM(&d, err) {
 				// Back in the queue for a new VM; the failed run keeps the error.
 			} else if err != nil {
@@ -682,10 +701,11 @@ func (e *Engine) ApplyLimits(id, by string) (core.Demand, error) {
 
 // waitHuman records that the demand now waits for a human: a proposal awaiting approval, a
 // bug blocked because it changes a business rule (kind core.RuleBlocked), the cycle limit, a
-// failure or an open PR/MR. Every such transition passes here, so a notification can hook in
-// one place.
+// failure or an open PR/MR. Every such transition passes here, once, and sends its notice
+// (notify.go) in the background: this may run under the engine lock or not.
 func (e *Engine) waitHuman(d core.Demand, kind, message string) {
 	e.Store.Event(d.ID, kind, message)
+	e.notice(d, kind, message)
 }
 
 var ErrNoProposal = errors.New("a demanda não tem proposta aguardando aprovação")

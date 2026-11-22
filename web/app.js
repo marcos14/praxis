@@ -110,7 +110,7 @@ function demandsView(){
 }
 function productsView(){
   $('#content').innerHTML=head('Produtos','O contexto e as regras de trabalho de cada produto.',`<button class="btn primary" id="new-product">${icon('plus')}Cadastrar produto</button>`)+
-  (state.products.length?`<div class="cards">${state.products.map(p=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('box')}</span><div><h3>${esc(p.name)}</h3><span class="small muted">${p.enabled?'Ativo':'Inativo'} · ${esc(p.provider)}</span></div><button class="btn small" data-edit-product="${p.id}">Editar</button></div><p>${esc(p.description||'Nenhuma descrição adicionada.')}</p><div class="resource-data"><div><span>Branch de origem</span><strong class="mono">${esc(p.base_branch)}</strong></div><div><span>Destino do PR / MR</span><strong class="mono">${esc(p.target_branch)}</strong></div><div><span>Demandas simultâneas</span><strong>${p.max_concurrent}</strong></div><div><span>Verificações obrigatórias</span><strong>${p.checks.length}</strong></div></div></article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('box')}</div><h3>Qual produto vamos evoluir?</h3><p>Cadastre o repositório, as branches e os comandos que confirmam a qualidade de uma entrega.</p></div></section>`);
+  (state.products.length?`<div class="cards">${state.products.map(p=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('box')}</span><div><h3>${esc(p.name)}</h3><span class="small muted">${p.enabled?'Ativo':'Inativo'} · ${esc(p.provider)}</span></div><button class="btn small" data-edit-product="${p.id}">Editar</button></div><p>${esc(p.description||'Nenhuma descrição adicionada.')}</p><div class="resource-data"><div><span>Branch de origem</span><strong class="mono">${esc(p.base_branch)}</strong></div><div><span>Destino do PR / MR</span><strong class="mono">${esc(p.target_branch)}</strong></div><div><span>Demandas simultâneas</span><strong>${p.max_concurrent}</strong></div><div><span>Verificações obrigatórias</span><strong>${p.checks.length}</strong></div><div><span>Avisos no Google Chat</span><strong>${p.notify_webhook_id?'Webhook do produto':'Webhook da instalação, se houver'}</strong></div></div></article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('box')}</div><h3>Qual produto vamos evoluir?</h3><p>Cadastre o repositório, as branches e os comandos que confirmam a qualidade de uma entrega.</p></div></section>`);
   $('#new-product').onclick=()=>productForm();$$('[data-edit-product]').forEach(b=>b.onclick=()=>productForm(state.products.find(p=>p.id===b.dataset.editProduct)));
 }
 function agentsView(){
@@ -329,6 +329,8 @@ function demandForm(){
 function checkRow(c={}){
   return `<div class="check-row"><div class="form-grid">${field('Nome','check_name',c.name||'','','text')}${select('Tipo','check_kind',[['unit','Testes unitários'],['api','API'],['browser','Navegação'],['build','Build'],['integration','Integração']],c.kind||'unit')}</div>${area('Comando no container','check_command',c.command||'','Ex.: npm ci && npm test')}<div class="check-row-footer"><label>Tempo limite (s) <input type="number" name="check_timeout" min="1" max="7200" value="${c.timeout_seconds||600}"></label><button type="button" class="btn text small" data-remove-check>Remover</button></div></div>`;
 }
+// States that send a notice (core.NoticeKinds), in business language.
+const noticeStates=[['awaiting_approval','Proposta aguardando aprovação'],['rule_blocked','Bloqueada: muda regra de negócio'],['cycle_limit','Limite de ciclos atingido'],['error','Falha'],['pr_open','PR/MR aberto aguardando merge']];
 // A registered variable keeps its name; its value is never sent back, only replaced.
 function envRow(name=''){
   return `<div class="env-row"><div class="form-grid"><label class="field"><span>Nome da variável</span><input name="env_name" value="${esc(name)}" placeholder="Ex.: ERP_SENHA_BANCO" ${name?'readonly':''} autocomplete="off"></label><label class="field"><span>${name?'Novo valor (vazio mantém o atual)':'Valor'}</span><input type="password" name="env_value" autocomplete="new-password" placeholder="${name?'••••••••':'Valor secreto'}"></label></div><div class="check-row-footer"><span class="small muted">${name?'Valor guardado no cofre':''}</span><button type="button" class="btn text small" data-remove-env>Remover</button></div></div>`;
@@ -349,6 +351,11 @@ function productForm(p={}){
     `<div id="checks">${(p.checks||[{name:'Testes unitários',kind:'unit',command:'',timeout_seconds:600}]).map(checkRow).join('')}</div><button type="button" id="add-check" class="btn small">${icon('plus')}Adicionar verificação</button>`+
     '<div class="form-section"><h3>Ambiente de teste (segredos)</h3></div><div class="form-hint">Variáveis entregues às etapas e às verificações deste produto, como senhas de bancos e sistemas de teste. Os valores ficam no cofre e nunca são exibidos; os agentes recebem só os nomes e a descrição do arquivo <code>.orquestrador/ambiente-teste.env</code> do repositório. Valores com até 4 caracteres não são mascarados nos registros.</div>'+
     `<div id="env-rows">${(p.test_env||[]).map(n=>envRow(n)).join('')}</div><button type="button" id="add-env" class="btn small">${icon('plus')}Adicionar variável</button>`+
+    '<div class="form-section"><h3>Avisos no Google Chat</h3></div><div class="form-hint">Quando uma demanda passa a esperar um humano, o controlador avisa um espaço do Google Chat pelo webhook de entrada. A URL contém a chave do espaço: fica no cofre e nunca é exibida. Sem webhook próprio, vale o da instalação (<code>ORCH_NOTIFY_WEBHOOK</code>), se houver. Situações calculadas só no quadro, como falta de conta disponível ou produto inativo, não geram aviso.</div>'+
+    field(p.notify_webhook_id?'Novo webhook (vazio mantém o atual)':'Webhook de entrada do espaço (opcional)','notify_webhook','',p.notify_webhook_id?'••••••••':'https://chat.googleapis.com/v1/spaces/…','password')+
+    (p.notify_webhook_id?'<label class="checkbox-label"><input type="checkbox" name="notify_webhook_remove">Remover o webhook deste produto</label>':'')+
+    '<label class="field"><span>Estados que avisam</span></label><div class="role-checks">'+noticeStates.map(([k,l])=>`<label class="checkbox-label"><input type="checkbox" name="notify_state" value="${k}" ${!p.notify_states?.length||p.notify_states.includes(k)?'checked':''}>${l}</label>`).join('')+'</div>'+
+    (p.id?'<div class="actions"><button type="button" class="btn small" id="notify-test">Enviar aviso de teste</button><span class="small muted" id="notify-test-result" role="status"></span></div><div class="form-hint">O teste usa o webhook já salvo. Salve antes de testar um webhook novo.</div>':'')+
     '<div class="form-section"><h3>Independência e capacidade</h3></div>'+area('Padrões de arquivos que o testador pode alterar (um por linha)','test_patterns',(p.test_patterns||['tests/**','test/**','**/*_test.go','**/*.test.*','**/*.spec.*']).join('\n'))+
     '<div class="form-grid">'+field('Demandas simultâneas','max_concurrent',p.max_concurrent||2,'','number')+field('Limite de ciclos de correção','max_iterations',p.max_iterations||3,'','number')+'</div>'+
     field('Tempo limite por etapa (minutos)','stage_timeout_minutes',p.stage_timeout_minutes||45,'','number')+
@@ -361,6 +368,12 @@ function productForm(p={}){
     // The complete list of names goes every time; values only when typed (write-only).
     data.test_env=[];data.test_env_values={};
     for(const row of $$('.env-row',form)){const name=$('[name=env_name]',row).value.trim(),value=$('[name=env_value]',row).value;if(!name)continue;data.test_env.push(name);if(value)data.test_env_values[name]=value;}
+    // Webhook: write-only, empty keeps the current one. All states checked go as none (= all).
+    const states=fd.getAll('notify_state');delete data.notify_state;
+    if(!states.length)throw new Error('Marque ao menos um estado que avisa.');
+    data.notify_states=states.length===noticeStates.length?[]:states;
+    data.notify_webhook=String(fd.get('notify_webhook')||'').trim();data.notify_webhook_remove=fd.has('notify_webhook_remove');
+    if(data.notify_webhook&&data.notify_webhook_remove)throw new Error('Informe um webhook novo ou marque a remoção, não os dois.');
     await send('/products'+(p.id?'/'+p.id:''),data,p.id?'PUT':'POST');toast('Produto salvo.');
   });
   const bind=()=>$$('[data-remove-check]',modal).forEach(b=>b.onclick=()=>b.closest('.check-row').remove());
@@ -368,6 +381,9 @@ function productForm(p={}){
   const bindEnv=()=>$$('[data-remove-env]',modal).forEach(b=>b.onclick=()=>b.closest('.env-row').remove());
   $('#add-env').onclick=()=>{$('#env-rows').insertAdjacentHTML('beforeend',envRow());bindEnv()};bindEnv();
   if(p.id)$('[name=repo_url]',modal).readOnly=true;
+  const test=$('#notify-test');
+  if(test)test.onclick=async()=>{const out=$('#notify-test-result');test.disabled=true;out.textContent='Enviando…';
+    try{const r=await send('/products/'+encodeURIComponent(p.id)+'/notify/test',{});out.textContent=`Aviso de teste enviado pelo webhook ${r.destination==='produto'?'do produto':'da instalação'}.`}catch(err){out.textContent=err.message}finally{test.disabled=false}};
 }
 function agentForm(a={}){
   formDialog(a.id?'Configurar agente':'Cadastrar agente','Cada cadastro representa uma conta independente do seu time.',
@@ -461,11 +477,11 @@ function drawBoard(){
   if(focused&&!document.activeElement?.closest?.('[data-card]'))$(`[data-card="${CSS.escape(focused)}"]`,root)?.focus({preventScroll:true});
   tick();
 }
-const eventTitles={awaiting_approval:'Proposta aguardando aprovação',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa'};
-const eventIcons={awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert'};
+const eventTitles={awaiting_approval:'Proposta aguardando aprovação',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',error:'Erro',waiting:'Aguardando conta',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado'};
+const eventIcons={awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',error:'alert',waiting:'clock',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 function eventItem(e){
-  let text=esc(e.message),tone=['error','cycle_limit'].includes(e.kind)?'failed':['rework','vm_retry','awaiting_approval','rule_blocked','rule_flag'].includes(e.kind)?'warn':'';
+  let text=esc(e.message),tone=['error','cycle_limit'].includes(e.kind)?'failed':['rework','vm_retry','awaiting_approval','rule_blocked','rule_flag','notice_failed'].includes(e.kind)?'warn':'';
   if(e.kind==='pr_open')text=`<a href="${esc(safeURL(e.message))}" target="_blank" rel="noopener noreferrer">${esc(e.message)}</a>`;
   if(e.kind==='check'){const m=/^(.*): (true|false)$/.exec(e.message);if(m){text=`${esc(m[1])} · ${m[2]==='true'?'passou':'falhou'}`;tone=m[2]==='true'?'ok':'failed';}}
   const human=['control','priority','edited','cycles','limits','proposal_approved','proposal_returned','rule_accepted','converted'].includes(e.kind);

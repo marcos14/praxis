@@ -19,6 +19,8 @@ services:
       ORCH_MAX_VMS: ${ORCH_MAX_VMS:-2}
       ORCH_VM_CHANNEL: ${ORCH_VM_CHANNEL:-session}
       ORCH_VM_HANG_MINUTES: ${ORCH_VM_HANG_MINUTES:-5}
+      # Avisos: webhook do Google Chat dos produtos sem webhook próprio (segredo). Vazio desativa.
+      ORCH_NOTIFY_WEBHOOK: ${ORCH_NOTIFY_WEBHOOK:-}
     volumes:
       - "${ORCH_HOST_DATA_DIR:?Defina ORCH_HOST_DATA_DIR com o caminho absoluto de data}:/data"
       - /var/run/docker.sock:/var/run/docker.sock

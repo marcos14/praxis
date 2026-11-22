@@ -80,7 +80,19 @@ type Product struct {
 	// (a JSON object) in the vault under TestEnvID and are never returned.
 	TestEnv   []string `json:"test_env"`
 	TestEnvID string   `json:"test_env_id,omitempty"`
+	// NotifyWebhookID is the vault ID of the product's webhook for notices (the URL holds the
+	// key of the space and is never returned); empty: the installation default, if any.
+	NotifyWebhookID string `json:"notify_webhook_id,omitempty"`
+	// NotifyStates lists the NoticeKinds that send a notice; empty means all of them.
+	NotifyStates []string `json:"notify_states,omitempty"`
 }
+
+// NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman),
+// in the order the panel shows them; each one can send a notice.
+var NoticeKinds = []string{AwaitingApproval, RuleBlocked, "cycle_limit", "error", "pr_open"}
+
+// NoticeNames are the NoticeKinds in business language, in notices and in the panel.
+var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", "cycle_limit": "Limite de ciclos atingido", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge"}
 type Agent struct {
 	ID            string  `json:"id"`
 	Name          string  `json:"name"`
@@ -484,6 +496,21 @@ func ValidateProduct(p *Product) error {
 	// Clients iterate this map: never hand them null.
 	if p.StageHarness == nil {
 		p.StageHarness = map[Stage]string{}
+	}
+	states := []string{}
+	for _, k := range NoticeKinds {
+		if Contains(p.NotifyStates, k) {
+			states = append(states, k)
+		}
+	}
+	for _, k := range p.NotifyStates {
+		if !Contains(NoticeKinds, k) {
+			return errors.New("estado de aviso inválido: " + k)
+		}
+	}
+	p.NotifyStates = nil
+	if len(states) > 0 && len(states) < len(NoticeKinds) {
+		p.NotifyStates = states
 	}
 	return Routing(p.StageHarness)
 }

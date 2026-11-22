@@ -82,6 +82,11 @@ func (v *Vault) Get(id string) (string, error) {
 	b, err := v.aead.Open(nil, sealed[:n], sealed[n:], []byte(id))
 	return string(b), err
 }
+// Delete removes a secret; an empty or unknown ID is not an error.
+func (v *Vault) Delete(id string) error {
+	_, err := v.s.DB.Exec("DELETE FROM secrets WHERE id=?", id)
+	return err
+}
 func Hash(s string) string { b := sha256.Sum256([]byte(s)); return hex.EncodeToString(b[:]) }
 func Token() string {
 	b := make([]byte, 32)

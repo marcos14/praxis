@@ -1,0 +1,178 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"github.com/junsoft/orquestrador-harness/internal/core"
+	"github.com/junsoft/orquestrador-harness/internal/notify"
+	"github.com/junsoft/orquestrador-harness/internal/security"
+	"strings"
+	"time"
+)
+
+// noticeTimeout bounds one send; noticeGrace is how long the shutdown waits for the notices in
+// flight before cancelling them. Tests shorten both.
+var noticeTimeout, noticeGrace = 10 * time.Second, 5 * time.Second
+
+// maxNoticeReason bounds the reason in a notice, in characters.
+const maxNoticeReason = 1000
+
+// noticeStages are the stages as the panel names them.
+var noticeStages = map[core.Stage]string{core.Analysis: "Análise de produto", core.Development: "Desenvolvimento", core.Testing: "Testes independentes", core.Review: "Homologação", core.Publish: "Pull request"}
+
+var noticeKinds = map[string]string{core.Bug: "Correção", core.Improvement: "Melhoria"}
+
+// ErrNoWebhook: neither the product nor the installation has a webhook for notices.
+var ErrNoWebhook = errors.New("nenhum webhook de avisos configurado neste produto nem na instalação (ORCH_NOTIFY_WEBHOOK)")
+
+// currentProduct is the product registration as it is now; a demand keeps its frozen copy only
+// as a fallback. Notices follow the current registration, like the Git credential and the test
+// environment: a webhook changed now applies to demands in progress.
+func (e *Engine) currentProduct(d core.Demand) core.Product {
+	var p core.Product
+	if e.Store.Get("product", d.ProductID, &p) != nil {
+		return d.Product
+	}
+	return p
+}
+
+// webhook returns the product's own webhook or, without one, the installation default (own
+// false); "" when there is none.
+func (e *Engine) webhook(p core.Product) (hook string, own bool, err error) {
+	if p.NotifyWebhookID == "" {
+		return e.NotifyDefault, false, nil
+	}
+	if hook, err = e.Vault.Get(p.NotifyWebhookID); err != nil {
+		return "", true, errors.New("webhook de avisos do produto indisponível no cofre")
+	}
+	return hook, true, nil
+}
+
+// notice sends the notice of a transition recorded by waitHuman, once per transition. The
+// configuration is read here, from the local store; the send runs in the background, outside
+// the engine lock and with its own time limit, and its result is a timeline event. A failed
+// notice never changes the demand.
+func (e *Engine) notice(d core.Demand, kind, reason string) {
+	p := e.currentProduct(d)
+	if len(p.NotifyStates) > 0 && !core.Contains(p.NotifyStates, kind) {
+		return
+	}
+	label := core.NoticeNames[kind]
+	hook, _, err := e.webhook(p)
+	if err != nil {
+		e.Store.Event(d.ID, "notice_failed", fmt.Sprintf("Aviso de “%s” não enviado: %s.", label, err))
+		return
+	}
+	if hook == "" {
+		return
+	}
+	secrets := []string{hook, e.NotifyDefault}
+	if env, err := e.testEnv(&d); err == nil {
+		secrets = append(secrets, env.Values()...)
+	}
+	text := security.Redact(noticeText(d, p.Name, kind, reason, e.PublicURL), secrets...)
+	e.deliver(d.ID, label, notify.GoogleChat{URL: hook, Client: e.NotifyClient}, text, secrets)
+}
+
+// deliver sends one notice in the background and records the result in the demand's timeline,
+// without the destination. After the shutdown began (stopNotices), nothing more is sent.
+func (e *Engine) deliver(demandID, label string, s notify.Sender, text string, secrets []string) {
+	e.noticeMu.Lock()
+	defer e.noticeMu.Unlock()
+	if e.noticeStop {
+		e.Store.Event(demandID, "notice_failed", fmt.Sprintf("Aviso de “%s” não enviado: o controlador está encerrando.", label))
+		return
+	}
+	e.noticeWG.Add(1)
+	go func() {
+		defer e.noticeWG.Done()
+		ctx, cancel := context.WithTimeout(e.noticeCtx, noticeTimeout)
+		defer cancel()
+		if err := s.Send(ctx, text); err != nil {
+			e.Store.Event(demandID, "notice_failed", security.Redact(fmt.Sprintf("Aviso de “%s” não enviado pelo webhook: %s.", label, err), secrets...))
+			return
+		}
+		e.Store.Event(demandID, "notice_sent", fmt.Sprintf("Aviso de “%s” enviado pelo webhook.", label))
+	}()
+}
+
+// stopNotices waits up to noticeGrace for the notices in flight, then cancels them and waits for
+// them to record their result: the store is still open, and the shutdown never hangs on a slow
+// destination. Later notices are not sent.
+func (e *Engine) stopNotices() {
+	e.noticeMu.Lock()
+	e.noticeStop = true
+	e.noticeMu.Unlock()
+	done := make(chan struct{})
+	go func() { e.noticeWG.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(noticeGrace):
+		e.noticeCancel()
+		<-done
+	}
+}
+
+// TestNotice sends a test message to the webhook the product's notices go to: its own or, without
+// one, the installation default. It returns which one ("produto" or "instalação"). The send
+// happens in the request, outside the engine lock, with the same time limit as a notice.
+func (e *Engine) TestNotice(ctx context.Context, productID, by string) (string, error) {
+	var p core.Product
+	if err := e.Store.Get("product", productID, &p); err != nil {
+		return "", err
+	}
+	hook, own, err := e.webhook(p)
+	if err != nil {
+		return "", err
+	}
+	if hook == "" {
+		return "", ErrNoWebhook
+	}
+	destination := map[bool]string{true: "produto", false: "instalação"}[own]
+	states := "todos"
+	if len(p.NotifyStates) > 0 {
+		names := []string{}
+		for _, k := range p.NotifyStates {
+			names = append(names, core.NoticeNames[k])
+		}
+		states = strings.Join(names, ", ")
+	}
+	text := fmt.Sprintf("*Aviso de teste* do Orquestrador Harness\nProduto: %s\nEnviado por %s pelo cadastro do produto (webhook do %s).\nEstados que avisam: %s.", notify.Plain(p.Name), notify.Plain(by), destination, states)
+	ctx, cancel := context.WithTimeout(ctx, noticeTimeout)
+	defer cancel()
+	err = notify.GoogleChat{URL: hook, Client: e.NotifyClient}.Send(ctx, text)
+	result := "enviado"
+	if err != nil {
+		err = errors.New(security.Redact(err.Error(), hook, e.NotifyDefault))
+		result = "falhou: " + err.Error()
+	}
+	e.Store.Event("", "notice_test", fmt.Sprintf("%s · %s · aviso de teste (webhook do %s) %s", by, p.Name, destination, result))
+	return destination, err
+}
+
+// noticeText is the plain text of a notice: state, title, product, kind, stage, reason and the
+// link to the demand page (its ID when ORCH_PUBLIC_URL is not set).
+func noticeText(d core.Demand, product, kind, reason, public string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "*%s*: %s\n", core.NoticeNames[kind], notify.Plain(d.Title))
+	b.WriteString("Produto: " + notify.Plain(product))
+	if k := noticeKinds[d.Kind]; k != "" {
+		b.WriteString(" · Tipo: " + k)
+	}
+	if s := noticeStages[d.Stage]; s != "" {
+		b.WriteString(" · Etapa: " + s)
+	}
+	reason = notify.Clip(strings.TrimSpace(notify.Plain(reason)), maxNoticeReason)
+	if kind == "pr_open" {
+		b.WriteString("\nPR/MR: " + reason)
+	} else if reason != "" {
+		b.WriteString("\nMotivo: " + reason)
+	}
+	if public = strings.TrimRight(public, "/"); public != "" {
+		fmt.Fprintf(&b, "\n<%s/#/demands/%s|Abrir a demanda>", public, d.ID)
+	} else {
+		b.WriteString("\nDemanda: " + d.ID)
+	}
+	return b.String()
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/junsoft/orquestrador-harness/internal/engine"
 	"github.com/junsoft/orquestrador-harness/internal/forge"
 	"github.com/junsoft/orquestrador-harness/internal/gitops"
+	"github.com/junsoft/orquestrador-harness/internal/notify"
 	"github.com/junsoft/orquestrador-harness/internal/runner"
 	"github.com/junsoft/orquestrador-harness/internal/security"
 	"github.com/junsoft/orquestrador-harness/internal/store"
@@ -71,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/products", s.auth("", http.HandlerFunc(s.products)))
 	m.Handle("POST /api/v1/products", s.auth("admin", http.HandlerFunc(s.saveProduct)))
 	m.Handle("PUT /api/v1/products/{id}", s.auth("admin", http.HandlerFunc(s.saveProduct)))
+	m.Handle("POST /api/v1/products/{id}/notify/test", s.auth("admin", http.HandlerFunc(s.testNotice)))
 	m.Handle("GET /api/v1/agents", s.auth("admin", http.HandlerFunc(s.agents)))
 	m.Handle("POST /api/v1/agents", s.auth("admin", http.HandlerFunc(s.saveAgent)))
 	m.Handle("PUT /api/v1/agents/{id}", s.auth("admin", http.HandlerFunc(s.saveAgent)))
@@ -221,13 +223,28 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		core.Product
 		Credential    string            `json:"credential"`
 		TestEnvValues map[string]string `json:"test_env_values"` // write-only; see saveTestEnv
+		// The webhook for notices is write-only too: empty keeps the current one, remove clears it.
+		NotifyWebhook       string `json:"notify_webhook"`
+		NotifyWebhookRemove bool   `json:"notify_webhook_remove"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
+	in.NotifyWebhook = strings.TrimSpace(in.NotifyWebhook)
+	if in.NotifyWebhook != "" {
+		err := notify.ValidateGoogleChat(in.NotifyWebhook)
+		if err == nil && in.NotifyWebhookRemove {
+			err = errors.New("informe um webhook novo ou peça a remoção, não os dois")
+		}
+		if err != nil {
+			problem(w, 400, err)
+			return
+		}
+	}
 	p := in.Product
 	p.ID = r.PathValue("id")
 	p.CredentialID = ""
+	p.NotifyWebhookID = ""
 	p.CreatedAt = core.Now()
 	var old core.Product
 	if p.ID != "" {
@@ -237,6 +254,7 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		p.CreatedAt = old.CreatedAt
 		p.CredentialID = old.CredentialID
+		p.NotifyWebhookID = old.NotifyWebhookID
 		if p.RepoURL != old.RepoURL {
 			problem(w, 400, errors.New("repositório é imutável; cadastre outro produto para trocar a origem"))
 			return
@@ -262,12 +280,41 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		p.CredentialID = id
 	}
+	if in.NotifyWebhook != "" {
+		id, err := s.Vault.Put(p.NotifyWebhookID, in.NotifyWebhook)
+		if err != nil {
+			problem(w, 500, err)
+			return
+		}
+		p.NotifyWebhookID = id
+	} else if in.NotifyWebhookRemove {
+		p.NotifyWebhookID = ""
+	}
 	if err := s.Store.Put("product", p.ID, p); err != nil {
 		problem(w, 500, err)
 		return
 	}
+	if old.NotifyWebhookID != "" && p.NotifyWebhookID == "" {
+		s.Vault.Delete(old.NotifyWebhookID)
+	}
 	s.Store.Event("", "product_saved", who(r).Name+" · "+p.Name)
 	respond(w, 200, p)
+}
+
+// testNotice sends a test message to the webhook the product's notices go to and answers with
+// the result; neither the response nor the event carries the URL.
+func (s *Server) testNotice(w http.ResponseWriter, r *http.Request) {
+	destination, err := s.Engine.TestNotice(r.Context(), r.PathValue("id"), who(r).Name)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		problem(w, 404, errors.New("produto não encontrado"))
+	case errors.Is(err, engine.ErrNoWebhook):
+		problem(w, 409, err)
+	case err != nil:
+		problem(w, 502, err)
+	default:
+		respond(w, 200, map[string]any{"ok": true, "destination": destination})
+	}
 }
 func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 	as, err := store.List[core.Agent](s.Store, "agent")
