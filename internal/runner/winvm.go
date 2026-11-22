@@ -50,7 +50,6 @@ type WinVM struct {
 	// Launch boots a VM and returns its command channel. Tests replace it.
 	Launch func(ctx context.Context, name, image string, share Share) (Guest, func(), error)
 	mu     sync.Mutex
-	kvm    bool
 }
 
 const (
@@ -184,19 +183,17 @@ func (w *WinVM) host(p string) (string, error) {
 	return (&Docker{Root: w.Root, HostRoot: w.HostRoot}).host(p)
 }
 
-// Docker Desktop ships KVM as a module that is not loaded on its own.
+// Docker Desktop ships KVM as a module that is not loaded on its own, and unloads it with the
+// engine: its resource saver stops the Linux VM after some minutes without containers (a long
+// snapshot between two stages is enough). So the check runs before every VM, never once.
 func (w *WinVM) ensureKVM(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.kvm {
-		return nil
-	}
 	probe := "test -e /dev/kvm || modprobe kvm_amd 2>/dev/null || modprobe kvm_intel 2>/dev/null; test -e /dev/kvm && echo ok"
 	out, _ := exec.CommandContext(ctx, "docker", "run", "--rm", "--privileged", "--pid=host", "alpine", "nsenter", "-t", "1", "-m", "--", "sh", "-c", probe).Output()
 	if !strings.Contains(string(out), "ok") {
 		return errors.New("KVM indisponível no host Docker; verifique a virtualização na BIOS")
 	}
-	w.kvm = true
 	return nil
 }
 

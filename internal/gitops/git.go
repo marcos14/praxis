@@ -177,47 +177,10 @@ func Snapshot(ctx context.Context, workspace, sha, dest string) (string, error) 
 	if err := os.MkdirAll(dest, 0777); err != nil {
 		return "", err
 	}
-	b, err := Run(ctx, workspace, "", "", nil, "archive", "--format=tar", sha)
-	if err != nil {
+	// The archive is read while git writes it: a large product (tens of thousands of files,
+	// gigabytes) must not sit whole in the controller's memory.
+	if err = archive(ctx, workspace, sha, func(r io.Reader) error { return extract(tar.NewReader(r), dest) }); err != nil {
 		return "", err
-	}
-	tr := tar.NewReader(bytes.NewReader(b))
-	for {
-		h, e := tr.Next()
-		if e == io.EOF {
-			break
-		}
-		if e != nil {
-			return "", e
-		}
-		clean := filepath.Clean(filepath.FromSlash(h.Name))
-		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
-			return "", errors.New("caminho inválido no snapshot")
-		}
-		file := filepath.Join(dest, clean)
-		switch h.Typeflag {
-		case tar.TypeXGlobalHeader, tar.TypeXHeader:
-			continue
-		case tar.TypeDir:
-			if err = os.MkdirAll(file, 0777); err != nil {
-				return "", err
-			}
-		case tar.TypeReg:
-			if err = os.MkdirAll(filepath.Dir(file), 0777); err != nil {
-				return "", err
-			}
-			f, e := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_EXCL, os.FileMode(h.Mode)|0666)
-			if e != nil {
-				return "", e
-			}
-			_, e = io.Copy(f, tr)
-			f.Close()
-			if e != nil {
-				return "", e
-			}
-		default:
-			return "", fmt.Errorf("snapshot contém link ou tipo não suportado: %s", h.Name)
-		}
 	}
 	if _, err = Run(ctx, dest, "", "", nil, "init", "--initial-branch=stage"); err != nil {
 		return "", err
@@ -242,6 +205,77 @@ func Snapshot(ctx context.Context, workspace, sha, dest string) (string, error) 
 		return "", err
 	}
 	return Head(ctx, dest)
+}
+// archive runs git archive of sha and hands its output to read as a stream.
+func archive(ctx context.Context, workspace, sha string, read func(io.Reader) error) error {
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.longpaths=true", "archive", "--format=tar", sha)
+	cmd.Dir = workspace
+	cmd.Env = Environment()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	if err = read(out); err != nil {
+		// The reader gave up: git must not stay blocked on a full pipe.
+		cmd.Process.Kill()
+		cmd.Wait()
+		return err
+	}
+	// tar ends before the padding git still writes: without draining it, git blocks on a
+	// full pipe and Wait never returns.
+	io.Copy(io.Discard, out)
+	if err = cmd.Wait(); err != nil {
+		return fmt.Errorf("git archive: %s", strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+// extract writes the regular files and directories of a tar under dest; links, devices and
+// paths that leave dest are refused.
+func extract(tr *tar.Reader, dest string) error {
+	var err error
+	for {
+		h, e := tr.Next()
+		if e == io.EOF {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		clean := filepath.Clean(filepath.FromSlash(h.Name))
+		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
+			return errors.New("caminho inválido no snapshot")
+		}
+		file := filepath.Join(dest, clean)
+		switch h.Typeflag {
+		case tar.TypeXGlobalHeader, tar.TypeXHeader:
+			continue
+		case tar.TypeDir:
+			if err = os.MkdirAll(file, 0777); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err = os.MkdirAll(filepath.Dir(file), 0777); err != nil {
+				return err
+			}
+			f, e := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_EXCL, os.FileMode(h.Mode)|0666)
+			if e != nil {
+				return e
+			}
+			_, e = io.Copy(f, tr)
+			f.Close()
+			if e != nil {
+				return e
+			}
+		default:
+			return fmt.Errorf("snapshot contém link ou tipo não suportado: %s", h.Name)
+		}
+	}
 }
 // WindowsBuildOutput lists files Delphi, MSBuild and Visual Studio generate while building.
 var WindowsBuildOutput = []string{"__history/", "__recovery/", "*.dcu", "*.dcp", "*.bpl", "*.drc", "*.map", "*.rsm", "*.tds", "*.obj", "*.o", "*.pdb", "*.ilk", "*.exe", "*.dll", "*.local", "*.identcache", "*.tvsconfig", "*.dsk", "*.stat", "*.~*", "Win32/", "Win64/", "bin/", "obj/"}
