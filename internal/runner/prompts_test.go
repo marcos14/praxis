@@ -49,7 +49,7 @@ func TestBugBusinessRulePrompts(t *testing.T) {
 	analysis := &core.Report{Summary: "segredo do resumo", Plan: []string{"Fase 1 - segredo do plano"}, BusinessRule: &core.BusinessRule{Changes: core.RuleNo, CurrentRule: "desconto máximo de 10%", Source: "manual de vendas", Change: "não muda"}}
 	common := []string{"business_rule", "\"uncertain\"", "current_rule", "source", "Mudança de regra é alterar o resultado esperado para entradas válidas, validações, valores padrão, permissões, fórmulas, fluxos ou mensagens que expressam política", "ORIENTAÇÃO DO REPOSITÓRIO", "Na dúvida, \"uncertain\""}
 	a := Prompt(d, core.Analysis, nil)
-	for _, want := range append(common, "Antes de qualquer desenvolvimento", "bloqueia a demanda antes do desenvolvimento", "Falta de certeza não equivale a \"no\"", "sem a declaração completa é recusada", "o próprio pedido", "Não use changes_requested nesta etapa") {
+	for _, want := range append(common, "Antes de qualquer desenvolvimento", "bloqueia a demanda antes do desenvolvimento", "Falta de certeza não equivale a \"no\"", "sem a declaração completa é recusada", "O pedido sozinho não prova a regra", "se só o pedido a afirma, diga isso", "Não use changes_requested nesta etapa") {
 		if !strings.Contains(a, want) {
 			t.Fatal("analysis missing", want, a)
 		}

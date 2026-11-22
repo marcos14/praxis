@@ -8,10 +8,10 @@ import (
 
 // ruleCriterion is the general criterion of the platform for what a business rule change is;
 // the criterion of each product comes from the repository guidance.
-const ruleCriterion = "\nCritério: correção é fazer o código cumprir a regra que já existe (documentada, testada, coerente no resto do sistema ou dita no pedido). Mudança de regra é alterar o resultado esperado para entradas válidas, validações, valores padrão, permissões, fórmulas, fluxos ou mensagens que expressam política. Quando a seção ORIENTAÇÃO DO REPOSITÓRIO deste prompt disser o que é regra de negócio neste produto, use esse critério. Na dúvida, \"uncertain\"."
+const ruleCriterion = "\nCritério: correção é fazer o código cumprir uma regra que já existe e que você consegue mostrar fora do pedido: documentação, testes, orientação do repositório ou comportamento coerente no resto do sistema. O pedido sozinho não prova a regra: quando só ele afirma como deveria ser (\"deveria exigir\", \"o certo é\"), o que se pede é mudar a regra, e a resposta é \"yes\" ou \"uncertain\", por menor que a mudança pareça. Mudança de regra é alterar o resultado esperado para entradas válidas, validações, valores padrão, permissões, fórmulas, fluxos ou mensagens que expressam política. Quando a seção ORIENTAÇÃO DO REPOSITÓRIO deste prompt disser o que é regra de negócio neste produto, use esse critério. Na dúvida, \"uncertain\"."
 
 // ruleFields describes the fields of the business_rule object of the report.
-const ruleFields = "\n- changes: \"no\", \"yes\" ou \"uncertain\";\n- current_rule: a regra como é hoje;\n- source: de onde ela vem (documento, teste, comportamento coerente em outras rotinas, o próprio pedido);\n- change: o que muda na regra, ou por que não muda."
+const ruleFields = "\n- changes: \"no\", \"yes\" ou \"uncertain\";\n- current_rule: a regra como é hoje;\n- source: de onde ela vem, fora do pedido (documento, teste, orientação do repositório, comportamento coerente em outras rotinas); se só o pedido a afirma, diga isso;\n- change: o que muda na regra, ou por que não muda."
 
 // bugAnalysisRuleNote asks the analysis of a bug whether the fix changes a business rule,
 // before any development is spent.
