@@ -131,7 +131,7 @@ o robô de testes tiram ficam na execução, em "Imagens da execução".
 *Print tirado pelo robô de testes dentro da VM descartável, durante os testes independentes de
 uma demanda do produto Livros.*
 
-### Produtos, agentes e integrações
+### Produtos, agentes, integrações e usuários
 
 ![Formulário Configurar produto na seção Ambiente e verificações obrigatórias: plataforma Linux (container), imagem Docker de execução, instruções do produto e a primeira verificação obrigatória](docs/img/produto.png)
 
@@ -141,11 +141,19 @@ obrigatórias.*
 Na administração ficam o cadastro dos **produtos** (repositório, branches, provedor de PR,
 plataforma, verificações obrigatórias, limites e avisos), das **contas de agente** (Claude Code
 por token da assinatura ou chave de API; Codex pela sessão de login ou chave de API) e das
-**integrações** (chaves de acesso para os sistemas que usam a API) e dos **usuários** e seus
-**papéis**: cada pessoa entra com e-mail e senha e só vê e faz o que as permissões do papel
-dela liberam (gerenciar usuários, produtos, agentes ou chaves; abrir, conduzir ou decidir
-demandas; assistir à tela). Credenciais são só escritas: o painel e a API
-nunca as devolvem.
+**integrações** (chaves de acesso para os sistemas que usam a API). Credenciais são só
+escritas: o painel e a API nunca as devolvem.
+
+![Página Usuários e papéis: lista de usuários com e-mail, papel, situação e último acesso, e a lista de papéis com as permissões de cada um](docs/img/usuarios.png)
+
+*Usuários e papéis (dados de exemplo): cada pessoa tem um papel, e o papel reúne as
+permissões.*
+
+Cada pessoa entra com e-mail e senha e só vê e faz o que as permissões do papel dela
+liberam: gerenciar usuários, produtos, agentes ou chaves; abrir, conduzir ou decidir
+demandas; assistir à tela. Há quatro papéis prontos (Administrador, Gestor, Solicitante e
+Leitor) e é possível criar outros marcando as permissões. Ninguém concede uma permissão que
+não tem.
 
 Quando uma demanda passa a esperar uma pessoa (proposta para aprovar, correção bloqueada,
 limite de ciclos, falha ou PR aberto), o Praxis 2 pode avisar um espaço do Google Chat, com o

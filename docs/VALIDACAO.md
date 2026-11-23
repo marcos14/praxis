@@ -596,6 +596,32 @@ Linux real; o firewall do Ubuntu; o roteiro do PRODUCAO.md seguido por uma pesso
 seções 5 e 6 do guia (painel e skill preparar-produto) descrevem recursos já validados
 acima, mas o texto em si não foi executado passo a passo.
 
+## Usuários, papéis e permissões; módulo sem o nome da parceira (2026-11-22)
+
+Controle de acesso por usuários, papéis e permissões (AGENTS.md, decisão 26) e troca do
+caminho do módulo Go para `github.com/marcos14/praxis`, com as menções à parceira reduzidas
+à linha de autoria do README e à regra do AGENTS.md.
+
+| Verificação | Resultado |
+|---|---|
+| `go vet ./...` e `go test ./...` com o código final | Aprovados |
+| Testes novos de API: login por senha (certo, errado, desativado, inexistente, limite de tentativas), troca de senha e senha provisória, matriz permissão × rota (29 rotas; cada permissão sozinha abre só as dela; Leitor só lê), papéis e usuários (códigos de erro), sem escalada, sem se trancar para fora, proteção de si mesmo, chave com papel próprio | Aprovados |
+| Banco criado antes dos papéis (esquema anterior, uma chave de cada papel e uma sessão) aberto pelo código novo | Chaves e sessão continuam valendo; papéis criados; o Administrador volta se for apagado |
+| Roteiro do painel num controlador novo com o binário final (Playwright, Chrome): entrada por chave e por senha, cinco usuários, papel próprio, troca obrigatória, menu e ações por permissão para Leitor, Solicitante, Gestor e papel próprio, mensagens de erro do servidor, chave com papel próprio, "Trocar senha", viewport de celular | 103 verificações aprovadas, sem erro de console nem de script. Na primeira passada uma falhou porque o roteiro lia a lista antes de ela ser redesenhada; corrigido no roteiro, o painel não mudou |
+| Conferência por HTTP no mesmo controlador | Gestor: 200 em demandas e agentes, 403 em usuários, chaves e criação de papel; usuário desativado e senha errada: 401; cookie de usuário enviado como Bearer: 401 |
+| TestDockerPipeline, TestDockerPipelineInputs e TestDockerBrowserGate com as imagens reconstruídas | Aprovados |
+| test/controller.ps1 (controlador em Docker, imagem nova) | Quatro etapas aprovadas e bloqueio esperado na publicação |
+| TestScreenRealBrowser com test/screen-web.cjs (entrada pelo painel no modo de chave; chave com papel Solicitante, que tem `screen.view`) | Aprovado: tela da etapa e do gate, 31 quadros, entrada pelo painel recusada |
+| TestScreenRealVM com test/screen.cjs na imagem delphi12-v3 | Aprovado: "Ver tela" em Time, Quadro e demanda; entrada pelo painel recusada; o gate contou só o controle positivo direto no VNC (3 teclas, 1 clique) |
+| Instalação de trabalho: banco copiado para data/backup-antes-rbac, binário trocado, controlador reiniciado | Mesmas 21 demandas, 3 produtos e 3 agentes; a chave existente entra como Administrador; quatro papéis de fábrica; nenhum usuário; painel percorrido sem erro, só leitura |
+
+Não verificado: aprovar e devolver proposta e decidir regra de negócio pelo painel com um
+usuário de papel restrito (as rotas estão na matriz de permissões, mas o roteiro do painel
+não levou uma demanda até esses estados); "Ver tela" recusado para o Leitor numa tela real
+(a rota está na matriz; no painel só foi conferido que o botão depende da permissão);
+test/controller.sh e os scripts de Linux depois dessas mudanças (não tocam no controle de
+acesso; o equivalente em PowerShell foi repetido); uso por várias pessoas ao mesmo tempo.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
