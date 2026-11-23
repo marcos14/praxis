@@ -55,9 +55,10 @@ func TestScreenRealBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The watcher key (file viewer-token.txt) needs screen.view, which the reader role lacks.
 	for _, role := range []string{"admin", "viewer"} {
 		token := security.Token()
-		s.DB.Exec("INSERT INTO tokens(id,name,hash,role,created) VALUES(?,?,?,?,?)", core.ID(), "Teste da tela web ("+role+")", security.Hash(token), role, core.Now())
+		s.DB.Exec("INSERT INTO tokens(id,name,hash,role,created) VALUES(?,?,?,?,?)", core.ID(), "Teste da tela web ("+role+")", security.Hash(token), map[string]string{"admin": "admin", "viewer": "requester"}[role], core.Now())
 		if err := os.WriteFile(filepath.Join(data, role+"-token.txt"), []byte(token+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}

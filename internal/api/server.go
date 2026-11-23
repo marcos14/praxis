@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -16,7 +15,6 @@ import (
 	"github.com/marcos14/praxis/internal/security"
 	"github.com/marcos14/praxis/internal/store"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -61,7 +59,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
-func who(r *http.Request) store.Token { return r.Context().Value(authKey{}).(store.Token) }
+func who(r *http.Request) store.Actor { return r.Context().Value(authKey{}).(store.Actor) }
 func (s *Server) Handler() http.Handler {
 	s.attempts = map[string][]time.Time{}
 	m := http.NewServeMux()
@@ -69,39 +67,48 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/v1/session", s.login)
 	m.Handle("DELETE /api/v1/session", s.auth("", http.HandlerFunc(s.logout)))
 	m.Handle("GET /api/v1/me", s.auth("", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { respond(w, 200, who(r)) })))
+	m.Handle("PUT /api/v1/me/password", s.auth("", http.HandlerFunc(s.changePassword)))
+	m.Handle("GET /api/v1/roles", s.auth(core.PermUsers+"|"+core.PermIntegrations, http.HandlerFunc(s.roles)))
+	m.Handle("POST /api/v1/roles", s.auth(core.PermUsers, http.HandlerFunc(s.saveRole)))
+	m.Handle("PUT /api/v1/roles/{id}", s.auth(core.PermUsers, http.HandlerFunc(s.saveRole)))
+	m.Handle("DELETE /api/v1/roles/{id}", s.auth(core.PermUsers, http.HandlerFunc(s.deleteRole)))
+	m.Handle("GET /api/v1/users", s.auth(core.PermUsers, http.HandlerFunc(s.users)))
+	m.Handle("POST /api/v1/users", s.auth(core.PermUsers, http.HandlerFunc(s.saveUser)))
+	m.Handle("PUT /api/v1/users/{id}", s.auth(core.PermUsers, http.HandlerFunc(s.saveUser)))
+	m.Handle("DELETE /api/v1/users/{id}", s.auth(core.PermUsers, http.HandlerFunc(s.deleteUser)))
 	m.Handle("GET /api/v1/products", s.auth("", http.HandlerFunc(s.products)))
-	m.Handle("POST /api/v1/products", s.auth("admin", http.HandlerFunc(s.saveProduct)))
-	m.Handle("PUT /api/v1/products/{id}", s.auth("admin", http.HandlerFunc(s.saveProduct)))
-	m.Handle("POST /api/v1/products/{id}/notify/test", s.auth("admin", http.HandlerFunc(s.testNotice)))
-	m.Handle("GET /api/v1/agents", s.auth("admin", http.HandlerFunc(s.agents)))
-	m.Handle("POST /api/v1/agents", s.auth("admin", http.HandlerFunc(s.saveAgent)))
-	m.Handle("PUT /api/v1/agents/{id}", s.auth("admin", http.HandlerFunc(s.saveAgent)))
+	m.Handle("POST /api/v1/products", s.auth(core.PermProducts, http.HandlerFunc(s.saveProduct)))
+	m.Handle("PUT /api/v1/products/{id}", s.auth(core.PermProducts, http.HandlerFunc(s.saveProduct)))
+	m.Handle("POST /api/v1/products/{id}/notify/test", s.auth(core.PermProducts, http.HandlerFunc(s.testNotice)))
+	m.Handle("GET /api/v1/agents", s.auth(core.PermAgents, http.HandlerFunc(s.agents)))
+	m.Handle("POST /api/v1/agents", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
+	m.Handle("PUT /api/v1/agents/{id}", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
 	m.Handle("GET /api/v1/demands", s.auth("", http.HandlerFunc(s.demands)))
-	m.Handle("POST /api/v1/demands", s.auth("write", http.HandlerFunc(s.createDemand)))
+	m.Handle("POST /api/v1/demands", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.createDemand)))
 	m.Handle("GET /api/v1/demands/{id}", s.auth("", http.HandlerFunc(s.demand)))
-	m.Handle("PUT /api/v1/demands/{id}", s.auth("write", http.HandlerFunc(s.editDemand)))
-	m.Handle("POST /api/v1/demands/{id}/cycles", s.auth("write", http.HandlerFunc(s.moreCycles)))
-	m.Handle("POST /api/v1/demands/{id}/limits", s.auth("write", http.HandlerFunc(s.applyLimits)))
-	m.Handle("POST /api/v1/demands/{id}/proposal/approve", s.auth("write", http.HandlerFunc(s.approveProposal)))
-	m.Handle("POST /api/v1/demands/{id}/proposal/return", s.auth("write", http.HandlerFunc(s.returnProposal)))
+	m.Handle("PUT /api/v1/demands/{id}", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.editDemand)))
+	m.Handle("POST /api/v1/demands/{id}/cycles", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.moreCycles)))
+	m.Handle("POST /api/v1/demands/{id}/limits", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.applyLimits)))
+	m.Handle("POST /api/v1/demands/{id}/proposal/approve", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.approveProposal)))
+	m.Handle("POST /api/v1/demands/{id}/proposal/return", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.returnProposal)))
 	m.Handle("GET /api/v1/demands/{id}/proposal/returns/{rid}/{name}", s.auth("", http.HandlerFunc(s.returnImage)))
-	m.Handle("POST /api/v1/demands/{id}/rule/accept", s.auth("write", http.HandlerFunc(s.acceptRule)))
-	m.Handle("POST /api/v1/demands/{id}/rule/convert", s.auth("write", http.HandlerFunc(s.convertRule)))
+	m.Handle("POST /api/v1/demands/{id}/rule/accept", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.acceptRule)))
+	m.Handle("POST /api/v1/demands/{id}/rule/convert", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.convertRule)))
 	m.Handle("GET /api/v1/demands/{id}/attachment", s.auth("", http.HandlerFunc(s.downloadAttachment)))
-	m.Handle("PUT /api/v1/demands/{id}/attachment", s.auth("write", http.HandlerFunc(s.replaceAttachment)))
-	m.Handle("DELETE /api/v1/demands/{id}/attachment", s.auth("write", http.HandlerFunc(s.removeAttachment)))
+	m.Handle("PUT /api/v1/demands/{id}/attachment", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.replaceAttachment)))
+	m.Handle("DELETE /api/v1/demands/{id}/attachment", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.removeAttachment)))
 	m.Handle("GET /api/v1/limits", s.auth("", http.HandlerFunc(s.limits)))
 	m.Handle("GET /api/v1/board", s.auth("", http.HandlerFunc(s.board)))
 	m.Handle("GET /api/v1/runs/{id}/artifacts", s.auth("", http.HandlerFunc(s.artifacts)))
 	m.Handle("GET /api/v1/runs/{id}/artifacts/{path...}", s.auth("", http.HandlerFunc(s.artifact)))
 	m.Handle("GET /api/v1/runs/{id}/activity", s.auth("", http.HandlerFunc(s.activity)))
 	m.Handle("GET /api/v1/team", s.auth("", http.HandlerFunc(s.team)))
-	m.Handle("GET /api/v1/screens/{id}/frame", s.auth("", http.HandlerFunc(s.screenFrame)))
-	m.Handle("POST /api/v1/demands/{id}/{action}", s.auth("write", http.HandlerFunc(s.control)))
-	m.Handle("GET /api/v1/tokens", s.auth("admin", http.HandlerFunc(s.tokens)))
-	m.Handle("POST /api/v1/tokens", s.auth("admin", http.HandlerFunc(s.createToken)))
-	m.Handle("DELETE /api/v1/tokens/{id}", s.auth("admin", http.HandlerFunc(s.deleteToken)))
-	m.Handle("GET /api/v1/system", s.auth("admin", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	m.Handle("GET /api/v1/screens/{id}/frame", s.auth(core.PermScreen, http.HandlerFunc(s.screenFrame)))
+	m.Handle("POST /api/v1/demands/{id}/{action}", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.control)))
+	m.Handle("GET /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.tokens)))
+	m.Handle("POST /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.createToken)))
+	m.Handle("DELETE /api/v1/tokens/{id}", s.auth(core.PermIntegrations, http.HandlerFunc(s.deleteToken)))
+	m.Handle("GET /api/v1/system", s.auth("", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, map[string]any{"harnesses": []string{"claude", "codex"}, "platforms": []string{"linux", "windows"}, "stages": core.AgentStages, "version": "0.1.0", "execution": "docker", "approval": "pull_request_only"})
 	})))
 	m.Handle("/api/", http.NotFoundHandler())
@@ -128,86 +135,13 @@ func (s *Server) Handler() http.Handler {
 		m.ServeHTTP(w, r)
 	})
 }
-func (s *Server) auth(role string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		value := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		session := false
-		if value == "" {
-			if c, err := r.Cookie("praxis_session"); err == nil {
-				value = c.Value
-				session = true
-			}
-		}
-		if value == "" {
-			problem(w, 401, errors.New("autenticação necessária"))
-			return
-		}
-		t, err := s.Store.Token(security.Hash(value), session)
-		if err != nil {
-			problem(w, 401, errors.New("acesso expirado ou inválido"))
-			return
-		}
-		if (role == "admin" && t.Role != "admin") || (role == "write" && t.Role == "viewer") {
-			problem(w, 403, errors.New("seu acesso não permite esta ação"))
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authKey{}, t)))
-	})
-}
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	now := time.Now()
-	s.loginMu.Lock()
-	recent := []time.Time{}
-	for _, t := range s.attempts[ip] {
-		if now.Sub(t) < 5*time.Minute {
-			recent = append(recent, t)
-		}
-	}
-	if len(recent) >= 10 {
-		s.loginMu.Unlock()
-		problem(w, 429, errors.New("aguarde alguns minutos antes de tentar novamente"))
-		return
-	}
-	s.attempts[ip] = append(recent, now)
-	s.loginMu.Unlock()
-	var in struct {
-		Token string `json:"token"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	t, err := s.Store.Token(security.Hash(in.Token), false)
-	if err != nil {
-		problem(w, 401, errors.New("chave de acesso inválida"))
-		return
-	}
-	s.loginMu.Lock()
-	delete(s.attempts, ip)
-	s.loginMu.Unlock()
-	value := security.Token()
-	_, err = s.Store.DB.Exec("INSERT INTO sessions(hash,token_id,expires) VALUES(?,?,?)", security.Hash(value), t.ID, time.Now().Add(12*time.Hour).UTC().Format(time.RFC3339))
-	if err != nil {
-		problem(w, 500, err)
-		return
-	}
-	http.SetCookie(w, &http.Cookie{Name: "praxis_session", Value: value, Path: "/", HttpOnly: true, Secure: strings.HasPrefix(s.PublicURL, "https://"), SameSite: http.SameSiteStrictMode, MaxAge: 43200})
-	respond(w, 200, t)
-}
-func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie("praxis_session"); err == nil {
-		s.Store.DB.Exec("DELETE FROM sessions WHERE hash=?", security.Hash(c.Value))
-	}
-	http.SetCookie(w, &http.Cookie{Name: "praxis_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	respond(w, 200, map[string]bool{"ok": true})
-}
 func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 	ps, err := store.List[core.Product](s.Store, "product")
 	if err != nil {
 		problem(w, 500, err)
 		return
 	}
-	if who(r).Role != "admin" {
+	if !who(r).Can(core.PermProducts) {
 		out := []map[string]any{}
 		for _, p := range ps {
 			if p.Enabled {
@@ -720,55 +654,6 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		} else {
 			problem(w, 409, err)
 		}
-		return
-	}
-	respond(w, 200, map[string]bool{"ok": true})
-}
-func (s *Server) tokens(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Store.DB.Query("SELECT id,name,role,created FROM tokens ORDER BY created DESC")
-	if err != nil {
-		problem(w, 500, err)
-		return
-	}
-	defer rows.Close()
-	out := []store.Token{}
-	for rows.Next() {
-		var t store.Token
-		rows.Scan(&t.ID, &t.Name, &t.Role, &t.Created)
-		out = append(out, t)
-	}
-	respond(w, 200, out)
-}
-func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name string `json:"name"`
-		Role string `json:"role"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	if in.Name == "" || !core.Contains([]string{"admin", "requester", "viewer"}, in.Role) {
-		problem(w, 400, errors.New("nome e papel válidos são obrigatórios"))
-		return
-	}
-	t := store.Token{ID: core.ID(), Name: in.Name, Role: in.Role, Created: core.Now()}
-	value := security.Token()
-	_, err := s.Store.DB.Exec("INSERT INTO tokens(id,name,hash,role,created) VALUES(?,?,?,?,?)", t.ID, t.Name, security.Hash(value), t.Role, t.Created)
-	if err != nil {
-		problem(w, 500, err)
-		return
-	}
-	respond(w, 201, map[string]any{"token": value, "access": t})
-}
-func (s *Server) deleteToken(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if id == who(r).ID {
-		problem(w, 409, errors.New("não revogue o acesso que está usando"))
-		return
-	}
-	_, err := s.Store.DB.Exec("DELETE FROM tokens WHERE id=?", id)
-	if err != nil {
-		problem(w, 500, err)
 		return
 	}
 	respond(w, 200, map[string]bool{"ok": true})

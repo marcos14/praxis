@@ -127,7 +127,7 @@ func screenFixture(t *testing.T) (*httptest.Server, *store.Store, *runner.Screen
 		t.Fatal(err)
 	}
 	v, _ := security.NewVault(s, dir, "")
-	for _, role := range []string{"admin", "viewer"} {
+	for _, role := range []string{"admin", "requester", "viewer"} {
 		s.DB.Exec("INSERT INTO tokens(id,name,hash,role,created) VALUES(?,?,?,?,?)", role, role, security.Hash(role+"-test-token"), role, core.Now())
 	}
 	hub := &runner.ScreenHub{}
@@ -155,7 +155,7 @@ func frame(t *testing.T, ts *httptest.Server, token, id, after string) *http.Res
 	return res
 }
 
-func TestScreenFramesNeedAccessAndViewerMayWatch(t *testing.T) {
+func TestScreenFramesNeedTheScreenPermission(t *testing.T) {
 	ts, _, hub := screenFixture(t)
 	vnc := newVNCServer(t)
 	remove := hub.Add(runner.ScreenInfo{DemandID: "d1", Kind: "gate", Gate: "Navegação"}, vnc.dial)
@@ -166,7 +166,11 @@ func TestScreenFramesNeedAccessAndViewerMayWatch(t *testing.T) {
 	if res := frame(t, ts, "wrong-token", id, "0"); res.StatusCode != 401 {
 		t.Fatal("frame with invalid token", res.StatusCode)
 	}
-	res := frame(t, ts, "viewer-test-token", id, "0")
+	// Watching needs screen.view: the reader role only reads.
+	if res := frame(t, ts, "viewer-test-token", id, "0"); res.StatusCode != 403 {
+		t.Fatal("frame without screen.view", res.StatusCode)
+	}
+	res := frame(t, ts, "requester-test-token", id, "0")
 	body, _ := io.ReadAll(res.Body)
 	version := res.Header.Get("X-Screen-Version")
 	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/jpeg" || version == "" || version == "0" || res.Header.Get("Cache-Control") != "no-store" {
@@ -181,13 +185,13 @@ func TestScreenFramesNeedAccessAndViewerMayWatch(t *testing.T) {
 		t.Fatal(res.StatusCode)
 	}
 	remove()
-	res = frame(t, ts, "viewer-test-token", id, version)
+	res = frame(t, ts, "requester-test-token", id, version)
 	var out map[string]string
 	json.NewDecoder(res.Body).Decode(&out)
 	if res.StatusCode != 404 || out["state"] != "ended" || !strings.Contains(out["error"], "terminou") {
 		t.Fatal("ended screen", res.StatusCode, out)
 	}
-	if res := frame(t, ts, "viewer-test-token", "unknown", "0"); res.StatusCode != 404 {
+	if res := frame(t, ts, "requester-test-token", "unknown", "0"); res.StatusCode != 404 {
 		t.Fatal(res.StatusCode)
 	}
 }
@@ -253,7 +257,7 @@ func TestScreenFrameOutlivesTheWriteTimeout(t *testing.T) {
 		return nil, errors.New("connection refused")
 	})()
 	start := time.Now()
-	res := frame(t, ts, "viewer-test-token", hub.ForDemand("d1").ID, "0")
+	res := frame(t, ts, "requester-test-token", hub.ForDemand("d1").ID, "0")
 	var out map[string]string
 	json.NewDecoder(res.Body).Decode(&out)
 	if res.StatusCode != 202 || out["state"] != "starting" {

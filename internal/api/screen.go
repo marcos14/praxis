@@ -10,7 +10,7 @@ import (
 
 // Screen of a Windows VM in progress, for watching only. The panel polls JPEG frames; the
 // controller holds the only VNC connection and never forwards input (runner/screen.go).
-// Any authenticated access, viewer included, may watch.
+// Watching needs the screen.view permission.
 
 // frameWait bounds how long a frame request waits for the screen to change: a still
 // desktop costs one short request per frameWait instead of a stream of equal images.

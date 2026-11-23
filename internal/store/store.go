@@ -8,7 +8,6 @@ import (
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
-	"time"
 )
 
 type Store struct{ DB *sql.DB }
@@ -31,7 +30,13 @@ CREATE INDEX IF NOT EXISTS events_demand ON events(demand_id,id);
 CREATE TABLE IF NOT EXISTS tokens(id TEXT PRIMARY KEY,name TEXT NOT NULL,hash TEXT NOT NULL UNIQUE,role TEXT NOT NULL,created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,token_id TEXT NOT NULL,expires TEXT NOT NULL,FOREIGN KEY(token_id) REFERENCES tokens(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS idempotency(key TEXT PRIMARY KEY,request_hash TEXT NOT NULL,demand_id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS roles(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,description TEXT NOT NULL DEFAULT '',permissions TEXT NOT NULL,created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,password TEXT NOT NULL,role_id TEXT NOT NULL REFERENCES roles(id),enabled INTEGER NOT NULL DEFAULT 1,must_change INTEGER NOT NULL DEFAULT 0,created TEXT NOT NULL,last_login TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS user_sessions(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires TEXT NOT NULL);
 PRAGMA user_version=1;`)
+	if err == nil {
+		err = seedRoles(db)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -145,22 +150,4 @@ func (s *Store) Runs(id string) ([]core.Run, error) {
 		}
 	}
 	return out, nil
-}
-
-type Token struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Role    string `json:"role"`
-	Created string `json:"created_at"`
-}
-
-func (s *Store) Token(hash string, session bool) (Token, error) {
-	var t Token
-	var err error
-	if session {
-		err = s.DB.QueryRow("SELECT t.id,t.name,t.role,t.created FROM sessions s JOIN tokens t ON s.token_id=t.id WHERE s.hash=? AND s.expires>?", hash, time.Now().UTC().Format(time.RFC3339)).Scan(&t.ID, &t.Name, &t.Role, &t.Created)
-	} else {
-		err = s.DB.QueryRow("SELECT id,name,role,created FROM tokens WHERE hash=?", hash).Scan(&t.ID, &t.Name, &t.Role, &t.Created)
-	}
-	return t, err
 }

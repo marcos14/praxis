@@ -62,8 +62,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// The initial key (admin role) creates the first user; once there are keys or users, none
+	// is created again, even if every key is revoked later.
 	var count int
-	if err = s.DB.QueryRow("SELECT count(*) FROM tokens").Scan(&count); err != nil {
+	if err = s.DB.QueryRow("SELECT (SELECT count(*) FROM tokens)+(SELECT count(*) FROM users)").Scan(&count); err != nil {
 		return err
 	}
 	if count == 0 {
@@ -71,7 +73,7 @@ func run() error {
 		if len(value) < 24 {
 			return errors.New("PRAXIS_BOOTSTRAP_TOKEN deve ter ao menos 24 caracteres")
 		}
-		_, err = s.DB.Exec("INSERT INTO tokens(id,name,hash,role,created) VALUES(?,?,?,?,?)", core.ID(), "Administrador inicial", security.Hash(value), "admin", core.Now())
+		_, err = s.DB.Exec("INSERT INTO tokens(id,name,hash,role,created) VALUES(?,?,?,?,?)", core.ID(), "Administrador inicial", security.Hash(value), core.AdminRole, core.Now())
 		if err != nil {
 			return err
 		}
