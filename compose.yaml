@@ -26,6 +26,12 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     networks: [default, vms]
     stop_grace_period: 45s
+    # O log do container não cresce sem limite num servidor que fica meses no ar.
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:8095/healthz"]
       interval: 15s

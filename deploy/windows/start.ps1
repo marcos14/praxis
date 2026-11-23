@@ -281,7 +281,9 @@ $envArgs = @()
 if (Test-Path $TplEnv) { $envArgs += '--env-file', $TplEnv }
 $envArgs += '--env-file', $InstEnv
 
-$vars = @{ INSTANCE = $Name; STORAGE_DIR = $Storage; OEM_DIR = $OemDir }
+# IMAGES_DIR entra em /images para a instancia clonada de uma imagem de sobreposicao.
+New-Item -ItemType Directory -Path $Images -Force | Out-Null
+$vars = @{ INSTANCE = $Name; STORAGE_DIR = $Storage; OEM_DIR = $OemDir; IMAGES_DIR = $Images }
 try {
     foreach ($k in $vars.Keys) { Set-Item "env:$k" $vars[$k] }
     Write-Step "Subindo $Container (template: $Template)..."

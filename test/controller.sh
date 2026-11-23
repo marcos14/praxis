@@ -73,6 +73,5 @@ fi
 [ -z "$(campo pr_url)" ] || falha "o teste não pode abrir PR externo"
 aprovadas=$(echo "$DETALHE" | jq '[.runs[] | select(.status == "passed")] | length')
 [ "$aprovadas" = 4 ] || falha "esperava quatro etapas aprovadas; vieram $aprovadas"
-dono=$(docker exec "$NOME" sh -c 'find /data/runs -maxdepth 3 -name workspace 2>/dev/null | head -n 1 | xargs -r stat -c %u:%g')
 echo "PASSOU: controlador em Docker num host Linux, fila, containers de CLI isolados, gates e revisão no mesmo commit."
-echo "Dono da cópia de trabalho das etapas: ${dono:-(já descartada)}. A publicação foi bloqueada de propósito pela falta de credencial Git/PR."
+echo "A publicação foi bloqueada de propósito pela falta de credencial Git/PR; nenhum PR externo nem chamada paga a modelo."
