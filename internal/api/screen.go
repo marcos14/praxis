@@ -2,7 +2,7 @@ package api
 
 import (
 	"errors"
-	"github.com/junsoft/praxis/internal/runner"
+	"github.com/marcos14/praxis/internal/runner"
 	"net/http"
 	"strconv"
 	"time"

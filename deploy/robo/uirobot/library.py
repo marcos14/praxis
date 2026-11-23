@@ -12,7 +12,7 @@
         Então Verificar Lista Contém    ListaClientes    Maria
         [Teardown]    Fechar Aplicação
 
-Derived from junsoft.JunsoftLibrary of the QA team's RobotJunsoft: the keywords keep their
+Derived from the Robot library of the QA team's automation: the keywords keep their
 names in Portuguese so that existing suites migrate with little change. What belongs to one
 product (login, opening a screen by its code, database checks) stays in the product's own
 resources; this library only knows how to drive screens.

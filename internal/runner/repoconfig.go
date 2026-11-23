@@ -2,8 +2,8 @@ package runner
 
 import (
 	"fmt"
-	"github.com/junsoft/praxis/internal/core"
-	"github.com/junsoft/praxis/internal/repoconfig"
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/repoconfig"
 	"os"
 	"path/filepath"
 	"strings"

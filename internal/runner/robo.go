@@ -3,8 +3,8 @@ package runner
 import (
 	"bytes"
 	"fmt"
-	"github.com/junsoft/praxis/deploy"
-	"github.com/junsoft/praxis/internal/core"
+	"github.com/marcos14/praxis/deploy"
+	"github.com/marcos14/praxis/internal/core"
 	"io/fs"
 	"os"
 	"path/filepath"

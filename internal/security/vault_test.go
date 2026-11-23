@@ -2,7 +2,7 @@ package security
 
 import (
 	"bytes"
-	"github.com/junsoft/praxis/internal/store"
+	"github.com/marcos14/praxis/internal/store"
 	"os"
 	"path/filepath"
 	"strings"

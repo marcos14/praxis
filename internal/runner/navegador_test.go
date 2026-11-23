@@ -1,7 +1,7 @@
 package runner
 
 import (
-	"github.com/junsoft/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/core"
 	"os"
 	"os/exec"
 	"path/filepath"

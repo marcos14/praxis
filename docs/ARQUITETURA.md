@@ -242,8 +242,8 @@ sem banco do controlador, credencial da conta apagada ao final e gates sem crede
 
 ## Testes de navegação
 
-O núcleo genérico de testes de interface é parte da plataforma (deploy/robo), derivado do
-RobotJunsoft do time de QA sem nada do ERP. O que é de um produto (suítes, palavras-chave
+O núcleo genérico de testes de interface é parte da plataforma (deploy/robo), derivado da
+automação de testes de um time de QA, sem nada do ERP. O que é de um produto (suítes, palavras-chave
 como entrar no sistema ou abrir uma tela, acesso ao banco de teste, instruções) fica no
 repositório do produto e é importado pelas suítes.
 

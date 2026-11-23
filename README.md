@@ -242,3 +242,8 @@ controlador, criar as imagens de VM Windows, a configuração inicial e o uso da
 | [docs/VALIDACAO.md](docs/VALIDACAO.md) | O que foi testado de verdade, com resultados e limites. |
 | [AGENTS.md](AGENTS.md) | Regras, invariantes e decisões para quem desenvolve o Praxis 2 (pessoas e agentes). |
 | [skills/preparar-produto](skills/preparar-produto/SKILL.md) | Skill que prepara um repositório para virar produto. |
+
+## Autoria
+
+Projeto de código aberto de Marcos Agnes ([github.com/marcos14/praxis](https://github.com/marcos14/praxis)),
+criado em parceria com a Junsoft.

@@ -2,8 +2,8 @@ package runner
 
 import (
 	"fmt"
-	"github.com/junsoft/praxis/internal/attachment"
-	"github.com/junsoft/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/attachment"
+	"github.com/marcos14/praxis/internal/core"
 	"strings"
 )
 

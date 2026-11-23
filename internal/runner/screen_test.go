@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"github.com/junsoft/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/core"
 	"image/jpeg"
 	"io"
 	"net"

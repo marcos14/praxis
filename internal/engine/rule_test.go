@@ -3,9 +3,9 @@ package engine
 import (
 	"context"
 	"errors"
-	"github.com/junsoft/praxis/internal/core"
-	"github.com/junsoft/praxis/internal/gitops"
-	"github.com/junsoft/praxis/internal/runner"
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/gitops"
+	"github.com/marcos14/praxis/internal/runner"
 	"os"
 	"path/filepath"
 	"strings"

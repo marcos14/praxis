@@ -3,8 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
-	"github.com/junsoft/praxis/internal/core"
-	"github.com/junsoft/praxis/internal/runner"
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/runner"
 	"strings"
 	"sync"
 	"testing"

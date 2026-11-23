@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Reading of Delphi .dfm files (text format).
 
-Derived from junsoft/dfm.py of the QA team's RobotJunsoft. Windows does not expose the NAME
+Derived from the .dfm reader of the QA team's automation. Windows does not expose the NAME
 of a Delphi component (EditNome, ButtonSalvar...), only its class and position. The .dfm
 has both: the name and the position (Left/Top) of each component inside its parent.
 Matching the .dfm position with the real position of the control on screen gives every

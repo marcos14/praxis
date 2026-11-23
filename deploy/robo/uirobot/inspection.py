@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """What the robot sees on the open windows (reads only; never clicks or types).
 
-Derived from ferramentas/inspecionar.py of the QA team's RobotJunsoft. For each window: every
+Derived from the inspection tool of the QA team's automation. For each window: every
 control with its NAME (use it in the test), path, label, data field, enabled/visible and text;
 tabs, list rows, toolbar buttons, components that are not windows and, for dialogs, the
 message. This is what lets someone write a test for a screen they have never seen.

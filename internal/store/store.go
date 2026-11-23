@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/junsoft/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/core"
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"

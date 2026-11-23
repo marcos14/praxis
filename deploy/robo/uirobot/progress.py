@@ -2,8 +2,8 @@
 """Robot Framework listener that prints the progress, step by step, in readable lines.
 
 robo executar uses it in place of the Robot console: the lines reach the live panel of the
-Praxis while the suite runs. Inspired by junsoft/painel_listener.py of the QA team's
-RobotJunsoft, which sent the same events to their test panel.
+Praxis while the suite runs. Inspired by the panel listener of the QA team's
+automation, which sent the same events to their test panel.
 """
 import re
 import sys

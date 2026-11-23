@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/junsoft/praxis/internal/core"
-	"github.com/junsoft/praxis/internal/repoconfig"
-	"github.com/junsoft/praxis/internal/runner"
-	"github.com/junsoft/praxis/internal/security"
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/repoconfig"
+	"github.com/marcos14/praxis/internal/runner"
+	"github.com/marcos14/praxis/internal/security"
 	"strings"
 )
 

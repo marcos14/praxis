@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/junsoft/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/core"
 	"image/jpeg"
 	"image/png"
 	"os"

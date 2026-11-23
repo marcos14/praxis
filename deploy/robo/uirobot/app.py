@@ -2,7 +2,7 @@
 """The program under test as a Windows process: start, find its windows, close.
 
 Nothing here depends on the user interface technology. Derived from the process handling of
-junsoft/junsoft.py (QA team's RobotJunsoft), without anything specific to their ERP.
+that QA team's automation, without anything specific to their ERP.
 """
 import os
 import subprocess

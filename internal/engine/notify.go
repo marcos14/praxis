@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/junsoft/praxis/internal/core"
-	"github.com/junsoft/praxis/internal/notify"
-	"github.com/junsoft/praxis/internal/security"
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/notify"
+	"github.com/marcos14/praxis/internal/security"
 	"strings"
 	"time"
 )

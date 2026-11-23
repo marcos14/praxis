@@ -3,7 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/junsoft/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/core"
 	"io"
 	"mime/multipart"
 	"net/http"

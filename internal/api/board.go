@@ -1,10 +1,10 @@
 package api
 
 import (
-	"github.com/junsoft/praxis/internal/core"
-	"github.com/junsoft/praxis/internal/engine"
-	"github.com/junsoft/praxis/internal/runner"
-	"github.com/junsoft/praxis/internal/store"
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/engine"
+	"github.com/marcos14/praxis/internal/runner"
+	"github.com/marcos14/praxis/internal/store"
 	"net/http"
 	"sort"
 	"time"

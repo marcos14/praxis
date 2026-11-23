@@ -4,7 +4,7 @@ Testa programas Windows pela tela, com Robot Framework: a biblioteca `uirobot.UI
 comando `robo` (executar suítes, inspecionar telas, ajuda). Guia de uso para agentes:
 [GUIA.md](GUIA.md).
 
-**Origem.** Derivado do RobotJunsoft, a automação de testes do time de QA da Junsoft para o ERP
+**Origem.** Derivado da automação de testes de um time de QA para o ERP
 deles (Robot Framework + biblioteca Python que fala com o Windows por ctypes). Daqui vieram o
 acesso ao Windows (janelas, controles, foco, mouse e teclado reais, prints, memória de outro
 processo para barras e abas), a leitura de `.dfm` e o cruzamento por posição que dá nome aos

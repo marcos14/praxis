@@ -695,7 +695,7 @@ versionados continuam valendo: alterá-los entra no patch normalmente.
 
 ### Testes de navegação (robo)
 
-A plataforma traz um robô de testes de interface pronto, derivado do RobotJunsoft do time de
+A plataforma traz um robô de testes de interface pronto, derivado da automação de testes de um time de
 QA: o comando `robo` e a biblioteca `uirobot.UIRobot` de Robot Framework (deploy/robo, com o
 [guia para agentes](../deploy/robo/GUIA.md)). O controlador o entrega a cada boot de VM, em
 etapas e verificações, em C:\w\robo e no PATH; Python, Robot Framework e Pillow vêm da

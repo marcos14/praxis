@@ -3,8 +3,8 @@ package repoconfig
 import (
 	"context"
 	"fmt"
-	"github.com/junsoft/praxis/internal/core"
-	"github.com/junsoft/praxis/internal/gitops"
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/gitops"
 	"io/fs"
 	"os"
 	"path/filepath"

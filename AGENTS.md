@@ -3,8 +3,12 @@
 Projeto independente da StackPonno, do Runner de Suporte e do Praxis anterior (versão 1).
 Nunca alterar esses projetos ou suas credenciais como efeito colateral de trabalho aqui.
 
+Projeto de código aberto de Marcos Agnes (github.com/marcos14/praxis), criado em parceria com
+a Junsoft. A parceira só é citada aqui e na linha de autoria do README: não ponha o nome dela
+em caminho de módulo, código, comentário, exemplo ou registro de validação.
+
 Nome: Praxis 2 no painel, nas mensagens e na documentação; `praxis` nos identificadores
-técnicos: módulo Go `github.com/junsoft/praxis`, binário `praxis` (cmd/praxis), banco
+técnicos: módulo Go `github.com/marcos14/praxis`, binário `praxis` (cmd/praxis), banco
 `praxis.db`, imagens `praxis-runner` e `praxis-controller`, variáveis `PRAXIS_`, pasta
 `.praxis` dos produtos, `/opt/praxis` nos containers, containers e VMs `praxis-<instância>-...`,
 cookie `praxis_session`, chaves de acesso `praxis_...` e a tarefa "Praxis Sessao" das imagens
@@ -110,11 +114,11 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     identificadores e prompts não mudam. Planejado, não implementado: a análise de produto
     enriquecer a demanda com pesquisa de mercado além do código.
 16. 2026-11-21: testes de navegação. O funcionamento da ferramenta é da plataforma: núcleo
-    genérico em deploy/robo (comando `robo`, biblioteca Robot `uirobot.UIRobot`), derivado do
-    RobotJunsoft do QA, embutido no controlador e entregue a cada VM como o adaptador; a
+    genérico em deploy/robo (comando `robo`, biblioteca Robot `uirobot.UIRobot`), derivado da
+    automação de testes de um time de QA, embutido no controlador e entregue a cada VM como o adaptador; a
     imagem só traz Python, Robot Framework e Pillow. O que é de um produto (suítes, login,
     abertura de telas, banco, instruções) fica no repositório do produto; nada de ERP no
-    núcleo. Palavras-chave genéricas mantêm os nomes em português do RobotJunsoft.
+    núcleo. Palavras-chave genéricas mantêm os nomes em português dessa automação.
     Tecnologias de interface entram como drivers (hoje vcl: janelas + .dfm do snapshot; UI
     Automation para C# depois), sem mudar as palavras-chave. Contrato de evidência
     independente de ferramenta: o gate grava em PRAXIS_EVIDENCE (core.EvidenceDir no

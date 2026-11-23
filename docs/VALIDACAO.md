@@ -156,7 +156,7 @@ Não verificado: um gate de navegação dentro de uma demanda conduzida pelo con
 coleta foi exercida pelo teste real e pelos testes do motor e da API, separadamente); um
 agente usando o robo numa etapa; grades desenhadas pelo programa (TDBGrid, TStringGrid),
 que o núcleo não lê; frames, barras de ferramentas e TSpeedButton numa aplicação real
-(portados do RobotJunsoft e cobertos só pelo localizador simulado); diálogos de tarefa
+(portados da automação de origem e cobertos só pelo localizador simulado); diálogos de tarefa
 (aplicações com tema), cujos botões não são janelas; outra resolução ou escala de tela.
 
 ### Tela da VM no painel, somente visualização (2026-11-21)
@@ -350,14 +350,14 @@ demandas em andamento; `test/controller.ps1`.
 
 ## Teste exploratório com o ERP (2026-11-22)
 
-JunsoftERP V2 importado de um zip para um repositório Git local (34.364 arquivos, pack de
+ERP importado de um zip para um repositório Git local (34.364 arquivos, pack de
 525 MB; cópia de trabalho de 2,1 GB), sem os componentes de terceiros e sem banco. Imagem
 de VM delphi12-v2 (Delphi 12 de fábrica), controlador nativo, contas Claude e Codex reais.
 Teste para ver o que acontece com um produto real e grande, não uma homologação.
 
 **O que compila.** O repositório tem 1.656 pacotes `.dpk` e 47 `.dpr`. Pelas dependências
 declaradas, só 4 pacotes dependem apenas do Delphi de fábrica: jSuperObject, jFrameControls,
-JunsoftUpdateLibrary e PRVComunicador. O InfoPower (`ipstudiowin`) é exigido por 1.631
+a biblioteca de atualização e PRVComunicador. O InfoPower (`ipstudiowin`) é exigido por 1.631
 pacotes, inclusive o jCommon, base de quase todo o resto; ReportBuilder por 69, DevExpress
 por 6 e ACBr por poucos. Compilação conferida numa VM com o comando do build oficial
 (`msbuild <projeto>.dproj /t:Build /p:Config=Release /p:Platform=Win64
@@ -365,7 +365,7 @@ por 6 e ACBr por poucos. Compilação conferida numa VM com o comando do build o
 'ipstudiowin' not found`.
 
 **Demanda de ponta a ponta.** Função nova na biblioteca de atualização (`ULibVersao.pas`)
-com testes DUnitX de console, gates "Compilar JunsoftUpdateLibrary" (msbuild) e "Testes da
+com testes DUnitX de console, gates "Compilar a biblioteca de atualização" (msbuild) e "Testes da
 biblioteca de atualização" (dcc64 e execução), limite de 2 ciclos.
 
 | Ciclo | Etapa | Agente | Duração | Resultado |
@@ -456,7 +456,7 @@ Corrigidos depois do teste, cobertos por testes automatizados (sem nova rodada c
 - O ERP tem guia, regras, 13 skills e agentes em `.claude/`; a plataforma lê
   `.praxis/`. Neste teste a ponte foi um `instrucoes.md` que aponta para `.claude/`.
   As skills de `.claude/skills` não foram entregues como skills da plataforma.
-- Há trilhos que a imagem não cobre: Delphi 2010 (JunsoftNFSe), Java, Angular e Android.
+- Há trilhos que a imagem não cobre: Delphi 2010 (módulo de NFS-e), Java, Angular e Android.
 
 Não verificado: qualquer módulo que dependa do jCommon; testes funcionais ou de navegação
 (sem banco); telas do ERP com o `robo`; publicação.
@@ -552,13 +552,49 @@ O preparo foi disparado por SSH, que a imagem de origem já tinha; num Windows r
 o comando é digitado na VM, como a [referência](REFERENCIA.md#produtos-windows) manda. A instalação do Windows a partir do
 template e a instalação do servidor SSH pelo prepare-runner.cmd não foram repetidas. A
 win11-runner é um disco de sobreposição sobre a win11-base, e o compose da instância não
-monta a pasta das imagens; por isso o disco foi achatado com `qemu-img convert` antes de
-subir, em vez de clonado com `start.ps1 -Image` (o clone de uma sobreposição não foi tentado). Reexecutar o preparo numa imagem antiga deixa a regra
+montava a pasta das imagens; por isso o disco foi achatado com `qemu-img convert` antes de
+subir, em vez de clonado com `start.ps1 -Image` (a montagem entrou depois; veja "Implantação
+em Linux"). Reexecutar o preparo numa imagem antiga deixa a regra
 de firewall de nome antigo ao lado da nova, sem efeito.
 
 Não verificado: a skill preparar-produto conduzida por um agente depois da troca (só os
 scripts). A imagem delphi12-runner, que o teste de imagem sem agente usava, está sem disco em
 D:\Windows_vm; o teste rodou com a win11-runner.
+
+## Implantação em Linux (2026-11-22)
+
+Scripts de servidor (scripts/preparar-ubuntu.sh, scripts/start.sh, os quatro de imagem em
+deploy/windows e test/controller.sh) e o guia PRODUCAO.md. **Não havia servidor Linux**: o
+teste foi num container `ubuntu:26.04` (Ubuntu 26.04.1 LTS) com o projeto clonado por
+`git clone` dentro dele, falando com o Docker da máquina de desenvolvimento (Docker
+Desktop, kernel Linux do WSL2). As pastas de dados e de instâncias ficaram num sistema de
+arquivos Linux da VM do Docker, com dono e permissão de verdade; as imagens de VM, no disco
+do Windows.
+
+| Verificação | Resultado |
+|---|---|
+| shellcheck e `bash -n` nos sete scripts; clone em Linux | Sem apontamentos; os .sh chegam com LF e bit de execução, os .cmd com CRLF |
+| preparar-ubuntu.sh como root, duas vezes | Docker 29.10 e Compose 5.8 instalados do repositório oficial (codinome resolute); usuário posto no grupo docker; pastas criadas (data só para root); na segunda vez nada foi refeito. Avisos corretos para o que o container não tem (systemd, /dev/kvm, /dev/net/tun) |
+| start.sh, primeira vez e de novo | .env criado com as cinco variáveis, imagens construídas, controlador saudável e painel respondendo; na segunda vez o .env foi mantido e o container recriado; log com limite (20 MB, 5 arquivos) |
+| test/controller.sh (controlador em Docker, pasta de dados em sistema de arquivos Linux) | Quatro etapas aprovadas e bloqueio esperado na publicação |
+| Scripts de imagem com uma imagem sintética pequena | 30 conferências aprovadas: listar, recusas (nome, imagem ou instância inexistente, imagem já existente, sobreposição no empacotamento, SHA-256 errado), instância como sobreposição, configuração da imagem entregue à VM, tela só em 127.0.0.1 e `--rede`, religar, salvar em disco único com o conteúdo da origem e da instância, empacotar, instalar com disco idêntico, parar e remover |
+| abrir-imagem.sh com a win11-runner (sobreposição sobre a win11-base) | Windows no ar em 20 s; `\\host.lan\Data` com prepare-runner.cmd e session-agent.cmd; tela (noVNC) respondendo na porta publicada |
+| salvar-imagem.sh dessa instância, com um arquivo gravado no Windows | Imagem de 15 GB em disco único (16 min 45 s com outra conversão em paralelo); TestWindowsVMCheck subiu uma VM dela pelo controlador e leu o arquivo |
+| start.ps1 -Image numa imagem de sobreposição, depois da mudança no compose das VMs | Instância subiu e o Windows respondeu em 20 s (antes o clone de sobreposição não iniciava) |
+| Imagem delphi12-v3: delphi12-v2 aberta pelo start.ps1, prepare-runner.cmd novo, -SaveImage | Preparo com saída 0; só a tarefa "Praxis Sessao" executa o agente; Claude Code 2.1.330 e Codex 0.171.0 |
+| TestWindowsVMReal (canal session), TestWindowsVMRobo e TestWindowsVMCheck na delphi12-v3 | Aprovados |
+| Pacote D:\praxis-pacotes\delphi12-v3.zip (22,7 GB, zip sem compressão, SHA-256 ao lado) | instalar-imagem.sh no Ubuntu 26.04 (unzip 6.00): SHA-256 conferido e imagem extraída em 18 min 48 s, lendo e gravando nos discos do Windows |
+
+A delphi12-v3 ainda tem por dentro a regra de firewall "Orquestrador SSH", ao lado da
+"Praxis SSH": o preparo não apaga a regra de nome antigo. Não tem efeito.
+
+Não verificado, por falta de um servidor: o serviço do Docker iniciado e habilitado pelo
+systemd; o grupo docker valendo para o operador depois de entrar de novo; KVM e TUN num
+Linux instalado na máquina (módulos no boot); o controlador voltando sozinho depois de
+reiniciar o servidor; uma demanda Windows conduzida pelo controlador a partir de um host
+Linux real; o firewall do Ubuntu; o roteiro do PRODUCAO.md seguido por uma pessoa. As
+seções 5 e 6 do guia (painel e skill preparar-produto) descrevem recursos já validados
+acima, mas o texto em si não foi executado passo a passo.
 
 ## O que depende do cadastro real
 

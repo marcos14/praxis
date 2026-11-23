@@ -2,7 +2,7 @@ package store
 
 import (
 	"errors"
-	"github.com/junsoft/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/core"
 	"path/filepath"
 	"sync"
 	"testing"

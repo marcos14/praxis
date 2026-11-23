@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/junsoft/praxis/deploy"
+	"github.com/marcos14/praxis/deploy"
 	"os"
 	"os/exec"
 	"path/filepath"

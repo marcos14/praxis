@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Windows access (user32/kernel32/gdi32) through ctypes.
 
-Derived from junsoft/win32.py of the QA team's RobotJunsoft. Windows are numbers (HWND).
+Derived from the Windows access module of the QA team's automation. Windows are numbers (HWND).
 VCL controls (TEdit, TButton, TPageControl, TToolBar...) are real windows, so their text,
 state and position can be read, and real mouse and keyboard input reaches them (SendInput).
 Common controls that keep data in structures (toolbar, tabs, list view) are read by writing

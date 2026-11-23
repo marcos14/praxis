@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/junsoft/praxis/internal/attachment"
-	"github.com/junsoft/praxis/internal/core"
-	"github.com/junsoft/praxis/internal/security"
+	"github.com/marcos14/praxis/internal/attachment"
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/security"
 	"os"
 	"path/filepath"
 )

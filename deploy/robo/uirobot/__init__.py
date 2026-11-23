@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """uirobot: generic core for testing Windows desktop programs through their screens.
 
-Derived from RobotJunsoft, the Robot Framework automation of the QA team, without anything
+Derived from the Robot Framework automation of a QA team, without anything
 specific to their ERP. The Robot library is ``uirobot.UIRobot``; the command is ``robo``.
 """
 

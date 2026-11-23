@@ -2,7 +2,7 @@ package runner
 
 import (
 	"encoding/json"
-	"github.com/junsoft/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/core"
 	"slices"
 	"strings"
 	"testing"

@@ -1,8 +1,8 @@
 package api
 
 import (
-	"github.com/junsoft/praxis/internal/core"
-	"github.com/junsoft/praxis/internal/security"
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/security"
 	"io/fs"
 	"mime"
 	"net/http"

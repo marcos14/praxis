@@ -2,8 +2,8 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/junsoft/praxis/internal/core"
-	"github.com/junsoft/praxis/internal/store"
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/store"
 	"strings"
 	"testing"
 )

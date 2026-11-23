@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Driver for Delphi/VCL programs: real windows plus the .dfm files of the sources.
 
-Derived from junsoft/mapa.py, junsoft/localizador.py and junsoft/junsoft.py of the QA team's
-RobotJunsoft. Each control on screen gets the NAME, LABEL and DATA FIELD of its component by
+Derived from the screen map, the locator and the library of the QA team's
+automation. Each control on screen gets the NAME, LABEL and DATA FIELD of its component by
 matching class and position with the .dfm of its form or frame. A component is found by:
 
     EditNome                                   component name (from the .dfm)

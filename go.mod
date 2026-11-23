@@ -1,4 +1,4 @@
-module github.com/junsoft/praxis
+module github.com/marcos14/praxis
 
 go 1.26.0
 
