@@ -583,7 +583,7 @@ do Windows.
 | start.ps1 -Image numa imagem de sobreposição, depois da mudança no compose das VMs | Instância subiu e o Windows respondeu em 20 s (antes o clone de sobreposição não iniciava) |
 | Imagem delphi12-v3: delphi12-v2 aberta pelo start.ps1, prepare-runner.cmd novo, -SaveImage | Preparo com saída 0; só a tarefa "Praxis Sessao" executa o agente; Claude Code 2.1.330 e Codex 0.171.0 |
 | TestWindowsVMReal (canal session), TestWindowsVMRobo e TestWindowsVMCheck na delphi12-v3 | Aprovados |
-| Pacote D:\praxis-pacotes\delphi12-v3.zip (22,7 GB, zip sem compressão, SHA-256 ao lado) | instalar-imagem.sh no Ubuntu 26.04 (unzip 6.00): SHA-256 conferido e imagem extraída em 18 min 48 s, lendo e gravando nos discos do Windows |
+| Pacote D:\praxis-pacotes\delphi12-v3.zip (22,7 GB, zip sem compressão, SHA-256 ao lado) | instalar-imagem.sh no Ubuntu 26.04 (unzip 6.00): SHA-256 conferido e imagem extraída em 18 min 48 s, lendo e gravando nos discos do Windows; o disco extraído é idêntico ao original, byte a byte, e a imagem aparece em abrir-imagem.sh --listar |
 
 A delphi12-v3 ainda tem por dentro a regra de firewall "Orquestrador SSH", ao lado da
 "Praxis SSH": o preparo não apaga a regra de nome antigo. Não tem efeito.

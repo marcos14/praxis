@@ -5,6 +5,7 @@ verificações, produtos Windows, API, operação e testes. Para entender o proj
 
 - [Iniciar no Windows](#iniciar-no-windows)
 - [Configuração inicial](#configuração-inicial)
+- [Usuários, papéis e permissões](#usuários-papéis-e-permissões)
 - [Autenticação das contas](#autenticação-das-contas)
 - [Fluxo de entrega](#fluxo-de-entrega) ([Proposta visual](#proposta-visual), [Regra de negócio nas correções](#regra-de-negócio-nas-correções))
 - [Quadro](#quadro)
@@ -57,8 +58,11 @@ controladores sobre a mesma pasta: existe uma trava do sistema operacional.
    credencial Git/PR, imagem Docker e comandos obrigatórios de validação.
 2. **Agentes:** contas e funções. Ative pelo menos três identidades que permitam
    distribuir desenvolvimento, testes e revisão sem reaproveitar o autor.
-3. **Integrações:** crie acessos com papel requester para negócio e integrações.
-4. **Demandas:** informe o tipo (obrigatório, sem padrão) e descreva a necessidade e o
+3. **Usuários:** entre com a chave inicial e cadastre as pessoas, cada uma com o papel que
+   define o que ela pode fazer (veja "Usuários, papéis e permissões").
+4. **Integrações:** crie chaves de acesso, também com um papel, para os sistemas que usam a
+   API.
+5. **Demandas:** informe o tipo (obrigatório, sem padrão) e descreva a necessidade e o
    aceite. **Correção (bug)** restaura um comportamento errado sem mudar regra de negócio e
    segue o fluxo automático; se a análise ou a homologação concluir que ela muda regra de
    negócio, o card é bloqueado até um humano decidir. **Melhoria** muda ou acrescenta comportamento: a análise
@@ -79,6 +83,64 @@ Use credencial de leitura/escrita e criação de PR/MR, restrita aos repositóri
 A credencial Git fica no controlador; o harness não a recebe. Repositório local funciona
 no controlador nativo; em Docker, precisa de bind mount explícito no controlador.
 Branches de origem e destino podem diferir. Branch da demanda: codex/demand-ID.
+
+## Usuários, papéis e permissões
+
+Quem acessa o Praxis 2 é um **usuário** (uma pessoa, que entra no painel com e-mail e senha)
+ou uma **chave de acesso** (um sistema, que chama a API com `Authorization: Bearer`). Os
+dois têm um **papel**, e o papel é um conjunto de **permissões**:
+
+| Permissão | O que libera |
+|---|---|
+| `users.manage` | Cadastrar, alterar, desativar e apagar usuários; criar e alterar papéis |
+| `integrations.manage` | Emitir e revogar chaves de acesso |
+| `products.manage` | Cadastrar e alterar produtos, testar o aviso e ver o cadastro completo |
+| `agents.manage` | Ver, cadastrar e alterar as contas de agente |
+| `demands.create` | Abrir demandas, editar o pedido no Backlog, trocar ou remover o anexo |
+| `demands.operate` | Pausar, retomar, cancelar e priorizar demandas, conceder ciclos e aplicar limites |
+| `demands.decide` | Aprovar ou devolver propostas; aceitar ou converter mudança de regra de negócio |
+| `screen.view` | Assistir à tela das VMs e do navegador dos testes |
+
+Ler (demandas, quadro, time, atividade, evidências, a lista resumida de produtos) não exige
+permissão: vale para qualquer usuário ou chave. As permissões são globais; não há restrição
+por produto.
+
+Papéis de fábrica, criados na primeira partida:
+
+| Papel (id) | Permissões |
+|---|---|
+| Administrador (`admin`) | Todas, sempre. Não pode ser alterado nem apagado. |
+| Gestor (`manager`) | Produtos, agentes, abrir, conduzir e decidir demandas, assistir à tela |
+| Solicitante (`requester`) | Abrir, conduzir e decidir demandas, assistir à tela |
+| Leitor (`viewer`) | Só leitura |
+
+Gestor, Solicitante e Leitor são papéis comuns: podem ser alterados, e apagados quando
+ninguém os usa. Papéis novos são criados em Usuários › Papéis, marcando as permissões.
+Mudar as permissões de um papel vale na requisição seguinte de quem o tem.
+
+Regras que o servidor aplica:
+
+- **Ninguém concede o que não tem.** Só se atribui a um usuário ou a uma chave um papel cujas
+  permissões cabem nas de quem atribui, e só se altera ou apaga um usuário, uma chave ou um
+  papel que não tenha mais permissões do que quem age.
+- **Ninguém tranca o sistema.** Nenhuma operação pode deixar a instalação sem um usuário
+  ativo ou uma chave com `users.manage`.
+- **Ninguém altera a si mesmo.** Não é possível desativar ou apagar o próprio usuário, trocar
+  o próprio papel, nem revogar a chave em uso.
+- **Senha provisória.** A senha definida por um administrador, na criação ou numa
+  redefinição, obriga a troca no primeiro acesso: até trocar, a pessoa não faz mais nada. A
+  senha tem de 10 caracteres a 72 bytes e é guardada só como hash bcrypt. Desativar um
+  usuário ou redefinir a senha encerra as sessões dele.
+- Cada mudança de usuário, papel ou chave fica registrada, com o nome de quem a fez.
+
+**Primeiro acesso.** A chave inicial (data/bootstrap-token.txt) tem o papel Administrador:
+entre com ela, cadastre os usuários e guarde a chave em lugar seguro, ou revogue-a depois
+que houver um usuário administrador. Com chaves ou usuários cadastrados, nenhuma chave
+inicial é criada de novo. As chaves emitidas antes de existirem usuários continuam valendo,
+com o papel de mesmo nome.
+
+Não há recuperação de senha por e-mail: quem esquece a senha pede a um administrador que a
+redefina. A sessão do painel dura 12 horas.
 
 ## Autenticação das contas
 
@@ -311,7 +373,8 @@ com os botões **Aceitar proposta** e **Converter em melhoria**), anexo (nome, t
 arquivos e download; trocar ou remover enquanto estiver no Backlog), ações e a linha do tempo completa (criação, cada etapa com quem,
 quando, duração, veredito e resumo, gates, devoluções com o motivo, ações humanas com o
 nome de quem agiu e erros). De cada etapa é possível abrir a atividade da execução.
-Ações (requester e admin; viewer só acompanha): priorizar ou remover prioridade, pausar,
+Ações (cada uma pede a permissão correspondente: abrir, conduzir ou decidir demandas; sem
+elas a pessoa só acompanha): priorizar ou remover prioridade, pausar,
 liberar/retomar, editar o pedido (inclusive tipo e proposta visual) enquanto estiver no
 Backlog, aprovar ou devolver a proposta de uma melhoria, aceitar a mudança de regra de uma
 correção bloqueada ou convertê-la em melhoria, permitir mais ciclos quando
@@ -326,7 +389,7 @@ src/Livros.Model.pas"). Contas disponíveis, em pausa e inativas aparecem separa
 como as verificações automáticas em execução, com as últimas linhas da saída. Abrir um
 cartão mostra a linha do tempo daquela execução, atualizada a cada 2 segundos; a execução
 em andamento também aparece ao vivo no detalhe da demanda. É só observação: nada nessas
-telas altera a execução. Qualquer papel, inclusive viewer, enxerga essas telas.
+telas altera a execução. Qualquer usuário ou chave enxerga essas telas.
 Quando o desenvolvedor delega fases a subagentes, o cartão indica quantos estão em execução
 e de qual fase é a ação atual ("Fase 1 - Dados · editou …"); na linha do tempo, as ações
 de cada subagente ficam agrupadas e recuadas sob a delegação ("subagente trabalhando:
@@ -740,9 +803,9 @@ execução termina, mostra que a VM foi descartada, sobre a última imagem receb
 É **somente visualização**, garantido no controlador: o navegador recebe apenas imagens
 (JPEG, cerca de uma por mudança na tela, com espera de até 2 s quando nada muda); só o
 controlador fala com a VM, por VNC, e só pede pixels. Teclado, mouse e área de
-transferência de quem assiste nunca chegam à VM. Qualquer papel, inclusive viewer, assiste
-(veja as pendências de acesso em docs/ARQUITETURA.md: a tela pode mostrar dados do
-ambiente de teste). Nenhuma porta da VM fica exposta na rede: no controlador nativo a porta
+transferência de quem assiste nunca chegam à VM. Assiste quem tem a permissão
+`screen.view` (a tela pode mostrar dados do ambiente de teste; o papel Leitor de fábrica
+não a tem). Nenhuma porta da VM fica exposta na rede: no controlador nativo a porta
 VNC do container é publicada só em 127.0.0.1, como o SSH; no compose, o controlador usa a
 rede interna PRAXIS_VM_NETWORK. Com PRAXIS_VM_CHANNEL=ssh a tela existe, mas o trabalho roda
 na sessão 0 e não aparece nela.
@@ -756,8 +819,10 @@ do toolchain são do operador.
 
 ## API
 
-Autenticação: Authorization: Bearer CHAVE. Papéis: admin, requester e viewer.
-Chaves de integração são diferentes das credenciais dos harnesses.
+Autenticação: Authorization: Bearer CHAVE (chave de acesso), ou o cookie de sessão do
+painel. Cada rota de escrita exige uma permissão do papel de quem chama (veja "Usuários,
+papéis e permissões"); sem ela a resposta é 403. Chaves de integração são diferentes das
+credenciais dos harnesses.
 
 ~~~http
 POST /api/v1/demands
@@ -846,8 +911,8 @@ lugar, a qualquer papel que lê a demanda; só imagens listadas na devolução.
 
 Aprovar leva a demanda ao desenvolvimento (evento proposal_approved). Devolver exige o
 texto (sem espaços nas pontas, até 10.000 caracteres; senão 400) e a devolve à análise
-sem contar ciclo (evento proposal_returned com o texto). As duas rotas exigem papel
-requester ou admin, gravam o nome do acesso e respondem 409 fora de `awaiting_approval`
+sem contar ciclo (evento proposal_returned com o texto). As duas rotas exigem a permissão
+`demands.decide`, gravam o nome do acesso e respondem 409 fora de `awaiting_approval`
 ou com execução ativa, e 404 para demanda inexistente. Nesse estado, pause e retry são
 recusados; cancel continua disponível.
 
@@ -880,7 +945,7 @@ rule_accepted). Converter exige o texto; `keep` é obrigatório quando o bloquei
 homologação (true mantém as alterações na branch, false volta a branch ao commit de origem
 e zera ciclo e achados) e é ignorado quando foi na análise. A demanda vira melhoria e volta
 à análise na fila (evento converted, com quem, de qual etapa e se manteve as alterações).
-Textos até 10.000 caracteres. As duas rotas exigem papel requester ou admin e respondem 400
+Textos até 10.000 caracteres. As duas rotas exigem a permissão `demands.decide` e respondem 400
 para texto inválido ou keep ausente, 409 fora de `rule_blocked` ou com execução ativa, e
 404 para demanda inexistente. Nesse estado, pause e retry são recusados; cancel continua
 disponível.
@@ -932,18 +997,25 @@ aparece enquanto houver diferença.
 | Método | Rota | Uso |
 |---|---|---|
 | GET | /healthz | Saúde do processo |
-| POST / DELETE | /api/v1/session | Login web / logout |
-| GET | /api/v1/me | Acesso autenticado |
-| GET / POST | /api/v1/products | Listar / cadastrar produto |
+| POST / DELETE | /api/v1/session | Login web com {"email","password"} ou {"token"} / logout |
+| GET | /api/v1/me | Quem está autenticado: nome, tipo (user ou key), papel, permissões e must_change |
+| PUT | /api/v1/me/password | Trocar a própria senha ({"current","new"}; só usuário) |
+| GET | /api/v1/users | Listar usuários (users.manage) |
+| POST | /api/v1/users | Cadastrar usuário ({"name","email","role","password"}; a senha é provisória) |
+| PUT / DELETE | /api/v1/users/{id} | Alterar (nome, e-mail, papel, enabled, senha opcional) / apagar usuário |
+| GET | /api/v1/roles | Papéis, com quantos usuários e chaves usam cada um, e o catálogo de permissões (users.manage ou integrations.manage) |
+| POST | /api/v1/roles | Criar papel ({"name","description","permissions"}) (users.manage) |
+| PUT / DELETE | /api/v1/roles/{id} | Alterar / apagar papel (409 se for o Administrador ou estiver em uso) |
+| GET / POST | /api/v1/products | Listar (resumo; cadastro completo com products.manage) / cadastrar produto (products.manage) |
 | PUT | /api/v1/products/{id} | Atualizar configuração para novas demandas |
-| POST | /api/v1/products/{id}/notify/test | Enviar aviso de teste ao webhook do produto ou da instalação (admin): 200 com `destination` (produto ou instalação), 409 sem webhook, 502 com o erro do destino |
-| GET / POST | /api/v1/agents | Listar / cadastrar conta |
+| POST | /api/v1/products/{id}/notify/test | Enviar aviso de teste ao webhook do produto ou da instalação (products.manage): 200 com `destination` (produto ou instalação), 409 sem webhook, 502 com o erro do destino |
+| GET / POST | /api/v1/agents | Listar / cadastrar conta (agents.manage) |
 | PUT | /api/v1/agents/{id} | Atualizar conta ou rotacionar credencial |
 | GET / POST | /api/v1/demands | Listar / abrir demanda (JSON, ou multipart com anexo; kind obrigatório) |
 | GET | /api/v1/demands/{id} | Pedido, coluna do quadro, execuções, gates e eventos |
-| PUT | /api/v1/demands/{id} | Editar o pedido enquanto está no Backlog (requester/admin) |
-| GET | /api/v1/demands/{id}/attachment | Baixar o zip anexado (qualquer papel) |
-| PUT / DELETE | /api/v1/demands/{id}/attachment | Incluir ou trocar / remover o anexo enquanto está no Backlog (requester/admin) |
+| PUT | /api/v1/demands/{id} | Editar o pedido enquanto está no Backlog (demands.create) |
+| GET | /api/v1/demands/{id}/attachment | Baixar o zip anexado (qualquer autenticado) |
+| PUT / DELETE | /api/v1/demands/{id}/attachment | Incluir ou trocar / remover o anexo enquanto está no Backlog (demands.create) |
 | GET | /api/v1/limits | Limites do anexo e das imagens de uma devolução |
 | GET | /api/v1/board | Quadro: colunas, cards (dono atual, etapas anteriores, tags, motivo de atenção, ações permitidas) e nomes dos agentes |
 | GET | /api/v1/runs/{id}/artifacts | Lista de evidências para download |
@@ -963,9 +1035,9 @@ aparece enquanto houver diferença.
 | POST | /api/v1/demands/{id}/rule/accept | Aceitar a mudança de regra de uma correção bloqueada ({"text": "opcional"}) |
 | POST | /api/v1/demands/{id}/rule/convert | Converter uma correção bloqueada em melhoria ({"keep": true/false, "text": "…"}) |
 | POST | /api/v1/demands/{id}/cancel | Cancelar sem apagar entregas |
-| GET / POST | /api/v1/tokens | Administrar acessos; segredo mostrado uma vez |
+| GET / POST | /api/v1/tokens | Listar / emitir chave de acesso ({"name","role"}, com o id de um papel); segredo mostrado uma vez (integrations.manage) |
 | DELETE | /api/v1/tokens/{id} | Revogar token e suas sessões |
-| GET | /api/v1/system | Adaptadores e versão |
+| GET | /api/v1/system | Adaptadores e versão (qualquer autenticado) |
 
 Produto e agente recebem o campo credential somente nas escritas. Consultas devolvem
 apenas a referência no cofre. Vazio em atualização preserva o valor anterior.
@@ -1135,7 +1207,7 @@ depende da cobertura de testes do produto e das políticas de CI e merge no prov
 
 Limites atuais: controlador único; sem SSO, webhooks de saída além dos avisos do Google
 Chat, orçamento monetário por fornecedor ou acompanhamento após merge; sem Docker Compose arbitrário dentro do runner.
-Controle de acesso ainda é de POC: papéis globais, sem escopo por produto ou por
-solicitante; ver "Pendências de controle de acesso" na [arquitetura](ARQUITETURA.md).
+O controle de acesso é por papéis e permissões globais: ainda sem escopo por produto ou
+por solicitante; ver "Controle de acesso" na [arquitetura](ARQUITETURA.md#controle-de-acesso).
 Snapshots recusam symlinks/submódulos nesta versão. Conflitos de merge bloqueiam
 a publicação com causa explícita, sem resolução destrutiva.

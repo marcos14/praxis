@@ -34,6 +34,7 @@ const api = (page, p) => page.evaluate(async p => (await fetch('/api/v1' + p)).j
   page.on('pageerror', e => errors.push(e.message));
   page.on('response', r => { if (r.url().includes('/frame?') && r.status() === 200) notes.frames++; });
   await page.goto(base);
+  await page.getByRole('button', {name: 'Entrar com chave de acesso'}).click();
   await page.getByLabel('Chave de acesso', {exact: true}).fill(token);
   await page.getByRole('button', {name: 'Entrar no espaço de trabalho'}).click();
   await page.getByRole('heading', {name: 'Seu time de agentes, em movimento.'}).waitFor();

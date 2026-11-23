@@ -37,6 +37,7 @@ icons.clip='<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1L13.3 4a3.4 3.4 0 0 1 4.8
 icons.monitor='<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>';
 icons.book='<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5v-15Z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19M9 7h6"/>';
 icons.image='<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>';
+icons.user='<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>';
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.file}</svg>`;
 const badge = status => `<span class="badge ${esc(status)}">${esc(statusNames[status] || status)}</span>`;
 // Kind of demand, required at creation; demands created before the field have none.
@@ -44,13 +45,18 @@ const demandKinds = {bug:'Correção (bug)',improvement:'Melhoria'};
 const kindTag = kind => demandKinds[kind] ? `<span class="tag kind-${esc(kind)}">${icon(kind==='bug'?'edit':'plus')}${esc(demandKinds[kind])}</span>` : '';
 const date = v => v ? new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
 const safeURL = v => {try{const u=new URL(v);return ['https:','http:'].includes(u.protocol)?u.href:'#'}catch{return '#'}};
-let state = {user:null,products:[],agents:[],demands:[],page:'overview',detail:null,search:'',status:'',product:'',board:null,boardSearch:'',boardProduct:'',boardCancelled:false};
+let state = {user:null,products:[],agents:[],demands:[],users:[],roles:null,tokens:[],page:'overview',detail:null,search:'',status:'',product:'',board:null,boardSearch:'',boardProduct:'',boardCancelled:false};
 let refreshBusy = false;
 const modal = $('#modal');
 async function request(path, options = {}) {
   const res = await fetch('/api/v1'+path, {credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...options.headers}});
   const data = await res.json();
-  if (!res.ok) { if(res.status===401 && path!=='/session'){state.user=null;loginView();} throw new Error(data.error || 'Não foi possível concluir a ação.'); }
+  if (!res.ok) {
+    if(res.status===401 && path!=='/session'){state.user=null;loginView();}
+    // A temporary password must be changed first: the server refuses everything else.
+    else if(res.status===403 && data.error==='troque a senha para continuar' && state.user){state.user.must_change=true;if(modal.open)modal.close();if(!$('#password-form'))passwordView();}
+    throw new Error(data.error || 'Não foi possível concluir a ação.');
+  }
   return data;
 }
 const send = (path, value, method='POST') => request(path,{method,body:JSON.stringify(value)});
@@ -62,35 +68,79 @@ async function upload(path, data, method='POST'){
   return out;
 }
 function toast(text){$('#toast').textContent=text;$('#toast').classList.add('show');setTimeout(()=>$('#toast').classList.remove('show'),4500);}
-const canWrite = () => state.user && state.user.role !== 'viewer';
-const admin = () => state.user?.role === 'admin';
+// What the panel offers follows the permissions of the identity (GET /me); the server checks each route again.
+const can = perm => !!state.user?.permissions?.includes(perm);
+// Pages that need a permission; without it, the hash falls back to the overview.
+const pagePerms = {products:'products.manage',agents:'agents.manage',integrations:'integrations.manage',users:'users.manage'};
 function brand(){return `<div class="brand"><span class="brandmark">${icon('layers')}</span><span>Praxis 2</span></div>`;}
-function loginView(){
-  $('#app').innerHTML=`<main class="login"><section class="login-story">${brand()}<h1>Uma demanda.<br>Um time inteiro<br>trabalhando nela.</h1><p>Da ideia ao código validado, com agentes independentes em cada etapa.</p><div class="login-steps"><span>Analisar</span><span>Desenvolver</span><span>Testar</span><span>Homologar</span></div></section><section class="login-form-wrap"><form class="login-form" id="login-form"><div class="eyebrow">Seu espaço de trabalho</div><h2>Bem-vindo ao Praxis 2</h2><p>Entre para acompanhar entregas e transformar necessidades do produto em soluções.</p><label class="field"><span>Chave de acesso</span><input name="token" type="password" autocomplete="current-password" required placeholder="Sua chave de acesso"></label><p class="form-error" id="login-error"></p><button class="btn primary" type="submit">Entrar no espaço de trabalho</button><p class="login-help">Solicite seu acesso ao administrador. No primeiro uso, a chave inicial está no arquivo local data/bootstrap-token.txt.</p></form></section></main>`;
-  $('#login-form').onsubmit=async e=>{e.preventDefault();const b=$('button',e.target);b.disabled=true;try{state.user=await send('/session',{token:new FormData(e.target).get('token')});await refresh();}catch(err){$('#login-error').textContent=err.message}finally{b.disabled=false}};
+const loginStory=()=>`<section class="login-story">${brand()}<h1>Uma demanda.<br>Um time inteiro<br>trabalhando nela.</h1><p>Da ideia ao código validado, com agentes independentes em cada etapa.</p><div class="login-steps"><span>Analisar</span><span>Desenvolver</span><span>Testar</span><span>Homologar</span></div></section>`;
+// People enter with e-mail and password; access keys (integrations, first use) are the other way in.
+let loginMode='password';
+function loginView(mode=loginMode){
+  loginMode=mode;const key=mode==='key';
+  $('#app').innerHTML=`<main class="login">${loginStory()}<section class="login-form-wrap"><form class="login-form" id="login-form"><div class="eyebrow">Seu espaço de trabalho</div><h2>Bem-vindo ao Praxis 2</h2><p>Entre para acompanhar entregas e transformar necessidades do produto em soluções.</p>${key?'<label class="field"><span>Chave de acesso</span><input name="token" type="password" autocomplete="current-password" required placeholder="Sua chave de acesso"></label>':'<label class="field"><span>E-mail</span><input name="email" type="email" autocomplete="username" required placeholder="voce@empresa.com"></label><label class="field"><span>Senha</span><input name="password" type="password" autocomplete="current-password" required placeholder="Sua senha"></label>'}<p class="form-error" id="login-error" role="alert"></p><button class="btn primary" type="submit">Entrar no espaço de trabalho</button><button class="btn text login-switch" type="button" id="login-mode">${key?'Entrar com e-mail e senha':'Entrar com chave de acesso'}</button><p class="login-help">${key?'A chave de acesso serve às integrações pela API e ao primeiro uso.':'Solicite seu acesso ao administrador.'} No primeiro uso, entre com a chave inicial do arquivo local data/bootstrap-token.txt e cadastre o primeiro usuário em Usuários.</p></form></section></main>`;
+  $('#login-mode').onclick=()=>{loginView(key?'password':'key');$('#login-form input').focus();};
+  $('#login-form').onsubmit=async e=>{e.preventDefault();const b=$('button[type=submit]',e.target),fd=new FormData(e.target);b.disabled=true;
+    try{state.user=await send('/session',key?{token:fd.get('token')}:{email:fd.get('email'),password:fd.get('password')});await refresh();}catch(err){$('#login-error').textContent=err.message}finally{b.disabled=false}};
 }
-function route(){const parts=location.hash.replace(/^#\/?/,'').split('/');state.page=parts[0]||'overview';return parts;}
+// Current, new and confirmation; used by the forced change and by "Trocar senha".
+function passwordFields(){
+  return field('Senha atual','current','','','password')+field('Nova senha','new','','Ao menos 10 caracteres','password')+field('Confirme a nova senha','confirm','','Repita a nova senha','password')+
+    '<div class="form-hint">Use ao menos 10 caracteres. Uma frase longa é mais fácil de lembrar e mais difícil de adivinhar. As outras sessões abertas com o seu usuário são encerradas.</div>';
+}
+function bindPasswordFields(root){
+  $$('input[type=password]',root).forEach(i=>{i.required=true;i.autocomplete=i.name==='current'?'current-password':'new-password';});
+}
+async function changePassword(fd){
+  const current=String(fd.get('current')||''),next=String(fd.get('new')||'');
+  if(next!==fd.get('confirm'))throw new Error('A confirmação não confere com a nova senha.');
+  state.user=await send('/me/password',{current,new:next},'PUT');
+}
+// A temporary password (new user or reset) is changed before anything else.
+function passwordView(){
+  $('#app').innerHTML=`<main class="login">${loginStory()}<section class="login-form-wrap"><form class="login-form" id="password-form"><div class="eyebrow">Senha provisória</div><h2>Troque sua senha</h2><p>Olá, ${esc(state.user.name)}. A senha que você recebeu é provisória. Defina uma senha pessoal para continuar.</p>${passwordFields()}<p class="form-error" id="password-error" role="alert"></p><button class="btn primary" type="submit">Trocar senha e entrar</button><button class="btn text login-switch" type="button" id="password-logout">Sair</button></form></section></main>`;
+  const form=$('#password-form');bindPasswordFields(form);$('input',form).focus();
+  $('#password-logout').onclick=logout;
+  form.onsubmit=async e=>{e.preventDefault();const b=$('button[type=submit]',form);b.disabled=true;$('#password-error').textContent='';
+    try{await changePassword(new FormData(form));toast('Senha alterada. Bem-vindo ao Praxis 2.');await refresh();}catch(err){$('#password-error').textContent=err.message}finally{b.disabled=false}};
+}
+function passwordForm(){
+  formDialog('Trocar senha','Defina uma nova senha pessoal para entrar no Praxis 2.',passwordFields(),async fd=>{await changePassword(fd);toast('Senha alterada.');},'Trocar senha');
+  bindPasswordFields(modal);
+}
+async function logout(){try{await request('/session',{method:'DELETE'})}catch{}state.user=null;loginView();}
+function route(){
+  const parts=location.hash.replace(/^#\/?/,'').split('/');state.page=parts[0]||'overview';
+  if(pagePerms[state.page]&&!can(pagePerms[state.page])){state.page='overview';parts.length=0;history.replaceState(null,'','#/overview');}
+  return parts;
+}
 async function refresh(){
-  if(refreshBusy||!state.user)return;refreshBusy=true;
+  if(refreshBusy||!state.user)return;
+  if(state.user.must_change){if(!$('#password-form'))passwordView();return;}
+  refreshBusy=true;
   try{
-    const parts=route(),onBoard=state.page==='board';
-    const paths=['/products','/demands',onBoard?'/board':null,admin()?'/agents':null].filter(Boolean);
+    const parts=route(),onBoard=state.page==='board',onUsers=state.page==='users',onKeys=state.page==='integrations';
+    const paths=['/products','/demands',onBoard?'/board':null,can('agents.manage')?'/agents':null,onUsers?'/users':null,onUsers||onKeys?'/roles':null,onKeys?'/tokens':null].filter(Boolean);
     const values=Object.fromEntries(await Promise.all(paths.map(async p=>[p,await request(p)])));
     state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];if(onBoard)state.board=values['/board'];
+    state.users=values['/users']||[];state.roles=values['/roles']||null;state.tokens=values['/tokens']||[];
     state.detail=parts[0]==='demands'&&parts[1]?await request('/demands/'+encodeURIComponent(parts[1])):null;
     // The board is patched in place (scroll and focus survive); other pages re-render.
     if(onBoard&&$('#board-cols'))drawBoard();else if(!modal.open)render();
   }catch(err){toast(err.message)}finally{refreshBusy=false}
 }
 function render(){
-  const pageTitle=state.detail?'Detalhes da demanda':({overview:'Visão geral',board:'Quadro',demands:'Demandas',team:'Time',products:'Produtos',agents:'Agentes',integrations:'Integrações e acessos'}[state.page]||'Visão geral');
-  const links=[['overview','grid','Visão geral'],['board','columns','Quadro'],['demands','list','Demandas'],['team','team','Time'],...(admin()?[['products','box','Produtos'],['agents','bot','Agentes'],['integrations','plug','Integrações']]:[])];
-  $('#app').innerHTML=`<div class="shell"><aside class="sidebar">${brand()}<div class="nav-label">Espaço de trabalho</div><nav>${links.map(([p,i,n])=>`<a class="nav-link ${state.page===p?'active':''}" href="#/${p}">${icon(i)}${n}</a>`).join('')}</nav><div class="side-bottom"><div class="side-note">${icon('shield')}<strong>Independência em cada etapa</strong>O aceite final continua com você, no pull request.</div><div class="user-panel"><span class="avatar">${esc(state.user.name.slice(0,2).toUpperCase())}</span><div><div class="user-name">${esc(state.user.name)}</div><div class="user-role">${{admin:'Administrador',requester:'Produto e negócio',viewer:'Consulta'}[state.user.role]}</div></div><button class="logout" id="logout" title="Sair" aria-label="Sair">${icon('logout')}</button></div></div></aside><main class="main"><header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content" id="content"></div></main></div>`;
-  $('#logout').onclick=async()=>{await request('/session',{method:'DELETE'});state.user=null;loginView()};
-  if(state.detail)detailView();else if(state.page==='board')boardView();else if(state.page==='team')teamView();else if(state.page==='products'&&admin())productsView();else if(state.page==='agents'&&admin())agentsView();else if(state.page==='integrations'&&admin())integrationsView();else if(state.page==='demands')demandsView();else overviewView();
+  const pageTitle=state.detail?'Detalhes da demanda':({overview:'Visão geral',board:'Quadro',demands:'Demandas',team:'Time',products:'Produtos',agents:'Agentes',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Visão geral');
+  const links=[['overview','grid','Visão geral'],['board','columns','Quadro'],['demands','list','Demandas'],['team','team','Time'],['products','box','Produtos'],['agents','bot','Agentes'],['integrations','plug','Integrações'],['users','user','Usuários']].filter(([p])=>!pagePerms[p]||can(pagePerms[p]));
+  const u=state.user;
+  $('#app').innerHTML=`<div class="shell"><aside class="sidebar">${brand()}<div class="nav-label">Espaço de trabalho</div><nav>${links.map(([p,i,n])=>`<a class="nav-link ${state.page===p?'active':''}" href="#/${p}">${icon(i)}${n}</a>`).join('')}</nav><div class="side-bottom"><div class="side-note">${icon('shield')}<strong>Independência em cada etapa</strong>O aceite final continua com você, no pull request.</div><div class="user-panel"><span class="avatar">${esc(u.name.slice(0,2).toUpperCase())}</span><div class="user-info"><div class="user-name" title="${esc(u.email||u.name)}">${esc(u.name)}</div><div class="user-role">${esc(u.role_name||u.role)}${u.kind==='key'?' · chave de acesso':''}</div>${u.kind==='user'?'<button type="button" class="user-action" id="change-password">Trocar senha</button>':''}</div><button class="logout" id="logout" title="Sair" aria-label="Sair">${icon('logout')}</button></div></div></aside><main class="main"><header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content" id="content"></div></main></div>`;
+  $('#logout').onclick=logout;
+  if($('#change-password'))$('#change-password').onclick=passwordForm;
+  const allowed=p=>state.page===p&&can(pagePerms[p]);
+  if(state.detail)detailView();else if(state.page==='board')boardView();else if(state.page==='team')teamView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else overviewView();
 }
 function head(title,subtitle,button=''){return `<div class="page-head"><div><h1>${title}</h1><p>${subtitle}</p></div>${button}</div>`;}
-function newDemandButton(){return canWrite()?`<button class="btn primary" data-new-demand>${icon('plus')}Nova demanda</button>`:'';}
+function newDemandButton(){return can('demands.create')?`<button class="btn primary" data-new-demand>${icon('plus')}Nova demanda</button>`:'';}
 function bindNew(){$$('[data-new-demand]').forEach(b=>b.onclick=()=>demandForm());}
 function flow(){
   return `<div class="hero-flow">${[['search','Análise'],['code','Código'],['shield','Testes'],['eye','Homologação']].map(([i,n],idx)=>`${idx?'<span class="flow-line"></span>':''}<div class="flow-node"><span class="flow-icon">${icon(i)}</span>${n}</div>`).join('')}</div>`;
@@ -98,7 +148,7 @@ function flow(){
 function overviewView(){
   const total=state.demands.length,active=state.demands.filter(d=>['running','queued','waiting_agent'].includes(d.status)).length,ready=state.demands.filter(d=>d.status==='pr_open').length,attention=state.demands.filter(d=>d.status==='failed').length;
   $('#content').innerHTML=head('Seu time de agentes, em movimento.','Acompanhe o caminho entre uma necessidade e uma entrega validada.',newDemandButton())+
-  `<section class="hero"><div><div class="eyebrow">Da intenção à entrega</div><h2>Você descreve o resultado. O time cuida da execução.</h2><p>Análise, desenvolvimento, testes e homologação independentes.<br>Uma branch por demanda. Seu aceite no pull request.</p></div>${flow()}</section><div class="stats">${[[total,'Demandas recebidas','list','Todo o espaço de trabalho'],[active,'Em andamento','clock','Na fila ou em execução'],[ready,'Prontas para seu aceite','branch','Pull requests disponíveis'],[attention,'Precisam de atenção','shield','Impedimentos de execução']].map(([n,t,i,note],idx)=>`<div class="stat ${idx===2?'ready':''}"><div class="stat-top">${t}${icon(i)}</div><div class="stat-number">${n}</div><div class="stat-note">${note}</div></div>`).join('')}</div><section class="panel"><div class="panel-head"><h2>Demandas recentes<span class="count">${total}</span></h2><a href="#/demands" class="small">Ver todas</a></div>${table(state.demands.slice(0,6))}</section><div class="two-col"><section class="panel"><div class="panel-head"><h2>Como sua demanda avança</h2></div><div class="panel-body"><div class="principle">${icon('list')}<div><strong>Um pedido claro, sem precisar falar código</strong><p>Descreva o problema, o comportamento esperado e o que define uma boa entrega.</p></div></div><div class="principle">${icon('shield')}<div><strong>Olhares independentes sobre a mesma entrega</strong><p>Quem testa recebe seu pedido e o código, sem as justificativas de quem desenvolveu.</p></div></div><div class="principle">${icon('branch')}<div><strong>Pronto para revisar, nunca integrado automaticamente</strong><p>O time abre o PR ou MR após as verificações. Você decide o merge no seu repositório.</p></div></div></div></section><section class="panel"><div class="panel-head"><h2>Seu espaço de trabalho</h2></div><div class="panel-body"><ul class="checklist"><li>${icon('box')}${state.products.length} produto(s) cadastrado(s)${admin()?'<a href="#/products">Configurar</a>':''}</li><li>${icon('bot')}${admin()?state.agents.filter(a=>a.enabled).length+' agente(s) ativo(s)':'Time gerenciado pelo administrador'}${admin()?'<a href="#/agents">Gerenciar</a>':''}</li><li>${icon('plug')}Demandas pela web e pela API${admin()?'<a href="#/integrations">Conectar</a>':''}</li></ul><p class="muted small">Cada produto mantém suas regras de execução, branches e verificações obrigatórias.</p></div></section></div>`;
+  `<section class="hero"><div><div class="eyebrow">Da intenção à entrega</div><h2>Você descreve o resultado. O time cuida da execução.</h2><p>Análise, desenvolvimento, testes e homologação independentes.<br>Uma branch por demanda. Seu aceite no pull request.</p></div>${flow()}</section><div class="stats">${[[total,'Demandas recebidas','list','Todo o espaço de trabalho'],[active,'Em andamento','clock','Na fila ou em execução'],[ready,'Prontas para seu aceite','branch','Pull requests disponíveis'],[attention,'Precisam de atenção','shield','Impedimentos de execução']].map(([n,t,i,note],idx)=>`<div class="stat ${idx===2?'ready':''}"><div class="stat-top">${t}${icon(i)}</div><div class="stat-number">${n}</div><div class="stat-note">${note}</div></div>`).join('')}</div><section class="panel"><div class="panel-head"><h2>Demandas recentes<span class="count">${total}</span></h2><a href="#/demands" class="small">Ver todas</a></div>${table(state.demands.slice(0,6))}</section><div class="two-col"><section class="panel"><div class="panel-head"><h2>Como sua demanda avança</h2></div><div class="panel-body"><div class="principle">${icon('list')}<div><strong>Um pedido claro, sem precisar falar código</strong><p>Descreva o problema, o comportamento esperado e o que define uma boa entrega.</p></div></div><div class="principle">${icon('shield')}<div><strong>Olhares independentes sobre a mesma entrega</strong><p>Quem testa recebe seu pedido e o código, sem as justificativas de quem desenvolveu.</p></div></div><div class="principle">${icon('branch')}<div><strong>Pronto para revisar, nunca integrado automaticamente</strong><p>O time abre o PR ou MR após as verificações. Você decide o merge no seu repositório.</p></div></div></div></section><section class="panel"><div class="panel-head"><h2>Seu espaço de trabalho</h2></div><div class="panel-body"><ul class="checklist"><li>${icon('box')}${state.products.length} produto(s) cadastrado(s)${can('products.manage')?'<a href="#/products">Configurar</a>':''}</li><li>${icon('bot')}${can('agents.manage')?state.agents.filter(a=>a.enabled).length+' agente(s) ativo(s)':'Time gerenciado pelo administrador'}${can('agents.manage')?'<a href="#/agents">Gerenciar</a>':''}</li><li>${icon('plug')}Demandas pela web e pela API${can('integrations.manage')?'<a href="#/integrations">Conectar</a>':''}</li>${can('users.manage')?`<li>${icon('user')}Usuários e papéis<a href="#/users">Gerenciar</a></li>`:''}</ul><p class="muted small">Cada produto mantém suas regras de execução, branches e verificações obrigatórias.</p></div></section></div>`;
   bindNew();
 }
 function table(ds){
@@ -130,7 +180,7 @@ function guidanceLine(g){
 }
 function detailView(){
   const {demand:d,runs,events}=state.detail;
-  const controls=d.status==='pr_open'?`<a class="btn primary" href="${esc(safeURL(d.pr_url))}" target="_blank" rel="noopener noreferrer">${icon('branch')}Analisar pull request</a>`:canWrite()?`<div class="actions">${['failed','paused','waiting_agent'].includes(d.status)?'<button class="btn" data-control="retry">Retomar</button>':''}${['running','queued','waiting_agent'].includes(d.status)?'<button class="btn" data-control="pause">Pausar</button>':''}${!['cancelled','pr_open'].includes(d.status)?'<button class="btn danger" data-control="cancel">Cancelar demanda</button>':''}</div>`:'';
+  const controls=d.status==='pr_open'?`<a class="btn primary" href="${esc(safeURL(d.pr_url))}" target="_blank" rel="noopener noreferrer">${icon('branch')}Analisar pull request</a>`:can('demands.operate')?`<div class="actions">${['failed','paused','waiting_agent'].includes(d.status)?'<button class="btn" data-control="retry">Retomar</button>':''}${['running','queued','waiting_agent'].includes(d.status)?'<button class="btn" data-control="pause">Pausar</button>':''}${!['cancelled','pr_open'].includes(d.status)?'<button class="btn danger" data-control="cancel">Cancelar demanda</button>':''}</div>`:'';
   const stages=Object.keys(stageNames),idx=stages.indexOf(d.stage);
   $('#content').innerHTML=`<div class="eyebrow"><a href="#/demands">Demandas</a> / ${esc(d.product.name)}</div>`+head(esc(d.title),`${badge(d.status)} ${kindTag(d.kind)} <span class="small muted">Ciclo ${d.iteration} · Recebida em ${date(d.created_at)}</span>`,controls)+
   (d.error?`<div class="banner ${d.status==='failed'?'error':''}">${esc(d.error)}</div>`:'')+
@@ -266,7 +316,7 @@ function proposalBlock(d,actions,runs){
 const proposalPill=d=>d.proposal?.approved_at?'APROVADA':d.status==='awaiting_approval'?'AGUARDANDO APROVAÇÃO':'EM REVISÃO';
 function proposalPanel(d){
   const anchor=$('.detail-grid > div > section');if(!anchor||!d.proposal)return;
-  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="proposal-panel"><div class="panel-head"><h2>Proposta</h2><span class="pill">${proposalPill(d)}</span></div><div class="panel-body">${proposalBlock(d,canWrite()&&d.status==='awaiting_approval',state.detail.runs)}</div></section>`);
+  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="proposal-panel"><div class="panel-head"><h2>Proposta</h2><span class="pill">${proposalPill(d)}</span></div><div class="panel-body">${proposalBlock(d,can('demands.decide')&&d.status==='awaiting_approval',state.detail.runs)}</div></section>`);
   bindProposal($('#proposal-panel'),d,refresh,null,state.detail.runs);
 }
 // back reopens the dialog the action came from (the board card); done refreshes the view.
@@ -379,7 +429,7 @@ function ruleBlock(d,actions){
 const rulePill=d=>d.status==='rule_blocked'?'BLOQUEADA':d.rule_decisions?.length?'DECIDIDA':'SINALIZADA';
 function rulePanel(d){
   const anchor=$('.detail-grid > div > section');if(!anchor||!hasRule(d))return;
-  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="rule-panel"><div class="panel-head"><h2>Regra de negócio</h2><span class="pill">${rulePill(d)}</span></div><div class="panel-body">${ruleBlock(d,canWrite()&&d.status==='rule_blocked'&&!!d.rule_block)}</div></section>`);
+  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="rule-panel"><div class="panel-head"><h2>Regra de negócio</h2><span class="pill">${rulePill(d)}</span></div><div class="panel-body">${ruleBlock(d,can('demands.decide')&&d.status==='rule_blocked'&&!!d.rule_block)}</div></section>`);
   bindRule($('#rule-panel'),d,null);
 }
 // back reopens the dialog the action came from (the board card).
@@ -410,7 +460,7 @@ function convertRuleForm(d,back){
   const k=$('[name=keep]',modal);if(k)k.required=true;
 }
 function demandForm(){
-  if(!state.products.filter(p=>p.enabled).length){toast('Cadastre um produto ativo antes de abrir uma demanda.');if(admin())location.hash='#/products';return}
+  if(!state.products.filter(p=>p.enabled).length){toast('Cadastre um produto ativo antes de abrir uma demanda.');if(can('products.manage'))location.hash='#/products';return}
   formDialog('O que seu produto precisa?','Descreva o resultado esperado. O time organiza o trabalho técnico.',
     select('Produto','product_id',state.products.filter(p=>p.enabled).map(p=>[p.id,p.name]),state.products[0]?.id)+
     kindFields()+
@@ -509,24 +559,89 @@ function agentForm(a={}){
   };
   $('[name=harness]',modal).onchange=authFields;authFields();
 }
-async function integrationsView(){
-  $('#content').innerHTML=head('Integrações e acessos','Receba demandas dos seus sistemas e compartilhe acesso com seu time.')+
-    `<div class="two-col"><section class="panel"><div class="panel-head"><h2>API de demandas</h2><span class="pill">REST · v1</span></div><div class="panel-body"><p class="small muted">Use uma chave com o papel “Produto e negócio”. A resposta contém o ID para consultar o andamento e o link do PR ao final.</p><pre id="api-example"></pre><p class="small muted">Envie Idempotency-Key para que uma repetição da mesma requisição não crie outra demanda.</p><pre>GET /api/v1/demands/{id}\nPUT /api/v1/demands/{id}  (somente no Backlog)\nGET /api/v1/products\nGET /api/v1/board\nPOST /api/v1/demands/{id}/pause\nPOST /api/v1/demands/{id}/retry\nPOST /api/v1/demands/{id}/prioritize\nPOST /api/v1/demands/{id}/deprioritize\nPOST /api/v1/demands/{id}/cycles\nPOST /api/v1/demands/{id}/proposal/approve\nPOST /api/v1/demands/{id}/proposal/return  {"text": "...", "visual_proposal": false}\n  (ou multipart: text, visual_proposal e images, até 6 prints)\nPOST /api/v1/demands/{id}/cancel\nGET /api/v1/team\nGET /api/v1/runs/{id}/activity?after=N</pre></div></section><section class="panel"><div class="panel-head"><h2>Chaves de acesso</h2><button class="btn small" id="new-token">${icon('plus')}Criar acesso</button></div><div id="tokens-list" class="panel-body">Carregando…</div></section></div><div class="form-hint">O login da interface usa uma sessão protegida por cookie. Tokens de API e credenciais de harness têm funções diferentes: as contas dos agentes são cadastradas em “Agentes”.</div>`;
+function integrationsView(){
+  $('#content').innerHTML=head('Integrações e acessos','Receba demandas dos seus sistemas pela API, com chaves de acesso.')+
+    `<div class="two-col"><section class="panel"><div class="panel-head"><h2>API de demandas</h2><span class="pill">REST · v1</span></div><div class="panel-body"><p class="small muted">Use uma chave de um papel com a permissão “Abrir demandas” (como o Solicitante). A resposta contém o ID para consultar o andamento e o link do PR ao final.</p><pre id="api-example"></pre><p class="small muted">Envie Idempotency-Key para que uma repetição da mesma requisição não crie outra demanda.</p><pre>GET /api/v1/demands/{id}\nPUT /api/v1/demands/{id}  (somente no Backlog)\nGET /api/v1/products\nGET /api/v1/board\nPOST /api/v1/demands/{id}/pause\nPOST /api/v1/demands/{id}/retry\nPOST /api/v1/demands/{id}/prioritize\nPOST /api/v1/demands/{id}/deprioritize\nPOST /api/v1/demands/{id}/cycles\nPOST /api/v1/demands/{id}/proposal/approve\nPOST /api/v1/demands/{id}/proposal/return  {"text": "...", "visual_proposal": false}\n  (ou multipart: text, visual_proposal e images, até 6 prints)\nPOST /api/v1/demands/{id}/cancel\nGET /api/v1/team\nGET /api/v1/runs/{id}/activity?after=N</pre></div></section><section class="panel"><div class="panel-head"><h2>Chaves de acesso</h2><button class="btn small" id="new-token">${icon('plus')}Criar acesso</button></div><div id="tokens-list" class="panel-body"></div></section></div><div class="form-hint">Pessoas entram no painel com e-mail e senha${can('users.manage')?', cadastradas em “Usuários”':''}; as chaves de acesso servem às integrações. Cada chave tem um papel, como os usuários. O login da interface usa uma sessão protegida por cookie. Chaves de acesso e credenciais de harness têm funções diferentes: as contas dos agentes são cadastradas em “Agentes”.</div>`;
   $('#api-example').textContent='POST /api/v1/demands\nAuthorization: Bearer SUA_CHAVE\nIdempotency-Key: demanda-123\nContent-Type: application/json\n\n'+JSON.stringify({product_id:state.products[0]?.id||'ID_DO_PRODUTO',kind:'improvement',visual_proposal:false,title:'Exportar relatório de vendas',description:'O time financeiro precisa baixar as vendas do período em CSV.',acceptance:'O CSV respeita os filtros e contém as mesmas informações da tela.',stage_harness:{analysis:'random',development:'claude',testing:'codex',review:'random'},paused:false,priority:false},null,2);
-  $('#new-token').onclick=()=>formDialog('Criar acesso','A chave será mostrada uma única vez.',field('Nome da pessoa ou integração','name','','Ex.: Integração do backlog')+select('Papel','role',[['requester','Produto e negócio — cria demandas'],['viewer','Consulta — acompanha demandas'],['admin','Administrador — configura o sistema']],'requester'),async fd=>{
-    const data=await send('/tokens',Object.fromEntries(fd));
+  $('#new-token').onclick=()=>{formDialog('Criar acesso','A chave será mostrada uma única vez.',field('Nome da integração ou de quem vai usar','name','','Ex.: Integração do backlog')+roleSelect('requester'),async fd=>{
+    const data=await send('/tokens',{name:fd.get('name'),role:fd.get('role')});
     setTimeout(()=>{formDialog('Guarde sua chave de acesso','Copie agora. Ela não poderá ser consultada novamente.',`<div class="form-hint">Compartilhe esta chave somente com a pessoa ou sistema de destino.</div>${area('Chave criada','new_token',data.token)}`,async()=>{},'Já guardei');$('[name=new_token]',modal).readOnly=true;},50);
-  },'Criar chave');
-  try{const tokens=await request('/tokens');if(!$('#tokens-list'))return;
-    $('#tokens-list').innerHTML=tokens.map(t=>`<div class="principle">${icon('shield')}<div><strong>${esc(t.name)}</strong><p>${{admin:'Administrador',requester:'Produto e negócio',viewer:'Consulta'}[t.role]} · ${date(t.created_at)}</p></div>${t.id!==state.user.id?`<button class="btn text small danger" data-revoke="${t.id}">Revogar</button>`:''}</div>`).join('');
-    $$('[data-revoke]').forEach(b=>b.onclick=async()=>{if(!confirm('Revogar este acesso e encerrar suas sessões?'))return;try{await request('/tokens/'+b.dataset.revoke,{method:'DELETE'});await refresh()}catch(e){toast(e.message)}});
-  }catch(e){toast(e.message)}
+  },'Criar chave');bindRoleHint();};
+  const tokens=state.tokens||[];
+  $('#tokens-list').innerHTML=tokens.length?tokens.map(t=>`<div class="principle">${icon('shield')}<div><strong>${esc(t.name)}</strong><p>${esc(t.role_name||t.role)} · ${date(t.created_at)}</p></div>${t.id!==state.user.id?`<button class="btn text small danger" data-revoke="${esc(t.id)}">Revogar</button>`:'<span class="small muted">Em uso agora</span>'}</div>`).join(''):'<p class="muted small">Nenhuma chave de acesso.</p>';
+  $$('[data-revoke]').forEach(b=>b.onclick=async()=>{if(!confirm('Revogar este acesso e encerrar suas sessões?'))return;try{await request('/tokens/'+encodeURIComponent(b.dataset.revoke),{method:'DELETE'});await refresh()}catch(e){toast(e.message)}});
+}
+// Roles (GET /roles): the catalog of permissions gives the label and description of each one.
+const permCatalog=()=>state.roles?.permissions||[];
+const permLabel=id=>permCatalog().find(p=>p.id===id)?.label||id;
+const roleList=()=>state.roles?.roles||[];
+function permTags(r){
+  if(r.locked)return '<span class="tag perm all">Todas as permissões</span>';
+  return r.permissions.length?r.permissions.map(p=>`<span class="tag perm">${esc(permLabel(p))}</span>`).join(''):'<span class="small muted">Somente leitura</span>';
+}
+function roleSelect(value){
+  const rs=roleList();
+  return select('Papel','role',rs.map(r=>[r.id,r.name]),rs.some(r=>r.id===value)?value:rs[0]?.id)+'<div class="form-hint role-hint" id="role-hint"></div>';
+}
+// Under the role select: what the chosen role is for and what it allows.
+function bindRoleHint(){
+  const s=$('[name=role]',modal),h=$('#role-hint',modal);if(!s||!h)return;
+  const sync=()=>{const r=roleList().find(x=>x.id===s.value);h.innerHTML=r?`${esc(r.description||r.name)}<br><strong>Permissões:</strong> ${r.locked?'todas':r.permissions.length?r.permissions.map(p=>esc(permLabel(p))).join(', '):'somente leitura (acompanha demandas, quadro e time)'}`:'Nenhum papel disponível.';};
+  s.onchange=sync;sync();
+}
+function usersView(){
+  const us=state.users||[],rs=roleList(),me=state.user;
+  const mine=u=>me.kind==='user'&&me.id===u.id;
+  $('#content').innerHTML=head('Usuários e papéis','Quem entra no painel e o que cada papel permite fazer. Acompanhar demandas, quadro e time vale para todos.')+
+    `<section class="panel" id="users-panel"><div class="panel-head"><h2>Usuários<span class="count">${us.length}</span></h2><button class="btn small primary" id="new-user">${icon('plus')}Novo usuário</button></div>`+
+    (us.length?`<div class="table-wrap"><table class="access-table"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Situação</th><th>Último acesso</th><th>Ações</th></tr></thead><tbody>${us.map(u=>`<tr data-user="${esc(u.email)}"><td><strong>${esc(u.name)}</strong>${mine(u)?' <span class="tag me">Você</span>':''}</td><td class="mono" data-label="E-mail">${esc(u.email)}</td><td data-label="Papel">${esc(u.role_name||u.role)}</td><td data-label="Situação"><div class="kc-tags">${u.enabled?'<span class="badge passed">Ativo</span>':'<span class="badge cancelled">Desativado</span>'}${u.must_change?'<span class="badge paused">Senha provisória</span>':''}</div></td><td class="muted small nowrap" data-label="Último acesso">${u.last_login?date(u.last_login):'Nunca entrou'}</td><td><div class="row-actions"><button class="btn small" data-edit-user="${esc(u.id)}">Editar</button><button class="btn text small danger" data-delete-user="${esc(u.id)}">Apagar</button></div></td></tr>`).join('')}</tbody></table></div>`:
+      `<div class="empty"><div class="empty-icon">${icon('user')}</div><h3>Nenhum usuário cadastrado.</h3><p>Até aqui, só se entra com chave de acesso. Cadastre as pessoas do time, começando por quem vai administrar, e cada uma passa a entrar com e-mail e senha.</p></div>`)+
+    `</section><section class="panel" id="roles-panel"><div class="panel-head"><h2>Papéis<span class="count">${rs.length}</span></h2><button class="btn small primary" id="new-role">${icon('plus')}Novo papel</button></div><div class="table-wrap"><table class="access-table"><thead><tr><th>Papel</th><th>Permissões</th><th>Em uso</th><th>Ações</th></tr></thead><tbody>${rs.map(r=>`<tr data-role="${esc(r.name)}"><td class="role-cell"><strong>${esc(r.name)}</strong><div class="small muted">${esc(r.description||'Sem descrição.')}</div></td><td data-label="Permissões"><div class="kc-tags perm-tags">${permTags(r)}</div></td><td class="small nowrap" data-label="Em uso">${r.users} usuário(s)<br>${r.keys} chave(s)</td><td>${r.locked?'<span class="small muted">Protegido</span>':`<div class="row-actions"><button class="btn small" data-edit-role="${esc(r.id)}">Editar</button><button class="btn text small danger" data-delete-role="${esc(r.id)}">Apagar</button></div>`}</td></tr>`).join('')}</tbody></table></div><div class="panel-foot">O Administrador tem todas as permissões e não pode ser alterado nem apagado. Você só concede, altera ou remove o que o seu próprio acesso também permite.</div></section>`;
+  $('#new-user').onclick=()=>userForm();
+  $('#new-role').onclick=()=>roleForm();
+  $$('[data-edit-user]').forEach(b=>b.onclick=()=>userForm(us.find(u=>u.id===b.dataset.editUser)));
+  $$('[data-edit-role]').forEach(b=>b.onclick=()=>roleForm(rs.find(r=>r.id===b.dataset.editRole)));
+  $$('[data-delete-user]').forEach(b=>b.onclick=async()=>{const u=us.find(x=>x.id===b.dataset.deleteUser);
+    if(!confirm(`Apagar o usuário ${u.name} (${u.email})? As sessões abertas são encerradas. Para só bloquear o acesso, desative-o em Editar.`))return;
+    b.disabled=true;try{await request('/users/'+encodeURIComponent(u.id),{method:'DELETE'});toast('Usuário apagado.');await refresh()}catch(err){toast(err.message)}finally{b.disabled=false}});
+  $$('[data-delete-role]').forEach(b=>b.onclick=async()=>{const r=rs.find(x=>x.id===b.dataset.deleteRole);
+    if(!confirm(`Apagar o papel ${r.name}? Só é possível quando nenhum usuário ou chave de acesso o usa.`))return;
+    b.disabled=true;try{await request('/roles/'+encodeURIComponent(r.id),{method:'DELETE'});toast('Papel apagado.');await refresh()}catch(err){toast(err.message)}finally{b.disabled=false}});
+}
+// A password set here is temporary: the person changes it on the first access (must_change).
+function userForm(u={}){
+  const editing=!!u.id;
+  formDialog(editing?'Editar usuário':'Novo usuário',editing?'Altere os dados, o papel ou a situação do acesso.':'A pessoa entra no painel com o e-mail e a senha provisória que você definir.',
+    '<div class="form-grid">'+field('Nome','name',u.name,'Ex.: Ana Souza')+field('E-mail','email',u.email,'ana@empresa.com','email')+'</div>'+roleSelect(u.role||'requester')+
+    (editing?`<label class="checkbox-label"><input type="checkbox" name="enabled" ${u.enabled?'checked':''}>Usuário ativo (desativado não entra e perde as sessões abertas)</label><label class="checkbox-label"><input type="checkbox" name="reset">Redefinir senha</label>`:'')+
+    `<div id="password-box">${field(editing?'Nova senha provisória':'Senha provisória','password','','Ao menos 10 caracteres','password')}<div class="banner">A senha é provisória: no primeiro acesso, a pessoa entra com ela e precisa trocá-la antes de continuar. Entregue-a por um canal seguro.${editing?' As sessões abertas da pessoa são encerradas.':''}</div></div>`,
+    async fd=>{
+      const value={name:fd.get('name'),email:fd.get('email'),role:fd.get('role'),password:!editing||fd.has('reset')?String(fd.get('password')||''):''};
+      if(editing)value.enabled=fd.has('enabled');
+      await send('/users'+(editing?'/'+encodeURIComponent(u.id):''),value,editing?'PUT':'POST');
+      toast(!editing?'Usuário criado. No primeiro acesso, a pessoa troca a senha provisória.':value.password?'Usuário salvo. A nova senha é provisória: a pessoa vai trocá-la no próximo acesso.':'Usuário salvo.');
+    },editing?'Salvar':'Criar usuário');
+  bindRoleHint();
+  const box=$('#password-box',modal),pw=$('[name=password]',modal),reset=$('[name=reset]',modal);
+  pw.autocomplete='new-password';$('[name=name]',modal).required=true;$('[name=email]',modal).required=true;
+  const sync=()=>{const on=!reset||reset.checked;box.hidden=!on;pw.required=on;if(!on)pw.value='';};
+  if(reset)reset.onchange=sync;sync();
+}
+function roleForm(r={}){
+  formDialog(r.id?'Editar papel':'Novo papel','Um papel reúne permissões. Usuários e chaves de acesso recebem um papel.',
+    field('Nome do papel','name',r.name,'Ex.: Homologação')+area('Descrição','description',r.description,'Para quem é este papel e o que ele faz')+
+    `<div class="field"><span>Permissões</span><div class="perm-checks">${permCatalog().map(p=>`<label class="perm-check"><input type="checkbox" name="perm" value="${esc(p.id)}" ${r.permissions?.includes(p.id)?'checked':''}><span><strong>${esc(p.label)}</strong><small>${esc(p.description)}</small></span></label>`).join('')}</div></div>`+
+    '<div class="form-hint">Sem nenhuma permissão marcada, o papel só acompanha demandas, quadro e time. Uma mudança vale a partir da próxima ação de quem tem o papel.</div>',
+    async fd=>{await send('/roles'+(r.id?'/'+encodeURIComponent(r.id):''),{name:fd.get('name'),description:fd.get('description'),permissions:fd.getAll('perm')},r.id?'PUT':'POST');toast('Papel salvo.');},r.id?'Salvar':'Criar papel');
+  $('[name=name]',modal).required=true;
 }
 // Board: columns, cards and allowed actions come from GET /board (the backend derives
 // them). Columns are engine states: cards are never dragged between them.
 const attentionNames={awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: muda regra de negócio',cycle_limit:'Limite de ciclos',publish_failed:'Publicação falhou',failed:'Precisa de atenção',no_agent:'Sem conta disponível',product_disabled:'Produto inativo'};
 const shortStage={analysis:'Análise',development:'Dev',testing:'Teste',review:'Homolog.',publish:'PR'};
 const boardEmpty={backlog:'Nenhuma demanda esperando início.',done:'Nenhum PR/MR aberto ainda.',cancelled:'Nenhuma demanda cancelada.'};
+// Permission of each board action (the routes check the same).
+const actionPerm=a=>a==='edit'?'demands.create':a.endsWith('_proposal')||a.endsWith('_rule')?'demands.decide':'demands.operate';
 const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',limits:'Aplicar limites do cadastro',approve_proposal:'Aprovar proposta',return_proposal:'Devolver',accept_rule:'Aceitar proposta',convert_rule:'Converter em melhoria',cancel:'Cancelar demanda'};
 // Waiting for a human decision (proposal, business rule) is not a failure: amber instead of red.
 const humanWait=c=>['awaiting_approval','rule_blocked'].includes(c.attention?.kind);
@@ -632,15 +747,15 @@ async function refreshCard(){
   const col=board.columns.find(x=>x.id===c.column)?.name||c.column;
   // Approving or returning the proposal, and accepting or converting a rule block, are offered
   // under what they decide on, after reading it.
-  const acts=canWrite()?c.actions.filter(a=>!a.endsWith('_proposal')&&!a.endsWith('_rule')).map(a=>`<button type="button" class="btn small ${a==='cancel'?'danger':a==='cycles'||(a==='retry'&&c.paused)?'primary':''}" data-act="${esc(a)}">${esc(a==='retry'?(c.paused?'Liberar':'Retomar'):actionNames[a]||a)}</button>`).join(''):'';
+  const acts=c.actions.filter(a=>!a.endsWith('_proposal')&&!a.endsWith('_rule')&&can(actionPerm(a))).map(a=>`<button type="button" class="btn small ${a==='cancel'?'danger':a==='cycles'||(a==='retry'&&c.paused)?'primary':''}" data-act="${esc(a)}">${esc(a==='retry'?(c.paused?'Liberar':'Retomar'):actionNames[a]||a)}</button>`).join('');
   const html=(c.attention?`<div class="banner ${attentionTone(c)==='attention'?'error':''}"><strong>${esc(attentionNames[c.attention.kind]||'Atenção')}.</strong> ${esc(c.attention.reason)}</div>`:c.note?`<div class="banner">${esc(c.note)}</div>`:'')+
     (c.pr_url?`<div class="banner success">PR/MR aberto: <a href="${esc(safeURL(c.pr_url))}" target="_blank" rel="noopener noreferrer">${esc(c.pr_url)}</a>. A aprovação e o merge continuam no provedor.</div>`:'')+
     `<div class="card-facts"><div><span>Coluna</span><strong>${esc(col)}</strong></div><div><span>Ciclo</span><strong>${esc(c.iteration)} de ${esc(c.max_iterations)}</strong></div><div><span>Solicitado por</span><strong>${esc(c.requested_by||'—')}</strong></div><div><span>Recebida em</span><strong>${esc(date(c.created_at))}</strong></div></div>`+
     `<div class="card-now">${holderLine(c)}${c.kind||c.priority||c.paused?`<div class="kc-tags">${boardTags({...c,attention:null})}</div>`:''}</div>`+
     (acts?`<div class="actions card-actions">${acts}</div>`:'')+
     `<h3 class="card-section">Pedido${c.column==='backlog'?' <span class="pill">EDITÁVEL NO BACKLOG</span>':' <span class="pill">PRESERVADO</span>'}</h3><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados.')}</div>${requestKind(d)}`+
-    (hasRule(d)?`<h3 class="card-section">Regra de negócio <span class="pill">${rulePill(d)}</span></h3>${ruleBlock(d,canWrite()&&c.actions.includes('accept_rule'))}`:'')+
-    (d.proposal?`<h3 class="card-section">Proposta <span class="pill">${proposalPill(d)}</span></h3>${proposalBlock(d,canWrite()&&c.actions.includes('approve_proposal'),data.runs)}`:'')+
+    (hasRule(d)?`<h3 class="card-section">Regra de negócio <span class="pill">${rulePill(d)}</span></h3>${ruleBlock(d,can('demands.decide')&&c.actions.includes('accept_rule'))}`:'')+
+    (d.proposal?`<h3 class="card-section">Proposta <span class="pill">${proposalPill(d)}</span></h3>${proposalBlock(d,can('demands.decide')&&c.actions.includes('approve_proposal'),data.runs)}`:'')+
     attachmentSection(d,c.actions.includes('edit'))+
     `<h3 class="card-section">Linha do tempo</h3>${cardTimeline(data,board.agents||{})}`;
   $('#modal-title').textContent=d.title;
@@ -698,14 +813,14 @@ function attachmentBlock(d,canChange){
     `<ul class="att-files" aria-label="Arquivos do anexo">${shown.map(f=>`<li><span>${esc(f.name)}</span><span>${esc(fileSize(f.size))}</span></li>`).join('')}</ul>${a.entries.length>shown.length?`<p class="muted small">E mais ${esc(a.entries.length-shown.length)} arquivo(s); baixe o zip para ver todos.</p>`:''}`+
     `<div class="actions att-actions"><a class="btn small" href="/api/v1/demands/${encodeURIComponent(d.id)}/attachment" download>Baixar zip</a>${acts}</div>`;
 }
-// backlog: no agent took the demand yet; only roles that act may change the attachment.
+// backlog: no agent took the demand yet; only who may open demands changes the attachment.
 function attachmentSection(d,backlog){
-  const canChange=canWrite()&&backlog;
+  const canChange=can('demands.create')&&backlog;
   if(!d.attachment&&!canChange)return '';
   return `<h3 class="card-section">Anexo <span class="pill">${backlog?'EDITÁVEL NO BACKLOG':'PRESERVADO'}</span></h3><div class="att">${attachmentBlock(d,canChange)}</div>`;
 }
 function attachmentPanel(d,backlog){
-  const anchor=$('.detail-grid > div > section'),canChange=canWrite()&&backlog;
+  const anchor=$('.detail-grid > div > section'),canChange=can('demands.create')&&backlog;
   if(!anchor||(!d.attachment&&!canChange))return;
   anchor.insertAdjacentHTML('afterend',`<section class="panel" id="attachment-panel"><div class="panel-head"><h2>Anexo</h2><span class="pill">${backlog?'EDITÁVEL NO BACKLOG':'PRESERVADO'}</span></div><div class="panel-body att">${attachmentBlock(d,canChange)}</div></section>`);
   bindAttachment($('#attachment-panel'),d,refresh);
@@ -772,7 +887,7 @@ function liveGateFor(demandID){const g=live.team?.gates.find(x=>x.demand_id===de
 function teamBoard(){
   const t=live.team;
   if(!t)return `<section class="panel"><div class="empty"><p>Carregando o time…</p></div></section>`;
-  if(!t.agents.length)return `<section class="panel"><div class="empty"><div class="empty-icon">${icon('team')}</div><h3>Nenhum agente cadastrado.</h3><p>${admin()?'Cadastre as contas em “Agentes” para montar o time.':'O administrador ainda não cadastrou as contas do time.'}</p></div></section>`;
+  if(!t.agents.length)return `<section class="panel"><div class="empty"><div class="empty-icon">${icon('team')}</div><h3>Nenhum agente cadastrado.</h3><p>${can('agents.manage')?'Cadastre as contas em “Agentes” para montar o time.':'O administrador ainda não cadastrou as contas do time.'}</p></div></section>`;
   const n=s=>t.agents.filter(a=>a.state===s).length;
   const subs=t.agents.reduce((sum,a)=>sum+(a.state==='working'&&a.last?.subagents||0),0);
   return `<div class="team-summary"><span class="team-pill working"><i class="live-dot"></i>${n('working')+n('preparing')} trabalhando</span>${subs?`<span class="team-pill working">${subs} subagente(s) em execução</span>`:''}<span class="team-pill">${n('idle')} disponível(is)</span>${n('paused')?`<span class="team-pill paused">${n('paused')} em pausa</span>`:''}${n('disabled')?`<span class="team-pill">${n('disabled')} inativo(s)</span>`:''}${t.gates.length?`<span class="team-pill working">${t.gates.length} verificação(ões) rodando</span>`:''}</div><div class="team-grid">${t.agents.map(agentCard).join('')}</div>${t.gates.length?`<h2 class="team-section">Verificações automáticas em execução</h2><div class="team-grid">${t.gates.map(gateCard).join('')}</div>`:''}<p class="team-foot">Atualização automática a cada 2 segundos. Esta tela só acompanha: nada nela altera as execuções.</p>`;
@@ -877,7 +992,7 @@ async function openActivity(id,back){
   try{await refreshActivity(id)}catch(err){toast(err.message)}
 }
 async function livePoll(){
-  if(!state.user||live.busy)return;
+  if(!state.user||state.user.must_change||live.busy)return;
   live.busy=true;
   try{
     if(modal.open){if(live.viewing)await refreshActivity(live.viewing);else if(live.card)await refreshCard();return;}
@@ -899,7 +1014,7 @@ const screenTexts={
   browser:{title:'Tela do navegador',hint:'Ver o navegador dos testes de navegação, somente visualização',aria:'Navegador dos testes de navegação, somente visualização',connecting:'Conectando à tela do navegador…',only:'Somente visualização: teclado e mouse não chegam ao navegador',reconnecting:'Reconectando à tela do navegador…',starting:'Aguardando o navegador: a imagem aparece quando um teste de navegação (navegar) começar nesta execução.',gone:'A execução terminou e o container foi descartado. Acima, a última imagem recebida.',goneEmpty:'Esta execução já terminou e o container foi descartado.'},
 };
 function screenButton(s,title){
-  return s?`<button type="button" class="btn small screen-btn" data-screen="${esc(s.id)}" data-screen-source="${esc(s.source||'')}" data-screen-title="${esc(title)}" title="${esc(screenTexts[s.source==='browser'?'browser':'vm'].hint)}">${icon('monitor')}Ver tela</button>`:'';
+  return s&&can('screen.view')?`<button type="button" class="btn small screen-btn" data-screen="${esc(s.id)}" data-screen-source="${esc(s.source||'')}" data-screen-title="${esc(title)}" title="${esc(screenTexts[s.source==='browser'?'browser':'vm'].hint)}">${icon('monitor')}Ver tela</button>`:'';
 }
 // Capture phase: the button lives inside clickable cards (agent, board), which must not open.
 document.addEventListener('click',e=>{
@@ -957,5 +1072,5 @@ function tick(){
 setInterval(livePoll,2000);
 setInterval(tick,1000);
 window.addEventListener('hashchange',()=>refresh());
-setInterval(()=>{if(!modal.open&&state.user&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refresh()},5000);
+setInterval(()=>{if(!modal.open&&state.user&&!state.user.must_change&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refresh()},5000);
 (async()=>{try{state.user=await request('/me');await refresh()}catch{loginView()}})();

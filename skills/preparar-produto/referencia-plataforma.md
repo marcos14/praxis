@@ -44,8 +44,8 @@ está marcado como "não confirmado".
 ## 2. Cadastro do produto (painel, na ordem do formulário)
 
 Formulário "Cadastrar produto" (web/app.js, productForm). API: `POST /api/v1/products`
-(criar) e `PUT /api/v1/products/{id}` (alterar), corpo JSON com os campos abaixo, só para o
-papel admin (internal/api/server.go, saveProduct; validação em internal/core/model.go,
+(criar) e `PUT /api/v1/products/{id}` (alterar), corpo JSON com os campos abaixo, só para quem tem a
+permissão products.manage (internal/api/server.go, saveProduct; validação em internal/core/model.go,
 ValidateProduct).
 
 | # | Rótulo no painel | Campo da API | Obrigatório, padrão e limites |

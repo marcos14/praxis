@@ -93,7 +93,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     emite eventos normalizados (`@@praxis-activity {json}`) no mesmo stdout da saída bruta.
     O controlador grava run.log e activity.jsonl por linha completa e mascarada (nunca
     por bloco de leitura) e repete o mascaramento no fim com a credencial renovada.
-    O painel consulta por polling curto; as rotas são somente leitura e abertas ao viewer.
+    O painel consulta por polling curto; as rotas são somente leitura e abertas a qualquer autenticado.
     Claude roda com --output-format stream-json --verbose.
 14. 2026-11-21: canal de sessão nas VMs Windows (PRAXIS_VM_CHANNEL=session|ssh). Etapas e
     gates rodam na área de trabalho do usuário logado no boot, por arquivos no
@@ -143,7 +143,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     garantida por construção no servidor (não há mensagem de teclado, mouse ou área de
     transferência no cliente nem rota de entrada), não por parâmetro do cliente. Porta da
     VM só em 127.0.0.1 no modo nativo; rede interna no modo Docker. A tela vive enquanto a
-    VM existe (registrada em Execute/Check); qualquer papel de leitura assiste a qualquer
+    VM existe (registrada em Execute/Check); quem tem a permissão screen.view assiste a qualquer
     execução (pendência de acesso). Sem dependências novas e sem mudar a CSP. Além das
     rotas de anexo, só essa estende os próprios prazos, depois da autenticação, para cobrir
     a espera de até 2 s.
@@ -353,3 +353,23 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       mudar comportamento, atualize a referência; o README só quando a explicação muda.
     - Sem servidor real nesta fase: os scripts foram testados num container Ubuntu 26.04
       contra o Docker da máquina de desenvolvimento (docs/VALIDACAO.md diz o que faltou).
+26. 2026-11-22: usuários com papéis e permissões (RBAC), pedido pelo usuário para a entrada
+    em produção. Pessoas entram com e-mail e senha; sistemas continuam com chave de acesso;
+    os dois têm um papel, que é um conjunto de permissões (internal/core/access.go:
+    users.manage, integrations.manage, products.manage, agents.manage, demands.create,
+    demands.operate, demands.decide, screen.view). Leitura vale para qualquer autenticado.
+    - Papéis de fábrica com ids fixos (admin, manager, requester, viewer): as chaves antigas
+      guardavam esses ids em tokens.role, então não houve migração. admin tem sempre todas
+      as permissões, calculadas no código; os outros três são papéis comuns depois de
+      semeados. Papéis próprios têm id gerado.
+    - Rota nova exige permissão: declare em Handler com s.auth(core.PermX, ...) e acrescente
+      à matriz de TestEachPermissionOpensOnlyItsRoutes. No painel, mostre a ação com
+      can('permissão'), nunca pelo id do papel.
+    - Invariantes (internal/api/access.go, com teste): ninguém concede permissão que não
+      tem nem altera quem tem mais; nenhuma operação deixa a instalação sem quem tenha
+      users.manage (store.Guard, na transação); ninguém desativa ou apaga a si mesmo nem
+      troca o próprio papel; senha definida por administrador é provisória e bloqueia as
+      outras rotas até a troca; a chave inicial só é criada sem chaves e sem usuários.
+    - Senha: bcrypt custo 12, de 10 caracteres a 72 bytes; o hash nunca sai pela API.
+    - Fora desta entrega, registrado em docs/ARQUITETURA.md ("Controle de acesso"): escopo
+      por produto, dono da demanda, recuperação de senha, segundo fator e SSO.

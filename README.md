@@ -141,8 +141,10 @@ obrigatórias.*
 Na administração ficam o cadastro dos **produtos** (repositório, branches, provedor de PR,
 plataforma, verificações obrigatórias, limites e avisos), das **contas de agente** (Claude Code
 por token da assinatura ou chave de API; Codex pela sessão de login ou chave de API) e das
-**integrações** (chaves de acesso com papel de administrador, solicitante ou leitor, para
-pessoas e sistemas que abrem demandas pela API). Credenciais são só escritas: o painel e a API
+**integrações** (chaves de acesso para os sistemas que usam a API) e dos **usuários** e seus
+**papéis**: cada pessoa entra com e-mail e senha e só vê e faz o que as permissões do papel
+dela liberam (gerenciar usuários, produtos, agentes ou chaves; abrir, conduzir ou decidir
+demandas; assistir à tela). Credenciais são só escritas: o painel e a API
 nunca as devolvem.
 
 Quando uma demanda passa a esperar uma pessoa (proposta para aprovar, correção bloqueada,
@@ -193,10 +195,10 @@ possíveis, sem alterar código de produção nem fazer commit.
   viés nem código sem defeitos: a qualidade também depende dos testes do produto e da
   proteção de branch no provedor.
 - É uma prova de conceito: um controlador por instalação, sem alta disponibilidade, sem SSO e
-  com papéis globais (sem permissão por produto ou por solicitante). O controlador não faz TLS: no
+  com permissões globais (um papel vale para todos os produtos). O controlador não faz TLS: no
   Windows de desenvolvimento escuta só no endereço local, e no servidor Linux o script de
   produção o publica na rede interna em HTTP; para qualquer outra rede, use um proxy com HTTPS. A
-  tela ao vivo pode mostrar dados do ambiente de teste a qualquer papel. As VMs Windows usam a
+  tela ao vivo pode mostrar dados do ambiente de teste a quem tem a permissão de assistir. As VMs Windows usam a
   senha fixa da imagem, alcançável só a partir do host. O controlador controla o Docker do
   host: rode-o numa máquina dedicada.
 
@@ -213,7 +215,8 @@ Requisito: Docker Desktop com containers Linux. Na pasta do projeto:
 ~~~
 
 O script cria o `.env` (sem sobrescrever um existente), constrói as imagens e sobe o
-controlador. Abra **http://localhost:8095** e entre com a chave de administrador que fica em
+controlador. Abra **http://localhost:8095**, escolha "Entrar com chave de acesso"
+e use a chave inicial, que fica em
 `data/bootstrap-token.txt`. Para acompanhar e parar:
 
 ~~~powershell

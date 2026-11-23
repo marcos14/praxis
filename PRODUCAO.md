@@ -85,7 +85,8 @@ o endereço do painel e onde está a primeira chave:
 sudo cat /srv/praxis/data/bootstrap-token.txt
 ~~~
 
-Abra o painel, entre com essa chave e siga para o passo 5. Guarde a chave: ela é a do
+Abra o painel, escolha "Entrar com chave de acesso", entre com essa chave e siga para o
+passo 5. Guarde a chave: ela é a do
 administrador inicial.
 
 O que saber:
@@ -175,10 +176,26 @@ No outro servidor, o passo 4.1.
 
 ## 5. Configuração inicial no painel
 
-1. **Integrações.** Crie uma chave de acesso para cada pessoa ou sistema, com o papel certo:
-   administrador, solicitante (abre e acompanha demandas) ou leitor. Não compartilhe a
-   chave inicial.
-2. **Agentes.** Cadastre pelo menos três contas, para que desenvolvimento, testes e
+1. **Usuários.** Entre com a chave inicial (opção "Entrar com chave de acesso") e, em
+   **Usuários**, cadastre cada pessoa com nome, e-mail, papel e uma senha provisória, que ela
+   troca no primeiro acesso. Comece por você mesmo, como Administrador, e passe a entrar com
+   o seu e-mail. Os papéis de fábrica:
+
+   | Papel | Pode |
+   |---|---|
+   | Administrador | Tudo, inclusive usuários, papéis e chaves de acesso |
+   | Gestor | Cadastrar produtos e agentes; abrir, conduzir e decidir demandas; assistir à tela |
+   | Solicitante | Abrir, conduzir e decidir demandas; assistir à tela |
+   | Leitor | Só acompanhar |
+
+   Se precisar de outra combinação (por exemplo, alguém que só aprova propostas), crie um
+   papel em Usuários › Papéis, marcando as permissões. Ninguém consegue conceder uma
+   permissão que não tem. Guarde a chave inicial num cofre, ou revogue-a em Integrações
+   depois de entrar como administrador: ela dá acesso total. Não há recuperação de senha por
+   e-mail; quem esquece pede a um administrador que redefina.
+2. **Integrações.** Para cada sistema que vai usar a API, crie uma chave de acesso com o
+   papel adequado. Pessoas usam usuário e senha, não chave.
+3. **Agentes.** Cadastre pelo menos três contas, para que desenvolvimento, testes e
    homologação nunca fiquem com a mesma identidade. O ideal é misturar Claude Code e Codex.
    As credenciais são geradas em qualquer computador que tenha as CLIs:
 
@@ -195,8 +212,8 @@ No outro servidor, o passo 4.1.
    Também é possível cadastrar chaves de API da Anthropic e da OpenAI, com cobrança
    própria. Cada conta real é cadastrada uma única vez. Detalhes em
    [Autenticação das contas](docs/REFERENCIA.md#autenticação-das-contas).
-3. **Produtos.** Um por repositório. O jeito recomendado de chegar ao cadastro é o passo 6.
-4. **Avisos (opcional).** Para avisar um espaço do Google Chat quando uma demanda passa a
+4. **Produtos.** Um por repositório. O jeito recomendado de chegar ao cadastro é o passo 6.
+5. **Avisos (opcional).** Para avisar um espaço do Google Chat quando uma demanda passa a
    esperar uma pessoa, cole o webhook do espaço no cadastro do produto. A URL é um segredo:
    só no painel, nunca em arquivo. Detalhes em
    [Avisos no Google Chat](docs/REFERENCIA.md#avisos-no-google-chat).
@@ -238,7 +255,7 @@ um agente, no seu computador, em cima de um clone do repositório do produto.
 
    ~~~bash
    curl -X POST http://SERVIDOR:8095/api/v1/products \
-     -H "Authorization: Bearer SUA-CHAVE-DE-ADMINISTRADOR" \
+     -H "Authorization: Bearer UMA-CHAVE-COM-A-PERMISSAO-DE-PRODUTOS" \
      -H "Content-Type: application/json" -d @cadastro-praxis.json
    ~~~
 
@@ -293,7 +310,9 @@ Todos os comandos em `/opt/praxis`.
 | Etapa de produto Windows diz que a imagem não foi encontrada | O nome no cadastro do produto tem de ser o de uma pasta de `/srv/praxis/imagens` (`./deploy/windows/abrir-imagem.sh --listar`), e `PRAXIS_VM_IMAGES_DIR` tem de estar no `.env`. |
 | A demanda para em "credencial Git/PR não cadastrada" | Falta a credencial no cadastro do produto (passo 6). Cadastre e retome a demanda. |
 | A demanda fica esperando agente | Não há conta livre que mantenha as etapas independentes. Cadastre mais contas ou aguarde. |
-| Esqueci a chave de administrador | Ela continua em `/srv/praxis/data/bootstrap-token.txt`, se não foi revogada. |
+| Esqueci a senha | Um administrador redefine em Usuários. Se ninguém mais entra, a chave inicial continua em `/srv/praxis/data/bootstrap-token.txt`, se não foi revogada. |
+| "troque a senha para continuar" | A senha é provisória: troque-a na tela que o painel mostra ao entrar. |
+| "seu acesso não permite esta ação" | O papel do usuário ou da chave não tem a permissão. Um administrador ajusta em Usuários. |
 
 O que já foi testado deste roteiro, e o que não foi, está em
 [docs/VALIDACAO.md](docs/VALIDACAO.md). Para rodar num Windows com Docker Desktop

@@ -183,13 +183,13 @@ Sorteio automático nas quatro etapas
 
 ## JSON equivalente
 
-`cadastro-praxis.json`, para `POST /api/v1/products` com uma chave de administrador.
+`cadastro-praxis.json`, para `POST /api/v1/products` com uma chave de acesso cujo papel tenha a permissão de produtos.
 Ele não leva segredos: credencial e ambiente de teste ficam de fora e são preenchidos no
 painel depois de criado (a API recusa nomes de variável sem valor). Vem com
 `"enabled": false`; ative no painel depois de completar os segredos.
 
 ```sh
-curl -X POST {{URL do Praxis 2}}/api/v1/products -H "Authorization: Bearer <chave de administrador>" -H "Content-Type: application/json" --data-binary @cadastro-praxis.json
+curl -X POST {{URL do Praxis 2}}/api/v1/products -H "Authorization: Bearer <chave de acesso com a permissão de produtos>" -H "Content-Type: application/json" --data-binary @cadastro-praxis.json
 ```
 
 No PowerShell do Windows, use `curl.exe` (o `curl` do PowerShell 5.1 é outro comando). A

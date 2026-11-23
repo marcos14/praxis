@@ -10,6 +10,7 @@ const assert=require('node:assert/strict');
   page.on('pageerror',e=>errors.push(e.message));
   fs.mkdirSync('/qa/screens',{recursive:true});
   await page.goto(base);
+  await page.getByRole('button',{name:'Entrar com chave de acesso'}).click();
   await page.getByLabel('Chave de acesso',{exact:true}).fill(token);
   await page.getByRole('button',{name:'Entrar no espaço de trabalho'}).click();
   await page.getByRole('heading',{name:'Seu time de agentes, em movimento.'}).waitFor();

@@ -402,7 +402,7 @@ flowchart LR
 flowchart LR
     Q[QEMU no container dockurr/windows<br>VNC sem senha, porta 5900] -->|RFB: só pedidos de pixels| C[runner.Screen<br>uma conexão por VM assistida]
     C -->|framebuffer em memória| J[JPEG sob demanda]
-    J --> API[GET /api/v1/screens/ID/frame<br>autenticado, qualquer papel]
+    J --> API[GET /api/v1/screens/ID/frame<br>autenticado, permissão screen.view]
     API -->|long polling de até 2 s| UI[canvas no painel]
 ~~~
 
@@ -718,48 +718,59 @@ Implementação nova, sem alteração nesses repositórios e sem importação de
 O fluxo não exige as aprovações intermediárias do Praxis nem usa o clone compartilhado
 somente leitura do Runner como workspace de desenvolvimento.
 
-## Pendências de controle de acesso (POC)
+## Controle de acesso
 
-Aceitas enquanto a instalação é uma prova de conceito com poucos usuários confiáveis.
-Precisam ser resolvidas antes de abrir o sistema a solicitantes de áreas diferentes.
+Usuários (e-mail e senha, hash bcrypt) e chaves de acesso (para sistemas) têm um papel, e o
+papel é um conjunto de permissões: `users.manage`, `integrations.manage`,
+`products.manage`, `agents.manage`, `demands.create`, `demands.operate`,
+`demands.decide` e `screen.view`. Cada rota de escrita exige uma delas; ler vale para
+qualquer autenticado. As permissões são lidas do banco a cada requisição, então mudar um
+papel ou desativar um usuário vale na hora. O papel `admin` tem sempre todas, calculadas no
+código. Os papéis de fábrica usam os ids que as chaves de acesso já tinham (`admin`,
+`requester`, `viewer`), mais `manager`; por isso as chaves antigas continuam valendo sem
+migração. Tabelas: `roles`, `users`, `user_sessions` (as de chave, `tokens` e
+`sessions`, não mudaram).
 
-- **Snapshot do produto visível a todos os papéis.** GET /api/v1/products esconde a
-  configuração de quem não é admin, mas GET /api/v1/demands e /demands/{id} devolvem
-  o snapshot completo embutido na demanda: URL do repositório, instruções, comandos
-  de verificação e a referência da credencial no cofre (não o segredo).
-- **Demandas sem dono.** Qualquer acesso requester lista, pausa, cancela e retoma
-  demandas abertas por outros solicitantes. Não há filtro por requested_by.
-- **Evidências sem escopo.** Qualquer acesso autenticado, inclusive viewer, baixa
-  artefatos de qualquer execução conhecendo o ID.
-- **Sem escopo por produto.** Papéis são globais; não é possível restringir um acesso
-  a um subconjunto de produtos.
-- **Atividade ao vivo visível a qualquer papel de leitura.** GET /api/v1/team e
-  /runs/{id}/activity atendem também o viewer: nomes dos agentes, títulos das demandas,
-  comandos executados, caminhos de arquivos, mensagens dos agentes e trechos de saída de
-  comandos e gates (com segredos mascarados), de qualquer produto.
+Invariantes aplicadas no servidor (internal/api/access.go): ninguém concede um papel com
+permissões que não tem, nem altera ou apaga quem tem mais; nenhuma operação deixa a
+instalação sem um usuário ativo ou uma chave com `users.manage` (conferido dentro da
+transação); ninguém desativa ou apaga a si mesmo nem troca o próprio papel; senha definida
+por administrador obriga a troca antes de qualquer outra rota. O login por senha responde
+igual para e-mail inexistente, usuário desativado e senha errada, gasta o tempo de uma
+comparação mesmo sem usuário, e divide com o login por chave o limite de tentativas por
+endereço.
 
-- **Quadro visível a qualquer papel de leitura.** GET /api/v1/board atende o viewer:
-  títulos, solicitantes, nomes dos agentes e motivos de falha (mascarados) de todos os
-  produtos. As ações do quadro seguem as rotas de controle: qualquer requester age sobre
-  qualquer demanda.
+### Pendências
 
-- **Anexos visíveis a qualquer papel de leitura.** GET /api/v1/demands e /demands/{id}
-  devolvem nome e lista de arquivos do anexo, e GET /demands/{id}/attachment entrega o
-  zip a qualquer acesso autenticado, inclusive viewer, de qualquer produto. O conteúdo não
-  é mascarado: um log com dados pessoais ou segredo enviado por engano fica exposto a
-  todos esses acessos e aos agentes. Qualquer requester troca ou remove o anexo de
-  demandas de outros solicitantes enquanto estão no Backlog. O mesmo vale para os prints
-  das devoluções e as telas da proposta visual: qualquer acesso autenticado os vê.
+As permissões são globais. O que continua em aberto é o escopo: tudo o que é leitura vale
+para qualquer usuário ou chave, de qualquer produto.
 
-- **Tela de qualquer VM visível a qualquer papel de leitura.** GET /api/v1/screens/{id}/frame
-  atende qualquer acesso autenticado, inclusive viewer, para qualquer execução de qualquer
-  produto (o ID da tela aparece em /team, /board e /demands/{id}). A imagem não é
-  mascarada: mostra o que estiver na área de trabalho do ambiente de teste, como dados do
-  banco de teste, mensagens de erro, caminhos e, se uma etapa exibir, uma credencial ou um
-  token na tela. Não há registro de quem assistiu.
+- **Sem escopo por produto.** Não é possível restringir um usuário ou uma chave a um
+  subconjunto de produtos, nem para ler nem para agir.
+- **Snapshot do produto na demanda.** GET /api/v1/products esconde a configuração de quem
+  não tem `products.manage`, mas GET /api/v1/demands e /demands/{id} devolvem o snapshot
+  completo embutido na demanda: URL do repositório, instruções, comandos de verificação e
+  a referência da credencial no cofre (não o segredo).
+- **Demandas sem dono.** Quem tem `demands.operate` pausa, cancela e retoma demandas
+  abertas por outros; quem tem `demands.create` edita o pedido e troca o anexo de outros
+  enquanto estão no Backlog. Não há filtro por quem abriu.
+- **Evidências, atividade, quadro e anexos sem escopo.** Qualquer autenticado baixa
+  artefatos de qualquer execução conhecendo o ID, vê a atividade ao vivo (comandos,
+  caminhos, mensagens e trechos de saída, com segredos mascarados), o quadro de todos os
+  produtos e os anexos, os prints das devoluções e as telas da proposta visual. O conteúdo
+  de um anexo não é mascarado: um log com dados pessoais ou segredo enviado por engano fica
+  exposto a todos e aos agentes.
+- **Tela ao vivo.** Só assiste quem tem `screen.view`, mas a permissão vale para qualquer
+  execução de qualquer produto. A imagem não é mascarada: mostra o que estiver na área de
+  trabalho do ambiente de teste. Não há registro de quem assistiu.
+- **Sem recuperação de senha, sem segundo fator, sem SSO.** Quem esquece a senha depende de
+  um administrador. Não há política de expiração nem bloqueio de conta além do limite de
+  tentativas por endereço.
+- **Sessões vencidas** ficam nas tabelas até a chave ou o usuário ser apagado; não há
+  limpeza periódica.
 
-Correção prevista: escopo por produto no token, filtro de demandas e controles por
-solicitante para o papel requester, e projeção reduzida do produto fora do admin.
+Correção prevista: escopo por produto no papel ou no usuário e filtro de demandas por quem
+abriu.
 
 ## Pendências de segurança das VMs Windows (POC)
 
