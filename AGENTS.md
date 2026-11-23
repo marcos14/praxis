@@ -327,3 +327,25 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     total) guardados em data/attachments/ID/devolucoes, lidos no painel por quem lê a
     demanda e entregues à análise em input/devolucoes/N; a devolução pode ligar a proposta
     visual para as próximas rodadas.
+25. 2026-11-22: implantação em servidor Linux (Ubuntu 26.04 LTS), preparada depois do
+    desenvolvimento. O controlador roda pelo compose.yaml, como no Windows.
+    - scripts/preparar-ubuntu.sh (root, repetível) instala Docker pelo repositório oficial,
+      põe o operador no grupo docker, confere KVM e TUN e cria /srv/praxis/data (só root),
+      imagens e instancias. scripts/start.sh cria o .env (não sobrescreve), constrói e
+      sobe; por decisão do usuário publica o painel em todas as interfaces, em HTTP, e
+      --local o fecha no loopback.
+    - Imagem pronta de VM ("template", no vocabulário do usuário) é um Windows com o que é
+      grande ou licenciado já instalado. Em Linux: deploy/windows/abrir-imagem.sh abre uma
+      imagem numa instância (disco de sobreposição, tela só no loopback, --rede para
+      abrir), salvar-imagem.sh grava disco único compactado, instalar-imagem.sh e
+      empacotar-imagem.sh tratam o pacote .zip (sem compressão, com SHA-256 ao lado). A
+      pasta de imagens é a PRAXIS_VM_IMAGES_DIR do .env; as instâncias ficam em
+      "instancias", ao lado dela. deploy/windows/docker-compose.yml monta a pasta de
+      imagens em /images, e por isso start.ps1 -Image também clona imagem de sobreposição.
+    - Scripts .sh têm fim de linha LF (.gitattributes) e bit de execução no índice; ao criar
+      um novo, `git update-index --chmod=+x`.
+    - Documentação: README explica o projeto, com prints em docs/img; PRODUCAO.md é o guia
+      prático do servidor; docs/REFERENCIA.md é o manual completo (o README antigo). Ao
+      mudar comportamento, atualize a referência; o README só quando a explicação muda.
+    - Sem servidor real nesta fase: os scripts foram testados num container Ubuntu 26.04
+      contra o Docker da máquina de desenvolvimento (docs/VALIDACAO.md diz o que faltou).

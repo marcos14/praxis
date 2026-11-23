@@ -549,7 +549,7 @@ refeitas.
 Nenhum arquivo de entrada, saída ou registro das execuções novas cita o nome antigo.
 
 O preparo foi disparado por SSH, que a imagem de origem já tinha; num Windows recém-instalado
-o comando é digitado na VM, como o README manda. A instalação do Windows a partir do
+o comando é digitado na VM, como a [referência](REFERENCIA.md#produtos-windows) manda. A instalação do Windows a partir do
 template e a instalação do servidor SSH pelo prepare-runner.cmd não foram repetidas. A
 win11-runner é um disco de sobreposição sobre a win11-base, e o compose da instância não
 monta a pasta das imagens; por isso o disco foi achatado com `qemu-img convert` antes de

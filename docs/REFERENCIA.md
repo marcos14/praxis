@@ -1,0 +1,1141 @@
+# Referência do Praxis 2
+
+Manual de referência: instalação no Windows, contas, fluxo em detalhe, quadro, avisos, pasta `.praxis`,
+verificações, produtos Windows, API, operação e testes. Para entender o projeto, comece pelo [README](../README.md).
+
+- [Iniciar no Windows](#iniciar-no-windows)
+- [Configuração inicial](#configuração-inicial)
+- [Autenticação das contas](#autenticação-das-contas)
+- [Fluxo de entrega](#fluxo-de-entrega) ([Proposta visual](#proposta-visual), [Regra de negócio nas correções](#regra-de-negócio-nas-correções))
+- [Quadro](#quadro)
+- [Acompanhamento ao vivo](#acompanhamento-ao-vivo)
+- [Avisos no Google Chat](#avisos-no-google-chat)
+- [Configuração do produto no repositório (.praxis)](#configuração-do-produto-no-repositório-praxis)
+- [Verificações do produto](#verificações-do-produto) ([Testes de navegação web (navegar)](#testes-de-navegação-web-navegar))
+- [Produtos Windows](#produtos-windows) ([Testes de navegação (robo)](#testes-de-navegação-robo), [Tela da VM no painel](#tela-da-vm-no-painel-somente-visualização))
+- [API](#api) ([Proposta da melhoria](#proposta-da-melhoria), [Regra de negócio da correção](#regra-de-negócio-da-correção), [Anexo](#anexo-material-de-apoio))
+- [Operação](#operação) ([Instalação criada antes da troca de nome](#instalação-criada-antes-da-troca-de-nome))
+- [Testes](#testes)
+- [Escopo e limites](#escopo-e-limites)
+
+## Iniciar no Windows
+
+Em servidor Linux, siga o guia [PRODUCAO.md](../PRODUCAO.md): `scripts/preparar-ubuntu.sh`
+prepara o sistema e `scripts/start.sh` faz o mesmo que o script abaixo.
+
+Requisito: Docker Desktop com containers Linux. Na pasta do projeto:
+
+~~~powershell
+.\scripts\start.ps1
+~~~
+
+Abra **http://localhost:8095**. A primeira chave de administrador fica em
+**data/bootstrap-token.txt**. O segredo não é impresso no log.
+O script cria .env com o caminho absoluto de dados e constrói as duas imagens.
+Não sobrescreve um .env existente.
+
+~~~powershell
+docker compose ps
+docker compose logs -f controller
+docker compose stop controller
+~~~
+
+Para desenvolvimento nativo, com Go 1.26 e Git:
+
+~~~powershell
+docker build -f deploy/runner.Dockerfile -t praxis-runner:local .
+go run ./cmd/praxis
+~~~
+
+O controlador nativo usa data/ e escuta somente em 127.0.0.1:8095.
+O controlador Docker cria containers irmãos pelo daemon. Não execute dois
+controladores sobre a mesma pasta: existe uma trava do sistema operacional.
+
+## Configuração inicial
+
+1. **Produtos:** repositório, branches de origem/destino, provedor de PR/MR,
+   credencial Git/PR, imagem Docker e comandos obrigatórios de validação.
+2. **Agentes:** contas e funções. Ative pelo menos três identidades que permitam
+   distribuir desenvolvimento, testes e revisão sem reaproveitar o autor.
+3. **Integrações:** crie acessos com papel requester para negócio e integrações.
+4. **Demandas:** informe o tipo (obrigatório, sem padrão) e descreva a necessidade e o
+   aceite. **Correção (bug)** restaura um comportamento errado sem mudar regra de negócio e
+   segue o fluxo automático; se a análise ou a homologação concluir que ela muda regra de
+   negócio, o card é bloqueado até um humano decidir. **Melhoria** muda ou acrescenta comportamento: a análise
+   documenta uma proposta e um humano a aprova antes do desenvolvimento (veja o fluxo).
+   Melhoria pode pedir **proposta visual**: a análise entrega também as telas novas ou
+   alteradas, capturadas do produto real (veja "Proposta visual"). O fluxo começa
+   automaticamente quando há conta elegível e capacidade no produto, a menos que a demanda
+   seja criada **em espera** (campo paused); nesse caso alguém a libera depois, no Quadro.
+
+| Provedor | URL de instância/API | Identificador |
+|---|---|---|
+| GitHub público | vazio | organização/repositório |
+| GitHub Enterprise | https://host/api/v3 | organização/repositório |
+| GitLab | vazio para gitlab.com; ou https://gitlab.suaempresa | grupo/subgrupo/projeto ou ID |
+| Azure DevOps | https://dev.azure.com/organização | projeto/repositório |
+
+Use credencial de leitura/escrita e criação de PR/MR, restrita aos repositórios necessários.
+A credencial Git fica no controlador; o harness não a recebe. Repositório local funciona
+no controlador nativo; em Docker, precisa de bind mount explícito no controlador.
+Branches de origem e destino podem diferir. Branch da demanda: codex/demand-ID.
+
+## Autenticação das contas
+
+**Claude Code:** gere a credencial com claude setup-token, na conta desejada, e cadastre
+como **Token OAuth da assinatura**. O runner injeta CLAUDE_CODE_OAUTH_TOKEN apenas na
+execução dessa conta. Também aceita chave API Anthropic, com cobrança própria.
+O adaptador não usa --bare, pois esse modo não utiliza o token de assinatura.
+A saída é --output-format stream-json (com --verbose, exigido nesse modo): um evento por
+linha enquanto o agente trabalha; o parecer vem do structured_output do evento final.
+Subagentes (fases do plano): a ferramenta Agent fica liberada em --allowedTools, com o
+mesmo --permission-mode dontAsk, que os subagentes herdam (o que pediria permissão é
+negado, nunca fica esperando). O adaptador os mantém em primeiro plano
+(CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1, o que também desliga comandos Bash em segundo
+plano), sem forks da conversa (CLAUDE_CODE_FORK_SUBAGENT=0), sem aninhamento
+(CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1) e com o texto deles no stream
+(CLAUDE_CODE_FORWARD_SUBAGENT_TEXT=1).
+
+**Codex:** suporta login por dispositivo. O código temporário mostrado no login **não**
+é o segredo que deve ser cadastrado. Use um perfil dedicado, conclua o login e importe
+o arquivo auth.json completo:
+
+~~~powershell
+# Execute em um terminal dedicado à configuração desta conta.
+$env:CODEX_HOME = Join-Path $env:USERPROFILE '.codex-praxis-conta1'
+codex -c cli_auth_credentials_store=file login --device-auth
+# Importe o auth.json desse diretório no formulário do agente.
+~~~
+
+O login por dispositivo pode precisar estar habilitado na conta/workspace.
+O arquivo contém uma sessão renovável. Cada execução recebe uma cópia temporária;
+a versão renovada retorna criptografada ao cofre e a cópia temporária é removida.
+Há no máximo uma execução por agente, inclusive para proteger a renovação.
+Também é possível cadastrar uma chave OpenAI API.
+Subagentes do Codex (spawn_agent) vêm ligados por padrão no codex exec (recurso
+multi_agent, estável); o adaptador passa -c features.multi_agent=true para não depender
+do padrão. Eles herdam o sandbox e a política de aprovação da execução.
+
+Não importe pastas inteiras de configuração ou histórico. Não cole credenciais na
+demanda nem no Git. Cadastre cada conta real uma única vez.
+
+Referências oficiais verificadas:
+- [Claude: autenticação e setup-token](https://code.claude.com/docs/en/authentication)
+- [Claude: execução programática](https://code.claude.com/docs/en/headless)
+- [Codex: autenticação](https://learn.chatgpt.com/docs/auth)
+- [Codex: execução programática](https://learn.chatgpt.com/docs/non-interactive-mode)
+- [Claude: subagentes](https://code.claude.com/docs/en/sub-agents) e
+  [Codex: subagentes](https://learn.chatgpt.com/docs/agent-configuration/subagents)
+
+## Fluxo de entrega
+
+No painel, a etapa analysis aparece como **Análise de produto** e a etapa review
+(revisão final) como **Homologação**. Identificadores da API e prompts não mudam.
+
+1. **Análise de produto:** interpreta o pedido, inspeciona o produto e registra plano e
+   suposições. Não exige aprovação humana do plano. O plano sai **em fases**, cada uma com
+   uma separação lógica e autocontida (objetivo, arquivos e áreas, dependência de fases
+   anteriores e como verificar que ficou pronta); a quantidade segue o tamanho real do
+   trabalho, e uma mudança pequena é uma fase única. *Planejado, ainda não implementado:*
+   enriquecer a demanda com pesquisa de mercado, além da leitura do código.
+   Numa **melhoria**, a análise também entrega uma **proposta** em linguagem de negócio:
+   entendimento do pedido, o que será feito, impactos (usuários, dados, integrações),
+   demais rotinas, telas e relatórios afetados (com onde ficam no código) e critérios de
+   aceite verificáveis. Parecer aprovado sem a proposta completa é recusado. A demanda fica
+   em "Aguardando aprovação" na coluna Análise de produto e nenhum agente a pega. Um humano
+   **aprova** (segue para o desenvolvimento) ou **devolve** com um texto dizendo o que
+   faltou, e prints se ajudarem (veja "Proposta visual"). Devolvida, volta à análise sem
+   contar ciclo de desenvolvimento, de preferência com o mesmo analista (outro assume se
+   ele não estiver livre); o analista recebe a proposta anterior e todas as devoluções,
+   com os prints, responde a cada ponto e entrega a proposta completa atualizada. Aprovada,
+   a proposta (com as telas, se houver) passa a fazer parte do pedido nas etapas seguintes.
+   Demandas sem tipo (criadas antes do campo) seguem direto.
+   Numa **correção**, a análise declara no parecer se a correção muda regra de negócio
+   (veja "Regra de negócio nas correções"). "Não" segue direto para o desenvolvimento;
+   "sim" ou dúvida bloqueia a demanda antes de gastar desenvolvimento.
+2. **Desenvolvimento:** recebe pedido, plano e correções; implementa e testa.
+   Com plano de várias fases, o desenvolvedor **orquestra**: cada fase vai a um subagente
+   dedicado que recebe só o contexto daquela fase (fases independentes em paralelo,
+   dependentes em ordem), e o desenvolvedor integra, roda as verificações obrigatórias e
+   responde sozinho pelo parecer. Com fase única, ou em correções pontuais de retrabalho,
+   executa direto. Na VM Windows a área de trabalho é uma só (testes de tela um por vez,
+   conduzidos pelo desenvolvedor); no container, o mesmo vale para servidores e portas de
+   teste. Os subagentes rodam dentro da etapa, com a mesma conta e a mesma máquina: para a
+   plataforma continua sendo uma etapa de um agente. Consomem mais tokens da conta.
+   O controlador aplica o patch e cria o commit na worktree. Numa correção, o
+   desenvolvimento vai até o fim, sem parar por causa de regra de negócio: se achar que a
+   correção exigiu mexer em regra, só registra uma bandeira no parecer, que vai para a
+   homologação.
+3. **Testes independentes:** outra identidade recebe pedido original (numa melhoria, com
+   a proposta aprovada por um humano), contexto administrado do produto e snapshot do
+   código. Sem conversa, plano ou justificativas do desenvolvedor. Pode acrescentar testes
+   nos padrões configurados.
+4. **Gates determinísticos:** comandos do produto rodam em containers sem credenciais
+   de harness, no commit que inclui os testes independentes.
+5. **Homologação (revisão final):** terceira identidade, sessão nova, pedido original e
+   código/diff. Confere requisitos e riscos sem as conclusões do desenvolvedor. Numa
+   correção, também responde, olhando o diff real, se as alterações mudam regra de negócio
+   além de uma correção e além do que um humano já aceitou; "sim" ou dúvida num parecer
+   aprovado bloqueia a publicação. Numa melhoria com telas aprovadas, abre cada tela no
+   produto entregue, captura a tela final e compara com a aprovada.
+6. **Publicação:** confere hashes, atualiza o destino, faz push somente da branch
+   da demanda e cria PR/MR. Repetir publicação consulta o PR existente.
+
+### Proposta visual
+
+Só quando pedida na criação da melhoria (ou numa devolução), porque consome tokens.
+
+- **Fidelidade total.** A tela mostrada é a tela real do produto, nunca um esboço. A análise
+  continua sem poder alterar o workspace: monta o protótipo numa cópia de rascunho fora
+  dele, só o suficiente para a tela existir. Em produto Linux/web, sobe a aplicação da cópia
+  e captura no Chromium da imagem pelo Playwright (`navegar`). Em produto Windows, monta o
+  formulário na cópia, compila na VM e captura com o `robo`. O "antes" vem de uma cópia
+  intacta. A cópia de rascunho nunca entra na entrega. Sem como mostrar a tela real, o
+  parecer é blocked com o impedimento.
+- **Entrega.** Imagens PNG ou JPG em `proposta-visual/` da saída da etapa (/out ou
+  C:\w\out) e o manifesto `telas.json`:
+  `{"screens":[{"title","description","before","after","marks":[{"n","text","x","y"}]}]}`.
+  `before` é opcional (tela nova), `after` é obrigatório. Cada marcação aponta pelo número
+  `n` o item de impactos que mostra; `x` e `y` são a posição na imagem "depois", em
+  porcentagem a partir do canto superior esquerdo (sem eles, a marcação é só texto).
+- **Validação pelo controlador** ao fim da etapa: manifesto legível, de 1 a 5 telas, só PNG
+  ou JPG verdadeiros (pelos bytes iniciais, com a extensão do tipo), até 5 MB por imagem e
+  30 MB no total, caminhos dentro da pasta, sem ".." e sem link, marcações com número de
+  impacto válido e posição entre 0 e 100. Proposta visual pedida e não entregue de forma
+  válida num parecer aprovado: a etapa é recusada com o motivo.
+- **Versões.** Cada análise que entregou proposta é uma versão (v1, v2...). As telas
+  validadas ficam no registro da execução (`screens`) e os arquivos ficam nos artefatos dela,
+  sem cópia. No card, o bloco Proposta alterna entre as versões (a mais recente é a padrão)
+  e mostra cada tela com nome, o que muda, "Antes" e "Depois" lado a lado e as marcações
+  numeradas; um clique amplia, com as marcações sobre a imagem.
+- **Depois de aprovada,** as telas vão com a proposta para o desenvolvimento, os testes e a
+  homologação, em `input/proposta-visual` (com o manifesto). A homologação abre cada tela
+  no produto entregue, captura a tela final em `homologacao-visual/` da saída (aparece em
+  "Imagens da execução") e compara com a aprovada. Diferença material é defeito
+  (changes_requested), salvo o que o pedido ou a proposta justificarem. O parecer aprovado
+  precisa citar, no artifact de uma evidência por tela, uma captura PNG ou JPG verdadeira
+  dessa pasta; sem isso é recusado.
+- **Prints na devolução.** "Devolver" aceita, além do texto, até 6 imagens (PNG, JPG, WebP
+  ou GIF verdadeiros, até 5 MB cada e 20 MB no total), coladas com Ctrl+V, arrastadas ou
+  escolhidas, com miniatura e remoção antes de enviar. Ficam em
+  `data/attachments/ID-DA-DEMANDA/devolucoes/ID-DA-DEVOLUÇÃO`, fora do banco; a devolução
+  guarda nome e tamanho. O analista as recebe em `input/devolucoes/N` (N é o número da
+  devolução), listadas no prompt com a orientação de abrir cada uma. No histórico de
+  devoluções, as miniaturas ampliam. A caixa "Pedir proposta visual na próxima rodada"
+  liga a proposta visual de uma melhoria que não a tinha.
+
+### Regra de negócio nas correções
+
+Correção restaura um comportamento anômalo sem mudar regra de negócio e segue sem
+validação humana. Mudar regra de negócio sem validação humana nunca é aceito. O merge do
+PR/MR continua sempre humano; o bloqueio existe para a decisão acontecer antes, com o
+impacto à vista, e não como aceite apressado no fim.
+
+- **Onde se identifica:** só na análise e na homologação. O parecer traz `business_rule`:
+  `changes` ("no", "yes" ou "uncertain"), `current_rule` (a regra hoje), `source` (de onde
+  ela vem, fora do pedido: documento, teste, orientação do repositório, comportamento
+  coerente em outras rotinas; o pedido sozinho não prova a regra, e quando só ele a afirma
+  a resposta é "yes" ou "uncertain") e
+  `change` (o que muda, ou por que não muda). Na análise e na homologação aprovadas de uma
+  correção, a declaração é obrigatória; no desenvolvimento é opcional (a bandeira) e nunca
+  bloqueia.
+- **Critério:** correção faz o código cumprir a regra que já existe; mudança de regra
+  altera o resultado esperado para entradas válidas, validações, valores padrão,
+  permissões, fórmulas, fluxos ou mensagens que expressam política. O critério de cada
+  produto fica em `.praxis/instrucoes.md`; o prompt manda usá-lo quando existir.
+  Na dúvida, "uncertain".
+- **Bloqueio:** "yes" ou "uncertain" num parecer aprovado deixa a demanda em
+  `rule_blocked`, na coluna da etapa que bloqueou (Análise de produto ou Homologando), com
+  a tag **Bloqueada: muda regra de negócio**. Nenhum agente a pega; pausar e retomar não
+  se aplicam.
+- **Decisão humana:** **Aceitar proposta** segue como correção: da análise para o
+  desenvolvimento; da homologação para a publicação do mesmo commit homologado. O aceite
+  (quem, quando, a declaração e o texto opcional) vai para as próximas etapas e para o
+  PR/MR. **Converter em melhoria** muda o tipo e devolve a demanda à análise, que escreve
+  a proposta da melhoria a partir do parecer anterior, da declaração que bloqueou e do
+  texto de quem converteu; depois, vale a aprovação da proposta. Bloqueada na homologação,
+  quem converte escolhe **manter as alterações** (a análise recebe também o diff; o texto
+  diz o que fica) ou **recomeçar do zero** (a branch da demanda volta ao commit de origem,
+  com ciclo e achados zerados). **Cancelar** continua disponível.
+- **PR/MR:** o texto de uma correção leva as declarações da análise e da homologação do
+  commit publicado, a bandeira do desenvolvimento e as decisões humanas.
+
+Reprovação devolve achados ao desenvolvimento e invalida os aceites anteriores.
+Limite de ciclos e timeout são configurados por produto. Se a branch destino avançar,
+integra a atualização quando não há conflito e reinicia a validação.
+Conflito Git, credencial ausente ou teste que não pode ser executado ficam explícitos;
+não equivalem a aprovação.
+
+O sorteio padrão acontece **entre harnesses elegíveis, depois entre contas disponíveis**.
+Três contas Claude e uma Codex não tornam o Claude três vezes mais provável.
+A preferência de etapa é respeitada; se não existir conta independente elegível,
+a demanda aguarda. Quota esgotada coloca a conta em pausa de 15 minutos.
+Antes do sorteio, o coordenador preserva uma combinação possível de três identidades
+independentes. Em retrabalho, prefere a identidade já atribuída àquela função.
+
+**Ordem de atendimento.** Quando contas ou vagas de execução são disputadas, o motor
+atende primeiro as demandas com **prioridade**, em qualquer coluna; depois, da direita
+para a esquerda no quadro (publicação, homologação, teste, desenvolvimento, análise já
+iniciada e, por último, o backlog), para terminar o que começou antes de iniciar o novo;
+em empate, a mais antiga. A prioridade nunca dispensa as regras de elegibilidade e
+independência: se a única conta livre não pode assumir a demanda prioritária (por ter
+desenvolvido o código, por exemplo), ela vai para a próxima demanda que pode assumir.
+Demandas pausadas nunca são pegas.
+
+## Quadro
+
+A tela **Quadro** mostra as demandas em colunas: Backlog, Análise de produto, Aguardando
+desenvolvimento, Desenvolvendo, Aguardando teste, Testando (testes independentes e gates),
+Aguardando homologação, Homologando e Pronto (PR/MR aberto; a aprovação continua no
+provedor). As colunas são estados conduzidos pelo motor, calculados no backend a partir
+da etapa e da situação; não há arrastar e soltar.
+
+Cada card mostra título, produto, ciclo, quem está com ele agora e há quanto tempo (ao
+vivo), quem fez cada etapa anterior e as tags do tipo (**Correção (bug)** ou **Melhoria**),
+**Prioridade**, **Pausada** e de atenção. Uma melhoria com proposta à espera de um humano
+fica em "Análise de produto" com a tag **Aguardando aprovação**. Uma correção que muda
+regra de negócio fica na coluna da etapa que a bloqueou (Análise de produto ou
+Homologando) com a tag **Bloqueada: muda regra de negócio**.
+Retrabalho devolvido por teste ou homologação volta para "Aguardando desenvolvimento".
+Cards com problema ficam na coluna onde pararam, com o motivo: falha de etapa, publicação
+que falhou, sem conta elegível, produto inativo; limite de ciclos aparece em "Aguardando
+desenvolvimento", que é para onde a demanda volta se ganhar mais ciclos. Canceladas saem
+do fluxo e aparecem com o filtro "Mostrar canceladas".
+
+Cards com anexo mostram a marca "anexo". Ao abrir um card: pedido (com tipo e proposta
+visual), proposta da melhoria (os cinco blocos, as telas da proposta visual, as versões
+v1, v2..., situação, quem aprovou e o histórico das devoluções com os prints, com os
+botões **Aprovar proposta** e **Devolver**), regra de negócio de uma
+correção (a declaração que bloqueou, a bandeira do desenvolvimento e as decisões humanas,
+com os botões **Aceitar proposta** e **Converter em melhoria**), anexo (nome, tamanho,
+arquivos e download; trocar ou remover enquanto estiver no Backlog), ações e a linha do tempo completa (criação, cada etapa com quem,
+quando, duração, veredito e resumo, gates, devoluções com o motivo, ações humanas com o
+nome de quem agiu e erros). De cada etapa é possível abrir a atividade da execução.
+Ações (requester e admin; viewer só acompanha): priorizar ou remover prioridade, pausar,
+liberar/retomar, editar o pedido (inclusive tipo e proposta visual) enquanto estiver no
+Backlog, aprovar ou devolver a proposta de uma melhoria, aceitar a mudança de regra de uma
+correção bloqueada ou convertê-la em melhoria, permitir mais ciclos quando
+a demanda parou pelo limite (só para aquela demanda) e cancelar. Para passar uma demanda
+a um desenvolvedor humano, cancele-a: a branch e os artefatos ficam preservados.
+
+## Acompanhamento ao vivo
+
+A tela **Time** mostra um cartão por agente cadastrado: quem está trabalhando, em qual
+demanda e etapa, há quanto tempo e a ação atual ("executou dcc32 …", "editou
+src/Livros.Model.pas"). Contas disponíveis, em pausa e inativas aparecem separadas, assim
+como as verificações automáticas em execução, com as últimas linhas da saída. Abrir um
+cartão mostra a linha do tempo daquela execução, atualizada a cada 2 segundos; a execução
+em andamento também aparece ao vivo no detalhe da demanda. É só observação: nada nessas
+telas altera a execução. Qualquer papel, inclusive viewer, enxerga essas telas.
+Quando o desenvolvedor delega fases a subagentes, o cartão indica quantos estão em execução
+e de qual fase é a ação atual ("Fase 1 - Dados · editou …"); na linha do tempo, as ações
+de cada subagente ficam agrupadas e recuadas sob a delegação ("subagente trabalhando:
+Fase 1 - Dados"), com a instrução da fase e, ao final, o resultado devolvido. No Claude Code
+aparecem as ações do próprio subagente; no Codex, só a delegação e o resultado (o codex exec
+não transmite as ações dos subagentes).
+Em produtos Windows, **Ver tela** mostra também a área de trabalho da VM em andamento,
+só para assistir (veja "Tela da VM no painel" em Produtos Windows).
+Em produtos web (Linux com verificação de Navegação), **Ver tela** mostra o navegador dos
+testes de navegação, também só para assistir (veja "Testes de navegação web" em Verificações
+do produto).
+
+Cada execução grava, enquanto roda, run.log (saída bruta do harness, para diagnóstico) e
+activity.jsonl (ações normalizadas, iguais para Claude e Codex) em data/runs/ID.
+Segredos são mascarados linha a linha antes da gravação. Execuções anteriores a esta
+versão não têm linha do tempo.
+
+## Avisos no Google Chat
+
+Quando uma demanda passa a esperar um humano, o controlador avisa um espaço do Google Chat
+pelo webhook de entrada do espaço (no Google Chat: Apps e integrações, Webhooks). Os
+estados que avisam são as transições gravadas pelo motor:
+
+| Estado (`notify_states`) | Aviso |
+|---|---|
+| awaiting_approval | Proposta aguardando aprovação |
+| rule_blocked | Bloqueada: muda regra de negócio |
+| cycle_limit | Limite de ciclos atingido |
+| error | Falha |
+| pr_open | PR/MR aberto aguardando merge |
+
+No cadastro do produto, a seção "Avisos no Google Chat" tem o webhook e os estados. O
+webhook é segredo (a URL leva a chave e o token do espaço): vai para o cofre, só é escrito,
+nunca volta em consulta, evento, log ou mensagem de erro. Vazio mantém o atual; "Remover o
+webhook deste produto" apaga. Só é aceita a URL `https://chat.googleapis.com/v1/spaces/.../messages?key=...&token=...`.
+Os estados vêm todos marcados; nenhum listado na API equivale a todos. Produto sem webhook
+próprio usa o da instalação (PRAXIS_NOTIFY_WEBHOOK), com o filtro de estados do produto; sem
+nenhum dos dois, nada é enviado. Webhook e estados valem do **cadastro atual**, como o
+ambiente de teste: uma troca vale para as demandas em andamento. "Enviar aviso de teste"
+manda uma mensagem ao webhook já salvo e mostra o resultado.
+
+A mensagem é texto simples: estado, título, produto, tipo, etapa, motivo (até 1.000
+caracteres) e o link `PRAXIS_PUBLIC_URL/#/demands/ID`. Sem PRAXIS_PUBLIC_URL definida, vai o ID
+da demanda no lugar do link. Exemplo:
+
+```
+*Bloqueada: muda regra de negócio*: Desconto do atacado errado
+Produto: ERP · Tipo: Correção · Etapa: Análise de produto
+Motivo: Bloqueada na análise de produto: a correção muda regra de negócio (muda). Atacado passa a 15%
+<https://praxis.exemplo/#/demands/0f3c…|Abrir a demanda>
+```
+
+O motivo é o mesmo texto do evento, já mascarado, e também passa pelo mascaramento com os
+valores do ambiente de teste. `<` e `>` vindos do título ou do motivo são trocados por `‹` e
+`›`, para nenhum texto virar link ou menção. Há um aviso por transição; ler o quadro não
+repete. O envio não segura a demanda: sai em segundo plano, com prazo de 10 s, e o resultado
+entra na linha do tempo ("Aviso enviado" ou "Aviso não enviado", com o erro e sem a URL). Uma
+falha no envio nunca muda a demanda. No encerramento, o controlador espera até 5 s pelos
+avisos pendentes e cancela o resto. Situações calculadas só no quadro (sem conta disponível,
+produto inativo) não são transições gravadas e não geram aviso.
+
+## Configuração do produto no repositório (.praxis)
+
+A plataforma atende produtos diferentes (Delphi em VM Windows, web em container, futuramente C#).
+A regra é: **o que orienta e ajuda fica numa pasta dentro do repositório do produto; o que
+fiscaliza e o que é segredo fica na plataforma.** Assim as instruções e skills são
+versionadas junto com o código, passam por revisão no PR, podem ser criadas e ajustadas
+por pessoas e agentes durante o desenvolvimento, e o cadastro no painel fica menor.
+
+| No repositório (`.praxis/`) | Na plataforma (cadastro do produto) |
+|---|---|
+| Instruções do produto (`instrucoes.md`) | Verificações obrigatórias (gates) |
+| Skills: roteiros, referências e scripts (`skills/<nome>/`) | Padrões de arquivos que o testador pode alterar |
+| Descrição do ambiente de teste, só nomes (`ambiente-teste.env`) | Valores do ambiente de teste (cofre) |
+| Kit de testes: suítes e palavras-chave (pasta comum, ex.: `testes/robo/`) | Imagem, VM, branches, credencial Git, limites |
+
+O campo **Instruções do produto** do cadastro continua valendo, como complemento curto.
+
+Exemplo (o mesmo em internal/repoconfig/testdata/exemplo, usado nos testes):
+
+~~~text
+.praxis/
+├── instrucoes.md              instruções para todas as etapas
+├── ambiente-teste.env         variáveis do ambiente de teste: nomes e descrições, sem valores
+└── skills/
+    ├── teste-de-tela/
+    │   ├── SKILL.md           cabeçalho com name e description + roteiro
+    │   └── roteiro.md         arquivo de apoio
+    └── consulta-banco/
+        ├── SKILL.md
+        └── scripts/consulta.ps1
+testes/robo/                   kit de testes do produto: código comum do repositório
+~~~
+
+Um SKILL.md tem um cabeçalho com `name` (igual ao nome da pasta: minúsculas, números e
+hífen) e `description` (quando usar a skill); o corpo é o roteiro:
+
+~~~markdown
+---
+name: teste-de-tela
+description: Roteiro para testar uma tela do Exemplo com o robô (login, abertura da tela, evidências). Use ao criar ou executar testes de navegação.
+---
+
+# Teste de tela do Exemplo
+
+1. Leia `roteiro.md` desta pasta antes de escrever a suíte.
+2. Crie a suíte em `testes/robo/suites/` usando as palavras-chave de
+   `testes/robo/recursos/exemplo.resource`.
+3. Rode `robo executar testes/robo/suites/<suite>.robot` e cite os prints como evidência.
+4. As credenciais do banco vêm de `%EXEMPLO_BANCO_USUARIO%` e `%EXEMPLO_BANCO_SENHA%`.
+~~~
+
+O `ambiente-teste.env` segue o formato .env, com os valores vazios; os comentários logo
+acima de cada nome são a descrição que os agentes recebem:
+
+~~~text
+# Usuário e senha do banco de testes.
+EXEMPLO_BANCO_USUARIO=
+EXEMPLO_BANCO_SENHA=
+~~~
+
+**Regra de confiança.** Instruções e skills são texto que os agentes obedecem. Se quem
+desenvolve uma demanda pudesse escrever uma instrução lida pelo testador ou pelo
+homologador da mesma demanda, poderia influenciar quem deve fiscalizá-lo. Por isso:
+
+- **Análise e desenvolvimento** seguem a pasta do commit em que estão trabalhando,
+  inclusive o que o desenvolvedor alterou em ciclos anteriores.
+- **Testes e homologação** seguem a pasta da **branch de destino** (o commit de destino da
+  demanda), nunca a do commit em validação. Uma mudança na pasta feita na demanda aparece
+  no diff, é revisada como código e só passa a orientar testes e homologação depois de
+  mesclada pelo humano.
+- O kit de testes (suítes, palavras-chave) vale do commit em validação, como qualquer
+  código: os gates o executam.
+- Em todas as etapas, a pasta nunca redefine a etapa, as permissões, as verificações
+  obrigatórias nem as regras da plataforma; o prompt diz isso aos agentes.
+
+**Como chega aos agentes.** O controlador lê a pasta direto do Git, no commit certo (nunca
+do workspace), e a copia para `input/configuracao` (`/input/configuracao` no container,
+`C:\w\input\configuracao` na VM), fora do workspace e somente para consulta. O prompt
+ganha a seção "ORIENTAÇÃO DO REPOSITÓRIO": o commit de origem (e, em testes e homologação,
+que é a versão da branch de destino), as instruções (até 24 KB; o arquivo completo fica na
+pasta) e a lista de skills com descrição e caminho do SKILL.md. No Claude Code, as skills
+também são instaladas como skills pessoais da sessão (em `CLAUDE_CONFIG_DIR/skills`, com
+a ferramenta `Skill` liberada); o cabeçalho é reduzido a `name` e `description`, então uma
+skill não concede ferramentas, hooks ou permissões. No Codex, só arquivos e prompt.
+Limites: 200 arquivos, 256 KB por arquivo, 2 MB no total; links, nomes que o Windows não
+aceita e o que passar do limite ficam de fora com aviso (no prompt e na linha do tempo),
+sem impedir a etapa. Sem a pasta, nada muda. O detalhe da demanda mostra, em cada
+execução, de qual commit veio a orientação.
+
+**Ambiente de teste (segredos).** No cadastro do produto, a seção "Ambiente de teste"
+guarda variáveis nome → valor. O valor só é escrito (vai para o cofre, como as demais
+credenciais); as consultas devolvem só os nomes, e só ao administrador. As variáveis
+chegam como variáveis de ambiente às quatro etapas de agente e aos gates do produto, nos
+dois executores: no container, `docker create --env NOME` com o valor no ambiente do
+próprio cliente docker (nunca na linha de comando); na VM, um arquivo na pasta de controle
+da execução, lido pelo script da VM e apagado ao final (e na recuperação). Os valores
+entram na lista de segredos mascarados em run.log, atividade ao vivo, saída e evidências
+de texto dos gates, arquivos de texto da pasta de saída e parecer; uma entrega que contenha
+um valor (de 8 caracteres ou mais) é recusada. O prompt lista só os nomes, com a descrição
+do `ambiente-teste.env`, e aponta os descritos no repositório que não estão cadastrados.
+As variáveis valem do **cadastro atual** do produto, não do snapshot da demanda: trocar
+uma senha ou incluir uma variável vale para a próxima etapa, sem recriar demandas. Nomes
+de sistema e da plataforma são recusados (PATH, HOME, TEMP, `PRAXIS_*`, `CLAUDE*`, `GIT_*`
+etc.). Limites: valores com até 4 caracteres não são mascarados; prints e outros arquivos
+binários não são inspecionados; o robô não deve registrar senhas no log (use as variáveis
+sem imprimi-las).
+
+**Kit de testes do produto.** Suítes, palavras-chave e recursos de teste do produto são
+código comum do repositório (por exemplo `testes/robo/`), cobertos pelos padrões de teste
+do cadastro e executados pelos gates. As skills da pasta apontam para eles. Próxima fase:
+o kit do ERP (migrar a skill do time de QA e as palavras-chave específicas do produto para
+a pasta do repositório dele).
+
+**Preparar um repositório para virar produto.** A skill [skills/preparar-produto](../skills/preparar-produto/SKILL.md)
+leva um agente (Claude Code, Codex ou outro) a analisar um repositório e gerar a proposta de
+cadastro (textos campo a campo com os rótulos do painel e o JSON de `POST /api/v1/products`,
+fora do Git), a pasta `.praxis` vinculando a orientação que o repositório já tem, e as
+propostas de build, testes e `.gitignore` que tornam as verificações possíveis, sem alterar
+código de produção nem commitar. A pasta é autossuficiente (contrato da plataforma,
+modelos e scripts de levantamento e conferência em Node): copie-a para o repositório ou
+para as skills do harness e peça ao agente para seguir o `SKILL.md`.
+
+## Verificações do produto
+
+| Tipo | Exemplo de comando |
+|---|---|
+| Unitário Node | npm ci && npm test |
+| Build | npm run build |
+| Go | go test ./... |
+| API | npm run test:api |
+| Navegação | npm run test:e2e |
+
+Configure comandos reproduzíveis e todos os fluxos relevantes, incluindo API e navegador.
+Cada comando prepara e encerra seus serviços de teste. Para Playwright, use webServer
+ou equivalente; um serviço iniciado em um container não permanece no comando seguinte.
+O diretório de gates é compartilhado entre comandos, mantendo dependências instaladas.
+Comandos não devem alterar arquivos versionáveis. Todos os gates são obrigatórios.
+
+A imagem padrão contém Node 24, Go 1.26, Python 3 e Playwright/Chromium.
+deploy/runner-java.Dockerfile exemplifica Java/Maven. Imagens próprias precisam preservar
+Node, o adaptador /opt/praxis/adapter.mjs e usuário uid 1000.
+Cada produto precisa de ambiente de teste configurado; não há conexão automática a produção.
+
+### Testes de navegação web (navegar)
+
+Para produtos web em Linux, a plataforma traz o comando `navegar` (deploy/navegador, com o
+[guia para agentes](../deploy/navegador/GUIA.md)): roda as suítes **Playwright** do produto com
+uma configuração da plataforma que produz o contrato de evidência (o mesmo do `robo` dos
+produtos Windows) e mostra o navegador ao vivo no painel. Um gate de navegação usa o tipo
+**Navegação** (browser):
+
+~~~sh
+# Produto com playwright.config.* na raiz (herdado: pasta de testes, webServer, baseURL...)
+npm ci && navegar executar
+# Produto sem configuração do Playwright: pasta das suítes, servidor e endereço
+navegar executar --servidor "node servidor.js" --url http://127.0.0.1:3000 testes/navegacao
+~~~
+
+- **Configuração do produto:** o `navegar` herda o `playwright.config.*` da pasta atual (ou
+  `--config`) sem exigir mudança nas suítes nem na configuração; a plataforma troca só
+  relatórios, pastas de saída, prints, trace e vídeo. Opções do Playwright passam direto
+  (`--grep`, `--project`, `--retries`). Para reproduzir fora do `navegar`, `navegar config`
+  mostra a configuração da plataforma e as variáveis que ela lê.
+- **Servidor da aplicação:** sobe e desce pelo `webServer` do Playwright (na configuração do
+  produto ou com `--servidor`/`--url`); nada fica rodando entre comandos do gate.
+- **Evidências** em PRAXIS_EVIDENCE (que o controlador recolhe para `gates/NN-nome/`):
+  `xunit.xml`, `relatorio/index.html` (relatório HTML do Playwright, com trace e vídeo das
+  falhas), `prints/` (um print do estado final de cada caso e um em toda falha, com `FALHA`
+  no nome), `resumo.json` e `resumo.txt`, no mesmo formato do robo. Volume contido: até 20
+  prints de casos aprovados (`--prints N`; acima disso saem também do relatório), todos os
+  de falhas, trace e vídeo só de falhas. Nas etapas de agente, as evidências vão para
+  `/out/navegar` e viram arquivos da execução. Conferências intermediárias com print:
+  `conferir(page, 'nome')` (veja o guia).
+- **Andamento:** uma linha por caso, ação e conferência (`-> Caso`, `ok`/`FALHOU`,
+  `<- APROVADO/REPROVADO`), ao vivo no painel; resumo no fim; código de saída diferente de
+  zero se algum caso falhou ou se nada foi executado.
+- **Tela ao vivo:** nos produtos com gate de Navegação, as etapas e esses gates ganham o botão
+  **Ver tela**; quando o `navegar` roda, o Chromium abre com janela numa tela virtual do
+  container e o painel a mostra, só para assistir (mesmo modal e mesma garantia das VMs
+  Windows). `--lento 300` deixa uma pausa entre ações para demonstrações; `--sem-tela` roda
+  sem janela.
+- **Imagem e entrega:** a imagem padrão traz Node, `@playwright/test` 1.58.2, Chromium e o
+  Xvnc; o controlador entrega a ferramenta a cada execução (somente leitura em
+  `/opt/praxis/navegador`), então ela evolui sem imagem nova. Se o produto instalar o
+  próprio `@playwright/test`, o `navegar` usa o dele; prefira a versão da imagem, porque com
+  outra o Chromium daquela versão é baixado na execução (rede, cerca de 600 MB em
+  node_modules/.cache). Firefox e WebKit não estão na imagem. Imagens próprias de produto precisam do
+  Playwright, do Chromium e do lançador `navegar` (veja deploy/runner.Dockerfile).
+
+## Produtos Windows
+
+Para código que só compila e testa em Windows (Delphi, por exemplo), o produto usa a
+plataforma **Windows (VM descartável)**. Cada etapa e cada verificação sobem uma VM
+nova a partir de uma imagem pronta e a destroem ao terminar. O disco da VM é uma
+sobreposição sobre a imagem: ocupa só o que a etapa grava e some com ela.
+
+**1. Criar a imagem** (uma vez por toolchain), em deploy/windows:
+
+~~~powershell
+.\start.ps1 -Template delphi -Name delphi-12        # instala o Windows
+# Na VM: instale e ative o Delphi e o que mais o build exigir.
+# Na VM, como administrador: \\host.lan\Data\prepare-runner.cmd
+.\start.ps1 -Name delphi-12 -SaveImage delphi-12   # desliga e salva a imagem
+~~~
+
+prepare-runner.cmd instala servidor SSH, Node, Git, Claude Code, Codex e Python 3.12
+com Robot Framework e Pillow, desliga a conversão de fim de linha do Git, a atualização
+automática, a suspensão e a proteção de tela, e instala o **agente de sessão**
+(session-agent.cmd, que precisa estar na mesma pasta; start.ps1 copia os dois para o
+compartilhamento). Pode ser executado de novo numa imagem já preparada. A pasta das
+imagens é IMAGES_DIR em deploy/windows/config.env.
+
+**Canal de execução** (PRAXIS_VM_CHANNEL). Com `session`, etapas e verificações rodam na
+área de trabalho do usuário que o Windows loga automaticamente no boot: programas com
+janela aparecem, automação de interface e capturas de tela funcionam. O controlador
+grava o trabalho no compartilhamento antes de subir a VM; o agente de sessão (tarefa
+agendada no logon, versão de protocolo 1) o executa e devolve a saída por arquivos, que
+o controlador acompanha ao vivo. Sem trabalho no compartilhamento, como numa instância
+aberta por uma pessoa, o agente encerra sem fazer nada. Com `ssh`, o
+comando roda pela sessão SSH, sem área de trabalho (sessão 0); serve às imagens sem o
+agente de sessão. Uma imagem sem o agente com o canal `session` falha dizendo isso.
+
+O SSH continua instalado e ativo em todas as imagens: além de canal `ssh`, é o canal de
+supervisão. No canal `session`, se o agente não assumir o trabalho, ou se a etapa estourar
+o tempo ou terminar sem código de saída, o controlador coleta um diagnóstico por SSH
+(processos da área de trabalho com linha de comando, tarefa e log do agente, sessões) antes de destruir a VM
+e o grava, mascarado, no run.log ou na saída da verificação. A etapa nunca é repetida
+pelo SSH automaticamente: trocar de canal é configuração explícita. O diagnóstico tem
+prazo próprio (até 60 s de SSH e 20 s de consulta ao Docker), então também sai quando o
+limite de tempo da etapa já expirou, e sempre termina com o que o host vê do container
+(estado, pausado ou não, CPU, memória e o fim do log), que responde mesmo com o Windows
+congelado.
+
+**Sinal de vida e VM travada** (canal `session`). Enquanto o trabalho roda, o script
+entregue a cada boot mantém um processo de batimento no mesmo console (`start /b`, sem
+janela nova nem roubo de foco) que regrava a cada 5 s um contador em `session.alive` no
+compartilhamento, com ou sem saída do comando, e para quando o código de saída aparece.
+O controlador só verifica que o conteúdo mudou entre leituras, medindo o tempo pelo
+próprio relógio (o relógio do Windows na VM difere do host, em geral por horas, e para
+num congelamento). Sinal parado por mais de PRAXIS_VM_HANG_MINUTES depois de o agente de
+sessão assumir: o controlador declara **"VM travada: sem sinal de vida há N min"**, coleta
+o diagnóstico, destrói a VM e falha a etapa ou a verificação, sem esperar o limite de
+tempo. Uma compilação longa e silenciosa não é afetada. VM travada é falha de
+infraestrutura: o motor repete **uma vez**, numa VM nova, a etapa (do mesmo commit, sem
+contar ciclo de retrabalho) ou a verificação, com o evento "VM travada: nova tentativa"
+na linha do tempo; uma segunda travada na mesma etapa e ciclo falha a demanda, e na mesma
+verificação conta como verificação reprovada, como antes. Não exige imagem nova nem muda
+o protocolo do agente de sessão. O canal `ssh` não tem sinal de vida: só o limite de
+tempo encerra um trabalho travado.
+
+-SaveImage grava o disco já compactado (qemu-img convert -c): blocos vazios são
+descartados e o restante é comprimido. `.\start.ps1 -CompactImage <imagem>` recompacta
+uma imagem antiga; o original só é trocado depois de conferido. As duas operações
+produzem um disco único, mesmo quando a origem é uma sobreposição sobre outra imagem.
+
+**Em Linux** os scripts equivalentes são deploy/windows/abrir-imagem.sh (abre uma imagem
+pronta numa instância, como camada sobre a imagem), salvar-imagem.sh (grava a instância
+como imagem nova, em disco único), instalar-imagem.sh e empacotar-imagem.sh (pacote .zip
+com SHA-256 para levar uma imagem de um servidor a outro). Eles leem a pasta de imagens de
+PRAXIS_VM_IMAGES_DIR, no .env do projeto, e guardam as instâncias em `instancias`, ao lado
+dela. O passo a passo está em [PRODUCAO.md](../PRODUCAO.md#4-imagens-de-vm-windows). Em
+Windows, um pacote é gerado com
+`docker run --rm -v D:\Windows_vm:/images:ro -v D:\praxis-pacotes:/out alpine sh -c "apk add --no-cache zip && cd /images && zip -0 -r /out/NOME.zip NOME && cd /out && sha256sum NOME.zip > NOME.zip.sha256"`.
+
+**2. Apontar o controlador** para a mesma pasta, em .env (Docker) ou no ambiente:
+
+~~~
+PRAXIS_VM_IMAGES_DIR=D:/Windows_vm
+~~~
+
+**3. Cadastrar o produto** com plataforma Windows e o nome da imagem (delphi-12).
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| PRAXIS_VM_IMAGES_DIR | vazio (desativado) | Pasta das imagens, como o daemon Docker a enxerga |
+| PRAXIS_MAX_VMS | 2 | Demandas Windows simultâneas; cada VM usa a RAM/CPU do template |
+| PRAXIS_VM_USER / PRAXIS_VM_PASSWORD | Docker / admin | Usuário do Windows criado pelo template |
+| PRAXIS_VM_NETWORK | vazio | Rede Docker entre controlador e VMs; o compose já define |
+| PRAXIS_VM_CONTAINER_IMAGE | dockurr/windows | Imagem do container que hospeda a VM |
+| PRAXIS_VM_CHANNEL | session | `session` (área de trabalho; exige o agente de sessão na imagem) ou `ssh` (sessão 0, para imagens sem o agente) |
+| PRAXIS_VM_HANG_MINUTES | 5 | Minutos sem sinal de vida para declarar a VM travada (canal `session`) |
+
+**KVM no host do Docker.** As VMs precisam de `/dev/kvm`. Em Linux ele é nativo: basta a
+virtualização ativa na BIOS (`ls /dev/kvm` confirma). Em Windows com Docker Desktop (WSL2)
+o kernel traz o KVM como módulo, não o carrega sozinho e o perde quando o motor do Docker
+desliga por ociosidade. Não há passo manual: o controlador, antes de cada VM, e o
+deploy/windows/start.ps1 carregam o módulo. Para conferir ou carregar à mão:
+
+~~~powershell
+docker run --rm --privileged --pid=host alpine nsenter -t 1 -m -- sh -c "test -e /dev/kvm || modprobe kvm_amd || modprobe kvm_intel; ls -l /dev/kvm"
+~~~
+
+Se o comando não mostrar `/dev/kvm`, a virtualização está desligada na BIOS.
+
+As verificações do produto são executadas pelo **cmd**, dentro de C:\w\workspace,
+como um arquivo .cmd: várias linhas são aceitas e o código de saída decide o gate.
+Exemplo Delphi: `call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat" && msbuild App.dproj /t:Build /p:Config=Release`.
+Para PowerShell, chame `powershell -NoProfile -File build.ps1`.
+Execute programas da pasta atual com o prefixo `.\` (`.\Testes.exe`): o shell dos agentes
+define NoDefaultCurrentDirectoryInExePath e não encontra o executável sem o prefixo.
+
+Saída de compilação não versionada (.dcu, .exe, .dll, Win32/, Win64/, __history/ e
+similares) nunca entra na entrega, mesmo sem .gitignore no produto. Arquivos já
+versionados continuam valendo: alterá-los entra no patch normalmente.
+
+### Testes de navegação (robo)
+
+A plataforma traz um robô de testes de interface pronto, derivado do RobotJunsoft do time de
+QA: o comando `robo` e a biblioteca `uirobot.UIRobot` de Robot Framework (deploy/robo, com o
+[guia para agentes](../deploy/robo/GUIA.md)). O controlador o entrega a cada boot de VM, em
+etapas e verificações, em C:\w\robo e no PATH; Python, Robot Framework e Pillow vêm da
+imagem. Ele abre o programa, acha cada campo pelo nome do componente no .dfm do próprio
+snapshot (ou pelo rótulo, campo de dados, texto ou caminho), usa mouse e teclado reais da
+sessão, lê textos, listas (TListView, TListBox) e mensagens (do Windows e do Delphi) e tira
+prints. Os agentes de teste e homologação são orientados a usá-lo em vez de automação
+improvisada; nas etapas, as evidências ficam em C:\w\out\robo e viram arquivos da execução.
+
+O que é de um produto fica no repositório do produto: as suítes e as palavras-chave próprias
+(entrar no sistema, abrir uma tela pelo menu, consultar o banco de teste) em `.resource`.
+Um gate de navegação usa o tipo **Navegação** (browser), por exemplo:
+
+~~~bat
+call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"
+dcc32 -B -Q -NSSystem;Winapi;Vcl;Data;Vcl.Imaging;System.Win -E. App.dpr || exit /b 1
+call robo executar tests\navegacao
+~~~
+
+`robo executar` mostra o andamento passo a passo (aparece ao vivo no painel), imprime um
+resumo e sai com código diferente de zero se algum caso falhou. `robo inspecionar --abrir
+App.exe` mostra o que o robô enxerga em cada janela; `robo palavras` lista as palavras-chave.
+Chame-o com `call` dentro do comando do gate (é um .cmd).
+
+**Contrato de evidência** (vale para qualquer ferramenta): o gate recebe em PRAXIS_EVIDENCE uma
+pasta (no Windows, `C:\w\workspace\.praxis-evidencias`; no Linux,
+`/workspace/.praxis-evidencias`). Ao fim de cada gate o controlador move o que estiver
+nela para os artefatos da execução de testes, em `gates/NN-nome/`, e põe o `resumo.txt` na
+saída do gate se a ferramenta não o imprimiu. A pasta nunca conta como alteração do produto.
+O robo grava ali xunit.xml (resultado por caso), resumo.json e resumo.txt, log.html,
+report.html, output.xml e prints/.
+
+### Tela da VM no painel (somente visualização)
+
+Enquanto uma etapa ou uma verificação de produto Windows roda, o painel mostra o botão
+**Ver tela** no cartão do agente e no da verificação (Time), no card do quadro e na
+execução em andamento do detalhe da demanda. Ele abre a área de trabalho da VM ao vivo,
+redimensionada para caber na janela (também no celular): dá para ver o robô operando a
+aplicação. Enquanto o Windows inicia, o painel avisa que a VM está inicializando; quando a
+execução termina, mostra que a VM foi descartada, sobre a última imagem recebida.
+
+É **somente visualização**, garantido no controlador: o navegador recebe apenas imagens
+(JPEG, cerca de uma por mudança na tela, com espera de até 2 s quando nada muda); só o
+controlador fala com a VM, por VNC, e só pede pixels. Teclado, mouse e área de
+transferência de quem assiste nunca chegam à VM. Qualquer papel, inclusive viewer, assiste
+(veja as pendências de acesso em docs/ARQUITETURA.md: a tela pode mostrar dados do
+ambiente de teste). Nenhuma porta da VM fica exposta na rede: no controlador nativo a porta
+VNC do container é publicada só em 127.0.0.1, como o SSH; no compose, o controlador usa a
+rede interna PRAXIS_VM_NETWORK. Com PRAXIS_VM_CHANNEL=ssh a tela existe, mas o trabalho roda
+na sessão 0 e não aparece nela.
+
+Requisitos e limites: virtualização (KVM) no host Docker; a VM tem saída de rede e o
+agente é administrador dentro dela; a senha do Windows (e do SSH) é a fixa do template,
+alcançável somente a partir do host, pendência de endurecimento registrada em
+docs/ARQUITETURA.md. Cada verificação sobe a sua VM (cerca de 20 a 35 segundos de boot
+pelo SSH; veja os tempos do canal `session` em docs/VALIDACAO.md). Licenças do Windows e
+do toolchain são do operador.
+
+## API
+
+Autenticação: Authorization: Bearer CHAVE. Papéis: admin, requester e viewer.
+Chaves de integração são diferentes das credenciais dos harnesses.
+
+~~~http
+POST /api/v1/demands
+Authorization: Bearer CHAVE
+Idempotency-Key: minha-demanda-123
+Content-Type: application/json
+
+{
+  "product_id": "ID_DO_PRODUTO",
+  "kind": "improvement",
+  "visual_proposal": false,
+  "title": "Exportar as vendas em CSV",
+  "description": "O financeiro precisa baixar as vendas do período selecionado.",
+  "acceptance": "Filtros e totais devem corresponder aos da tela.",
+  "stage_harness": {
+    "analysis": "random",
+    "development": "claude",
+    "testing": "codex",
+    "review": "random"
+  },
+  "paused": false,
+  "priority": false
+}
+~~~
+
+Resposta 201; repetição idempotente responde 200 com o mesmo ID.
+Mesma chave com outro conteúdo responde 409. Chaves são isoladas por acesso de integração.
+kind é obrigatório e não tem padrão: "bug" (correção) ou "improvement" (melhoria); ausente
+ou inválido responde 400. visual_proposal (padrão false) só é aceito numa melhoria; true
+numa correção responde 400. paused e priority são opcionais (padrão false). Com "paused": true a demanda nasce em
+espera e nenhum agente a assume até alguém chamar retry. Com "priority": true ela passa
+à frente das demandas sem prioridade.
+
+Enquanto nenhum agente assumiu a demanda (coluna Backlog), o pedido pode ser alterado;
+depois disso a rota responde 409:
+
+~~~http
+PUT /api/v1/demands/{id}
+Content-Type: application/json
+
+{"kind": "bug", "visual_proposal": false, "title": "…", "description": "…", "acceptance": "…", "stage_harness": {"development": "codex"}}
+~~~
+
+O PUT substitui o pedido inteiro: kind também é obrigatório nele, com as mesmas regras.
+
+### Proposta da melhoria
+
+Quando a análise de uma melhoria é aprovada, a demanda fica com status
+`awaiting_approval` (etapa analysis) e a proposta em `proposal` (understanding, proposal,
+impacts, affected_routines, acceptance_criteria, run_id, agent_id, created_at e, depois da
+aprovação, approved_by e approved_at; com proposta visual, `screens`). As devoluções ficam
+em `proposal_returns` (by, at, text e, quando houver, id, images com name e size, e visual),
+da mais antiga para a mais recente.
+
+Proposta visual: `screens` é a lista de telas validadas (title, description, before,
+after, marks com n, text, x e y), com before e after relativos à saída da execução
+`proposal.run_id`. Cada execução de análise aprovada guarda as suas em `screens` do
+registro da execução (GET /api/v1/demands/{id} traz as execuções): são as versões da
+proposta. As imagens saem pela rota de artefatos da execução, com `?inline=1`.
+
+~~~http
+POST /api/v1/demands/{id}/proposal/approve
+
+POST /api/v1/demands/{id}/proposal/return
+Content-Type: application/json
+
+{"text": "Faltou considerar o relatório de comissões, que usa o mesmo cálculo.", "visual_proposal": false}
+~~~
+
+Com prints, a devolução vai em multipart/form-data: `text` (obrigatório), `visual_proposal`
+(true, 1 ou on liga a proposta visual a partir da próxima análise) e `images` repetido,
+até 6 imagens PNG, JPG, WebP ou GIF verdadeiras (pelos bytes iniciais), até 5 MB cada e
+20 MB no total (GET /api/v1/limits, em return_images). Excesso de imagens, tipo falso,
+texto ausente ou campo desconhecido respondem 400; tamanho acima do limite, 413. O nome é
+saneado e leva o número da imagem e a extensão do tipo real. As imagens são gravadas antes
+de a devolução ser registrada; devolução recusada não deixa arquivo.
+
+~~~bash
+curl -X POST "$PRAXIS/api/v1/demands/ID/proposal/return" -H "Authorization: Bearer $TOKEN" \
+  -F 'text=A coluna de comissão precisa ficar ao lado do total, como no print.' \
+  -F 'visual_proposal=true' -F 'images=@print.png'
+~~~
+
+GET /api/v1/demands/{id}/proposal/returns/{id-da-devolução}/{nome} mostra a imagem no
+lugar, a qualquer papel que lê a demanda; só imagens listadas na devolução.
+
+Aprovar leva a demanda ao desenvolvimento (evento proposal_approved). Devolver exige o
+texto (sem espaços nas pontas, até 10.000 caracteres; senão 400) e a devolve à análise
+sem contar ciclo (evento proposal_returned com o texto). As duas rotas exigem papel
+requester ou admin, gravam o nome do acesso e respondem 409 fora de `awaiting_approval`
+ou com execução ativa, e 404 para demanda inexistente. Nesse estado, pause e retry são
+recusados; cancel continua disponível.
+
+### Regra de negócio da correção
+
+O parecer tem o objeto anulável `business_rule` (changes, current_rule, source, change),
+obrigatório na análise e na homologação aprovadas de uma correção e opcional no
+desenvolvimento. Quando a análise ou a homologação diz "yes" ou "uncertain", a demanda fica
+com status `rule_blocked` na etapa que bloqueou e a declaração em `rule_block` (com stage,
+run_id, agent_id e created_at). A bandeira do desenvolvimento fica em `rule_flag`. As
+decisões humanas ficam em `rule_decisions` (action "accepted" ou "converted", stage, rule,
+by, at, text e, numa conversão depois do desenvolvimento, keep), da mais antiga para a mais
+recente. No quadro, o card tem atenção `rule_blocked` e as ações accept_rule e convert_rule.
+
+~~~http
+POST /api/v1/demands/{id}/rule/accept
+Content-Type: application/json
+
+{"text": "Aceito para o atacado; o varejo continua com 10%."}
+
+POST /api/v1/demands/{id}/rule/convert
+Content-Type: application/json
+
+{"keep": true, "text": "Fica só o cálculo do desconto; a mudança na tela de pedidos sai."}
+~~~
+
+Aceitar (texto opcional, corpo pode ser vazio) segue como correção: da análise para o
+desenvolvimento; da homologação para a publicação do mesmo commit homologado (evento
+rule_accepted). Converter exige o texto; `keep` é obrigatório quando o bloqueio foi na
+homologação (true mantém as alterações na branch, false volta a branch ao commit de origem
+e zera ciclo e achados) e é ignorado quando foi na análise. A demanda vira melhoria e volta
+à análise na fila (evento converted, com quem, de qual etapa e se manteve as alterações).
+Textos até 10.000 caracteres. As duas rotas exigem papel requester ou admin e respondem 400
+para texto inválido ou keep ausente, 409 fora de `rule_blocked` ou com execução ativa, e
+404 para demanda inexistente. Nesse estado, pause e retry são recusados; cancel continua
+disponível.
+
+### Anexo (material de apoio)
+
+Uma demanda pode levar um arquivo .zip com logs, prints, exemplos ou protótipos. Os
+agentes de análise, desenvolvimento, testes e homologação recebem o conteúdo extraído,
+somente para consulta, fora do código (/input/anexos no container, C:\w\input\anexos na
+VM Windows); os gates não recebem. Não inclua senhas, tokens nem dados pessoais
+desnecessários: o conteúdo não é mascarado e fica visível a todos que podem ler a demanda.
+
+Para criar com anexo, envie multipart/form-data com o mesmo JSON no campo `demand` e o
+zip no campo `attachment`. A demanda e o anexo são gravados juntos: um agente nunca
+começa sem o anexo. Idempotency-Key considera também o conteúdo do zip.
+
+~~~bash
+curl -X POST https://praxis.exemplo/api/v1/demands \
+  -H "Authorization: Bearer CHAVE" \
+  -H "Idempotency-Key: minha-demanda-124" \
+  -F 'demand={"product_id":"ID_DO_PRODUTO","kind":"bug","title":"Erro 500 ao salvar pedido","description":"Logs e print no anexo."};type=application/json' \
+  -F "attachment=@material.zip;type=application/zip"
+~~~
+
+Enquanto a demanda está no Backlog, o anexo pode ser incluído ou trocado
+(PUT /api/v1/demands/{id}/attachment, multipart com o campo `attachment`) e removido
+(DELETE na mesma rota); depois que um agente assume, essas rotas respondem 409 e o anexo
+fica preservado como o pedido. Cada inclusão, troca ou remoção entra na linha do tempo com
+o nome de quem agiu. GET na mesma rota baixa o zip; GET /api/v1/limits informa os limites.
+
+Validação no envio: zip legível e sem senha; até PRAXIS_ATTACHMENT_MAX_MB (padrão 50 MB)
+compactado, cinco vezes esse valor descompactado e 500 arquivos. São recusados caminhos
+absolutos ou com "..", links simbólicos, nomes repetidos (ignorando maiúsculas), nomes
+inválidos no Windows (CON, NUL, `: * ? " < > |`, ponto ou espaço no fim) e caminhos com
+mais de 200 caracteres. Excesso de tamanho responde 413; os demais problemas, 400 com o
+motivo. O envio tem prazo proporcional ao limite (pelo menos 64 KiB/s); as outras rotas
+mantêm o limite de 30 s do servidor.
+
+Quando a demanda parou por "Limite de ciclos atingido", POST /api/v1/demands/{id}/cycles
+com {"additional": 2} (1 a 10) a devolve ao desenvolvimento com os achados pendentes;
+o novo limite vale só para ela. Nesse estado, retry é recusado.
+
+O produto fica congelado na demanda quando ela é criada. Para uma demanda existente usar
+os limites de tempo atuais do cadastro (da etapa e de cada verificação de mesmo nome),
+POST /api/v1/demands/{id}/limits: só esses limites mudam, a ação fica na linha do tempo e
+uma demanda parada por falha é retomada. No card, o botão "Aplicar limites do cadastro"
+aparece enquanto houver diferença.
+
+| Método | Rota | Uso |
+|---|---|---|
+| GET | /healthz | Saúde do processo |
+| POST / DELETE | /api/v1/session | Login web / logout |
+| GET | /api/v1/me | Acesso autenticado |
+| GET / POST | /api/v1/products | Listar / cadastrar produto |
+| PUT | /api/v1/products/{id} | Atualizar configuração para novas demandas |
+| POST | /api/v1/products/{id}/notify/test | Enviar aviso de teste ao webhook do produto ou da instalação (admin): 200 com `destination` (produto ou instalação), 409 sem webhook, 502 com o erro do destino |
+| GET / POST | /api/v1/agents | Listar / cadastrar conta |
+| PUT | /api/v1/agents/{id} | Atualizar conta ou rotacionar credencial |
+| GET / POST | /api/v1/demands | Listar / abrir demanda (JSON, ou multipart com anexo; kind obrigatório) |
+| GET | /api/v1/demands/{id} | Pedido, coluna do quadro, execuções, gates e eventos |
+| PUT | /api/v1/demands/{id} | Editar o pedido enquanto está no Backlog (requester/admin) |
+| GET | /api/v1/demands/{id}/attachment | Baixar o zip anexado (qualquer papel) |
+| PUT / DELETE | /api/v1/demands/{id}/attachment | Incluir ou trocar / remover o anexo enquanto está no Backlog (requester/admin) |
+| GET | /api/v1/limits | Limites do anexo e das imagens de uma devolução |
+| GET | /api/v1/board | Quadro: colunas, cards (dono atual, etapas anteriores, tags, motivo de atenção, ações permitidas) e nomes dos agentes |
+| GET | /api/v1/runs/{id}/artifacts | Lista de evidências para download |
+| GET | /api/v1/runs/{id}/artifacts/{arquivo} | Baixar evidência autenticada; com `?inline=1`, um print (png, jpg, gif, webp) é exibido no lugar, para a galeria "Imagens da execução" da página da demanda |
+| GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
+| GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
+| GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
+| POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |
+| POST | /api/v1/demands/{id}/retry | Liberar demanda pausada ou retomar com nova sessão |
+| POST | /api/v1/demands/{id}/prioritize | Ligar a prioridade |
+| POST | /api/v1/demands/{id}/deprioritize | Desligar a prioridade |
+| POST | /api/v1/demands/{id}/cycles | Permitir mais ciclos após o limite ({"additional": N}) |
+| POST | /api/v1/demands/{id}/limits | Trazer para a demanda os limites de tempo atuais do cadastro |
+| POST | /api/v1/demands/{id}/proposal/approve | Aprovar a proposta de uma melhoria e seguir para o desenvolvimento |
+| POST | /api/v1/demands/{id}/proposal/return | Devolver a proposta à análise ({"text": "o que faltou"}, ou multipart com prints) |
+| GET | /api/v1/demands/{id}/proposal/returns/{rid}/{nome} | Imagem de uma devolução, exibida no lugar |
+| POST | /api/v1/demands/{id}/rule/accept | Aceitar a mudança de regra de uma correção bloqueada ({"text": "opcional"}) |
+| POST | /api/v1/demands/{id}/rule/convert | Converter uma correção bloqueada em melhoria ({"keep": true/false, "text": "…"}) |
+| POST | /api/v1/demands/{id}/cancel | Cancelar sem apagar entregas |
+| GET / POST | /api/v1/tokens | Administrar acessos; segredo mostrado uma vez |
+| DELETE | /api/v1/tokens/{id} | Revogar token e suas sessões |
+| GET | /api/v1/system | Adaptadores e versão |
+
+Produto e agente recebem o campo credential somente nas escritas. Consultas devolvem
+apenas a referência no cofre. Vazio em atualização preserva o valor anterior.
+Configuração do produto afeta novas demandas; as existentes conservam seu snapshot.
+A rotação do segredo referenciado continua possível.
+Ambiente de teste do produto: `test_env` é a lista completa de nomes (ausente mantém a
+atual; `[]` remove todas) e `test_env_values` traz só valores novos ou trocados
+(`{"NOME": "valor"}`, somente escrita); um nome listado sem valor mantém o atual. As
+consultas devolvem `test_env` (nomes) e `test_env_id` (referência no cofre). As
+variáveis valem do cadastro atual também para demandas existentes.
+Avisos do produto: `notify_webhook` (somente escrita; vazio mantém), `notify_webhook_remove`
+(true apaga; não junto com um webhook novo) e `notify_states` (lista de estados; `[]` ou
+ausente: todos). As consultas devolvem `notify_webhook_id` (referência no cofre, presente só
+quando há webhook) e `notify_states`.
+
+## Operação
+
+- SQLite WAL e um controlador. Concorrência global de quatro demandas, também limitada
+  pelo produto e pela disponibilidade de contas. Uma conta por etapa simultânea.
+- Faça backup consistente do banco **e de master.key**, ou configure PRAXIS_MASTER_KEY
+  como base64 de 32 bytes em um cofre externo. Sem a chave, segredos não são recuperáveis.
+- Containers: uid 1000, sem capabilities/socket Docker, raiz somente leitura,
+  tmpfs temporário e limites de CPU, memória e processos.
+- O controlador possui o socket Docker: é serviço administrativo confiável.
+  Use máquina/VM dedicada. Os containers dos agentes nunca recebem esse socket.
+- Reinício interrompe containers antigos desta instalação e retoma a etapa persistida
+  com sessão nova. Um chat aberto não é necessário.
+- Artefatos (registros, entradas e evidências) ficam em data/runs/ID, sem limpeza
+  automática. As cópias do repositório de cada execução são apagadas quando ela termina
+  e na recuperação após reinício.
+- Anexos ficam em data/attachments/ID-DA-DEMANDA (fora do banco); inclua a pasta no
+  backup. PRAXIS_ATTACHMENT_MAX_MB (padrão 50) limita o zip enviado. Os prints das
+  devoluções ficam na mesma pasta, em devolucoes/. As telas da proposta visual ficam nos
+  artefatos da execução de análise (data/runs/ID/output/proposta-visual): também entram
+  no backup.
+- HTTP fica no loopback por padrão (o scripts/start.sh de Linux publica em todas as
+  interfaces, a menos que receba --local). Para acesso em rede, use proxy TLS e
+  PRAXIS_PUBLIC_URL=https://...; o cookie passa a usar Secure. PRAXIS_PUBLIC_URL também é o
+  endereço do link nos avisos.
+- PRAXIS_NOTIFY_WEBHOOK (opcional): webhook do Google Chat usado pelos produtos sem webhook
+  próprio. Mesma validação do cadastro; inválido, o controlador não inicia, e o erro não
+  repete a URL. É lido na partida e retirado do ambiente dos processos filhos. Nunca vai
+  para log.
+
+### Instalação criada antes da troca de nome
+
+Até 2026-11-22 os identificadores eram `orquestrador` e `ORCH_`. Para trazer uma instalação
+daquela época, com o controlador parado:
+
+1. Renomeie `data/orquestrador.db` para `data/praxis.db` (e os arquivos `-wal` e `-shm`, se
+   existirem). `master.key`, `instance`, anexos e execuções não mudam.
+2. Troque o prefixo `ORCH_` por `PRAXIS_` no .env e nos scripts de partida.
+3. Construa as imagens com os nomes novos (`praxis-runner:local`, `praxis-controller:local`)
+   e troque "Imagem Docker de execução" nos produtos Linux que apontam para
+   `orquestrador-runner:local`. Imagens próprias derivadas do runner precisam ser
+   reconstruídas: o adaptador passou a ficar em `/opt/praxis`.
+4. Nos repositórios dos produtos, renomeie a pasta `.orquestrador` para `.praxis` e, onde
+   houver, `ORCH_EVIDENCE` e as demais variáveis `ORCH_` em scripts e suítes de teste.
+
+O controlador não inicia enquanto houver variável `ORCH_*` definida ou `orquestrador.db` sem
+`praxis.db` na pasta de dados, e diz o que renomear. Demanda aberta antes da troca guarda a
+imagem antiga no produto congelado: crie de novo as demandas Linux que ainda não terminaram.
+Imagens de VM Windows continuam válidas sem novo preparo. As chaves de acesso emitidas antes
+continuam valendo; o painel pede a chave de novo uma vez, porque o cookie de sessão mudou de
+nome.
+
+## Testes
+
+Resultados e limites da validação inicial: [registro de validação](VALIDACAO.md).
+
+~~~powershell
+go test ./...
+go vet ./...
+node --check web/app.js
+node --check deploy/adapter.mjs
+
+# Integração real Docker/Git/adaptadores/gates, sem consumo de contas.
+docker build -f deploy/runner.Dockerfile -t praxis-runner:local .
+docker build -f test/runner.Dockerfile -t praxis-runner:test .
+$env:PRAXIS_DOCKER_TEST='1'
+go test -v ./internal/engine -run TestDockerPipeline -count=1
+# Inclui TestDockerPipelineInputs: anexo, .praxis e skills, ambiente de teste
+# mascarado e evidências de gate, em containers reais.
+
+# Gate de Navegação real (navegar + Playwright + tela ao vivo) no produto web de exemplo
+# (internal/runner/testdata/web); $env:PRAXIS_DOCKER_TEST_EVIDENCE='<pasta>' guarda evidências
+# e quadros da tela:
+go test -v ./internal/runner -run TestDockerBrowserGate -count=1
+# Testes do navegar sem navegador (configuração, resumo, limite de prints):
+node --test deploy/navegador/tests/navegador.test.cjs
+# Tela do navegador no painel: controlador de teste (API, painel, motor e containers reais;
+# etapas com o harness falso da imagem de teste) em PRAXIS_ADDR, e o navegador do teste:
+$env:PRAXIS_SCREEN_BROWSER_REAL='1'; $env:PRAXIS_DATA_DIR='<pasta nova>'; $env:PRAXIS_ADDR='127.0.0.1:18100'
+go test -v ./internal/api -run TestScreenRealBrowser -count=1 -timeout 30m
+$env:NODE_PATH='<pasta>\node_modules'; node test/screen-web.cjs $env:PRAXIS_DATA_DIR http://127.0.0.1:18100 <capturas>
+~~~
+
+go test também roda o adaptador com node sobre saídas gravadas de Claude (stream-json) e
+Codex (internal/runner/testdata), com uma CLI falsa; sem node, esses testes são pulados.
+As saídas com subagentes (claude-subagents.jsonl e codex-subagents.jsonl) foram montadas a
+partir do formato documentado (stream-json com parent_tool_use_id; collab_tool_call do codex
+exec), não gravadas de uma execução real. A CLI falsa da imagem de teste devolve um plano de
+duas fases na análise e, no desenvolvimento, delega cada fase a um subagente nos dois
+formatos; com a variável de ambiente de teste FAKE_PAUSA_MS (milissegundos) no produto, os
+subagentes demoram o bastante para serem acompanhados ao vivo no painel.
+
+Somente a imagem de teste troca as CLIs por fixtures determinísticas. O teste passa
+pelos adaptadores reais, executa node --test, faz push em Git temporário e confere
+o contrato de publicação. As APIs GitHub/GitLab/Azure têm testes HTTP locais.
+Chamadas pagas a modelos e PRs reais dependem das contas configuradas.
+
+~~~powershell
+# VMs Windows reais, sem consumo de contas. Requer uma imagem preparada.
+$env:PRAXIS_WINVM_TEST='1'; $env:PRAXIS_VM_IMAGES_DIR='D:/Windows_vm'; $env:PRAXIS_VM_TEST_IMAGE='win11-runner'
+go test -v ./internal/runner -run TestWindowsVMReal -count=1 -timeout 30m
+# Canal de sessão: $env:PRAXIS_VM_TEST_CHANNEL='session' no teste acima; janela e captura de tela:
+go test -v ./internal/runner -run TestWindowsVMDesktop -count=1 -timeout 30m
+# Diagnóstico de imagem sem agente de sessão: $env:PRAXIS_VM_TEST_OLD_IMAGE='<imagem antiga>'
+go test -v ./internal/runner -run TestWindowsVMSessionWithoutAgent -count=1 -timeout 30m
+# Robô de navegação numa aplicação Delphi (imagem com Delphi e agente de sessão);
+# $env:PRAXIS_VM_TEST_EVIDENCE='<pasta>' guarda prints e relatórios:
+$env:PRAXIS_VM_TEST_IMAGE='delphi12-session'
+go test -v ./internal/runner -run TestWindowsVMRobo -count=1 -timeout 40m
+# Sinal de vida (canal de sessão, limite de 1 min no teste): gate silencioso não é
+# interrompido; VM congelada com docker pause é declarada travada e removida:
+$env:PRAXIS_VM_TEST_IMAGE='delphi12-v2'
+go test -v ./internal/runner -run TestWindowsVMHeartbeat -count=1 -timeout 40m
+# Tela da VM no painel: controlador de teste (API, painel, motor e VM reais; etapas com
+# harness falso) em PRAXIS_ADDR; o gate abre uma janela que conta teclas e cliques.
+$env:PRAXIS_SCREEN_REAL='1'; $env:PRAXIS_VM_TEST_IMAGE='delphi12-v2'; $env:PRAXIS_DATA_DIR='<pasta nova>'
+$env:PRAXIS_ADDR='127.0.0.1:18098'; $env:PRAXIS_PUBLIC_URL='http://127.0.0.1:18098'
+go test -v ./internal/api -run TestScreenRealVM -count=1 -timeout 60m
+# Em paralelo, o navegador (playwright-core e um Chrome local): clica em "Ver tela", envia
+# entrada pelo painel e o controle positivo direto no VNC (test/rawvnc.cjs):
+$env:NODE_PATH='<pasta>\node_modules'; node test/screen.cjs $env:PRAXIS_DATA_DIR http://127.0.0.1:18098 <capturas>
+~~~
+
+Os testes do núcleo do robô que não precisam de área de trabalho (.dfm, localizador com
+janelas simuladas, diálogos, resumo) rodam com Python 3.10+; no host sem Python, num
+container:
+
+~~~powershell
+docker run --rm -v "${PWD}\deploy\robo:/robo:ro" python:3.12-slim python -m unittest discover -s /robo/tests -v
+~~~
+
+test/web.cjs valida login, cadastro de produto/agente, abertura/cancelamento de demanda,
+API autenticada e viewport móvel contra uma instância de teste em :18095.
+Não execute contra uma instância de trabalho: ele cria dados sintéticos.
+
+test/controller.ps1 sobe um controlador Docker temporário em :18096, com banco e
+Git próprios, e percorre as quatro etapas pela API e fila reais. Não cadastra credencial
+de PR, portanto verifica o bloqueio esperado na publicação. Requer as imagens controller
+e runner:test construídas. Remove seu container ao terminar e mantém evidências em data/qa-*.
+test/controller.sh é o mesmo teste para um host Linux (requer docker, curl e jq; apaga a
+pasta do teste ao terminar).
+
+## Escopo e limites
+
+Plataformas de execução: container Linux e VM Windows descartável.
+Implementados: **Claude Code e Codex**. O contrato runner.Executor e o adaptador de
+container permitem acrescentar harnesses; não existe suporte automático a qualquer CLI.
+Ver [arquitetura](ARQUITETURA.md).
+
+Não há promessa de “zero viés” ou código sem defeitos. Há separação de contexto,
+identidades distintas, evidências e gates sobre o mesmo commit. A qualidade também
+depende da cobertura de testes do produto e das políticas de CI e merge no provedor.
+
+Limites atuais: controlador único; sem SSO, webhooks de saída além dos avisos do Google
+Chat, orçamento monetário por fornecedor ou acompanhamento após merge; sem Docker Compose arbitrário dentro do runner.
+Controle de acesso ainda é de POC: papéis globais, sem escopo por produto ou por
+solicitante; ver "Pendências de controle de acesso" na [arquitetura](ARQUITETURA.md).
+Snapshots recusam symlinks/submódulos nesta versão. Conflitos de merge bloqueiam
+a publicação com causa explícita, sem resolução destrutiva.
