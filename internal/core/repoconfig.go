@@ -35,6 +35,9 @@ const (
 	MaxTestEnvValue = 4096
 )
 
+// MaxSetupCommand limits the setup command of a Windows product, in bytes.
+const MaxSetupCommand = 8192
+
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 
 // reservedEnv are names the platform, the harnesses, the operating system or the VM job

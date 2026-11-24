@@ -24,6 +24,11 @@ type Git struct {
 	mu   sync.Mutex
 }
 
+// AuthorName and AuthorEmail sign every commit the platform creates, including the ones
+// pushed to the product's repository. An installation changes them (PRAXIS_GIT_NAME and
+// PRAXIS_GIT_EMAIL) when the forge only accepts authors of a given pattern.
+var AuthorName, AuthorEmail = "Praxis 2", "praxis@localhost"
+
 func Environment() []string {
 	keys := []string{"PATH", "Path", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG", "SSL_CERT_FILE"}
 	out := []string{}
@@ -41,7 +46,7 @@ func Environment() []string {
 	return append(out, "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 }
 func Run(ctx context.Context, dir, token, repo string, input []byte, args ...string) ([]byte, error) {
-	base := []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "commit.gpgSign=false", "-c", "user.name=Praxis 2", "-c", "user.email=praxis@localhost", "-c", "core.longpaths=true"}
+	base := []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "commit.gpgSign=false", "-c", "user.name=" + AuthorName, "-c", "user.email=" + AuthorEmail, "-c", "core.longpaths=true"}
 	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
 	cmd.Dir = dir
 	cmd.Env = Environment()

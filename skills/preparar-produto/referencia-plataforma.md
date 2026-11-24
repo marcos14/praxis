@@ -66,6 +66,7 @@ ValidateProduct).
 | | *Seção "Ambiente e verificações obrigatórias"* | | |
 | 10 | Plataforma de execução | `platform` | `linux` (padrão) ou `windows` |
 | 11 | Imagem de VM Windows | `vm_image` | Obrigatório no Windows: minúsculas, números, `.`, `-`, `_`, até 64. Ignorado no Linux |
+| 11a | Comando de preparo da VM | `setup_command` | Só Windows, opcional, até 8.192 caracteres. Roda pelo cmd em toda VM de etapa e de gate, antes do trabalho, com o ambiente de teste carregado. Use para credencial de compartilhamento de rede (`cmdkey /add:... /user:%VAR% /pass:%VAR%`) e `net use`; a senha fica no ambiente de teste, nunca no comando nem na imagem. Saída diferente de zero falha a etapa. |
 | 12 | Imagem Docker de execução (Linux) | `runner_image` | Padrão `praxis-runner:local` |
 | 13 | Instruções do produto | `instructions` | Livre. O painel orienta: "complemento curto"; o detalhe fica em `.praxis` |
 | 14 | Verificações (uma linha por verificação): Nome, Tipo, Comando no container, Tempo limite (s) | `checks[]`: `name`, `kind`, `command`, `timeout_seconds` | Pelo menos uma. Nome único. Tipo: `unit` (Testes unitários), `api` (API), `browser` (Navegação), `build` (Build), `integration` (Integração). Tempo: padrão 600, de 1 a 7200 |

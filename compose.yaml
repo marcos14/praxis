@@ -21,6 +21,9 @@ services:
       PRAXIS_VM_HANG_MINUTES: ${PRAXIS_VM_HANG_MINUTES:-5}
       # Avisos: webhook do Google Chat dos produtos sem webhook próprio (segredo). Vazio desativa.
       PRAXIS_NOTIFY_WEBHOOK: ${PRAXIS_NOTIFY_WEBHOOK:-}
+      # Autor dos commits que a plataforma cria e publica no repositório do produto.
+      PRAXIS_GIT_NAME: ${PRAXIS_GIT_NAME:-Praxis 2}
+      PRAXIS_GIT_EMAIL: ${PRAXIS_GIT_EMAIL:-praxis@localhost}
     volumes:
       - "${PRAXIS_HOST_DATA_DIR:?Defina PRAXIS_HOST_DATA_DIR com o caminho absoluto de data}:/data"
       - /var/run/docker.sock:/var/run/docker.sock

@@ -67,6 +67,9 @@ type Product struct {
 	RunnerImage         string           `json:"runner_image"`
 	Platform            string           `json:"platform"`
 	VMImage             string           `json:"vm_image"`
+	// SetupCommand prepares the Windows VM of every stage and gate (network credentials,
+	// drive mappings) before the work starts; it runs with the test environment loaded.
+	SetupCommand string `json:"setup_command"`
 	Instructions        string           `json:"instructions"`
 	StageHarness        map[Stage]string `json:"stage_harness"`
 	Checks              []Check          `json:"checks"`
@@ -455,8 +458,14 @@ func ValidateProduct(p *Product) error {
 	}
 	if p.Platform == "linux" {
 		p.VMImage = ""
+		if strings.TrimSpace(p.SetupCommand) != "" {
+			return errors.New("o comando de preparo da VM só existe em produto Windows")
+		}
 	} else if !vmImageName.MatchString(p.VMImage) {
 		return errors.New("produto Windows requer o nome da imagem de VM (minúsculas, números, '.', '-' ou '_')")
+	}
+	if p.SetupCommand = strings.TrimSpace(p.SetupCommand); len(p.SetupCommand) > MaxSetupCommand {
+		return fmt.Errorf("o comando de preparo da VM aceita até %d caracteres", MaxSetupCommand)
 	}
 	if p.MaxConcurrent == 0 {
 		p.MaxConcurrent = 2

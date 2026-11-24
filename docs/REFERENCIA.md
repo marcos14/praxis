@@ -654,6 +654,19 @@ plataforma **Windows (VM descartável)**. Cada etapa e cada verificação sobem 
 nova a partir de uma imagem pronta e a destroem ao terminar. O disco da VM é uma
 sobreposição sobre a imagem: ocupa só o que a etapa grava e some com ela.
 
+**Comando de preparo da VM.** O cadastro de um produto Windows aceita um comando opcional
+(`setup_command`, até 8.192 caracteres) que roda pelo cmd em toda VM de etapa e de
+verificação, depois da cópia do workspace e antes do agente ou do gate, na mesma sessão e
+com as variáveis do ambiente de teste já carregadas. Serve para o que a compilação precisa
+e não convém gravar na imagem: credencial de um compartilhamento de rede
+(`cmdkey /add:servidor /user:%REDE_USUARIO% /pass:%REDE_SENHA%`), mapeamento de unidade
+(`net use`). Usuário e senha ficam no ambiente de teste (cofre) e o comando cita só as
+variáveis: trocar a senha é editar o cadastro, sem refazer imagem. Código de saída
+diferente de zero falha a etapa ou a verificação com "Falha no comando de preparo da VM do
+produto" (código 93). O comando vale como o restante do cadastro: fica na cópia que a
+demanda carrega; os valores das variáveis são sempre os atuais. Ele roda na pasta do
+workspace e não deve alterar arquivo versionado. Não existe em produto Linux.
+
 **1. Criar a imagem** (uma vez por toolchain), em deploy/windows:
 
 ~~~powershell
@@ -1088,6 +1101,11 @@ quando há webhook) e `notify_states`.
   próprio. Mesma validação do cadastro; inválido, o controlador não inicia, e o erro não
   repete a URL. É lido na partida e retirado do ambiente dos processos filhos. Nunca vai
   para log.
+- PRAXIS_GIT_NAME e PRAXIS_GIT_EMAIL (opcionais; padrão `Praxis 2` e `praxis@localhost`):
+  autor dos commits que a plataforma cria, inclusive os publicados na branch da demanda.
+  Troque quando o provedor recusa o push por política de autor (no Azure DevOps, erro
+  VS403702). Valem para os commits criados depois da troca: uma demanda cuja entrega já foi
+  gravada com o autor antigo precisa ser refeita.
 
 ### Instalação criada antes da troca de nome
 

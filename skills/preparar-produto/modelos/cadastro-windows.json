@@ -9,6 +9,7 @@
   "forge_url": "https://dev.azure.com/organizacao",
   "platform": "windows",
   "vm_image": "delphi-12",
+  "setup_command": "",
   "runner_image": "praxis-runner:local",
   "instructions": "Aplicação VCL em Delphi 12 (RAD Studio 23.0), Win32. A imagem delphi-12 tem só o Delphi de fábrica: sem componentes de terceiros e sem banco instalado; os testes usam SQLite em arquivo temporário. Orientação detalhada em .praxis/instrucoes.md.",
   "checks": [

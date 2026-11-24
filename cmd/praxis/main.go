@@ -115,6 +115,11 @@ func run() error {
 	// holds the key of the space, so it leaves the environment of the child processes and the
 	// error never repeats it.
 	e.PublicURL = os.Getenv("PRAXIS_PUBLIC_URL")
+	// Author of the commits: some forges refuse a push whose author is outside a pattern.
+	gitops.AuthorName, gitops.AuthorEmail = env("PRAXIS_GIT_NAME", gitops.AuthorName), env("PRAXIS_GIT_EMAIL", gitops.AuthorEmail)
+	if strings.ContainsAny(gitops.AuthorName+gitops.AuthorEmail, "<>\r\n") || !strings.Contains(gitops.AuthorEmail, "@") {
+		return errors.New("PRAXIS_GIT_NAME e PRAXIS_GIT_EMAIL: nome sem <, > ou quebra de linha, e e-mail com @")
+	}
 	if hook := os.Getenv("PRAXIS_NOTIFY_WEBHOOK"); hook != "" {
 		if err = notify.ValidateGoogleChat(hook); err != nil {
 			return fmt.Errorf("PRAXIS_NOTIFY_WEBHOOK: %w", err)

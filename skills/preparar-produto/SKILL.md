@@ -73,7 +73,11 @@ Use as seções 3, 8 e 9 da referência.
    dependência externa (componentes de terceiros, SDKs, banco de dados, serviços, licenças)
    como pré-requisito de infraestrutura. Linux sem tudo na imagem padrão: proponha um
    Dockerfile `FROM praxis-runner:local`. Windows: diga o que a imagem de VM precisa
-   ter instalado.
+   ter instalado. Se o build ou os testes usam um compartilhamento de rede ou uma unidade
+   mapeada (compilador, componentes, licença em outro servidor), a VM não herda o acesso da
+   estação de quem preparou: proponha o comando de preparo da VM (`setup_command`, com
+   `cmdkey` e `net use`) e as variáveis de ambiente de teste com o usuário e a senha, em vez
+   de gravar a credencial na imagem.
 3. Escopo: em repositório grande (milhares de arquivos, centenas de MB, muitos projetos),
    escolha o módulo que os gates vão cobrir e que as instruções vão delimitar. Se o pedido
    não disser o módulo, pergunte; sem resposta possível, escolha um que compile com o que a

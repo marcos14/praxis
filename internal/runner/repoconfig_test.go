@@ -153,6 +153,12 @@ func TestWindowsGateReceivesMaskedTestEnv(t *testing.T) {
 		if load < 0 || load > strings.Index(s, `cd /d C:\w\workspace`) {
 			t.Fatal(s)
 		}
+		// The product's setup runs with the variables loaded and before the work; its failure
+		// ends the job.
+		setup := strings.Index(s, `if exist %S%\setup.cmd (call %S%\setup.cmd || (echo Falha no comando de preparo da VM do produto. & exit /b 93))`)
+		if setup < load || setup > strings.Index(s, "set RC=%ERRORLEVEL%") {
+			t.Fatal(s)
+		}
 	}
 }
 

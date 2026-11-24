@@ -111,6 +111,9 @@ func guestScript(evidence, body string) []byte {
 		// leading "=" and special characters; FOR values are not expanded again by cmd.
 		`if exist %S%\testenv.txt for /f "usebackq delims=" %%L in ("%S%\testenv.txt") do set "%%L"`,
 		`cd /d C:\w\workspace`,
+		// The product's setup (Product.SetupCommand): network credentials and drive mappings
+		// the build needs, in this same session and with the test environment loaded.
+		`if exist %S%\setup.cmd (call %S%\setup.cmd || (echo Falha no comando de preparo da VM do produto. & exit /b 93))`,
 		body,
 		"set RC=%ERRORLEVEL%",
 		"cd /d C:\\",
@@ -697,6 +700,9 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 	if err = writeTestEnv(control, r.testEnv); err != nil {
 		return Result{}, err
 	}
+	if err = writeSetup(control, r.Demand.Product); err != nil {
+		return Result{}, err
+	}
 	share := Share{Root: control, Mounts: map[string]string{"workspace": r.Workspace, "input:ro": in, "output": out, "auth": auth}}
 	stream, err := newRunStream(root, r.secrets())
 	if err != nil {
@@ -716,8 +722,7 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 	err := os.MkdirAll(control, 0700)
 	if err == nil {
 		defer os.RemoveAll(control)
-		command := "@echo off\r\n" + strings.ReplaceAll(strings.ReplaceAll(c.Command, "\r\n", "\n"), "\n", "\r\n") + "\r\n"
-		for name, body := range map[string][]byte{"check.cmd": []byte(command), "run.cmd": checkScript} {
+		for name, body := range map[string][]byte{"check.cmd": cmdFile(c.Command), "run.cmd": checkScript} {
 			if err == nil {
 				err = os.WriteFile(filepath.Join(control, name), body, 0600)
 			}
@@ -727,6 +732,9 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 		}
 		if err == nil {
 			err = writeTestEnv(control, TestEnvFrom(ctx))
+		}
+		if err == nil {
+			err = writeSetup(control, demand.Product)
 		}
 	}
 	stream := NewStream(TestEnvFrom(ctx).Values(), live)
@@ -766,6 +774,20 @@ func writeTestEnv(control string, env TestEnv) error {
 		return nil
 	}
 	return os.WriteFile(filepath.Join(control, "testenv.txt"), env.guestFile(), 0600)
+}
+
+// writeSetup puts the product's setup command in the control directory, where the job script
+// calls it before the work; nothing is written without a command.
+func writeSetup(control string, p core.Product) error {
+	if p.SetupCommand == "" {
+		return nil
+	}
+	return os.WriteFile(filepath.Join(control, "setup.cmd"), cmdFile(p.SetupCommand), 0600)
+}
+
+// cmdFile is a command of the registration as a .cmd file: no echo and CRLF line ends.
+func cmdFile(command string) []byte {
+	return []byte("@echo off\r\n" + strings.ReplaceAll(strings.ReplaceAll(command, "\r\n", "\n"), "\n", "\r\n") + "\r\n")
 }
 
 // Router sends each product to the executor of its platform.
