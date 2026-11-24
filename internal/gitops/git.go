@@ -164,7 +164,11 @@ func (g *Git) MergeTarget(ctx context.Context, d *core.Demand, sha string) error
 	d.ReviewedSHA = ""
 	return err
 }
-func Snapshot(ctx context.Context, workspace, sha, dest string) (string, error) {
+// Snapshot writes the files of sha under dest as a new disposable repository and returns its
+// head. With a base other than sha, the head has one parent holding the files of base: the
+// stage and the gates see what the demand changed with git diff HEAD~1, and a product can
+// build or test only what was affected.
+func Snapshot(ctx context.Context, workspace, base, sha, dest string) (string, error) {
 	tree, err := Run(ctx, workspace, "", "", nil, "ls-tree", "-rz", sha)
 	if err != nil {
 		return "", err
@@ -185,10 +189,35 @@ func Snapshot(ctx context.Context, workspace, sha, dest string) (string, error) 
 	if _, err = Run(ctx, dest, "", "", nil, "init", "--initial-branch=stage"); err != nil {
 		return "", err
 	}
+	// A large product leaves thousands of loose objects, and the commit would start a detached
+	// git gc that packs and deletes them while the stage is already copying the folder (in a
+	// Windows VM, robocopy then fails on the objects that vanished). The objects are packed
+	// below instead, before the snapshot is handed over.
+	// core.checkStat: the index is written here and the folder is copied to the stage (to a
+	// Windows VM, on another file system), where inode, ctime and the nanoseconds no longer
+	// match; with the full check every git status or diff of the harness reads all the files
+	// again (34 thousand files: over 100 s per command, under 1 s with size and mtime only).
+	for _, off := range []string{"gc.auto=0", "maintenance.auto=false", "core.checkStat=minimal"} {
+		key, value, _ := strings.Cut(off, "=")
+		if _, err = Run(ctx, dest, "", "", nil, "config", key, value); err != nil {
+			return "", err
+		}
+	}
 	if _, err = Run(ctx, dest, "", "", nil, "add", "-A"); err != nil {
 		return "", err
 	}
 	if _, err = Run(ctx, dest, "", "", nil, "commit", "--allow-empty", "-m", "Snapshot do produto"); err != nil {
+		return "", err
+	}
+	if base != "" && base != sha {
+		if err = parent(ctx, workspace, base, sha, dest); err != nil {
+			return "", err
+		}
+	}
+	// One pack instead of one file per object: a VM copies the folder file by file, and the
+	// loose objects would double the number of files. No delta search: the pack is disposable
+	// and the time goes to the copy (34 thousand objects: about 1 min here, minutes in the copy).
+	if _, err = Run(ctx, dest, "", "", nil, "-c", "pack.window=0", "-c", "pack.depth=0", "repack", "-a", "-d", "-q"); err != nil {
 		return "", err
 	}
 	// Linux controller runs as root; stage uid 1000 must be able to update this disposable checkout.
@@ -207,6 +236,68 @@ func Snapshot(ctx context.Context, workspace, sha, dest string) (string, error) 
 	return Head(ctx, dest)
 }
 // archive runs git archive of sha and hands its output to read as a stream.
+// parent rewrites the head of the snapshot in dest as a child of a commit with the files of
+// base. Only the entries that differ between base and sha are read from the product: the rest
+// of the tree is already in the snapshot, and no file of the folder is touched.
+func parent(ctx context.Context, workspace, base, sha, dest string) error {
+	raw, err := Run(ctx, workspace, "", "", nil, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", base, sha)
+	if err != nil {
+		return err
+	}
+	fields := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+	if len(fields) < 2 {
+		return nil
+	}
+	candidate, err := Run(ctx, dest, "", "", nil, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return err
+	}
+	for i := 0; i+1 < len(fields); i += 2 {
+		// ":<old mode> <new mode> <old object> <new object> <status>" and the path.
+		meta, name := strings.Fields(strings.TrimPrefix(fields[i], ":")), fields[i+1]
+		if len(meta) != 5 {
+			return fmt.Errorf("git diff --raw: %q", fields[i])
+		}
+		if strings.Trim(meta[2], "0") == "" {
+			// Added by the demand: absent from the base.
+			if _, err = Run(ctx, dest, "", "", nil, "update-index", "--force-remove", "--", name); err != nil {
+				return err
+			}
+			continue
+		}
+		if meta[0] != "160000" {
+			content, err := Run(ctx, workspace, "", "", nil, "cat-file", "blob", meta[2])
+			if err != nil {
+				return err
+			}
+			if _, err = Run(ctx, dest, "", "", content, "hash-object", "-w", "--no-filters", "--stdin"); err != nil {
+				return err
+			}
+		}
+		if _, err = Run(ctx, dest, "", "", nil, "update-index", "--add", "--cacheinfo", meta[0]+","+meta[2]+","+name); err != nil {
+			return err
+		}
+	}
+	tree, err := Run(ctx, dest, "", "", nil, "write-tree")
+	if err != nil {
+		return err
+	}
+	first, err := Run(ctx, dest, "", "", nil, "commit-tree", strings.TrimSpace(string(tree)), "-m", "Base da demanda")
+	if err != nil {
+		return err
+	}
+	head, err := Run(ctx, dest, "", "", nil, "commit-tree", strings.TrimSpace(string(candidate)), "-p", strings.TrimSpace(string(first)), "-m", "Snapshot do produto")
+	if err != nil {
+		return err
+	}
+	if _, err = Run(ctx, dest, "", "", nil, "update-ref", "HEAD", strings.TrimSpace(string(head))); err != nil {
+		return err
+	}
+	// The index goes back to the head; the entries that did not change keep their stat data.
+	_, err = Run(ctx, dest, "", "", nil, "reset", "-q")
+	return err
+}
+
 func archive(ctx context.Context, workspace, sha string, read func(io.Reader) error) error {
 	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.longpaths=true", "archive", "--format=tar", sha)
 	cmd.Dir = workspace
@@ -304,6 +395,11 @@ func Changes(ctx context.Context, dir, baseline string) ([]byte, []string, error
 		return nil, nil, err
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfilemode = false\n"), 0600); err != nil {
+		return nil, nil, err
+	}
+	// The stage has ended, so no git of the harness is alive: a lock it left behind (a git
+	// killed with the session, copied back from the VM) is stale and would refuse the add.
+	if err := os.Remove(filepath.Join(dir, ".git", "index.lock")); err != nil && !os.IsNotExist(err) {
 		return nil, nil, err
 	}
 	if _, err := Run(ctx, dir, "", "", nil, "add", "-A"); err != nil {

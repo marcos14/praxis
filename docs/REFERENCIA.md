@@ -234,6 +234,13 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    nos padrões configurados.
 4. **Gates determinísticos:** comandos do produto rodam em containers sem credenciais
    de harness, no commit que inclui os testes independentes.
+   O snapshot entregue às etapas e aos gates é um repositório Git novo cujo commit tem como
+   pai a base da demanda (a branch de destino com que a entrega foi atualizada por último):
+   `git diff HEAD~1` lista o que a demanda alterou, e o gate de um produto grande pode
+   compilar ou testar só o que foi afetado. Sem alteração ainda (análise e primeiro
+   desenvolvimento), o snapshot tem um único commit. Os objetos vão empacotados, sem
+   `git gc` automático e com `core.checkStat=minimal`, para a cópia para uma VM não quebrar
+   nem deixar o `git status` lento.
 5. **Homologação (revisão final):** terceira identidade, sessão nova, pedido original e
    código/diff. Confere requisitos e riscos sem as conclusões do desenvolvedor. Numa
    correção, também responde, olhando o diff real, se as alterações mudam regra de negócio

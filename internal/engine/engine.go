@@ -917,7 +917,13 @@ func discardCopies(run string) {
 // never enters a delivery, even when the product has no .gitignore for it.
 // The evidence folder of the gates is never part of a delivery either.
 func (e *Engine) snapshot(ctx context.Context, d *core.Demand, dest string) (string, error) {
-	sha, err := gitops.Snapshot(ctx, d.Workspace, d.CandidateSHA, dest)
+	// The parent of the snapshot is the target the candidate was last merged with: the
+	// difference to it is what the demand changed.
+	base := d.TargetSHA
+	if base == "" {
+		base = d.BaseSHA
+	}
+	sha, err := gitops.Snapshot(ctx, d.Workspace, base, d.CandidateSHA, dest)
 	if err == nil {
 		patterns := []string{core.EvidenceDir + "/"}
 		if d.Product.Windows() {

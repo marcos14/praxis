@@ -45,7 +45,7 @@ func TestSnapshotStreamsTheArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	dest := filepath.Join(t.TempDir(), "snapshot")
-	head, err := Snapshot(ctx, repo, sha, dest)
+	head, err := Snapshot(ctx, repo, "", sha, dest)
 	if err != nil || head == "" || head == sha {
 		t.Fatal(head, err)
 	}
@@ -55,7 +55,130 @@ func TestSnapshotStreamsTheArchive(t *testing.T) {
 			t.Fatal("file differs in the snapshot:", name, err)
 		}
 	}
-	if _, err = Snapshot(ctx, repo, "0000000000000000000000000000000000000000", filepath.Join(t.TempDir(), "x")); err == nil {
+	// No git gc in the background (it would delete loose objects while the stage copies the
+	// folder) and an index that stays valid in the copy.
+	for key, want := range map[string]string{"gc.auto": "0", "maintenance.auto": "false", "core.checkStat": "minimal"} {
+		got, err := Run(ctx, dest, "", "", nil, "config", "--local", key)
+		if err != nil || string(bytes.TrimSpace(got)) != want {
+			t.Fatalf("snapshot config %s = %q, want %q (%v)", key, got, want, err)
+		}
+	}
+	// The objects arrive packed: a VM copies the folder file by file.
+	objects, err := os.ReadDir(filepath.Join(dest, ".git", "objects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objects {
+		if o.Name() != "pack" && o.Name() != "info" {
+			t.Fatal("loose objects left in the snapshot:", o.Name())
+		}
+	}
+	if out, err := Run(ctx, dest, "", "", nil, "status", "--porcelain"); err != nil || len(out) != 0 {
+		t.Fatalf("snapshot not clean after packing: %q %v", out, err)
+	}
+	if _, err = Snapshot(ctx, repo, "", "0000000000000000000000000000000000000000", filepath.Join(t.TempDir(), "x")); err == nil {
 		t.Fatal("unknown commit accepted")
+	}
+}
+
+// A git of the harness killed with the stage leaves its index.lock in the workspace; the
+// delivery is still captured.
+func TestChangesIgnoresAStaleIndexLock(t *testing.T) {
+	ctx, repo := context.Background(), t.TempDir()
+	if _, err := Run(ctx, repo, "", "", nil, "init", "--initial-branch=main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("um\n"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, repo, "", "", nil, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, repo, "", "", nil, "commit", "-m", "inicial"); err != nil {
+		t.Fatal(err)
+	}
+	sha, err := Head(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "snapshot")
+	head, err := Snapshot(ctx, repo, "", sha, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "a.txt"), []byte("dois\n"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, ".git", "index.lock"), nil, 0666); err != nil {
+		t.Fatal(err)
+	}
+	patch, files, err := Changes(ctx, dest, head)
+	if err != nil || len(files) != 1 || files[0] != "a.txt" || !bytes.Contains(patch, []byte("+dois")) {
+		t.Fatalf("delivery not captured with a stale lock: %q %v %v", patch, files, err)
+	}
+}
+
+// With a base, the snapshot head has a parent with the files of the base: git diff HEAD~1
+// lists what the demand changed (edited, added and removed files) and the folder is clean.
+func TestSnapshotKeepsTheBaseAsParent(t *testing.T) {
+	ctx, repo := context.Background(), t.TempDir()
+	write := func(name, content string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := func(message string) string {
+		if _, err := Run(ctx, repo, "", "", nil, "-c", "core.autocrlf=false", "add", "-A"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Run(ctx, repo, "", "", nil, "commit", "-m", message); err != nil {
+			t.Fatal(err)
+		}
+		sha, err := Head(ctx, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sha
+	}
+	if _, err := Run(ctx, repo, "", "", nil, "init", "--initial-branch=main"); err != nil {
+		t.Fatal(err)
+	}
+	write("src/a/unit.pas", "unit A;\r\n")
+	write("src/b/unit.pas", "unit B;\r\n")
+	write("src/c/velho.pas", "unit Velho;\r\n")
+	base := commit("base")
+	write("src/a/unit.pas", "unit A; // mudou\r\n")
+	write("src/d/novo.pas", "unit Novo;\r\n")
+	if err := os.Remove(filepath.Join(repo, "src/c/velho.pas")); err != nil {
+		t.Fatal(err)
+	}
+	candidate := commit("demanda")
+	dest := filepath.Join(t.TempDir(), "snapshot")
+	if _, err := Snapshot(ctx, repo, base, candidate, dest); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Run(ctx, dest, "", "", nil, "diff", "--name-status", "HEAD~1", "HEAD")
+	if want := "M\tsrc/a/unit.pas\nD\tsrc/c/velho.pas\nA\tsrc/d/novo.pas\n"; err != nil || string(out) != want {
+		t.Fatalf("diff to the base = %q, want %q (%v)", out, want, err)
+	}
+	if out, err = Run(ctx, dest, "", "", nil, "show", "HEAD~1:src/a/unit.pas"); err != nil || string(out) != "unit A;\r\n" {
+		t.Fatalf("base content = %q (%v)", out, err)
+	}
+	if out, err = Run(ctx, dest, "", "", nil, "status", "--porcelain"); err != nil || len(out) != 0 {
+		t.Fatalf("snapshot not clean: %q %v", out, err)
+	}
+	if out, err = Run(ctx, dest, "", "", nil, "fsck", "--full"); err != nil {
+		t.Fatalf("snapshot repository is broken: %s %v", out, err)
+	}
+	// Without changes there is no parent.
+	same := filepath.Join(t.TempDir(), "igual")
+	if _, err = Snapshot(ctx, repo, candidate, candidate, same); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Run(ctx, same, "", "", nil, "rev-parse", "--verify", "HEAD~1"); err == nil {
+		t.Fatal("snapshot without changes has a parent")
 	}
 }

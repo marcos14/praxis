@@ -17,8 +17,11 @@ está marcado como "não confirmado".
 
 (internal/engine/engine.go, Step; internal/repoconfig/repoconfig.go, Source)
 
-- Cada etapa recebe um snapshot do commit: um Git novo com um único commit sintético, sem
-  histórico nem remote. O snapshot sai de `git archive`, então atributos `export-ignore` do
+- Cada etapa recebe um snapshot do commit: um Git novo, sem histórico nem remote. Quando a
+  demanda já alterou algo (testes, gates, homologação e ciclos seguintes do desenvolvimento),
+  o commit do snapshot tem um pai com a base da demanda: `git diff HEAD~1` lista os arquivos
+  alterados, e um gate pode compilar ou testar só o que foi afetado (em repositório grande,
+  prefira isso a recompilar tudo; sem `HEAD~1`, recompile tudo). O snapshot sai de `git archive`, então atributos `export-ignore` do
   `.gitattributes` tiram arquivos dele. Links simbólicos e submódulos versionados fazem a
   etapa falhar (internal/gitops/git.go, Snapshot e extract).
 - Reprovação em testes, gate ou homologação volta ao desenvolvimento e gasta um ciclo; no
