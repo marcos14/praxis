@@ -304,6 +304,10 @@ validação humana. Mudar regra de negócio sem validação humana nunca é acei
 PR/MR continua sempre humano; o bloqueio existe para a decisão acontecer antes, com o
 impacto à vista, e não como aceite apressado no fim.
 
+Uma análise que responde "bloqueado" justamente porque a correção muda (ou pode mudar) uma
+regra de negócio também para no bloqueio de regra, para decisão humana; ela não conta como
+falha da demanda.
+
 - **Onde se identifica:** só na análise e na homologação. O parecer traz `business_rule`:
   `changes` ("no", "yes" ou "uncertain"), `current_rule` (a regra hoje), `source` (de onde
   ela vem, fora do pedido: documento, teste, orientação do repositório, comportamento

@@ -1176,6 +1176,14 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			}
 		}
 	}
+	if res.Report.Verdict == "blocked" && d.Stage == core.Analysis && d.Kind == core.Bug && res.Report.BusinessRule.Blocks() {
+		// The impediment is the rule itself: the analysis says the fix changes (or may change)
+		// a business rule and stops there. That is a decision for a human, not a failure.
+		r.Status, r.OutputSHA = "passed", d.CandidateSHA
+		e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+		e.blockRule(d, r, *res.Report.BusinessRule)
+		return nil
+	}
 	if res.Report.Verdict == "blocked" {
 		return errors.New("agente não conseguiu comprovar a entrega: " + res.Report.Summary)
 	}

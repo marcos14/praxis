@@ -125,6 +125,27 @@ func TestBugAnalysisThatChangesARuleBlocksBeforeDevelopment(t *testing.T) {
 	}
 }
 
+// An analysis that answers "blocked" because the fix changes a rule is a rule block too: the
+// human decides, the demand does not fail. Blocked while keeping the rule is still a failure.
+func TestBugAnalysisBlockedByTheRuleWaitsForAHuman(t *testing.T) {
+	e, d, a, f, _ := fixture(t)
+	e.Runner = &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: changesRule(core.RuleYes, "muda a projeção")}, verdicts: map[core.Stage]string{core.Analysis: "blocked"}}
+	d.Kind = core.Bug
+	step(t, e, d, a)
+	if d.Stage != core.Analysis || d.Status != core.RuleBlocked || d.RuleBlock == nil || d.RuleBlock.Change != "muda a projeção" {
+		t.Fatalf("%+v", d)
+	}
+	if !strings.Contains(eventKinds(t, e, d.ID), "stage_completed,rule_blocked") {
+		t.Fatal(eventKinds(t, e, d.ID))
+	}
+	e, d, a, f, _ = fixture(t)
+	e.Runner = &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: keepsRule()}, verdicts: map[core.Stage]string{core.Analysis: "blocked"}}
+	d.Kind = core.Bug
+	if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err == nil || !strings.Contains(err.Error(), "não conseguiu comprovar") {
+		t.Fatal("blocked analysis that keeps the rule did not fail:", err)
+	}
+}
+
 // A bug whose analysis keeps the rule goes straight to development, as before.
 func TestBugAnalysisThatKeepsTheRuleGoesToDevelopment(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
