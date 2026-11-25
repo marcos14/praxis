@@ -32,7 +32,7 @@ type boardStep struct {
 	Status string     `json:"status"` // verdict of the latest finished run of the stage
 }
 type boardAttention struct {
-	Kind   string `json:"kind"` // awaiting_approval, rule_blocked, cycle_limit, publish_failed, failed, no_agent, product_disabled
+	Kind   string `json:"kind"` // awaiting_approval, rule_blocked, cycle_limit, impasse, publish_failed, failed, no_agent, product_disabled
 	Reason string `json:"reason"`
 }
 type boardCard struct {
@@ -187,6 +187,8 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 		return &boardAttention{"rule_blocked", "A homologação concluiu que as alterações mudam regra de negócio além de uma correção. Um humano aceita a proposta (publica o commit homologado), converte em melhoria ou cancela."}
 	case d.Status == core.RuleBlocked:
 		return &boardAttention{"rule_blocked", "A análise concluiu que a correção muda regra de negócio (ou tem dúvida). Um humano aceita a proposta (segue para o desenvolvimento), converte em melhoria ou cancela."}
+	case d.Status == "failed" && d.Impasse:
+		return &boardAttention{"impasse", d.Error}
 	case core.CycleLimitReached(d):
 		return &boardAttention{"cycle_limit", d.Error}
 	case d.Status == "failed" && d.Stage == core.Publish:

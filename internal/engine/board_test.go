@@ -270,17 +270,17 @@ func TestMoreCyclesResumesReworkWithPendingFindings(t *testing.T) {
 	if err := e.Control(d.ID, "retry", "admin"); err == nil {
 		t.Fatal("retry bypassed the cycle limit")
 	}
-	if _, err := e.MoreCycles(d.ID, 0, "admin"); err == nil {
+	if _, err := e.MoreCycles(d.ID, 0, "", "admin"); err == nil {
 		t.Fatal("zero cycles accepted")
 	}
-	got, err := e.MoreCycles(d.ID, 4, "admin")
+	got, err := e.MoreCycles(d.ID, 4, "", "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Stage != core.Development || got.Status != "queued" || got.Iteration != 2 || got.Product.MaxIterations != 5 || got.CycleLimit || !strings.Contains(strings.Join(got.Feedback, " "), "regression") || core.Column(got) != "awaiting_development" {
 		t.Fatalf("%+v", got)
 	}
-	if _, err := e.MoreCycles(d.ID, 1, "admin"); err == nil {
+	if _, err := e.MoreCycles(d.ID, 1, "", "admin"); err == nil {
 		t.Fatal("more cycles granted twice")
 	}
 	var product core.Product

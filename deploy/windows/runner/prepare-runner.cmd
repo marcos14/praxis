@@ -31,11 +31,12 @@ set "PATH=%PATH%;%ProgramFiles%\nodejs;%ProgramFiles%\Git\cmd"
 call npm config set prefix "%ProgramFiles%\nodejs" --location=global >> %LOG% 2>&1
 call npm install -g @anthropic-ai/claude-code @openai/codex >> %LOG% 2>&1
 
-rem Python 3 no PATH de todos os usuarios, com Robot Framework e Pillow (automacao de interface).
+rem Python 3 no PATH de todos os usuarios, com Robot Framework e Pillow (automacao de interface)
+rem e o driver do Firebird (consulta e aplicacao em banco de teste pelas skills do produto).
 "%ProgramData%\chocolatey\bin\choco.exe" install -y --no-progress python312 >> %LOG% 2>&1
 call "%ProgramData%\chocolatey\bin\RefreshEnv.cmd" >nul 2>&1
 set "PATH=%PATH%;%ProgramFiles%\nodejs;%ProgramFiles%\Git\cmd"
-python -m pip install --upgrade --no-warn-script-location robotframework pillow >> %LOG% 2>&1
+python -m pip install --upgrade --no-warn-script-location robotframework pillow firebird-driver >> %LOG% 2>&1
 python -c "import sys, robot, PIL; print(sys.version)" >> %LOG% 2>&1
 if errorlevel 1 echo [%date% %time%] Python, robotframework ou pillow indisponivel >> %LOG%
 

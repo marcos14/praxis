@@ -125,7 +125,12 @@ Use as seções 3, 8 e 9 da referência.
 2. Dimensione "Tempo limite (s)" de cada verificação e "Tempo limite por etapa (minutos)"
    pela seção 5 da referência, com as medições do passo 3 e o tamanho da cópia de trabalho.
    Escreva a conta no cadastro proposto.
-3. "Demandas simultâneas": padrão 2; 1 para repositório grande e para produto Windows
+3. Verificação que só faz sentido para parte do repositório recebe "Só quando a demanda
+   alterar" (`paths`, seção 3 da referência): compilação, testes de unidade e navegação com
+   os caminhos do código da aplicação; verificação de banco com os caminhos dos scripts
+   SQL. Uma demanda que só muda SQL não deve esperar a compilação inteira, e vice-versa.
+   Sem caminhos, a verificação roda sempre: deixe assim a que valer para qualquer mudança.
+4. "Demandas simultâneas": padrão 2; 1 para repositório grande e para produto Windows
    (cada VM ocupa a RAM do modelo da imagem), a rever conforme a capacidade do servidor.
    "Limite de ciclos de correção": padrão 3. Harness por etapa: sorteio, salvo pedido.
 
@@ -171,12 +176,38 @@ Use as seções 3, 8 e 9 da referência.
    - primeira linha do corpo: "Cópia de `<caminho original>`. Ao mudar a original, atualize
      esta cópia.";
    - respeite os limites da pasta (200 arquivos, 256 KB por arquivo, 2 MB no total).
+   Skill que pede confirmação, escolha em menu ou autorização de uma pessoa não funciona
+   como está: nas etapas não há ninguém para responder. Na cópia, troque cada um desses
+   passos pela regra que vale na plataforma (o que é permitido sem perguntar, em qual
+   ambiente, e o que nunca é feito), decidida com uma pessoa nesta conversa. Credencial e
+   endereço de ambiente saem do texto da skill e viram variáveis do ambiente de teste.
    Agentes e comandos de outras ferramentas não são entregues como tal: se trazem um
    procedimento útil, cite no `instrucoes.md` ou converta numa skill.
-3. Skill nova do produto (modelo `SKILL-produto.md`) só para procedimento real e conferido
+3. As skills que ficaram só em `.claude/skills` (ou `.agents/skills`) continuam no
+   workspace, e a plataforma manda todo agente lê-las e usá-las quando a tarefa
+   corresponder, em qualquer harness, inclusive o Codex (seção 1 da referência). Escreva
+   no `instrucoes.md` a seção "Skills do time": a pasta, as skills que servem às etapas
+   com uma linha de quando usar cada uma, a instrução de ler o `SKILL.md` e seguir o
+   roteiro mesmo quando o harness não carrega skills sozinho, e o que fazer com passos que
+   pedem confirmação humana. Liste também as que não devem ser usadas nas etapas (deploy,
+   publicação, commit, fluxo pessoal).
+4. Banco de dados de teste: se o produto tem banco, escreva a seção "Banco de dados de
+   teste" do modelo com fatos conferidos: qual skill ou ferramenta consulta e aplica,
+   qual é a base padrão, o que a etapa pode gravar e aplicar para comprovar um critério, o
+   que nunca faz, e que a base indicada no pedido, quando houver, é a base da demanda em
+   todas as etapas. Um critério de aceite que depende de banco só é aprovado com a
+   consulta executada: se as regras atuais do repositório impedem isso (por exemplo, só
+   permitem leitura), aponte no relatório, em "Em aberto", que correções de banco não
+   poderão ser comprovadas, e peça a decisão a uma pessoa.
+5. Pedidos que o produto não atende: pergunte se há tipos de pedido que não devem ser
+   atendidos pelos agentes (integrações com terceiros, áreas reguladas, módulos sem
+   ambiente de teste). Escreva a seção "Pedidos que este produto não atende" com a
+   fronteira e exemplos dos dois lados. A análise bloqueia esses pedidos antes do
+   desenvolvimento.
+6. Skill nova do produto (modelo `SKILL-produto.md`) só para procedimento real e conferido
    que o agente não deduziria do código (por exemplo, preparar o banco de teste antes das
    suítes de navegação).
-4. `ambiente-teste.env` a partir do modelo, só se o passo 6 achou variáveis: só nomes, com
+7. `ambiente-teste.env` a partir do modelo, só se o passo 6 achou variáveis: só nomes, com
    descrição em comentário logo acima de cada um. Sem variáveis, não crie o arquivo e tire
    a seção correspondente do `instrucoes.md` e a linha do relatório.
 

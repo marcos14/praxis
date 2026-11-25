@@ -10,6 +10,16 @@
 - Regras de código: `{{.claude/rules/...}}` ({{assunto de cada pasta ou arquivo}}). Consulte as que se aplicam à mudança.
 - {{Outras fontes: docs de arquitetura, guia de contribuição, runbook de build.}}
 
+## Skills do time
+
+{{Apague a seção se o repositório não tem skills fora de `.praxis/skills`.}}
+As skills do time ficam em `{{.claude/skills}}`. Elas valem em qualquer harness (Claude Code ou Codex): quando a tarefa corresponder à descrição de uma delas, leia o `SKILL.md` e siga o roteiro, mesmo que o harness não a carregue sozinho.
+
+- `{{nome}}`: {{quando usar, em uma linha}}.
+- Não use nas etapas: {{skills de deploy, publicação, commit ou fluxo pessoal}}.
+
+Passos de uma skill que pedem confirmação ou escolha de uma pessoa não se aplicam aqui: {{o que é permitido sem perguntar e o que nunca é feito}}.
+
 ## Escopo
 
 {{Repositório pequeno: "Todo o repositório é o produto." Repositório grande: delimite. Exemplo: "O repositório tem N módulos em source/. Trabalhe só na pasta do módulo pedido e nas bibliotecas de que ele depende; não percorra o repositório inteiro. As verificações obrigatórias cobrem {{módulo}}."}}
@@ -37,6 +47,24 @@
 
 {{Apague se não houver variáveis.}}
 As variáveis descritas em `.praxis/ambiente-teste.env` chegam como variáveis de ambiente. Use-as pelo nome ({{`%NOME%` no cmd, `$NOME` no sh, `process.env.NOME`...}}) e nunca imprima nem copie os valores.
+
+## Banco de dados de teste
+
+{{Apague a seção se o produto não tem banco.}}
+
+- Consultar e aplicar: {{skill ou ferramenta, com o comando conferido}}.
+- Base padrão: {{nome do ambiente, sem credencial; a conexão vem das variáveis do ambiente de teste}}.
+- Base do pedido: quando o pedido indicar uma base preparada para o caso, ela é a base da demanda em todas as etapas, e o cenário preparado nela é o primeiro teste.
+- Permitido para comprovar um critério: {{o que a etapa pode gravar e aplicar na base de teste: procedures, triggers e views alteradas pela demanda, dados de teste}}. Diga nos achados o que aplicou ou gravou e em qual base.
+- Nunca: {{bases de produção, e o que mais for proibido}}.
+- Critério de aceite que depende do banco só é aprovado com a consulta ou a rotina executada; leitura de código não comprova.
+
+## Pedidos que este produto não atende
+
+{{Apague a seção se não houver. A análise bloqueia estes pedidos para decisão humana, antes do desenvolvimento.}}
+
+- Não atende: {{tipos de pedido, com a fronteira clara. Exemplo: "o que depende de provedor externo: rejeições, layout, inclusão de município".}}
+- Atende: {{o que fica do lado de dentro. Exemplo: "correção ou melhoria na rotina que não muda a comunicação com o provedor".}}
 
 ## O que é regra de negócio neste produto
 

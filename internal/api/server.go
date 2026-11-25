@@ -544,11 +544,13 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Additional int `json:"additional"`
+		// Text, optional, guides the stages from now on; required to settle an impasse.
+		Text string `json:"text"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	d, err := s.Engine.MoreCycles(r.PathValue("id"), in.Additional, who(r).Name)
+	d, err := s.Engine.MoreCycles(r.PathValue("id"), in.Additional, in.Text, who(r).Name)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			problem(w, 404, errors.New("demanda não encontrada"))

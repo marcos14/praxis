@@ -102,6 +102,7 @@ pasta: a primeira pode instalar dependências para as seguintes).
 - Nome: `{{Compilar}}`
 - Tipo: `{{Build | Testes unitários | API | Navegação | Integração}}`
 - Tempo limite (s): `{{900}}`
+- Só quando a demanda alterar: `{{vazio (sempre roda) ou padrões, ex.: source/**}}`
 - Comando no container:
 
 ```text

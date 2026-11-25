@@ -146,6 +146,7 @@ var executeScript = guestScript(`C:\w\out\robo`, strings.Join([]string{
 	`set PRAXIS_OUT=C:\w\out`,
 	`set PRAXIS_AUTH=C:\w\auth`,
 	`set PRAXIS_WORKSPACE=C:\w\workspace`,
+	`if exist %S%\progress set PRAXIS_PROGRESS=%S%\progress`,
 	`node %S%\adapter.mjs`,
 	"set ARC=%ERRORLEVEL%",
 	`robocopy C:\w\out %S%\output /E` + guestCopy,
@@ -756,6 +757,9 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 		return Result{}, err
 	}
 	share := Share{Root: control, Mounts: map[string]string{"workspace": r.Workspace, "input:ro": in, "output": out, "auth": auth}, Labels: UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.VMImage)}
+	if r.Progress != "" {
+		share.Mounts["progress"] = r.Progress
+	}
 	stream, err := newRunStream(root, r.secrets())
 	if err != nil {
 		return Result{}, err

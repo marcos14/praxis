@@ -247,6 +247,7 @@ if (product) {
     const t = c.timeout_seconds ?? 0;
     if (t !== 0 && (!Number.isInteger(t) || t < 1 || t > 7200)) err(`${name}: verificação "${c.name}": timeout_seconds entre 1 e 7200`);
     gateSeconds += t || 600;
+    if (c.paths !== undefined && (!Array.isArray(c.paths) || c.paths.some(x => typeof x !== 'string' || !x.trim()))) err(`${name}: verificação "${c.name}": paths deve ser uma lista de padrões de arquivo`);
     const cmd = String(c.command || '');
     if (platform === 'windows') {
       if (/(^|\n)\s*exit(?!\s*\/b)\b/i.test(cmd)) warn(`${name}: verificação "${c.name}": use "exit /b N" (o comando roda com call dentro de um .cmd)`);

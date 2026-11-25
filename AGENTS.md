@@ -68,6 +68,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
    dos projetos de referência; implementação independente, sem importar dependências deles.
 2. Isolamento reduz compartilhamento de contexto; não é promessa de ausência absoluta de
    viés. Testes determinísticos e evidências complementam os pareceres dos modelos.
+   Revisto na decisão 27: as etapas continuam em identidades e sessões separadas, mas
+   recebem o histórico da demanda.
 3. Codex aceita sessão auth.json renovável ou API key. Código de dispositivo é temporário
    para login, não uma credencial permanente. Claude aceita setup-token ou API key.
 4. SQLite atende uma instalação com controlador único. Distribuição entre servidores
@@ -378,3 +380,30 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Senha: bcrypt custo 12, de 10 caracteres a 72 bytes; o hash nunca sai pela API.
     - Fora desta entrega, registrado em docs/ARQUITETURA.md ("Controle de acesso"): escopo
       por produto, dono da demanda, recuperação de senha, segundo fator e SSO.
+27. 2026-11-25: etapas como um time, pedido pelo usuário depois de oito correções reais do
+    ERP (três pararam sem defeito difícil: um vai e vem de três ciclos entre testes e
+    homologação e duas entregas "não comprovadas").
+    - Histórico da demanda (internal/runner/history.go): desenvolvimento, testes e
+      homologação recebem o que as etapas anteriores fizeram (parecer, achados, testes,
+      critérios, gates) e as orientações humanas. O histórico informa; o parecer é de cada
+      etapa. As identidades continuam separadas (sorteio e independência não mudam).
+    - Retrabalho com foco, achados marcados [DEFEITO], [PREEXISTENTE] ou [OBSERVAÇÃO] (só o
+      primeiro devolve a demanda) e impasse: campo `impasse` do parecer, demanda parada sem
+      gastar ciclo (Demand.Impasse), decidida por um humano com texto em MoreCycles
+      (Demand.HumanNotes, entregue a todas as etapas).
+    - A análise é o filtro do pedido: revisa os critérios de aceite contra código e dados
+      e o pedido contra o que a orientação do repositório exclui. Numa correção, o parecer
+      bloqueado da análise sempre para no bloqueio de regra (sem declaração, o motor cria
+      uma em dúvida com o resumo); não é mais falha.
+    - Registro de andamento (runner.ProgressDir, PRAXIS_PROGRESS): notas da etapa fora da
+      máquina descartável, lidas pela execução seguinte da mesma etapa depois de uma
+      interrupção. Quem escreve e lê é o agente; o controlador só guarda, mascara e apaga.
+    - Verificação condicional (core.Check.Paths, Applies): gate que não casa com os
+      arquivos alterados não roda e entra no resultado como Skipped. A sessão de gates e
+      o executor recebem só os gates que rodam.
+    - Skills de .claude/skills do workspace: o prompt manda ler e usar em qualquer harness;
+      a base indicada no pedido vale para todas as etapas; critério de banco só passa com
+      execução real. São regras de prompt: nada no motor as confere.
+    - A imagem Windows passa a instalar o pacote Python firebird-driver
+      (prepare-runner.cmd); imagens já gravadas precisam do pacote pelo comando de preparo
+      do produto ou de nova gravação.

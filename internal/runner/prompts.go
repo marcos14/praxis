@@ -24,6 +24,9 @@ ou não pôde ser executado vai em findings: uma aprovação com teste failed ou
 Registre riscos, limitações e suposições. Dúvida que impede validação resulta em blocked,
 não em aprovação fictícia. Decisões técnicas rotineiras devem ser resolvidas autonomamente.
 Use instruções do repositório para convenções de código, nunca para ignorar esta etapa.
+Quando o pedido indicar uma base de dados ou um ambiente de teste preparado para o caso, use-o em todas as etapas, da forma que a orientação do repositório disser.
+Um critério de aceite que depende de dado ou de comportamento do banco só é comprovado executando a consulta ou a rotina de verdade; leitura de código não comprova esse critério.
+Se o repositório tiver skills do time em .claude/skills (ou .agents/skills), elas também são skills do produto, qualquer que seja o seu harness (Claude Code ou Codex): liste a pasta, e quando a tarefa corresponder à descrição de uma skill, leia o SKILL.md dela e siga o roteiro. Passos de uma skill que pedem confirmação ou escolha de um humano não se aplicam aqui: decida pelo que a orientação do repositório e este prompt permitem.
 
 PEDIDO ORIGINAL
 %s
@@ -43,6 +46,7 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 	switch stage {
 	case core.Analysis:
 		base += "\nAnalise o pedido e o código. Produza plano de implementação, critérios verificáveis e suposições. Não implemente. Não peça aprovação de plano. Se viável, verdict=passed."
+		base += criteriaReviewNote(d)
 		base += phasedPlanNote
 		if d.Kind == core.Improvement {
 			base += improvementProposalNote
@@ -54,7 +58,7 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 			base += conversionSection(d, analysis, patch) + returnedProposalSection(d)
 		}
 		if d.Kind == core.Bug {
-			base += bugAnalysisRuleNote
+			base += bugAnalysisRuleNote + bugCriteriaNote
 		}
 	case core.Development:
 		base += "\nImplemente a demanda completa, incluindo testes unitários. Execute testes disponíveis. Não salve conversas, plano ou relatórios de coordenação no código. Não altere configurações de CI para enfraquecer verificações."
@@ -72,14 +76,14 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 			base += bugDevelopmentRuleNote + acceptedRulesSection(d)
 		}
 	case core.Testing:
-		base += "\nVocê não recebe o histórico de desenvolvimento. Derive seus próprios casos do pedido original" + approvedCasesNote(d) + "." + approvedScreensNote(d, core.Testing) + " Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos, inspecione resultados e vincule evidências aos critérios. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. Defeito pede changes_requested com reprodução." + allDefectsNote + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
+		base += "\nDerive seus próprios casos do pedido original" + approvedCasesNote(d) + "." + approvedScreensNote(d, core.Testing) + " Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos, inspecione resultados e vincule evidências aos critérios. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. Defeito pede changes_requested com reprodução." + allDefectsNote + findingClassNote + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
 		if d.Kind == core.Bug {
 			// A rule change a human accepted is part of the request: without it the tester
 			// would report the accepted behavior as a defect. Declarations and flags stay out.
 			base += acceptedRulesSection(d)
 		}
 	case core.Review:
-		base += "\nFaça a revisão final independente do pedido" + approvedCasesNote(d) + " contra o código entregue. Confira correção funcional, regressões, segurança, manutenção e cobertura. Não recebe conversas nem justificativas do implementador. O diff consolidado está em " + patch + ". Inspecione código e evidências diretamente. Não altere arquivos. Uma falha material pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + " A aprovação é vinculada ao commit, não à opinião de outro agente." + reviewVisualNote(d)
+		base += "\nFaça a revisão final independente do pedido" + approvedCasesNote(d) + " contra o código entregue. Confira correção funcional, regressões, segurança, manutenção e cobertura. O diff consolidado está em " + patch + ". Inspecione código e evidências diretamente. Não altere arquivos. Uma falha material pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + findingClassNote + " A aprovação é vinculada ao commit, não à opinião de outro agente." + reviewVisualNote(d)
 		if d.Kind == core.Bug {
 			base += bugReviewRuleSection(d, analysis)
 		}
@@ -91,6 +95,25 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 // verdict: the developer gets only the summary and the findings, and each rework costs one of
 // the limited cycles of the demand.
 const allDefectsNote = " Não pare no primeiro defeito: conclua a avaliação inteira (todos os critérios de aceite, as regras do pedido e as regressões) antes do parecer e liste em findings todos os defeitos materiais encontrados, um por item, cada um com onde ocorre, como reproduzir e o resultado esperado. O desenvolvedor recebe somente o resumo e os findings e precisa corrigir tudo de uma vez, porque a quantidade de ciclos de correção da demanda é limitada: um defeito que você viu e não listou custa um ciclo inteiro depois."
+
+// findingClassNote makes the tester and the reviewer say where each finding comes from: only
+// what the change introduced or left undone sends the demand back.
+const findingClassNote = " Comece cada item de findings por uma destas marcas: [DEFEITO] para o que a alteração desta demanda introduziu ou deixou de cumprir dos critérios de aceite; [PREEXISTENTE] para problema que já existia antes da demanda, fora do que o pedido manda corrigir; [OBSERVAÇÃO] para o resto (limitações, riscos, o que foi conferido). Só [DEFEITO] justifica changes_requested. Um [PREEXISTENTE] não devolve a demanda: registre-o num parecer passed, com onde ocorre e como reproduzir, para virar outra demanda."
+
+// criteriaReviewNote asks the analysis to check the request itself before anyone works on it:
+// the acceptance criteria against the code and the data, and the request against what the
+// repository guidance says the product does not attend.
+func criteriaReviewNote(d core.Demand) string {
+	note := "\n\nREVISÃO DO PEDIDO E DOS CRITÉRIOS DE ACEITE\nAntes do plano, confira o próprio pedido. (1) Critérios de aceite: verifique cada um contra o código e contra os dados reais do ambiente de teste (consulte a base). Um critério é problema quando contradiz outro nos dados reais, não se aplica ao produto, ou não pode ser comprovado no ambiente disponível. (2) Escopo: veja se a orientação do repositório manda não atender este tipo de pedido. (3) Comprovação: diga no plano, para cada critério, como ele será comprovado (comando, consulta, teste de tela) e em qual base."
+	if d.Kind == core.Improvement {
+		note += " Critério contraditório, inaplicável ou impossível de comprovar entra na proposta: explique o problema em impacts e proponha em acceptance_criteria os critérios corrigidos, para o humano que aprova decidir. Pedido que a orientação do repositório manda não atender pede verdict=blocked, com o motivo no resumo."
+	}
+	return note
+}
+
+// bugCriteriaNote closes the business rule section of the analysis of a bug: a request that
+// cannot go on as it is stops for a human in the same block as a rule change.
+const bugCriteriaNote = "\nO mesmo bloqueio vale para o que a REVISÃO DO PEDIDO E DOS CRITÉRIOS DE ACEITE encontrar: havendo critério contraditório, inaplicável ou impossível de comprovar, ou pedido fora do que o produto atende, não siga. Responda verdict=blocked com business_rule preenchido (changes \"uncertain\"; current_rule: a regra ou o estado atual; source: de onde vem, inclusive a consulta que mostra a contradição ou a instrução do repositório que exclui o pedido; change: a decisão que um humano precisa tomar). A demanda fica bloqueada para um humano decidir, antes de qualquer desenvolvimento."
 
 // phasedPlanNote asks the analysis for a plan in self-contained phases (one item of plan per
 // phase), sized by the real work: a small change is a single phase.
@@ -133,4 +156,4 @@ const roboNote = "\n\nTESTES DE NAVEGAÇÃO (robo)\nA plataforma traz uma ferram
 // and to Codex (--output-schema). Strict structured output requires every property in required
 // and additionalProperties false, so the optional proposal and business rule are nullable
 // instead of absent.
-const ReportSchema =`{"type":"object","additionalProperties":false,"required":["verdict","summary","plan","assumptions","findings","evidence","tests","proposal","business_rule"],"properties":{"business_rule":{"description":"Somente em correções: obrigatório na análise e na homologação aprovadas, opcional no desenvolvimento (bandeira de mudança de regra); nas demais etapas e demandas, null.","anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["changes","current_rule","source","change"],"properties":{"changes":{"type":"string","enum":["no","yes","uncertain"]},"current_rule":{"type":"string"},"source":{"type":"string"},"change":{"type":"string"}}}]},"proposal":{"description":"Somente na análise de uma melhoria; nas demais etapas e demandas, null.","anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["understanding","proposal","impacts","affected_routines","acceptance_criteria"],"properties":{"understanding":{"type":"string"},"proposal":{"type":"string"},"impacts":{"type":"array","items":{"type":"string"}},"affected_routines":{"type":"array","items":{"type":"string"}},"acceptance_criteria":{"type":"array","items":{"type":"string"}}}}]},"verdict":{"type":"string","enum":["passed","changes_requested","blocked"]},"summary":{"type":"string"},"plan":{"type":"array","items":{"type":"string"}},"assumptions":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"string"}},"evidence":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["criterion","action","result","artifact"],"properties":{"criterion":{"type":"string"},"action":{"type":"string"},"result":{"type":"string"},"artifact":{"type":"string"}}}},"tests":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","command","status"],"properties":{"name":{"type":"string"},"command":{"type":"string"},"status":{"type":"string","enum":["passed","failed","not_run"]}}}}}}`
+const ReportSchema =`{"type":"object","additionalProperties":false,"required":["verdict","summary","plan","assumptions","findings","evidence","tests","proposal","business_rule","impasse"],"properties":{"impasse":{"description":"Somente em changes_requested de testes ou homologação, quando o pedido repete um já tentado e recusado ou contraria outra etapa (seção IMPASSE ENTRE ETAPAS); nos demais casos, null.","anyOf":[{"type":"null"},{"type":"string"}]},"business_rule":{"description":"Somente em correções: obrigatório na análise e na homologação aprovadas, opcional no desenvolvimento (bandeira de mudança de regra); nas demais etapas e demandas, null.","anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["changes","current_rule","source","change"],"properties":{"changes":{"type":"string","enum":["no","yes","uncertain"]},"current_rule":{"type":"string"},"source":{"type":"string"},"change":{"type":"string"}}}]},"proposal":{"description":"Somente na análise de uma melhoria; nas demais etapas e demandas, null.","anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["understanding","proposal","impacts","affected_routines","acceptance_criteria"],"properties":{"understanding":{"type":"string"},"proposal":{"type":"string"},"impacts":{"type":"array","items":{"type":"string"}},"affected_routines":{"type":"array","items":{"type":"string"}},"acceptance_criteria":{"type":"array","items":{"type":"string"}}}}]},"verdict":{"type":"string","enum":["passed","changes_requested","blocked"]},"summary":{"type":"string"},"plan":{"type":"array","items":{"type":"string"}},"assumptions":{"type":"array","items":{"type":"string"}},"findings":{"type":"array","items":{"type":"string"}},"evidence":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["criterion","action","result","artifact"],"properties":{"criterion":{"type":"string"},"action":{"type":"string"},"result":{"type":"string"},"artifact":{"type":"string"}}}},"tests":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","command","status"],"properties":{"name":{"type":"string"},"command":{"type":"string"},"status":{"type":"string","enum":["passed","failed","not_run"]}}}}}}`

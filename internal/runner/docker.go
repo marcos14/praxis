@@ -35,6 +35,9 @@ type Request struct {
 	// Returns is the folder of the images of the returned proposals (core.ReturnImagesDir),
 	// copied into input/devolucoes of the analysis; empty when there are none.
 	Returns string
+	// Progress is the folder of the working notes of this stage (ProgressDir), which outlives
+	// the run; empty for none.
+	Progress string
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv TestEnv
 }
@@ -189,7 +192,12 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	err = d.container(ctx, name, r.Demand.Product.RunnerImage, UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.RunnerImage), map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth, navegadorMount + ":ro": kit}, env, r.testEnv, []string{"node", "/opt/praxis/adapter.mjs"}, "", stream)
+	mounts := map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth, navegadorMount + ":ro": kit}
+	if r.Progress != "" {
+		mounts["/progress"] = r.Progress
+		env = append(env, "PRAXIS_PROGRESS=/progress")
+	}
+	err = d.container(ctx, name, r.Demand.Product.RunnerImage, UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.RunnerImage), mounts, env, r.testEnv, []string{"node", "/opt/praxis/adapter.mjs"}, "", stream)
 	return collect(root, out, auth, stream, err, r)
 }
 func (d *Docker) Check(parent context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {

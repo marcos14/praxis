@@ -141,8 +141,19 @@ func TestBugAnalysisBlockedByTheRuleWaitsForAHuman(t *testing.T) {
 	e, d, a, f, _ = fixture(t)
 	e.Runner = &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: keepsRule()}, verdicts: map[core.Stage]string{core.Analysis: "blocked"}}
 	d.Kind = core.Bug
-	if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err == nil || !strings.Contains(err.Error(), "não conseguiu comprovar") {
-		t.Fatal("blocked analysis that keeps the rule did not fail:", err)
+	// A blocked analysis is a decision for a human even without a declaration that blocks
+	// (contradictory criteria, a request the product does not attend): the summary is the
+	// pending decision.
+	step(t, e, d, a)
+	if d.Stage != core.Analysis || d.Status != core.RuleBlocked || d.RuleBlock == nil || d.RuleBlock.Changes != core.RuleUncertain || d.RuleBlock.Change != "verified" {
+		t.Fatalf("%+v %+v", d, d.RuleBlock)
+	}
+	// An improvement has no rule block: its blocked analysis says why it did not go on.
+	e, d, a, f, _ = fixture(t)
+	e.Runner = &ruleRunner{fakeRunner: f, verdicts: map[core.Stage]string{core.Analysis: "blocked"}}
+	d.Kind = core.Improvement
+	if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err == nil || !strings.Contains(err.Error(), "a análise não seguiu com o pedido") {
+		t.Fatal("blocked analysis of an improvement:", err)
 	}
 }
 

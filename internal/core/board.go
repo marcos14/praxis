@@ -33,10 +33,11 @@ func InBacklog(d Demand) bool {
 	return d.StartedAt == "" && d.Workspace == "" && d.Stage == Analysis && d.Status != "running" && d.Status != "cancelled" && d.Status != "pr_open"
 }
 
-// CycleLimitReached reports a demand stopped by the rework limit (including
-// demands stopped before the CycleLimit flag existed).
+// CycleLimitReached reports a demand whose rework waits for a human: stopped by the rework
+// limit (including demands stopped before the CycleLimit flag existed) or by an impasse
+// between stages.
 func CycleLimitReached(d Demand) bool {
-	return d.Status == "failed" && (d.CycleLimit || strings.HasPrefix(d.Error, "Limite de ciclos atingido"))
+	return d.Status == "failed" && (d.CycleLimit || d.Impasse || strings.HasPrefix(d.Error, "Limite de ciclos atingido"))
 }
 
 // ApplyLimits copies the time limits of the current registration to a demand's snapshot of

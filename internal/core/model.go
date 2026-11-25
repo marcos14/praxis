@@ -52,6 +52,22 @@ type Check struct {
 	Kind           string `json:"kind"`
 	Command        string `json:"command"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
+	// Paths limits the gate to demands that changed a file matching one of the patterns (the
+	// same syntax as the test patterns). Empty: the gate always runs.
+	Paths []string `json:"paths,omitempty"`
+}
+
+// Applies reports whether the gate runs for a demand that changed these files.
+func (c Check) Applies(files []string) bool {
+	if len(c.Paths) == 0 {
+		return true
+	}
+	for _, f := range files {
+		if TestPath(c.Paths, f) {
+			return true
+		}
+	}
+	return false
 }
 type Product struct {
 	ID                  string           `json:"id"`
@@ -95,7 +111,7 @@ type Product struct {
 var NoticeKinds = []string{AwaitingApproval, RuleBlocked, "cycle_limit", "error", "pr_open"}
 
 // NoticeNames are the NoticeKinds in business language, in notices and in the panel.
-var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", "cycle_limit": "Limite de ciclos atingido", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge"}
+var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge"}
 type Agent struct {
 	ID            string  `json:"id"`
 	Name          string  `json:"name"`
@@ -165,6 +181,20 @@ type Demand struct {
 	RuleFlag *RuleDeclaration `json:"rule_flag,omitempty"`
 	// RuleDecisions are the human decisions on business rule blocks, oldest first.
 	RuleDecisions []RuleDecision `json:"rule_decisions,omitempty"`
+	// Impasse marks a demand stopped because a tester or reviewer saw, in the history of the
+	// demand, that its request repeats one already tried and refused or opposes another
+	// stage. It waits for a human like the cycle limit, with Feedback as the pending findings.
+	Impasse bool `json:"impasse,omitempty"`
+	// HumanNotes are the guidance humans wrote when they sent the demand back to development
+	// (more cycles, impasse), oldest first. Every later stage receives them.
+	HumanNotes []HumanNote `json:"human_notes,omitempty"`
+}
+
+// HumanNote is a guidance text a human gave to the stages of a demand.
+type HumanNote struct {
+	By   string `json:"by"`
+	At   string `json:"at"`
+	Text string `json:"text"`
 }
 
 // RuleBlocked is the status of a bug whose analysis or review said the fix changes a business
@@ -368,12 +398,17 @@ type Report struct {
 	// BusinessRule is required in the approved analysis and review of a bug and optional in its
 	// development (the developer's flag); null elsewhere.
 	BusinessRule *BusinessRule `json:"business_rule,omitempty"`
+	// Impasse, in a changes_requested of the tester or the reviewer, says that the request
+	// repeats one already tried and refused or opposes another stage: a human decides.
+	Impasse string `json:"impasse,omitempty"`
 }
 type CheckResult struct {
 	Name       string `json:"name"`
 	Kind       string `json:"kind"`
 	Command    string `json:"command"`
 	Passed     bool   `json:"passed"`
+	// Skipped marks a gate that did not run because the demand changed no file of its paths.
+	Skipped    bool   `json:"skipped,omitempty"`
 	Output     string `json:"output"`
 	DurationMS int64  `json:"duration_ms"`
 	// Artifacts are the evidence files the gate left in EvidenceDir, relative to the run's
@@ -497,6 +532,15 @@ func ValidateProduct(p *Product) error {
 			return errors.New("tipo de verificação inválido")
 		}
 		names[c.Name] = true
+		paths := []string{}
+		for _, pattern := range c.Paths {
+			if pattern = strings.TrimSpace(pattern); pattern != "" {
+				paths = append(paths, pattern)
+			}
+		}
+		if p.Checks[i].Paths = paths; len(paths) == 0 {
+			p.Checks[i].Paths = nil
+		}
 		if c.TimeoutSeconds == 0 {
 			p.Checks[i].TimeoutSeconds = 600
 		} else if c.TimeoutSeconds < 1 || c.TimeoutSeconds > 7200 {

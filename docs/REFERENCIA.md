@@ -215,6 +215,14 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    Numa **correção**, a análise declara no parecer se a correção muda regra de negócio
    (veja "Regra de negócio nas correções"). "Não" segue direto para o desenvolvimento;
    "sim" ou dúvida bloqueia a demanda antes de gastar desenvolvimento.
+   A análise também é o **filtro do pedido**: confere cada critério de aceite contra o
+   código e os dados do ambiente de teste, diz no plano como cada um será comprovado e
+   confere o pedido contra o que a orientação do repositório manda não atender. Numa
+   correção, critério contraditório, inaplicável ou impossível de comprovar, ou pedido fora
+   do que o produto atende, vira parecer bloqueado com a declaração em dúvida: a demanda
+   para no mesmo bloqueio de regra de negócio, para um humano decidir. Um parecer
+   bloqueado sem declaração também para ali, com o resumo como a decisão pendente. Numa
+   melhoria, o problema dos critérios entra na proposta que o humano aprova.
 2. **Desenvolvimento:** recebe pedido, plano e correções; implementa e testa.
    Com plano de várias fases, o desenvolvedor **orquestra**: cada fase vai a um subagente
    dedicado que recebe só o contexto daquela fase (fases independentes em paralelo,
@@ -229,11 +237,14 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    correção exigiu mexer em regra, só registra uma bandeira no parecer, que vai para a
    homologação.
 3. **Testes independentes:** outra identidade recebe pedido original (numa melhoria, com
-   a proposta aprovada por um humano), contexto administrado do produto e snapshot do
-   código. Sem conversa, plano ou justificativas do desenvolvedor. Pode acrescentar testes
-   nos padrões configurados.
+   a proposta aprovada por um humano), contexto administrado do produto, snapshot do
+   código e o histórico da demanda (abaixo). Pode acrescentar testes nos padrões
+   configurados.
 4. **Gates determinísticos:** comandos do produto rodam em containers sem credenciais
-   de harness, no commit que inclui os testes independentes.
+   de harness, no commit que inclui os testes independentes. Uma verificação com "Só
+   quando a demanda alterar" (`paths`, padrões com a sintaxe dos padrões de teste) roda só
+   se a demanda alterou algum arquivo que case; senão fica registrada como "não se aplica"
+   e não reprova. Vazio, roda sempre.
    O snapshot entregue às etapas e aos gates é um repositório Git novo cujo commit tem como
    pai a base da demanda (a branch de destino com que a entrega foi atualizada por último):
    `git diff HEAD~1` lista o que a demanda alterou, e o gate de um produto grande pode
@@ -241,8 +252,9 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    desenvolvimento), o snapshot tem um único commit. Os objetos vão empacotados, sem
    `git gc` automático e com `core.checkStat=minimal`, para a cópia para uma VM não quebrar
    nem deixar o `git status` lento.
-5. **Homologação (revisão final):** terceira identidade, sessão nova, pedido original e
-   código/diff. Confere requisitos e riscos sem as conclusões do desenvolvedor. Numa
+5. **Homologação (revisão final):** terceira identidade, sessão nova, pedido original,
+   código/diff e o histórico da demanda. Parte do que já foi testado, repete o que tiver
+   motivo para duvidar e testa o que faltou; a aprovação continua vinculada ao commit. Numa
    correção, também responde, olhando o diff real, se as alterações mudam regra de negócio
    além de uma correção e além do que um humano já aceitou; "sim" ou dúvida num parecer
    aprovado bloqueia a publicação. Numa melhoria com telas aprovadas, abre cada tela no
@@ -338,6 +350,42 @@ falha da demanda.
   commit publicado, a bandeira do desenvolvimento e as decisões humanas.
 
 Reprovação devolve achados ao desenvolvimento e invalida os aceites anteriores.
+
+**As etapas trabalham como um time.** Desenvolvimento, testes e homologação recebem no
+prompt o HISTÓRICO DA DEMANDA: de cada etapa anterior, em cada ciclo, o parecer, o resumo,
+os achados, os testes executados com o resultado, os critérios conferidos e o resultado
+das verificações, além das orientações que humanos deram ao devolver a demanda. O
+histórico informa e não decide: cada etapa responde pelo próprio parecer. Em retrabalho, o
+desenvolvedor trata só as correções pedidas, os testes cobrem o que mudou desde o último
+commit testado e a homologação não refaz o que já foi conferido no mesmo commit. O
+histórico cabe em 28 KB; passando disso, as entradas mais antigas saem.
+
+**Achados classificados.** Testes e homologação marcam cada achado como [DEFEITO] (o que
+a demanda introduziu ou deixou de cumprir), [PREEXISTENTE] (já existia, fora do pedido) ou
+[OBSERVAÇÃO]. Só [DEFEITO] devolve a demanda. Os [PREEXISTENTE] de um parecer aprovado
+aparecem no texto do PR/MR, para virarem outra demanda.
+
+**Impasse entre etapas.** Quando o testador ou o homologador vê no histórico que o que vai
+pedir já foi pedido, implementado e depois recusado por outra etapa, ou que contraria
+outra etapa, ele pede correções preenchendo o campo `impasse` do parecer com as duas
+posições. A demanda para sem gastar ciclo, com o aviso de "Limite de ciclos ou impasse
+entre etapas". Um humano usa "Decidir o impasse" no card: escreve a orientação (obrigatória)
+e a demanda volta ao desenvolvimento. A orientação vai para todas as etapas seguintes.
+
+**Registro de andamento.** Cada etapa tem uma pasta de notas fora da máquina descartável
+(`PRAXIS_PROGRESS`: `/progress` no container, `\\host.lan\Data\progress` na VM Windows;
+no servidor, `progress/<demanda>/<etapa>-<ciclo>` na pasta de dados). O agente anota o que
+analisou, decidiu e executou; o desenvolvimento guarda também as alterações parciais
+(`parcial.patch`). Se a etapa for interrompida (reinício do controlador, VM travada,
+falha), a execução seguinte da mesma etapa lê as notas e continua. Entregue o parecer, a
+pasta da etapa é apagada; aberto o PR/MR, a da demanda. Segredos são mascarados nas notas.
+
+**Skills do repositório.** Além das skills de `.praxis/skills`, o prompt manda todo
+agente, em qualquer harness, listar `.claude/skills` (ou `.agents/skills`) do workspace,
+ler o `SKILL.md` da que corresponder à tarefa e seguir o roteiro; passos que pedem
+confirmação humana não se aplicam. O prompt também diz que a base de dados indicada no
+pedido vale para todas as etapas e que critério que depende do banco só é comprovado com
+execução real.
 Limite de ciclos e timeout são configurados por produto. Se a branch destino avançar,
 integra a atualização quando não há conflito e reinicia a validação.
 Conflito Git, credencial ausente ou teste que não pode ser executado ficam explícitos;
@@ -457,7 +505,7 @@ estados que avisam são as transições gravadas pelo motor:
 |---|---|
 | awaiting_approval | Proposta aguardando aprovação |
 | rule_blocked | Bloqueada: muda regra de negócio |
-| cycle_limit | Limite de ciclos atingido |
+| cycle_limit | Limite de ciclos ou impasse entre etapas |
 | error | Falha |
 | pr_open | PR/MR aberto aguardando merge |
 
@@ -1088,9 +1136,11 @@ mais de 200 caracteres. Excesso de tamanho responde 413; os demais problemas, 40
 motivo. O envio tem prazo proporcional ao limite (pelo menos 64 KiB/s); as outras rotas
 mantêm o limite de 30 s do servidor.
 
-Quando a demanda parou por "Limite de ciclos atingido", POST /api/v1/demands/{id}/cycles
-com {"additional": 2} (1 a 10) a devolve ao desenvolvimento com os achados pendentes;
-o novo limite vale só para ela. Nesse estado, retry é recusado.
+Quando a demanda parou por "Limite de ciclos atingido" ou por impasse entre etapas,
+POST /api/v1/demands/{id}/cycles com {"additional": 2, "text": "..."} (1 a 10) a devolve
+ao desenvolvimento com os achados pendentes; o novo limite vale só para ela. `text` é a
+orientação para as etapas seguintes: opcional no limite de ciclos, obrigatória no impasse.
+Nesse estado, retry é recusado.
 
 O produto fica congelado na demanda quando ela é criada. Para uma demanda existente usar
 os limites de tempo atuais do cadastro (da etapa e de cada verificação de mesmo nome),
@@ -1132,7 +1182,7 @@ aparece enquanto houver diferença.
 | POST | /api/v1/demands/{id}/retry | Liberar demanda pausada ou retomar com nova sessão |
 | POST | /api/v1/demands/{id}/prioritize | Ligar a prioridade |
 | POST | /api/v1/demands/{id}/deprioritize | Desligar a prioridade |
-| POST | /api/v1/demands/{id}/cycles | Permitir mais ciclos após o limite ({"additional": N}) |
+| POST | /api/v1/demands/{id}/cycles | Permitir mais ciclos após o limite ou decidir um impasse ({"additional": N, "text": "orientação"}) |
 | POST | /api/v1/demands/{id}/limits | Trazer para a demanda os limites de tempo atuais do cadastro |
 | POST | /api/v1/demands/{id}/proposal/approve | Aprovar a proposta de uma melhoria e seguir para o desenvolvimento |
 | POST | /api/v1/demands/{id}/proposal/return | Devolver a proposta à análise ({"text": "o que faltou"}, ou multipart com prints) |

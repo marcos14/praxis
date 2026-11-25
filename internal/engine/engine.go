@@ -643,7 +643,11 @@ func (e *Engine) EditBacklog(id, by string, edit func(*core.Demand) ([]string, e
 
 // MoreCycles lets a demand stopped by the cycle limit rework its pending findings
 // for n more cycles. Only this demand's snapshot of the product changes.
-func (e *Engine) MoreCycles(id string, n int, by string) (core.Demand, error) {
+func (e *Engine) MoreCycles(id string, n int, text, by string) (core.Demand, error) {
+	text, err := core.CleanDecisionText(text, false)
+	if err != nil {
+		return core.Demand{}, err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var d core.Demand
@@ -656,9 +660,21 @@ func (e *Engine) MoreCycles(id string, n int, by string) (core.Demand, error) {
 	if _, ok := e.active[id]; ok || !core.CycleLimitReached(d) {
 		return d, errors.New("a demanda não está parada por limite de ciclos")
 	}
-	d.Product.MaxIterations = d.Iteration + n
-	d.CycleLimit = false
-	e.Store.Event(id, "cycles", fmt.Sprintf("%s permitiu mais %d ciclo(s); limite desta demanda: %d.", by, n, d.Product.MaxIterations))
+	if d.Impasse && text == "" {
+		return d, errors.New("a demanda parou por impasse entre etapas: escreva a orientação que decide o impasse")
+	}
+	// An impasse spent no cycle: the limit only grows when it would not leave room for n more.
+	if limit := d.Iteration + n; limit > d.Product.MaxIterations || d.CycleLimit {
+		d.Product.MaxIterations = limit
+	}
+	d.CycleLimit, d.Impasse = false, false
+	message := fmt.Sprintf("%s permitiu mais %d ciclo(s); limite desta demanda: %d.", by, n, d.Product.MaxIterations)
+	if text != "" {
+		// Every later stage receives the guidance (runner.HistorySection).
+		d.HumanNotes = append(d.HumanNotes, core.HumanNote{By: by, At: core.Now(), Text: text})
+		message += " Orientação: " + text
+	}
+	e.Store.Event(id, "cycles", message)
 	e.restartDevelopment(&d)
 	d.UpdatedAt = core.Now()
 	return d, e.Store.Put("demand", id, d)
@@ -887,7 +903,7 @@ func (e *Engine) ConvertRule(id string, keep *bool, text, by string) (core.Deman
 			if err != nil {
 				return d, err
 			}
-			d.Iteration, d.CycleLimit = 1, false
+			d.Iteration, d.CycleLimit, d.Impasse = 1, false, false
 			message += ", descartando as alterações: a branch voltou ao commit de origem e a demanda recomeça do zero."
 		}
 	default:
@@ -962,6 +978,18 @@ func (e *Engine) rework(d *core.Demand, feedback []string) {
 		return
 	}
 	e.restartDevelopment(d)
+}
+
+// impasse stops a demand whose tester or reviewer saw that one more cycle would not settle
+// its request (runner.HistorySection): a human decides, with a guidance text, and the demand
+// goes back to development (MoreCycles). No cycle is spent.
+func (e *Engine) impasse(d *core.Demand, conflict string, feedback []string) {
+	d.Feedback = feedback
+	d.TestedSHA, d.ReviewedSHA = "", ""
+	d.Status, d.Impasse = "failed", true
+	d.Error = "Impasse entre etapas. " + conflict
+	e.Store.Event(d.ID, "impasse", fmt.Sprintf("A etapa de %s parou a demanda sem gastar ciclo: %s", stageLabels[d.Stage], conflict))
+	e.notice(*d, "cycle_limit", d.Error)
 }
 
 // restartDevelopment sends the demand back to development with d.Feedback.
@@ -1062,6 +1090,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return err
 		}
 		d.Status = "pr_open"
+		os.RemoveAll(filepath.Join(e.Root, "progress", d.ID))
 		e.waitHuman(*d, "pr_open", d.PRURL)
 		return nil
 	}
@@ -1093,12 +1122,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	var analysis *core.Report
 	conversion := d.Conversion()
 	drafting := d.Stage == core.Analysis && conversion != nil && !d.Approved()
+	// Every stage receives what the others already did (runner.HistorySection).
+	history, err := e.Store.Runs(d.ID)
+	if err != nil {
+		return err
+	}
 	if d.Stage == core.Development || (d.Stage == core.Review && d.Kind == core.Bug) || drafting {
-		runs, err := e.Store.Runs(d.ID)
-		if err != nil {
-			return err
-		}
-		for _, old := range runs {
+		for _, old := range history {
 			if old.Stage == core.Analysis && old.Status == "passed" && (!drafting || earlier(old.StartedAt, conversion.At)) {
 				analysis = old.Report
 				break
@@ -1128,8 +1158,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	// The stage and, in testing, the gates receive the test environment through the context.
 	ctx = runner.WithTestEnv(ctx, env)
-	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names())
-	req := runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance}
+	// The working notes of this stage outlive the run: an interrupted stage continues from them.
+	progress := runner.ProgressDir(e.Root, *d)
+	if err = os.MkdirAll(progress, 0700); err != nil {
+		return err
+	}
+	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names())
+	req := runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress}
 	if d.Proposal != nil && len(d.Proposal.Screens) > 0 {
 		// The screens stay in the artifacts of the analysis that produced them (no copy in the data).
 		req.Screens = filepath.Join(e.Root, "runs", d.Proposal.RunID, "output")
@@ -1143,12 +1178,19 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return saveErr
 		}
 	}
+	// The notes may echo a secret the agent saw; they are masked whatever the outcome.
+	if redactErr := runner.RedactFiles(progress, nil, append(append(security.CredentialValues(credential), security.CredentialValues(res.RefreshedCredential)...), env.Values()...)); redactErr != nil {
+		slog.Warn("registro de andamento não mascarado; removido", "demanda", d.ID, "erro", redactErr)
+		os.RemoveAll(progress)
+	}
 	if err != nil {
 		return err
 	}
 	if err = core.ValidateReport(d.Kind, d.Stage, res.Report); err != nil {
 		return err
 	}
+	// The stage delivered its report: its notes have served.
+	os.RemoveAll(progress)
 	r.Report = &res.Report
 	r.Status = res.Report.Verdict
 	patch, files, err := gitops.Changes(ctx, workspace, baseline)
@@ -1176,13 +1218,23 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			}
 		}
 	}
-	if res.Report.Verdict == "blocked" && d.Stage == core.Analysis && d.Kind == core.Bug && res.Report.BusinessRule.Blocks() {
-		// The impediment is the rule itself: the analysis says the fix changes (or may change)
-		// a business rule and stops there. That is a decision for a human, not a failure.
+	if res.Report.Verdict == "blocked" && d.Stage == core.Analysis && d.Kind == core.Bug {
+		// The analysis of a bug that stops asks for a human decision, not for a retry: the fix
+		// changes (or may change) a business rule, the acceptance criteria contradict each
+		// other or cannot be proved, or the repository guidance excludes this kind of request.
+		rule := res.Report.BusinessRule
+		if !rule.Complete() || !rule.Blocks() {
+			// A stop without the declaration: the summary is what the human has to decide on.
+			rule = &core.BusinessRule{Changes: core.RuleUncertain, CurrentRule: "Não declarada pela análise.", Source: "Parecer da análise de produto.", Change: res.Report.Summary}
+			res.Report.BusinessRule = rule
+		}
 		r.Status, r.OutputSHA = "passed", d.CandidateSHA
 		e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
-		e.blockRule(d, r, *res.Report.BusinessRule)
+		e.blockRule(d, r, *rule)
 		return nil
+	}
+	if res.Report.Verdict == "blocked" && d.Stage == core.Analysis {
+		return errors.New("a análise não seguiu com o pedido: " + res.Report.Summary)
 	}
 	if res.Report.Verdict == "blocked" {
 		return errors.New("agente não conseguiu comprovar a entrega: " + res.Report.Summary)
@@ -1203,7 +1255,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			// Nor a bug without the business rule declaration of an approved analysis.
 			return errors.New("a análise de uma correção não pede correções: entregue o parecer com a declaração de regra de negócio (passed) ou explique o impedimento (blocked)")
 		}
-		e.rework(d, append([]string{res.Report.Summary}, res.Report.Findings...))
+		findings := append([]string{res.Report.Summary}, res.Report.Findings...)
+		if conflict := strings.TrimSpace(res.Report.Impasse); conflict != "" && (d.Stage == core.Testing || d.Stage == core.Review) {
+			e.impasse(d, conflict, findings)
+			return nil
+		}
+		e.rework(d, findings)
 		return nil
 	}
 	if improvement {
@@ -1246,13 +1303,38 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if err != nil {
 			return err
 		}
+		// A gate with paths runs only when the demand changed a file that matches them
+		// (core.Check.Applies): the others are recorded as not applicable.
+		from := d.TargetSHA
+		if from == "" {
+			from = d.BaseSHA
+		}
+		changedFiles, err := gitops.Run(ctx, d.Workspace, "", "", nil, "-c", "core.quotepath=false", "diff", "--name-only", from, d.CandidateSHA)
+		if err != nil {
+			return err
+		}
+		touched := []string{}
+		for _, name := range strings.Split(string(changedFiles), "\n") {
+			if name = strings.TrimSpace(name); name != "" {
+				touched = append(touched, name)
+			}
+		}
+		applicable := []core.Check{}
+		for _, check := range d.Product.Checks {
+			if check.Applies(touched) {
+				applicable = append(applicable, check)
+			}
+		}
+		// The executor sees only the gates that run: a shared VM follows them in order.
+		gated := *d
+		gated.Product.Checks = applicable
 		failures := []string{}
 		// The gates of the round share one VM when the executor can (runner.GateOpener): a VM
 		// for each costs a boot and the repository again. A session that is lost (hung VM,
 		// gate over its limit) is dropped and the gates left get a VM each.
 		var session runner.GateSession
-		if opener, ok := e.Runner.(runner.GateOpener); ok && len(d.Product.Checks) > 1 {
-			if session, err = opener.OpenGates(ctx, *d, gateDir); err != nil {
+		if opener, ok := e.Runner.(runner.GateOpener); ok && len(applicable) > 1 {
+			if session, err = opener.OpenGates(ctx, gated, gateDir); err != nil {
 				return err
 			}
 		}
@@ -1271,11 +1353,17 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 				session = nil
 				e.Store.Event(d.ID, "vm_retry", fmt.Sprintf("%s: a VM compartilhada das verificações não está mais disponível; esta e as próximas usam uma VM cada. %s", check.Name, security.Redact(err.Error())))
 			}
-			return e.Runner.Check(ctx, *d, gateDir, check, live)
+			return e.Runner.Check(ctx, gated, gateDir, check, live)
 		}
 		for i, check := range d.Product.Checks {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if !check.Applies(touched) {
+				note := "Não se aplica a esta demanda: nenhum arquivo alterado casa com " + strings.Join(check.Paths, ", ") + ". A verificação não foi executada."
+				r.Checks = append(r.Checks, core.CheckResult{Name: check.Name, Kind: check.Kind, Command: check.Command, Passed: true, Skipped: true, Output: note})
+				e.Store.Event(d.ID, "check", check.Name+": não se aplica (nenhum arquivo alterado casa com os caminhos da verificação)")
+				continue
 			}
 			g := &gate{runID: r.ID, name: check.Name, kind: check.Kind, started: time.Now(), output: &runner.Recent{}}
 			e.setGate(d.ID, g)

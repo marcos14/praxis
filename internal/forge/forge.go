@@ -132,7 +132,20 @@ func body(d core.Demand, runs []core.Run, max int) string {
 				b += ": " + r.Report.Summary
 			}
 			for _, ch := range r.Checks {
-				b += "\n  - " + ch.Name + ": " + fmt.Sprint(ch.Passed) + " (" + firstLine(ch.Command) + ")"
+				result := fmt.Sprint(ch.Passed)
+				if ch.Skipped {
+					result = "não se aplica aos arquivos alterados"
+				}
+				b += "\n  - " + ch.Name + ": " + result + " (" + firstLine(ch.Command) + ")"
+			}
+			// What the tester and the reviewer saw that already existed before the demand
+			// does not hold it; whoever merges decides whether it becomes another demand.
+			if r.Report != nil {
+				for _, f := range r.Report.Findings {
+					if strings.HasPrefix(strings.TrimSpace(f), "[PREEXISTENTE]") {
+						b += "\n  - " + firstLine(strings.TrimSpace(f))
+					}
+				}
 			}
 		}
 	}

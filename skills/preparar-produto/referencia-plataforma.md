@@ -26,6 +26,27 @@ está marcado como "não confirmado".
   etapa falhar (internal/gitops/git.go, Snapshot e extract).
 - Reprovação em testes, gate ou homologação volta ao desenvolvimento e gasta um ciclo; no
   limite de ciclos a demanda para.
+- **A análise é o filtro do pedido.** Ela confere cada critério de aceite contra o código e
+  os dados do ambiente de teste, e o pedido contra o que o `instrucoes.md` diz que o
+  produto não atende. Numa correção, critério contraditório, inaplicável ou impossível de
+  comprovar, ou pedido fora do que o produto atende, bloqueia a demanda para decisão humana
+  antes do desenvolvimento (o mesmo bloqueio da mudança de regra de negócio). Numa melhoria,
+  o problema dos critérios entra na proposta que um humano aprova.
+- **As etapas trabalham como um time.** Desenvolvimento, testes e homologação recebem o
+  HISTÓRICO DA DEMANDA: o que cada etapa anterior fez em cada ciclo (resumo, achados,
+  testes executados com o resultado, critérios conferidos, resultado das verificações) e
+  as orientações que humanos deram. Em retrabalho, o desenvolvedor trata só as correções
+  pedidas, os testes cobrem o que mudou e a homologação parte do que já foi testado
+  (internal/runner/history.go).
+- **Impasse.** Quando testes ou homologação veem no histórico que o pedido deles repete um
+  já tentado e recusado, ou contraria outra etapa, a demanda para sem gastar ciclo. Um
+  humano escreve a orientação que decide e a demanda volta ao desenvolvimento.
+- **Achados classificados.** Testes e homologação marcam cada achado como [DEFEITO] (o que
+  a demanda introduziu ou deixou de cumprir), [PREEXISTENTE] ou [OBSERVAÇÃO]. Só [DEFEITO]
+  devolve a demanda; os [PREEXISTENTE] da aprovação aparecem no PR/MR.
+- **Registro de andamento.** Cada etapa anota o que já analisou e decidiu numa pasta que
+  sobrevive à interrupção (`PRAXIS_PROGRESS`); se a etapa for interrompida, o agente
+  seguinte lê e continua. O desenvolvimento guarda ali também as alterações parciais.
 - **O produto é congelado na demanda quando ela é criada.** Corrigir o cadastro depois só
   vale para demandas novas. Exceções: credencial Git e valores do ambiente de teste vêm do
   cadastro atual; e os limites de tempo (da etapa e de cada verificação de mesmo nome)
@@ -38,6 +59,14 @@ está marcado como "não confirmado".
   e, se houver, **ORIENTAÇÃO DO REPOSITÓRIO** (o `instrucoes.md` e a lista de skills) e
   **AMBIENTE DE TESTE** (só nomes e descrições) (internal/runner/prompts.go;
   internal/runner/repoconfig.go, GuidanceSection).
+- **Skills do time fora de `.praxis`.** O prompt de toda etapa manda o agente, em qualquer
+  harness (Claude Code ou Codex), listar `.claude/skills` (ou `.agents/skills`) do
+  workspace, ler o `SKILL.md` da skill que corresponder à tarefa e seguir o roteiro; passos
+  que pedem confirmação humana não se aplicam. Essas skills vêm do commit em validação, não
+  da branch de destino, e não aparecem na lista de skills do prompt: por isso o
+  `instrucoes.md` diz quais usar e quando.
+- O prompt também diz que a base de dados ou o ambiente indicado no pedido vale para todas
+  as etapas, e que critério que depende do banco só é comprovado com execução real.
 - A plataforma não promete que o harness carregue sozinho `CLAUDE.md`, `AGENTS.md` ou
   `.claude/` do workspace: o Claude Code roda com `--setting-sources user` e o Codex com
   `--ignore-user-config` (deploy/adapter.mjs). Os arquivos estão no workspace e podem ser
@@ -97,7 +126,12 @@ Detalhes que mudam o JSON:
 Quando e como rodam (internal/engine/engine.go, caso Testing):
 
 - Depois que o agente de testes aprova, no commit candidato que já inclui os testes que ele
-  acrescentou; **todas, em sequência, na ordem do cadastro**. Qualquer falha devolve ao
+  acrescentou; **em sequência, na ordem do cadastro**, todas as que se aplicam.
+- **Verificação condicional.** O campo "Só quando a demanda alterar" (`paths` na API, lista
+  de padrões com a mesma sintaxe dos padrões de teste da seção 4) limita a verificação às
+  demandas que alteraram algum arquivo que case com um dos padrões. Sem casar, ela não
+  roda e é registrada como "não se aplica". Vazio: roda sempre. Exemplo: compilação com
+  `source/**`; verificação de banco com `Scripts/**` e `migrations/**`. Qualquer falha devolve ao
   desenvolvimento com a saída do gate e gasta um ciclo.
 - A pasta dos gates é uma só para a rodada: o que um gate instala ou compila (por exemplo
   `node_modules`) continua lá para o seguinte.
