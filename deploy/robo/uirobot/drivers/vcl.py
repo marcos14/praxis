@@ -99,6 +99,7 @@ def map_controls(w, form, root, pixels=96):
     def visit(h_parent, o_parent):
         handles = by_parent.get(h_parent, [])
         classes = [w.class_name(h) for h in handles]
+        found = []
         for h, cls in zip(handles, classes):
             if cls in INTERNAL:
                 continue
@@ -121,6 +122,18 @@ def map_controls(w, form, root, pixels=96):
                     elif cls == 'TTabSheet':   # hidden tabs sit out of place: match by caption
                         caption = w.text(h).replace('&', '')
                         match = next((o for o in same if o.caption.replace('&', '') == caption), None)
+            found.append([h, cls, match])
+        # An aligned control (alRight, alBottom) leaves its design position when the form does
+        # not fit the screen and shrinks. When one window and one component of a class are left
+        # without a pair under the same parent, they are each other's.
+        if o_parent is not None:
+            used = {id(m) for _, _, m in found if m is not None}
+            for cls in {c for _, c, m in found if m is None}:
+                windows = [f for f in found if f[1] == cls and f[2] is None]
+                free = [o for o in o_parent.children if o.cls == cls and id(o) not in used]
+                if len(windows) == 1 and len(free) == 1:
+                    windows[0][2] = free[0]
+        for h, cls, match in found:
             result.append(Control(w, h, match.name if match else '', cls,
                                   label_for(match) if match and cls not in NO_LABEL else '',
                                   match.data_field if match else '', match.path() if match else '', match))

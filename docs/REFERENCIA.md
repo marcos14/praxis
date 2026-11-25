@@ -249,6 +249,10 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    produto entregue, captura a tela final e compara com a aprovada.
 6. **Publicação:** confere hashes, atualiza o destino, faz push somente da branch
    da demanda e cria PR/MR. Repetir publicação consulta o PR existente.
+   O texto do PR traz o pedido, os critérios e os pareceres de testes e homologação; cada
+   verificação aparece com a primeira linha do comando. No Azure DevOps o texto é encurtado
+   para 4.000 caracteres, o limite do provedor, mantendo o aviso final. Quando o provedor
+   recusa a chamada, a falha da demanda traz a mensagem dele.
 
 ### Proposta visual
 

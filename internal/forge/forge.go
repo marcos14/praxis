@@ -74,6 +74,14 @@ func (c *Client) request(ctx context.Context, method, endpoint, provider, token 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// The provider's own message says what to fix (text too long, branch policy, permission).
+		var failure struct {
+			Message string `json:"message"`
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if json.Unmarshal(raw, &failure); failure.Message != "" {
+			return fmt.Errorf("API %s respondeu HTTP %d: %s", provider, resp.StatusCode, cut(failure.Message, 300))
+		}
 		return fmt.Errorf("API %s respondeu HTTP %d", provider, resp.StatusCode)
 	}
 	if out == nil {
@@ -81,7 +89,41 @@ func (c *Client) request(ctx context.Context, method, endpoint, provider, token 
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out)
 }
-func body(d core.Demand, runs []core.Run) string {
+
+// azureDescription is the longest pull request description Azure DevOps accepts.
+const azureDescription = 4000
+const footer = "\n\nAprovação humana e merge devem ser feitos no provedor. Este sistema não executa merge automático."
+
+// cut shortens text to at most max characters, on a line break when there is one near the end.
+func cut(text string, max int) string {
+	r := []rune(text)
+	if len(r) <= max {
+		return text
+	}
+	const mark = "\n[…]"
+	short := string(r[:max-len([]rune(mark))])
+	if i := strings.LastIndexByte(short, '\n'); i > len(short)*3/4 {
+		short = short[:i]
+	}
+	return short + mark
+}
+
+// firstLine names a check command without carrying a whole script into the pull request.
+func firstLine(command string) string {
+	line, rest, _ := strings.Cut(strings.TrimSpace(command), "\n")
+	line = strings.TrimSpace(line)
+	if r := []rune(line); len(r) > 160 {
+		return string(r[:160]) + "…"
+	}
+	if strings.TrimSpace(rest) != "" {
+		return line + " …"
+	}
+	return line
+}
+
+// body is the text of the pull request; max > 0 shortens it to what the provider accepts,
+// always keeping the closing notice.
+func body(d core.Demand, runs []core.Run, max int) string {
 	b := d.Description + "\n\nCritérios de aceite:\n" + d.Acceptance + "\n\nValidação independente\n\nCommit validado: " + d.CandidateSHA + "\nDestino verificado: " + d.TargetSHA + "\nDemanda: " + d.ID + "\n"
 	for _, r := range runs {
 		if r.Status == "passed" && r.OutputSHA == d.CandidateSHA && (r.Stage == core.Testing || r.Stage == core.Review) {
@@ -90,11 +132,15 @@ func body(d core.Demand, runs []core.Run) string {
 				b += ": " + r.Report.Summary
 			}
 			for _, ch := range r.Checks {
-				b += "\n  - " + ch.Name + ": " + fmt.Sprint(ch.Passed) + " (" + ch.Command + ")"
+				b += "\n  - " + ch.Name + ": " + fmt.Sprint(ch.Passed) + " (" + firstLine(ch.Command) + ")"
 			}
 		}
 	}
-	return b + ruleSection(d, runs) + "\n\nAprovação humana e merge devem ser feitos no provedor. Este sistema não executa merge automático."
+	b += ruleSection(d, runs)
+	if max > 0 {
+		b = cut(b, max-len([]rune(footer)))
+	}
+	return b + footer
 }
 
 // later compares two core.Now() instants as times (RFC3339Nano drops trailing zeros).
@@ -200,7 +246,7 @@ func (c *Client) Open(ctx context.Context, d core.Demand, runs []core.Run, token
 		if len(existing) > 0 {
 			return existing[0].URL, nil
 		}
-		payload = map[string]any{"title": d.Title, "body": body(d, runs), "head": d.Branch, "base": p.TargetBranch, "draft": false}
+		payload = map[string]any{"title": d.Title, "body": body(d, runs, 0), "head": d.Branch, "base": p.TargetBranch, "draft": false}
 		var result struct {
 			URL string `json:"html_url"`
 		}
@@ -229,7 +275,7 @@ func (c *Client) Open(ctx context.Context, d core.Demand, runs []core.Run, token
 		if len(existing) > 0 {
 			return existing[0].URL, nil
 		}
-		payload = map[string]any{"title": d.Title, "description": body(d, runs), "source_branch": d.Branch, "target_branch": p.TargetBranch, "remove_source_branch": true}
+		payload = map[string]any{"title": d.Title, "description": body(d, runs, 0), "source_branch": d.Branch, "target_branch": p.TargetBranch, "remove_source_branch": true}
 		var result struct {
 			URL string `json:"web_url"`
 		}
@@ -273,7 +319,7 @@ func (c *Client) Open(ctx context.Context, d core.Demand, runs []core.Run, token
 		if len(existing.Value) > 0 {
 			return web(existing.Value[0]), nil
 		}
-		payload = map[string]any{"title": d.Title, "description": body(d, runs), "sourceRefName": "refs/heads/" + d.Branch, "targetRefName": "refs/heads/" + p.TargetBranch, "isDraft": false}
+		payload = map[string]any{"title": d.Title, "description": body(d, runs, azureDescription), "sourceRefName": "refs/heads/" + d.Branch, "targetRefName": "refs/heads/" + p.TargetBranch, "isDraft": false}
 		var result PR
 		if err := c.request(ctx, "POST", endpoint+"?api-version=7.1", p.Provider, token, payload, &result); err != nil {
 			return "", err

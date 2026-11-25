@@ -261,6 +261,9 @@ function fromClaude(e) {
 }
 function fromCodex(e) {
   if (e.type === 'thread.started') return emit({kind: 'info', title: 'Sessão Codex iniciada'});
+  // A turn that completes after an error event was not lost: Codex reports a dropped
+  // connection it then recovers from ("Reconnecting... 2/5") as an error event too.
+  if (e.type === 'turn.completed') { codexFailed = false; return; }
   if (e.type === 'turn.failed' || e.type === 'error') {
     codexFailed = true;
     return emit({kind: 'error', title: e.error?.message || e.message || 'Codex reportou falha'});

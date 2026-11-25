@@ -242,6 +242,21 @@ func TestAdapterReportsHarnessFailures(t *testing.T) {
 	events, _ = run.activity(t)
 	expectEvents(t, events, []string{"info/// Sessão Codex iniciada", "error/// usage limit reached", "error/// Codex reportou falha"}, run.stdout)
 
+	// A dropped connection Codex recovered from is shown, and the completed turn still delivers.
+	fixture, err := os.ReadFile(filepath.Join("testdata", "codex-exec.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered := filepath.Join(dir, "recovered.jsonl")
+	os.WriteFile(recovered, append([]byte(`{"type":"error","message":"Reconnecting... 2/5 (stream disconnected before completion)"}`+"\n"), fixture...), 0600)
+	run = runAdapter(t, "codex", "codex-exec.jsonl", "PRAXIS_FAKE_FIXTURE="+recovered)
+	if run.code != 0 {
+		t.Fatal(run.code, run.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(run.out, "report.json")); err != nil {
+		t.Fatal("no report after a recovered connection:", err)
+	}
+
 	// Non-zero exit of the harness keeps its code and shows its stderr.
 	run = runAdapter(t, "codex", "codex-exec.jsonl", "PRAXIS_FAKE_EXIT=3")
 	if run.code != 3 {

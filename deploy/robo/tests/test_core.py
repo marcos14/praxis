@@ -251,6 +251,45 @@ class LocatorTest(unittest.TestCase):
         self.assertEqual(mapped[4].name, 'TabSobre')
         self.assertEqual(mapped[13].path, 'PageControl1/TabDados/ListClientes')
 
+    def test_map_when_the_form_shrinks(self):
+        # The form did not fit the screen: the panel aligned to the right is 9 px to the left
+        # of its design position, and the fields inside it are still found by name.
+        root, _ = dfm.parse("""object FormEntrada: TFormEntrada
+  ClientWidth = 1273
+  PixelsPerInch = 96
+  object PainelVisual: TPanel
+    Left = 0
+    Top = 0
+    Align = alClient
+  end
+  object PainelEntrada: TPanel
+    Left = 873
+    Top = 0
+    Align = alRight
+    object EditUsuario: TEdit
+      Left = 21
+      Top = 260
+    end
+    object EditSenha: TEdit
+      Left = 21
+      Top = 316
+    end
+  end
+end
+""")
+        win = FakeWin()
+        win.add(1, 'TFormEntrada')
+        win.add(2, 'TPanel', 1, x=864)
+        win.add(3, 'TPanel', 1)
+        win.add(4, 'TEdit', 2, x=21, y=260)
+        win.add(5, 'TEdit', 2, x=21, y=316)
+        mapped = {c.handle: c.name for c in map_controls(win, 1, root)}
+        self.assertEqual(mapped, {2: 'PainelEntrada', 3: 'PainelVisual', 4: 'EditUsuario', 5: 'EditSenha'})
+        # Two windows out of place are not guessed.
+        win.w[3]['x'] = 50
+        mapped = {c.handle: c.name for c in map_controls(win, 1, root)}
+        self.assertEqual((mapped[2], mapped[3], mapped[4]), ('', '', ''))
+
     def find(self, key):
         el = self.driver.find(1, key)
         return el.target if el else None

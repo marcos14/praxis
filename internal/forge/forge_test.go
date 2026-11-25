@@ -25,7 +25,7 @@ func TestBugPullRequestCarriesBusinessRuleOpinions(t *testing.T) {
 	}
 	d := core.Demand{ID: "x", Kind: core.Bug, Description: "Desconto errado", CandidateSHA: "abc", RuleFlag: &core.RuleDeclaration{BusinessRule: *rule(core.RuleUncertain, "arredondamento no item")},
 		RuleDecisions: []core.RuleDecision{{Action: core.RuleAccepted, Stage: core.Analysis, Rule: *rule(core.RuleYes, "atacado passa a 15%"), By: "Ana", At: "2026-11-22T10:00:00Z", Text: "Atacado pode ter 15%."}}}
-	b := body(d, runs)
+	b := body(d, runs, 0)
 	for _, want := range []string{"Regra de negócio", "- Análise de produto: muda\n  - Regra atual: desconto máximo de 10%\n  - Origem: manual de vendas\n  - O que muda: atacado passa a 15%", "- Bandeira do desenvolvimento: dúvida", "arredondamento no item", "- Homologação deste commit: não muda", "só o aceito mudou", "- Aceite humano: Ana, em 2026-11-22T10:00:00Z, bloqueio na análise de produto: muda", "  - Texto de Ana: Atacado pode ter 15%."} {
 		if !strings.Contains(b, want) {
 			t.Fatal("missing", want, b)
@@ -38,12 +38,12 @@ func TestBugPullRequestCarriesBusinessRuleOpinions(t *testing.T) {
 		t.Fatal("rule section after the closing note")
 	}
 	for _, kind := range []string{"", core.Improvement} {
-		if b := body(core.Demand{Kind: kind, CandidateSHA: "abc"}, runs); strings.Contains(b, "Regra de negócio") {
+		if b := body(core.Demand{Kind: kind, CandidateSHA: "abc"}, runs, 0); strings.Contains(b, "Regra de negócio") {
 			t.Fatal(kind, b)
 		}
 	}
 	converted := core.Demand{Kind: core.Improvement, RuleDecisions: []core.RuleDecision{{Action: core.RuleConverted, Stage: core.Review, Keep: true, Rule: *rule(core.RuleYes, "x"), By: "Bruno", At: "t", Text: "Fica só o cálculo."}}}
-	if b := body(converted, runs); !strings.Contains(b, "- Convertida em melhoria por Bruno, em t, bloqueio na homologação, mantendo as alterações: muda") || !strings.Contains(b, "Texto de Bruno: Fica só o cálculo.") || strings.Contains(b, "Análise de produto:") {
+	if b := body(converted, runs, 0); !strings.Contains(b, "- Convertida em melhoria por Bruno, em t, bloqueio na homologação, mantendo as alterações: muda") || !strings.Contains(b, "Texto de Bruno: Fica só o cálculo.") || strings.Contains(b, "Análise de produto:") {
 		t.Fatal(b)
 	}
 }
@@ -117,5 +117,45 @@ func TestProvidersAndIdempotentPublication(t *testing.T) {
 				t.Fatal("published untested commit")
 			}
 		})
+	}
+}
+
+// Azure refuses a description over 4000 characters: the text is shortened keeping the closing
+// notice, a check shows only the first line of its command, and a refusal carries the
+// provider's message.
+func TestPullRequestTextFitsTheProvider(t *testing.T) {
+	script := "set A=1\r\n" + strings.Repeat("msbuild projeto.dproj /t:Build\r\n", 200)
+	runs := []core.Run{{Stage: core.Testing, Status: "passed", OutputSHA: "abc", Report: &core.Report{Summary: strings.Repeat("ç", 3000)}, Checks: []core.CheckResult{{Name: "Compilar", Passed: true, Command: script}}}}
+	d := core.Demand{ID: "x", Title: "Demand", Description: strings.Repeat("pedido\n", 300), Branch: "b", CandidateSHA: "abc", TestedSHA: "abc", ReviewedSHA: "abc"}
+	if b := body(d, runs, 0); !strings.Contains(b, "- Compilar: true (set A=1 …)") || strings.Contains(b, "msbuild") {
+		t.Fatal("check command not reduced to its first line")
+	}
+	short := body(d, runs, azureDescription)
+	if n := len([]rune(short)); n > azureDescription || !strings.HasSuffix(short, footer) || !strings.Contains(short, "[…]") {
+		t.Fatal("description not shortened for the provider:", n)
+	}
+	if small := body(core.Demand{Description: "curto", CandidateSHA: "abc"}, nil, azureDescription); strings.Contains(small, "[…]") {
+		t.Fatal("short description was cut")
+	}
+	var sent string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			w.Write([]byte(`{"value":[]}`))
+			return
+		}
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		sent, _ = body["description"].(string)
+		w.WriteHeader(400)
+		w.Write([]byte(`{"message":"TF401027: sem permissão para criar o pull request."}`))
+	}))
+	defer server.Close()
+	d.Product = core.Product{Provider: "azure", ForgeURL: server.URL, Repository: "org/repo", TargetBranch: "main"}
+	_, err := New().Open(context.Background(), d, runs, "test-token")
+	if err == nil || !strings.Contains(err.Error(), "HTTP 400: TF401027") {
+		t.Fatal("provider message lost:", err)
+	}
+	if n := len([]rune(sent)); n == 0 || n > azureDescription {
+		t.Fatal("description sent over the limit:", n)
 	}
 }
