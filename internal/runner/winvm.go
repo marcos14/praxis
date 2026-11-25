@@ -51,6 +51,8 @@ type WinVM struct {
 	// so by default nothing is flushed to the host ("unsafe"): extracting the workspace,
 	// booting and building write far less often. "none" restores direct I/O.
 	DiskCache string
+	// IsolatedGates gives each gate a VM of its own instead of one VM for the round (gates.go).
+	IsolatedGates bool
 	// Channel is how the command reaches the guest: ChannelSSH (default) or ChannelSession.
 	Channel string
 	// Launch boots a VM and returns its command channel. Tests replace it.

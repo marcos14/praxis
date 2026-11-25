@@ -785,6 +785,7 @@ PRAXIS_VM_IMAGES_DIR=D:/Windows_vm
 | PRAXIS_VM_CHANNEL | session | `session` (área de trabalho; exige o agente de sessão na imagem) ou `ssh` (sessão 0, para imagens sem o agente) |
 | PRAXIS_VM_HANG_MINUTES | 5 | Minutos sem sinal de vida para declarar a VM travada (canal `session`) |
 | PRAXIS_VM_DISK_CACHE | unsafe | Cache do disco da VM no QEMU. O disco é descartado com a VM, então por padrão nada é forçado para o disco do servidor, o que acelera extração do workspace, boot e build. `none` volta à gravação direta |
+| PRAXIS_VM_GATES | shared | `shared`: as verificações de uma rodada usam uma VM só. `isolated`: uma VM para cada verificação |
 
 **KVM no host do Docker.** As VMs precisam de `/dev/kvm`. Em Linux ele é nativo: basta a
 virtualização ativa na BIOS (`ls /dev/kvm` confirma). Em Windows com Docker Desktop (WSL2)
@@ -820,6 +821,22 @@ VM):
 
 A imagem precisa do `tar.exe` e do PowerShell do Windows (os dois vêm no Windows 10 1803 e
 posteriores).
+
+**Uma VM para as verificações da rodada.** As verificações de uma rodada de testes rodam
+na mesma VM, uma depois da outra: cada uma trabalha segundos ou minutos, e uma VM própria
+custava um boot e o repositório de novo (8 a 13 minutos para 30 segundos de trabalho). A
+rodada continua começando numa VM nova. Cada verificação roda no seu próprio `cmd`, então
+variáveis e a pasta atual de uma não chegam à outra; arquivos e processos que ela deixa,
+sim (o que uma compilou a seguinte encontra). O limite de tempo de cada verificação conta
+a partir do momento em que ela começa, sem o boot. A pasta de evidências é esvaziada antes
+de cada uma e recolhida depois. Todos os comandos da rodada já estão no compartilhamento
+quando a VM liga, e ela os executa em sequência sem esperar o controlador, gravando para
+cada um a saída (`gate.N.out`), a entrega do que mudou e o código de saída (`gate.N.rc`);
+o controlador só acompanha. O motivo: o Windows guarda uma cópia da listagem de uma pasta de
+rede e não enxerga, por minutos, um arquivo que o controlador cria no compartilhamento
+depois que o trabalho começou. Se uma verificação passa do limite ou a VM trava, a VM é
+descartada e as verificações restantes rodam cada uma numa VM nova. Com
+`PRAXIS_VM_GATES=isolated`, ou no canal `ssh`, cada verificação volta a ter a sua VM.
 
 O controlador registra no log, ao fim de cada VM, a linha "Fases da VM" com o tempo de
 boot, de entrada do workspace, do trabalho com a saída e o total.
@@ -869,6 +886,10 @@ nela para os artefatos da execução de testes, em `gates/NN-nome/`, e põe o `r
 saída do gate se a ferramenta não o imprimiu. A pasta nunca conta como alteração do produto.
 O robo grava ali xunit.xml (resultado por caso), resumo.json e resumo.txt, log.html,
 report.html, output.xml e prints/.
+
+Uma notificação do Windows (toast) por cima do controle não reprova o caso: o clique espera
+até 15 segundos ela sumir. Imagens novas já saem do `prepare-runner.cmd` com as notificações
+desligadas.
 
 ### Tela da VM no painel (somente visualização)
 

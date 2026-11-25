@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"io"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -1238,18 +1239,44 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return err
 		}
 		failures := []string{}
+		// The gates of the round share one VM when the executor can (runner.GateOpener): a VM
+		// for each costs a boot and the repository again. A session that is lost (hung VM,
+		// gate over its limit) is dropped and the gates left get a VM each.
+		var session runner.GateSession
+		if opener, ok := e.Runner.(runner.GateOpener); ok && len(d.Product.Checks) > 1 {
+			if session, err = opener.OpenGates(ctx, *d, gateDir); err != nil {
+				return err
+			}
+		}
+		defer func() {
+			if session != nil {
+				session.Close()
+			}
+		}()
+		run := func(check core.Check, live io.Writer) (core.CheckResult, error) {
+			if session != nil {
+				cr, err := session.Check(ctx, check, live)
+				if !errors.Is(err, runner.ErrGateSessionLost) {
+					return cr, err
+				}
+				session.Close()
+				session = nil
+				e.Store.Event(d.ID, "vm_retry", fmt.Sprintf("%s: a VM compartilhada das verificações não está mais disponível; esta e as próximas usam uma VM cada. %s", check.Name, security.Redact(err.Error())))
+			}
+			return e.Runner.Check(ctx, *d, gateDir, check, live)
+		}
 		for i, check := range d.Product.Checks {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			g := &gate{runID: r.ID, name: check.Name, kind: check.Kind, started: time.Now(), output: &runner.Recent{}}
 			e.setGate(d.ID, g)
-			cr, checkErr := e.Runner.Check(ctx, *d, gateDir, check, g.output)
+			cr, checkErr := run(check, g.output)
 			if errors.Is(checkErr, runner.ErrVMHung) && ctx.Err() == nil {
 				// Once, as for stages (retryHungVM): a second freeze fails the gate.
 				reason, _, _ := strings.Cut(checkErr.Error(), " (")
 				e.Store.Event(d.ID, "vm_retry", fmt.Sprintf("%s: %s. Nova tentativa automática da verificação numa VM nova.", check.Name, reason))
-				cr, checkErr = e.Runner.Check(ctx, *d, gateDir, check, g.output)
+				cr, checkErr = run(check, g.output)
 				cr.Output = "[primeira tentativa: " + reason + "; verificação repetida numa VM nova]\n" + cr.Output
 			}
 			e.setGate(d.ID, nil)

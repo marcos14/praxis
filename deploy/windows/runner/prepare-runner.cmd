@@ -51,6 +51,8 @@ powershell -NoProfile -Command "Add-MpPreference -ExclusionPath 'C:\w'" >> %LOG%
 
 rem A VM de cada etapa e descartavel: atualizacao automatica so consome tempo e disco.
 reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU /v NoAutoUpdate /t REG_DWORD /d 1 /f >> %LOG% 2>&1
+rem Notificacao do Windows aparece por cima das janelas e atrapalha os testes de tela.
+reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications /v NoToastApplicationNotification /t REG_DWORD /d 1 /f >> %LOG% 2>&1
 powercfg /change standby-timeout-ac 0 >> %LOG% 2>&1
 powercfg /change monitor-timeout-ac 0 >> %LOG% 2>&1
 powercfg /change standby-timeout-dc 0 >> %LOG% 2>&1

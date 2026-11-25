@@ -168,7 +168,12 @@ da plataforma) só carrega dentro da plataforma: diga isso no relatório.
 
 (internal/runner/winvm.go, guestScript, checkScript, Check e run)
 
-- **Uma VM nova por gate** e por etapa, a partir da imagem do cadastro.
+- **Uma VM nova por etapa e uma por rodada de gates**, a partir da imagem do cadastro. Os
+  gates da rodada rodam na mesma VM, um depois do outro, cada um no seu próprio `cmd`:
+  variáveis e pasta atual não passam de um para o outro; arquivos e processos, sim (o que
+  o gate de compilação gerou o seguinte encontra). Um gate não deve depender de começar
+  numa máquina limpa nem deixar janelas ou processos abertos. Se um gate passa do limite,
+  os restantes rodam cada um numa VM nova.
 - O comando é gravado num `.cmd` (com `@echo off` na frente) e chamado com `call` pelo cmd,
   depois de `chcp 65001` e de `cd /d C:\w\workspace` (a raiz do repositório). PowerShell só
   pelo comando: `powershell -NoProfile -File script.ps1`.
@@ -258,10 +263,10 @@ Desktop; servem de ordem de grandeza, não de garantia):
 | Gate de navegação com o robo (6 a 16 casos) | 74 a 193 s |
 | Gate de navegação web com o navegar (6 casos, sem instalar dependências) | 16 s |
 | Etapa de agente, produto pequeno | 2 a 5 min; testes com navegação de 10 a 30 min |
-| Repositório de 2,1 GB e 34 mil arquivos: snapshot | cerca de 4 min |
-| Mesmo repositório: subida da VM e cópia para ela | 10 a 15 min |
-| Mesmo repositório: cópia de volta | cerca de 2 min |
-| Mesmo repositório: cada gate, para uma compilação de segundos | cerca de 15 min |
+| Repositório de 2,2 GB e 36 mil arquivos: snapshot | cerca de 1 min |
+| Mesmo repositório: subida da VM e entrada do repositório | 4 a 8 min (mais com várias VMs ao mesmo tempo) |
+| Mesmo repositório: volta do que mudou | segundos |
+| Mesmo repositório: rodada de gates | uma subida de VM para a rodada, mais o tempo de cada comando |
 
 Regra de dimensionamento:
 

@@ -105,6 +105,14 @@ func run() error {
 	docker.Screens = screens // and the browser of web products in Linux containers
 	vm := &runner.WinVM{Root: root, HostRoot: docker.HostRoot, Instance: docker.Instance, ImagesDir: os.Getenv("PRAXIS_VM_IMAGES_DIR"), Image: env("PRAXIS_VM_CONTAINER_IMAGE", "dockurr/windows"), Network: os.Getenv("PRAXIS_VM_NETWORK"), User: env("PRAXIS_VM_USER", "Docker"), Password: env("PRAXIS_VM_PASSWORD", "admin"), Channel: channel, Screens: screens}
 	// A session job whose heartbeat stops for this long is a hung VM (session channel only).
+	// The gates of a testing round share one VM unless each must have its own.
+	switch os.Getenv("PRAXIS_VM_GATES") {
+	case "", "shared":
+	case "isolated":
+		vm.IsolatedGates = true
+	default:
+		return errors.New("PRAXIS_VM_GATES deve ser shared ou isolated")
+	}
 	// The disk of a VM is disposable: its writes are not flushed to the host unless asked.
 	vm.DiskCache = os.Getenv("PRAXIS_VM_DISK_CACHE")
 	if !core.Contains([]string{"", "unsafe", "writeback", "none", "directsync"}, vm.DiskCache) {

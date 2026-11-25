@@ -228,8 +228,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     com três VMs ao mesmo tempo): entra em 4 partes tar extraídas em paralelo e volta só o
     que mudou, num zip com a lista de alterados e removidos (internal/runner/workspace.go
     e workspace.ps1); o controlador desconfia do que vem da VM. O disco da VM usa cache
-    de escrita (PRAXIS_VM_DISK_CACHE) e o snapshot é criado sem compressão. Continuam em aberto: uma VM para todos os gates da rodada e
-    escopo parcial por produto.
+    de escrita (PRAXIS_VM_DISK_CACHE) e o snapshot é criado sem compressão. Os gates de
+    uma rodada usam uma VM só (internal/runner/gates.go, PRAXIS_VM_GATES): cada gate
+    trabalhava de 30 s a 3 min e gastava de 8 a 13 min ligando a própria VM. Continua em aberto: escopo parcial por produto.
 24. 2026-11-22: tipo de demanda e aprovação humana da proposta, em três fases (todas
     implementadas; veja o fim do item). Pedido do proprietário:
     - Na criação, a demanda informa o tipo: correção (bug, as chamadas N3) ou melhoria

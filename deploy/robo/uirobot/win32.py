@@ -513,6 +513,15 @@ class ClickError(Exception):
     pass
 
 
+# How long a click waits for a notification of Windows over the control to disappear.
+SHELL_OVERLAY_WAIT_MS = 15000
+
+
+def shell_overlay(top, h):
+    """Is top a window of the Windows shell (toast, flyout) and not of the program of h?"""
+    return bool(top) and pid_of(top) != pid_of(h) and class_name(top) == 'Windows.UI.Core.CoreWindow'
+
+
 def check_point(h, x, y, what=''):
     """Before clicking, the point must be on the control. With another window in front, the
     control is brought forward; if it is still covered, the click is refused (never click on
@@ -525,6 +534,14 @@ def check_point(h, x, y, what=''):
     r = rect(h)
     if x < r.left or x >= r.right or y < r.top or y >= r.bottom:
         raise ClickError(f'O ponto do clique ({round(x)}, {round(y)}) está fora do controle {what or describe(h)}')
+    # A notification of Windows (toast) covers a corner of the screen for a few seconds and
+    # goes away by itself: it is not part of the product, so the click waits for it.
+    for _ in range(SHELL_OVERLAY_WAIT_MS // 250):
+        if not shell_overlay(window_at(x, y), h):
+            break
+        sleep_ms(250)
+    if point_on(h, x, y):
+        return
     front = api.GetForegroundWindow()
     if front and pid_of(front) == pid_of(h) and root_of(h) != front:
         raise ClickError(f'Não cliquei em {what or describe(h)}: a janela {describe(front)} '

@@ -2,12 +2,15 @@
 #   in : extracts the parts of the workspace, all at the same time.
 #   out: delivers what the job changed, compared with the list the controller sent: a zip
 #        with the new and changed files and a list that also names the removed ones.
+#        With a tag (the number of a gate) the names are workspace.out.<tag>.zip and .list.
 # Any failure ends with a code other than 0; on "out" the caller then sends everything.
-param([string]$mode = 'in')
+param([string]$mode = 'in', [string]$tag = '')
 $ErrorActionPreference = 'Stop'
 $share = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ws = 'C:\w\workspace'
 $tab = [string][char]9
+$out = 'workspace.out'
+if ($tag -ne '') { $out = 'workspace.out.' + $tag }
 
 if ($mode -eq 'in') {
     $parts = @(Get-ChildItem -LiteralPath $share | Where-Object { $_.Name -match '^workspace\.\d+\.tar$' })
@@ -61,10 +64,10 @@ try {
         }
     } finally { $zip.Dispose() }
 
-    [IO.File]::WriteAllLines((Join-Path $share 'workspace.out.list'), $list, $utf8)
-    Copy-Item -LiteralPath $local -Destination (Join-Path $share 'workspace.out.zip.tmp') -Force
+    [IO.File]::WriteAllLines((Join-Path $share ($out + '.list')), $list, $utf8)
+    Copy-Item -LiteralPath $local -Destination (Join-Path $share ($out + '.zip.tmp')) -Force
     # The final name is the sign that the delivery is complete.
-    Move-Item -LiteralPath (Join-Path $share 'workspace.out.zip.tmp') -Destination (Join-Path $share 'workspace.out.zip') -Force
+    Move-Item -LiteralPath (Join-Path $share ($out + '.zip.tmp')) -Destination (Join-Path $share ($out + '.zip')) -Force
     Remove-Item -LiteralPath $local -Force
     exit 0
 } catch {

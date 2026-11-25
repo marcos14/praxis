@@ -28,16 +28,18 @@ import (
 // three files delivers three files, not the repository. When that fails, the VM delivers
 // everything as one tar and the controller mirrors it.
 const (
-	workspaceParts  = 4
-	workspacePart   = "workspace.%d.tar"   // files of the workspace, extracted in the VM
-	workspaceList   = "workspace.list"     // size, time and path of every file sent
-	workspaceScript = "workspace.ps1"      // extracts the parts and builds the delivery
-	workspaceDelta  = "workspace.out.zip"  // delivery: new and changed files
-	workspaceChange = "workspace.out.list" // delivery: what changed (C) and what was removed (D)
-	workspaceOut    = "workspace.out.tar"  // delivery of everything, when the partial one failed
-	workspaceMark   = "workspace.ready"    // written by the VM once the workspace is in place
-	workspaceDone   = "workspace.done"     // written by the VM when the job itself ended
-	fileWeight      = 64 << 10             // cost of creating one file, as if it were bytes
+	workspaceParts   = 4
+	workspacePart    = "workspace.%d.tar"     // files of the workspace, extracted in the VM
+	workspaceList    = "workspace.list"       // size, time and path of every file sent
+	workspaceScript  = "workspace.ps1"        // extracts the parts and builds the delivery
+	workspaceDelta   = "workspace.out.zip"    // delivery: new and changed files
+	workspaceChange  = "workspace.out.list"   // delivery: what changed (C) and what was removed (D)
+	workspaceDeltaN  = "workspace.out.%d.zip" // the same, of gate N of a round (gates.go)
+	workspaceChangeN = "workspace.out.%d.list"
+	workspaceOut     = "workspace.out.tar" // delivery of everything, when the partial one failed
+	workspaceMark    = "workspace.ready"   // written by the VM once the workspace is in place
+	workspaceDone    = "workspace.done"    // written by the VM when the job itself ended
+	fileWeight       = 64 << 10            // cost of creating one file, as if it were bytes
 )
 
 //go:embed workspace.ps1
