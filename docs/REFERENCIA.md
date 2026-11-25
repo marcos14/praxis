@@ -418,6 +418,31 @@ activity.jsonl (ações normalizadas, iguais para Claude e Codex) em data/runs/I
 Segredos são mascarados linha a linha antes da gravação. Execuções anteriores a esta
 versão não têm linha do tempo.
 
+## Recursos do servidor
+
+A página **Recursos** mostra, só para leitura, o que o servidor e cada demanda usam agora,
+com atualização a cada 5 segundos:
+
+- **Servidor:** processador (percentual de todos os núcleos e carga), memória usada e
+  livre, disco do sistema de arquivos da pasta de dados e VMs de demanda ligadas contra o
+  limite (`PRAXIS_MAX_VMS`). Um bloco avisa "Alto" a partir de 75% e "No limite" a partir
+  de 90%.
+- **Última hora:** processador e memória, um ponto a cada 15 segundos. O histórico fica na
+  memória do controlador e recomeça quando ele reinicia.
+- **Consumo por demanda:** containers e VMs de cada demanda em execução, com processador
+  (em núcleos), memória e o disco descartável da VM.
+- **Consumo por imagem:** o mesmo, somado por imagem de VM ou de runner, com a maior
+  instância e uma estimativa de quantas mais cabem na memória livre (reserva de 2 GB para
+  o servidor). Uma VM recém-ligada ainda cresce até a memória da imagem.
+- **Containers em execução:** todos os containers do servidor Docker, inclusive os que não
+  são do Praxis, como uma instância aberta para preparar imagem: eles disputam a mesma
+  memória.
+
+Os números de cada container vêm de `docker stats`; os do servidor, de `/proc`. Cada
+container de etapa ou de verificação é criado com os rótulos `praxis.demand`, `praxis.use`
+(`stage` ou `gate`), `praxis.what` (a etapa ou o nome da verificação) e `praxis.image`, e
+é por eles que o consumo chega à demanda. Qualquer usuário autenticado vê a página.
+
 ## Avisos no Google Chat
 
 Quando uma demanda passa a esperar um humano, o controlador avisa um espaço do Google Chat
@@ -695,7 +720,10 @@ agendada no logon, versão de protocolo 1) o executa e devolve a saída por arqu
 o controlador acompanha ao vivo. Sem trabalho no compartilhamento, como numa instância
 aberta por uma pessoa, o agente encerra sem fazer nada. Com `ssh`, o
 comando roda pela sessão SSH, sem área de trabalho (sessão 0); serve às imagens sem o
-agente de sessão. Uma imagem sem o agente com o canal `session` falha dizendo isso.
+agente de sessão. Uma imagem sem o agente com o canal `session` falha dizendo isso, quando
+o limite de boot (10 min) termina com o Windows respondendo e sem o marcador de pronto. Não
+há espera mais curta: com várias VMs subindo ao mesmo tempo, só o logon da área de trabalho
+leva minutos.
 
 O SSH continua instalado e ativo em todas as imagens: além de canal `ssh`, é o canal de
 supervisão. No canal `session`, se o agente não assumir o trabalho, ou se a etapa estourar
@@ -756,6 +784,7 @@ PRAXIS_VM_IMAGES_DIR=D:/Windows_vm
 | PRAXIS_VM_CONTAINER_IMAGE | dockurr/windows | Imagem do container que hospeda a VM |
 | PRAXIS_VM_CHANNEL | session | `session` (área de trabalho; exige o agente de sessão na imagem) ou `ssh` (sessão 0, para imagens sem o agente) |
 | PRAXIS_VM_HANG_MINUTES | 5 | Minutos sem sinal de vida para declarar a VM travada (canal `session`) |
+| PRAXIS_VM_DISK_CACHE | unsafe | Cache do disco da VM no QEMU. O disco é descartado com a VM, então por padrão nada é forçado para o disco do servidor, o que acelera extração do workspace, boot e build. `none` volta à gravação direta |
 
 **KVM no host do Docker.** As VMs precisam de `/dev/kvm`. Em Linux ele é nativo: basta a
 virtualização ativa na BIOS (`ls /dev/kvm` confirma). Em Windows com Docker Desktop (WSL2)
@@ -768,6 +797,32 @@ docker run --rm --privileged --pid=host alpine nsenter -t 1 -m -- sh -c "test -e
 ~~~
 
 Se o comando não mostrar `/dev/kvm`, a virtualização está desligada na BIOS.
+
+O repositório entra na VM e sai dela como arquivos no compartilhamento, nunca arquivo a
+arquivo pela rede (num repositório de 36 mil arquivos isso custava de 11 a 40 minutos por
+VM):
+
+- **Entrada:** o controlador grava os arquivos em 4 partes (`workspace.0.tar` a
+  `workspace.3.tar`) e a lista `workspace.list` (tamanho, data e caminho de cada arquivo).
+  A VM extrai as 4 partes ao mesmo tempo em C:\w\workspace com o `tar` do Windows, pelo
+  script `workspace.ps1`. O custo está em criar cada arquivo dentro da VM, por isso as
+  partes em paralelo. O repositório do snapshot é criado sem compressão, porque é
+  descartável.
+- **Saída:** a VM compara o que tem com a lista e entrega só o que mudou: os arquivos novos
+  e alterados em `workspace.out.zip` e, em `workspace.out.list`, o que mudou e o que foi
+  removido. Uma etapa que alterou três arquivos devolve três arquivos. Se essa entrega
+  falhar, a VM devolve tudo num `workspace.out.tar` e o controlador espelha.
+- **Desconfiança:** o que vem da VM não é confiável. Nomes que saem do workspace são
+  confinados ou recusados, nada é gravado ou removido através de link, a lista precisa
+  bater com o zip antes de qualquer alteração, e um arquivo cortado não altera nem remove
+  nada. Um trabalho que termina antes de entregar (cancelado, travado) deixa o workspace
+  como estava.
+
+A imagem precisa do `tar.exe` e do PowerShell do Windows (os dois vêm no Windows 10 1803 e
+posteriores).
+
+O controlador registra no log, ao fim de cada VM, a linha "Fases da VM" com o tempo de
+boot, de entrada do workspace, do trabalho com a saída e o total.
 
 As verificações do produto são executadas pelo **cmd**, dentro de C:\w\workspace,
 como um arquivo .cmd: várias linhas são aceitas e o código de saída decide o gate.
@@ -1046,6 +1101,7 @@ aparece enquanto houver diferença.
 | GET | /api/v1/runs/{id}/artifacts/{arquivo} | Baixar evidência autenticada; com `?inline=1`, um print (png, jpg, gif, webp) é exibido no lugar, para a galeria "Imagens da execução" da página da demanda |
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
+| GET | /api/v1/resources | Uso do servidor (processador, memória, disco), histórico da última hora e consumo por demanda, por imagem e por container |
 | GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
 | POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |
 | POST | /api/v1/demands/{id}/retry | Liberar demanda pausada ou retomar com nova sessão |
@@ -1080,7 +1136,9 @@ quando há webhook) e `notify_states`.
 ## Operação
 
 - SQLite WAL e um controlador. Concorrência global de quatro demandas, também limitada
-  pelo produto e pela disponibilidade de contas. Uma conta por etapa simultânea.
+  pelo produto e pela disponibilidade de contas. Uma conta por etapa simultânea. O limite
+  de demandas simultâneas do produto é lido do cadastro atual, não da cópia congelada na
+  demanda: mudar o limite vale também para as demandas que já estão na fila.
 - Faça backup consistente do banco **e de master.key**, ou configure PRAXIS_MASTER_KEY
   como base64 de 32 bytes em um cofre externo. Sem a chave, segredos não são recuperáveis.
 - Containers: uid 1000, sem capabilities/socket Docker, raiz somente leitura,

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"log/slog"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ type Guest interface {
 type Share struct {
 	Root   string
 	Mounts map[string]string
+	Labels []string // docker arguments from UseLabels
 }
 
 // WinVM runs stages and gates inside a disposable Windows VM (dockurr/windows).
@@ -45,6 +47,10 @@ type WinVM struct {
 	// declared hung (PRAXIS_VM_HANG_MINUTES); zero means defaultHang.
 	Hang    time.Duration
 	Screens *ScreenHub // VMs in progress, watchable from the panel (screen.go); nil: none
+	// DiskCache is the QEMU cache mode of the VM disk. The disk is thrown away with the VM,
+	// so by default nothing is flushed to the host ("unsafe"): extracting the workspace,
+	// booting and building write far less often. "none" restores direct I/O.
+	DiskCache string
 	// Channel is how the command reaches the guest: ChannelSSH (default) or ChannelSession.
 	Channel string
 	// Launch boots a VM and returns its command channel. Tests replace it.
@@ -63,10 +69,6 @@ const (
 	// sessionProtocol is the oldest session agent this controller works with.
 	sessionProtocol = 1
 )
-
-// sessionGrace bounds the wait for the session agent once Windows answers on SSH: past it,
-// the image has no agent. The desktop logon usually takes well under a minute after SSH.
-var sessionGrace = 3 * time.Minute
 
 // defaultHang is the default limit for a session job without heartbeat. The heartbeat is
 // written every 5 s; the margin covers a guest starved by a loaded host and a slow share.
@@ -100,8 +102,12 @@ func guestScript(evidence, body string) []byte {
 		"@echo off",
 		"chcp 65001 >nul",
 		"set S=" + guestShare,
-		`robocopy %S%\workspace C:\w\workspace /MIR` + guestCopy,
-		"if errorlevel 8 (echo Falha ao copiar o workspace para a VM. & exit /b 90)",
+		// The workspace travels as one file each way (workspace.go): copying a large
+		// repository file by file through the share takes many minutes, and much longer with
+		// several VMs at once. Without the archive (older controller data) it is mirrored.
+		`if not exist C:\w\workspace mkdir C:\w\workspace`,
+		`if exist %S%\` + workspaceScript + ` (powershell -NoProfile -ExecutionPolicy Bypass -File %S%\` + workspaceScript + ` in || (echo Falha ao extrair o workspace na VM. & exit /b 90)) else (robocopy %S%\workspace C:\w\workspace /MIR` + guestCopy + ` & if errorlevel 8 (echo Falha ao copiar o workspace para a VM. & exit /b 90))`,
+		`copy /y nul %S%\` + workspaceMark + ` >nul`,
 		`robocopy %S%\robo C:\w\robo /MIR` + guestCopy,
 		"if errorlevel 8 (echo Falha ao copiar o robo de testes para a VM. & exit /b 92)",
 		`set "PRAXIS_ROBO=C:\w\robo"`,
@@ -117,8 +123,12 @@ func guestScript(evidence, body string) []byte {
 		body,
 		"set RC=%ERRORLEVEL%",
 		"cd /d C:\\",
-		`robocopy C:\w\workspace %S%\workspace /MIR` + guestCopy,
+		// The archive gets its final name only when complete: the controller never reads half of it.
+		`copy /y nul %S%\` + workspaceDone + ` >nul`,
+		// Only what changed is delivered; when that fails, everything, as one tar.
+		`if exist %S%\` + workspaceScript + ` (powershell -NoProfile -ExecutionPolicy Bypass -File %S%\` + workspaceScript + ` out || (tar -cf %S%\` + workspaceOut + `.tmp -C C:\w\workspace . && move /y %S%\` + workspaceOut + `.tmp %S%\` + workspaceOut + ` >nul)) else (robocopy C:\w\workspace %S%\workspace /MIR` + guestCopy + `)`,
 		"if errorlevel 8 (echo Falha ao devolver o workspace da VM. & exit /b 91)",
+		`if exist %S%\` + workspaceScript + ` if not exist %S%\` + workspaceDelta + ` if not exist %S%\` + workspaceOut + ` (echo Falha ao devolver o workspace da VM. & exit /b 91)`,
 		"exit /b %RC%",
 		"",
 	}
@@ -224,7 +234,9 @@ func (w *WinVM) launch(ctx context.Context, name, image string, share Share) (Gu
 	args := []string{"run", "-d", "--name", name, "--label", "praxis.instance=" + w.Instance,
 		"--device", "/dev/kvm", "--device", "/dev/net/tun", "--cap-add", "NET_ADMIN",
 		"--env", "PRAXIS_IMAGE=" + image, "--env", "DISK_FMT=qcow2",
+		"--env", "DISK_CACHE=" + w.diskCache(), "--env", "DISK_IO=" + map[bool]string{true: "native", false: "threads"}[w.diskCache() == "none" || w.diskCache() == "directsync"],
 		"--mount", "type=bind,source=" + w.ImagesDir + ",target=/images,readonly"}
+	args = append(args, share.Labels...)
 	if w.Network != "" {
 		args = append(args, "--network", w.Network)
 	} else {
@@ -267,6 +279,13 @@ func (w *WinVM) launch(ctx context.Context, name, image string, share Share) (Gu
 		return nil, nil, err
 	}
 	return guest, func() { guest.Close(); cleanup() }, nil
+}
+
+func (w *WinVM) diskCache() string {
+	if w.DiskCache == "" {
+		return "unsafe"
+	}
+	return w.DiskCache
 }
 
 func (w *WinVM) bootLimit() time.Duration {
@@ -324,11 +343,14 @@ func (w *WinVM) awaitSession(ctx context.Context, name, dir string) error {
 		if up.IsZero() && w.sshUp(ctx, name) {
 			up = time.Now()
 		}
-		if !up.IsZero() && time.Since(up) > sessionGrace {
-			return fmt.Errorf("a imagem não tem o agente de sessão: o Windows respondeu, mas o marcador de pronto (session.ready) não apareceu em %s; prepare a imagem com o prepare-runner.cmd atual ou use PRAXIS_VM_CHANNEL=ssh", sessionGrace)
-		}
 		select {
 		case <-ctx.Done():
+			// Windows answering on SSH without the marker points to an image without the agent.
+			// There is no shorter wait for that: with several VMs booting at once the desktop
+			// logon alone takes minutes after SSH is up.
+			if ctx.Err() == context.DeadlineExceeded && !up.IsZero() {
+				return fmt.Errorf("a imagem não tem o agente de sessão: o Windows respondeu há %s, mas o marcador de pronto (session.ready) não apareceu no limite de boot de %s; prepare a imagem com o prepare-runner.cmd atual ou use PRAXIS_VM_CHANNEL=ssh. Se a imagem tem o agente, o servidor está sobrecarregado: reduza as VMs simultâneas", time.Since(up).Round(time.Second), boot)
+			}
 			if ctx.Err() == context.DeadlineExceeded {
 				return fmt.Errorf("o marcador de pronto do agente de sessão (session.ready) não apareceu em %s: a VM não concluiu o boot ou a imagem não tem o agente de sessão", boot)
 			}
@@ -613,6 +635,7 @@ func (w *WinVM) run(ctx context.Context, name, image string, share Share, limit 
 			}
 		}
 	}
+	started := time.Now()
 	guest, cleanup, err := launch(ctx, name, image, share)
 	if err != nil {
 		return err
@@ -624,6 +647,33 @@ func (w *WinVM) run(ctx context.Context, name, image string, share Share, limit 
 			return diagnosed(parent, s, out, err)
 		}
 	}
+	// Where the time of a VM job goes: boot, workspace in, the job itself and workspace out.
+	ready := time.Now()
+	defer func() {
+		at := func(file string) time.Time {
+			if info, err := os.Stat(filepath.Join(share.Root, file)); err == nil {
+				return info.ModTime()
+			}
+			return time.Time{}
+		}
+		// The list of the delivery is written straight to the share; the zip keeps the time of
+		// the copy made inside the VM, on the clock and time zone of the guest.
+		in, done, back, end := at(workspaceMark), at(workspaceDone), at(workspaceChange), time.Now()
+		if back.IsZero() {
+			back = at(workspaceOut)
+		}
+		phases := []any{"vm", name, "boot", ready.Sub(started).Round(time.Second).String()}
+		if !in.IsZero() {
+			phases = append(phases, "workspace_entrada", in.Sub(ready).Round(time.Second).String())
+			if !done.IsZero() {
+				phases = append(phases, "trabalho", done.Sub(in).Round(time.Second).String())
+				if !back.IsZero() {
+					phases = append(phases, "workspace_saida", back.Sub(done).Round(time.Second).String())
+				}
+			}
+		}
+		slog.Info("Fases da VM", append(phases, "total", end.Sub(started).Round(time.Second).String())...)
+	}()
 	if limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)
@@ -703,14 +753,20 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 	if err = writeSetup(control, r.Demand.Product); err != nil {
 		return Result{}, err
 	}
-	share := Share{Root: control, Mounts: map[string]string{"workspace": r.Workspace, "input:ro": in, "output": out, "auth": auth}}
+	share := Share{Root: control, Mounts: map[string]string{"workspace": r.Workspace, "input:ro": in, "output": out, "auth": auth}, Labels: UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.VMImage)}
 	stream, err := newRunStream(root, r.secrets())
 	if err != nil {
 		return Result{}, err
 	}
 	name := "praxis-" + w.Instance + "-vm-" + r.Run.ID
 	defer w.watchScreen(name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
+	if err = sendWorkspace(ctx, control, r.Workspace); err != nil {
+		return Result{}, err
+	}
 	err = w.run(ctx, name, r.Demand.Product.VMImage, share, 0, stream)
+	if back := returnWorkspace(control, r.Workspace); back != nil && err == nil {
+		err = back
+	}
 	return collect(root, out, auth, stream, err, r)
 }
 
@@ -736,11 +792,17 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 		if err == nil {
 			err = writeSetup(control, demand.Product)
 		}
+		if err == nil {
+			err = sendWorkspace(ctx, control, workspace)
+		}
 	}
 	stream := NewStream(TestEnvFrom(ctx).Values(), live)
 	if err == nil {
 		defer w.watchScreen("praxis-"+w.Instance+"-vm-check-"+id, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
-		err = w.run(ctx, "praxis-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}}, time.Duration(c.TimeoutSeconds)*time.Second, stream)
+		err = w.run(ctx, "praxis-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}, Labels: UseLabels(demand.ID, "gate", c.Name, demand.Product.VMImage)}, time.Duration(c.TimeoutSeconds)*time.Second, stream)
+		if back := returnWorkspace(control, workspace); back != nil && err == nil {
+			err = back
+		}
 	}
 	stream.Close()
 	result.Passed = err == nil

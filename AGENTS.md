@@ -222,10 +222,14 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     tempo do cadastro chegam a uma demanda existente só pela ação humana `limits`: copia o
     limite da etapa e o de cada verificação de mesmo nome para o snapshot da demanda, nada
     mais (comandos, verificações e ciclos continuam congelados), grava evento com o autor e
-    retoma a demanda parada por falha. Pendente: os limites da verificação e da etapa
-    contam a cópia do repositório para dentro e para fora da VM, que é feita arquivo a
-    arquivo e domina o tempo em repositório grande (opções: arquivo único extraído na VM,
-    uma VM para todos os gates da rodada, escopo parcial por produto).
+    retoma a demanda parada por falha. Os limites da verificação e da etapa contam a
+    transferência do repositório para dentro e para fora da VM. Em 2026-11-25 ela deixou de
+    ser arquivo a arquivo (robocopy pelo compartilhamento: 11 min por VM no ERP e 40 min
+    com três VMs ao mesmo tempo): entra em 4 partes tar extraídas em paralelo e volta só o
+    que mudou, num zip com a lista de alterados e removidos (internal/runner/workspace.go
+    e workspace.ps1); o controlador desconfia do que vem da VM. O disco da VM usa cache
+    de escrita (PRAXIS_VM_DISK_CACHE) e o snapshot é criado sem compressão. Continuam em aberto: uma VM para todos os gates da rodada e
+    escopo parcial por produto.
 24. 2026-11-22: tipo de demanda e aprovação humana da proposta, em três fases (todas
     implementadas; veja o fim do item). Pedido do proprietário:
     - Na criação, a demanda informa o tipo: correção (bug, as chamadas N3) ou melhoria

@@ -399,7 +399,9 @@ func (e *Engine) Tick(ctx context.Context) {
 				vms++
 			}
 		}
-		if count >= d.Product.MaxConcurrent || (d.Product.Windows() && vms >= e.MaxVMs) {
+		// The limit is the one registered now, not the one frozen in the demand: raising it
+		// lets the demands already queued start.
+		if count >= p.MaxConcurrent || (d.Product.Windows() && vms >= e.MaxVMs) {
 			continue
 		}
 		var agent core.Agent

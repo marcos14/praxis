@@ -202,7 +202,10 @@ func Snapshot(ctx context.Context, workspace, base, sha, dest string) (string, e
 	// Windows VM, on another file system), where inode, ctime and the nanoseconds no longer
 	// match; with the full check every git status or diff of the harness reads all the files
 	// again (34 thousand files: over 100 s per command, under 1 s with size and mtime only).
-	for _, off := range []string{"gc.auto=0", "maintenance.auto=false", "core.checkStat=minimal"} {
+	// No compression: the repository of a snapshot is disposable and travels as one file, so
+	// the processor time is worth more than the space (a product of 2 GB with binaries: add
+	// and repack go from 128 s to 54 s; the folder grows 0.7 GB).
+	for _, off := range []string{"gc.auto=0", "maintenance.auto=false", "core.checkStat=minimal", "core.compression=0", "pack.compression=0"} {
 		key, value, _ := strings.Cut(off, "=")
 		if _, err = Run(ctx, dest, "", "", nil, "config", key, value); err != nil {
 			return "", err

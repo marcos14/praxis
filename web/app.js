@@ -23,6 +23,7 @@ const icons = {
  edit:'<path d="m16 3 5 5-12 12-6 1 1-6L16 3Zm-3 3 5 5"/>',
  file:'<path d="M14 3H5v18h14V8l-5-5Zm0 0v5h5M8 13h8M8 17h5"/>',
  eye:'<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+ gauge:'<path d="M4 18a9 9 0 1 1 16 0"/><path d="m12 14 4-5"/><circle cx="12" cy="14" r="1.4"/>',
  team:'<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.2c2.6.4 4.5 2.7 4.5 5.8"/>',
  terminal:'<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3m5.5 0H17"/>',
  message:'<path d="M4 5h16v11H9l-5 4V5Z"/>',
@@ -130,14 +131,14 @@ async function refresh(){
   }catch(err){toast(err.message)}finally{refreshBusy=false}
 }
 function render(){
-  const pageTitle=state.detail?'Detalhes da demanda':({overview:'Visão geral',board:'Quadro',demands:'Demandas',team:'Time',products:'Produtos',agents:'Agentes',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Visão geral');
-  const links=[['overview','grid','Visão geral'],['board','columns','Quadro'],['demands','list','Demandas'],['team','team','Time'],['products','box','Produtos'],['agents','bot','Agentes'],['integrations','plug','Integrações'],['users','user','Usuários']].filter(([p])=>!pagePerms[p]||can(pagePerms[p]));
+  const pageTitle=state.detail?'Detalhes da demanda':({overview:'Visão geral',board:'Quadro',demands:'Demandas',team:'Time',resources:'Recursos',products:'Produtos',agents:'Agentes',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Visão geral');
+  const links=[['overview','grid','Visão geral'],['board','columns','Quadro'],['demands','list','Demandas'],['team','team','Time'],['resources','gauge','Recursos'],['products','box','Produtos'],['agents','bot','Agentes'],['integrations','plug','Integrações'],['users','user','Usuários']].filter(([p])=>!pagePerms[p]||can(pagePerms[p]));
   const u=state.user;
   $('#app').innerHTML=`<div class="shell"><aside class="sidebar">${brand()}<div class="nav-label">Espaço de trabalho</div><nav>${links.map(([p,i,n])=>`<a class="nav-link ${state.page===p?'active':''}" href="#/${p}">${icon(i)}${n}</a>`).join('')}</nav><div class="side-bottom"><div class="side-note">${icon('shield')}<strong>Independência em cada etapa</strong>O aceite final continua com você, no pull request.</div><div class="user-panel"><span class="avatar">${esc(u.name.slice(0,2).toUpperCase())}</span><div class="user-info"><div class="user-name" title="${esc(u.email||u.name)}">${esc(u.name)}</div><div class="user-role">${esc(u.role_name||u.role)}${u.kind==='key'?' · chave de acesso':''}</div>${u.kind==='user'?'<button type="button" class="user-action" id="change-password">Trocar senha</button>':''}</div><button class="logout" id="logout" title="Sair" aria-label="Sair">${icon('logout')}</button></div></div></aside><main class="main"><header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content" id="content"></div></main></div>`;
   $('#logout').onclick=logout;
   if($('#change-password'))$('#change-password').onclick=passwordForm;
   const allowed=p=>state.page===p&&can(pagePerms[p]);
-  if(state.detail)detailView();else if(state.page==='board')boardView();else if(state.page==='team')teamView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else overviewView();
+  if(state.detail)detailView();else if(state.page==='board')boardView();else if(state.page==='team')teamView();else if(state.page==='resources')resourcesView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else overviewView();
 }
 function head(title,subtitle,button=''){return `<div class="page-head"><div><h1>${title}</h1><p>${subtitle}</p></div>${button}</div>`;}
 function newDemandButton(){return can('demands.create')?`<button class="btn primary" data-new-demand>${icon('plus')}Nova demanda</button>`:'';}
@@ -844,7 +845,7 @@ function bindAttachment(root,d,done){
   });
 }
 // Live view: read-only polling of /team and /runs/{id}/activity. Nothing here controls an execution.
-const live={team:null,teamHTML:'',runs:{},viewing:null,card:null,cardHTML:'',skew:0,busy:false};
+const live={resources:null,resourcesHTML:'',resourcesAt:0,team:null,teamHTML:'',runs:{},viewing:null,card:null,cardHTML:'',skew:0,busy:false};
 const harnessNames={claude:'Claude Code',codex:'Codex'};
 const kindNames={unit:'Testes unitários',api:'API',browser:'Navegação',build:'Build',integration:'Integração'};
 const kindIcons={text:'message',command:'terminal',file:'file',tool:'search',result:'check',error:'alert',info:'info',gate:'shield'};
@@ -909,6 +910,59 @@ function drawTeam(){
   const board=$('#team-board');if(!board)return;
   const html=teamBoard();if(html===live.teamHTML)return;
   live.teamHTML=html;board.innerHTML=html;bindTeam();
+}
+// Resources: what the server and each running container use now. Read-only polling of /resources.
+const gb=n=>(n/2**30).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' GB';
+const size=n=>n>=2**30*0.1?gb(n):Math.round(n/2**20).toLocaleString('pt-BR')+' MB';
+const pct=n=>(n||0).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%';
+const cores=n=>((n||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});
+const level=p=>p>=90?'high':p>=75?'warm':'';
+function meter(label,percent,main,foot,plain){
+  const l=plain?'':level(percent);
+  return `<div class="stat res-stat"><div class="stat-top"><span>${label}</span>${l?`<span class="res-flag ${l}">${icon('info')}${l==='high'?'No limite':'Alto'}</span>`:''}</div><div class="stat-number">${main}</div><progress class="res-meter ${l}" max="100" value="${Math.min(100,Math.max(0,percent)).toFixed(1)}"></progress><div class="stat-foot">${foot}</div></div>`;
+}
+// One measure per chart, always on the same 0-100% scale. Each sample has its own hover target.
+function trend(title,points,key){
+  const W=560,H=120,L=34,R=8,T=8,B=20,w=W-L-R,h=H-T-B;
+  if(points.length<2)return `<div class="res-chart"><h3>${title}</h3><p class="small muted">Ainda sem histórico: a primeira hora se forma com o controlador ligado.</p></div>`;
+  const x=i=>L+w*i/(points.length-1),y=v=>T+h*(1-Math.min(100,Math.max(0,v))/100);
+  const line=points.map((p,i)=>`${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
+  const grid=[0,50,100].map(v=>`<line class="res-grid" x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}"/><text class="res-axis" x="${L-6}" y="${y(v)+4}" text-anchor="end">${v}%</text>`).join('');
+  const step=w/(points.length-1);
+  const hits=points.map((p,i)=>`<g class="res-hit"><rect x="${(x(i)-step/2).toFixed(1)}" y="${T}" width="${step.toFixed(1)}" height="${h}"/><circle cx="${x(i).toFixed(1)}" cy="${y(p[key]).toFixed(1)}" r="4"/><title>${new Date(p.at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})} · ${pct(p[key])}</title></g>`).join('');
+  const time=i=>new Date(points[i].at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  return `<div class="res-chart"><h3>${title}<span>agora ${pct(points[points.length-1][key])}</span></h3><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${title}, de ${time(0)} a ${time(points.length-1)}">${grid}<polyline class="res-line" points="${line}"/>${hits}<text class="res-axis" x="${L}" y="${H-4}">${time(0)}</text><text class="res-axis" x="${W-R}" y="${H-4}" text-anchor="end">${time(points.length-1)}</text></svg></div>`;
+}
+const useNames={stage:'Etapa',gate:'Verificação'};
+function resourcesBoard(){
+  const r=live.resources;
+  if(!r)return `<section class="panel"><div class="empty"><div class="empty-icon">${icon('gauge')}</div><h3>Medindo o servidor…</h3></div></section>`;
+  const note=r.note?`<p class="form-hint">${esc(r.note)}</p>`:'';
+  const h=r.host||{},lim=r.limits||{};
+  if(!h.mem_total)return note||`<section class="panel"><div class="empty"><h3>Sem medição disponível.</h3></div></section>`;
+  const used=h.mem_total-h.mem_available,memP=100*used/h.mem_total,diskUsed=h.disk_total-h.disk_free,diskP=h.disk_total?100*diskUsed/h.disk_total:0;
+  const tiles=`<div class="stats">`+
+    meter('Processador',h.cpu_percent,pct(h.cpu_percent),`${h.cores} núcleos · carga ${h.load1.toLocaleString('pt-BR')} (1 min)`)+
+    meter('Memória',memP,gb(used),`de ${gb(h.mem_total)} · ${gb(h.mem_available)} livres`)+
+    (h.disk_total?meter('Disco dos dados',diskP,gb(diskUsed),`de ${gb(h.disk_total)} · ${gb(h.disk_free)} livres`):`<div class="stat res-stat"><div class="stat-top"><span>Disco dos dados</span></div><div class="stat-number">—</div><div class="stat-foot">Sem medição neste sistema</div></div>`)+
+    meter('VMs de demanda',lim.max_vms?100*lim.vms/lim.max_vms:0,`${lim.vms||0} de ${lim.max_vms||0}`,`${lim.active||0} demanda(s) em execução · limite geral ${lim.max_concurrent||0}`,true)+`</div>`;
+  const charts=`<section class="panel"><div class="panel-head"><h2>Última hora</h2><span class="pill">a cada 15 s</span></div><div class="panel-body res-charts">${trend('Processador',r.history||[],'cpu_percent')}${trend('Memória',r.history||[],'mem_percent')}</div></section>`;
+  const empty=text=>`<div class="panel-body"><p class="small muted">${text}</p></div>`;
+  const demands=`<section class="panel"><div class="panel-head"><h2>Consumo por demanda<span class="count">${r.demands.length}</span></h2></div>`+(r.demands.length?`<div class="table-wrap"><table><thead><tr><th>Demanda</th><th>Etapa</th><th class="num">Containers</th><th class="num">Núcleos em uso</th><th class="num">Memória</th><th class="num">Disco da VM</th></tr></thead><tbody>${r.demands.map(d=>`<tr><td><a class="demand-title" href="#/demands/${esc(d.id)}">${esc(d.title||d.id)}</a><div class="small muted">${esc(d.product||'')}</div></td><td>${esc(stageNames[d.stage]||d.stage||'')}</td><td class="num">${d.containers}</td><td class="num">${cores(d.cpu_percent)}</td><td class="num">${size(d.memory)}</td><td class="num">${d.disk?size(d.disk):'—'}</td></tr>`).join('')}</tbody></table></div>`:empty('Nenhuma demanda com container ou VM em execução agora.'))+`</section>`;
+  const images=`<section class="panel"><div class="panel-head"><h2>Consumo por imagem<span class="count">${r.images.length}</span></h2></div>`+(r.images.length?`<div class="table-wrap"><table><thead><tr><th>Imagem</th><th class="num">Em uso</th><th class="num">Núcleos em uso</th><th class="num">Memória total</th><th class="num">Maior instância</th><th class="num">Disco das VMs</th><th class="num">Cabem mais</th></tr></thead><tbody>${r.images.map(i=>`<tr><td class="mono">${esc(i.image)}</td><td class="num">${i.containers}</td><td class="num">${cores(i.cpu_percent)}</td><td class="num">${size(i.memory)}</td><td class="num">${size(i.largest)}</td><td class="num">${i.disk?size(i.disk):'—'}</td><td class="num">${i.largest?`cerca de ${i.fits}`:'—'}</td></tr>`).join('')}</tbody></table></div><p class="team-foot res-foot">“Cabem mais” é uma estimativa pela memória livre, reservando 2 GB para o servidor, com base na instância que mais usa agora. Uma VM recém-ligada ainda cresce até a memória da imagem.</p>`:empty('Nenhuma imagem em uso por demandas agora.'))+`</section>`;
+  const kinds={demand:'Demanda',controller:'Controlador',other:'Fora do Praxis'};
+  const containers=`<section class="panel"><div class="panel-head"><h2>Containers em execução<span class="count">${r.containers.length}</span></h2></div>`+(r.containers.length?`<div class="table-wrap"><table><thead><tr><th>Container</th><th>Origem</th><th>O que executa</th><th class="num">Núcleos em uso</th><th class="num">Memória</th><th class="num">Disco da VM</th><th>Ligado há</th></tr></thead><tbody>${r.containers.map(c=>`<tr><td class="mono">${esc(c.name)}<div class="small muted">${esc(c.runs&&c.runs!==c.image?c.runs+' · '+c.image:c.image)}</div></td><td><span class="tag ${c.kind==='other'?'approval':'perm'}">${kinds[c.kind]||esc(c.kind)}</span></td><td>${c.kind==='demand'?`${esc(useNames[c.use]||'')}${c.what?': '+esc(c.use==='stage'?stageNames[c.what]||c.what:c.what):''}<div class="small muted">${c.demand_id?`<a href="#/demands/${esc(c.demand_id)}">${esc(c.demand||c.demand_id)}</a>`:''}</div>`:'—'}</td><td class="num">${cores(c.cpu_percent)}</td><td class="num">${size(c.memory)}</td><td class="num">${c.disk?size(c.disk):'—'}</td><td class="nowrap"><span data-since="${esc(c.since)}"></span></td></tr>`).join('')}</tbody></table></div><p class="team-foot res-foot">Containers “Fora do Praxis” usam o mesmo servidor e contam na memória e no processador, como instâncias abertas para preparar imagens.</p>`:empty('Nenhum container em execução.'))+`</section>`;
+  return note+tiles+charts+demands+images+containers;
+}
+function resourcesView(){
+  live.resourcesHTML=resourcesBoard();
+  $('#content').innerHTML=head('Recursos','O que o servidor e cada demanda estão usando agora. Atualização automática a cada 5 segundos.')+`<div id="resources-board">${live.resourcesHTML}</div>`;
+  live.resourcesAt=0;livePoll();
+}
+function drawResources(){
+  const board=$('#resources-board');if(!board)return;
+  const html=resourcesBoard();if(html===live.resourcesHTML)return;
+  live.resourcesHTML=html;board.innerHTML=html;
 }
 // Events with the same ref (start and end of one action) are shown as a single line.
 function mergeActivity(c,e){
@@ -1001,6 +1055,7 @@ async function livePoll(){
     const detail=state.detail,watchTeam=(state.page==='team'&&!detail)||detail?.demand.status==='running';
     if(watchTeam){const t=await request('/team');live.skew=Date.parse(t.now)-Date.now();live.team=t;}
     if(state.page==='team'&&!detail)drawTeam();
+    if(state.page==='resources'&&!detail&&Date.now()-live.resourcesAt>=5000){live.resourcesAt=Date.now();live.resources=await request('/resources');drawResources();}
     if(detail){
       for(const id of new Set($$('[data-live]').map(b=>b.dataset.live)))await refreshActivity(id);
       $$('.live-gate').forEach(el=>{const g=live.team?.gates.find(x=>x.demand_id===detail.demand.id);if(g){el.innerHTML=gateCard(g);$$('.gate-lines',el).forEach(p=>p.scrollTop=p.scrollHeight)}});

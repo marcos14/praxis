@@ -182,8 +182,10 @@ da plataforma) só carrega dentro da plataforma: diga isso no relatório.
 - Canal padrão `session`: o gate roda na área de trabalho do usuário logado, então
   programas com janela aparecem e testes de tela funcionam. No canal `ssh` (configuração
   do controlador) não há área de trabalho.
-- O workspace é copiado para a VM arquivo a arquivo (`robocopy /MIR`) no início e copiado
-  de volta no fim; isso conta no tempo do gate (seção 5).
+- O workspace vai para a VM em arquivos tar extraídos em `C:\w\workspace`, e no fim só o
+  que mudou volta; isso conta no tempo do gate (seção 5), mas custa pouco mesmo em
+  repositório grande. A imagem precisa do `tar.exe` e do PowerShell do Windows (presentes
+  no Windows 10 1803 e posteriores).
 
 Fatos da imagem Delphi 12 usada na validação da plataforma (confira na sua imagem; outra
 versão do Delphi muda o caminho):

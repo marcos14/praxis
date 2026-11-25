@@ -9,6 +9,7 @@ import (
 	"github.com/marcos14/praxis/internal/engine"
 	"github.com/marcos14/praxis/internal/forge"
 	"github.com/marcos14/praxis/internal/gitops"
+	"github.com/marcos14/praxis/internal/monitor"
 	"github.com/marcos14/praxis/internal/notify"
 	"github.com/marcos14/praxis/internal/runner"
 	"github.com/marcos14/praxis/internal/security"
@@ -104,6 +105,11 @@ func run() error {
 	docker.Screens = screens // and the browser of web products in Linux containers
 	vm := &runner.WinVM{Root: root, HostRoot: docker.HostRoot, Instance: docker.Instance, ImagesDir: os.Getenv("PRAXIS_VM_IMAGES_DIR"), Image: env("PRAXIS_VM_CONTAINER_IMAGE", "dockurr/windows"), Network: os.Getenv("PRAXIS_VM_NETWORK"), User: env("PRAXIS_VM_USER", "Docker"), Password: env("PRAXIS_VM_PASSWORD", "admin"), Channel: channel, Screens: screens}
 	// A session job whose heartbeat stops for this long is a hung VM (session channel only).
+	// The disk of a VM is disposable: its writes are not flushed to the host unless asked.
+	vm.DiskCache = os.Getenv("PRAXIS_VM_DISK_CACHE")
+	if !core.Contains([]string{"", "unsafe", "writeback", "none", "directsync"}, vm.DiskCache) {
+		return errors.New("PRAXIS_VM_DISK_CACHE deve ser unsafe, writeback, none ou directsync")
+	}
 	if n, err := strconv.Atoi(os.Getenv("PRAXIS_VM_HANG_MINUTES")); err == nil && n > 0 {
 		vm.Hang = time.Duration(n) * time.Minute
 	}
@@ -148,7 +154,10 @@ func run() error {
 	}()
 	address := env("PRAXIS_ADDR", "127.0.0.1:8095")
 	public := env("PRAXIS_PUBLIC_URL", "http://localhost:8095")
-	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler(), Screens: screens}
+	// What the server and each container use now, for the resources page (read-only).
+	usage := &monitor.Monitor{Root: root, Instance: docker.Instance}
+	go usage.Run(ctx)
+	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler(), Screens: screens, Monitor: usage}
 	server := &http.Server{Addr: address, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
 	errs := make(chan error, 1)
 	go func() { slog.Info("Interface disponível", "url", public); errs <- server.ListenAndServe() }()

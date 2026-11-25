@@ -10,6 +10,7 @@ import (
 	"github.com/marcos14/praxis/internal/engine"
 	"github.com/marcos14/praxis/internal/forge"
 	"github.com/marcos14/praxis/internal/gitops"
+	"github.com/marcos14/praxis/internal/monitor"
 	"github.com/marcos14/praxis/internal/notify"
 	"github.com/marcos14/praxis/internal/runner"
 	"github.com/marcos14/praxis/internal/security"
@@ -32,6 +33,7 @@ type Server struct {
 	PublicURL string
 	Web       http.Handler
 	Screens   *runner.ScreenHub // Windows VMs in progress, watchable from the panel; nil: none
+	Monitor   *monitor.Monitor  // server and container consumption; nil: not measured
 	loginMu   sync.Mutex
 	attempts  map[string][]time.Time
 }
@@ -103,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/runs/{id}/artifacts/{path...}", s.auth("", http.HandlerFunc(s.artifact)))
 	m.Handle("GET /api/v1/runs/{id}/activity", s.auth("", http.HandlerFunc(s.activity)))
 	m.Handle("GET /api/v1/team", s.auth("", http.HandlerFunc(s.team)))
+	m.Handle("GET /api/v1/resources", s.auth("", http.HandlerFunc(s.resources)))
 	m.Handle("GET /api/v1/screens/{id}/frame", s.auth(core.PermScreen, http.HandlerFunc(s.screenFrame)))
 	m.Handle("POST /api/v1/demands/{id}/{action}", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.control)))
 	m.Handle("GET /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.tokens)))

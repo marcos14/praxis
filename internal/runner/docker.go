@@ -86,8 +86,30 @@ func accessible(dir string) error {
 		return nil
 	})
 }
-func (d *Docker) container(ctx context.Context, name, image string, mounts map[string]string, env []string, secret TestEnv, args []string, input string, out io.Writer) error {
+// Labels that say what a container of this instance is running; the resources view reads them.
+const (
+	LabelInstance = "praxis.instance"
+	LabelDemand   = "praxis.demand"
+	LabelUse      = "praxis.use"   // stage or gate
+	LabelWhat     = "praxis.what"  // the stage, or the name of the check
+	LabelImage    = "praxis.image" // runner image or VM image of the product
+)
+
+// UseLabels returns the docker arguments that tag a container with the demand it serves.
+func UseLabels(demandID, use, what, image string) []string {
+	clean := func(v string) string {
+		return strings.Map(func(r rune) rune {
+			if r < ' ' || r == 0x7f {
+				return ' '
+			}
+			return r
+		}, v)
+	}
+	return []string{"--label", LabelDemand + "=" + demandID, "--label", LabelUse + "=" + use, "--label", LabelWhat + "=" + clean(what), "--label", LabelImage + "=" + clean(image)}
+}
+func (d *Docker) container(ctx context.Context, name, image string, labels []string, mounts map[string]string, env []string, secret TestEnv, args []string, input string, out io.Writer) error {
 	create := []string{"create", "--name", name, "--label", "praxis.instance=" + d.Instance, "--init", "--user", "1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256", "--memory=4g", "--cpus=2", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=1g", "--tmpfs", "/home/agent:rw,nosuid,uid=1000,gid=1000,mode=0700,size=512m", "--workdir", "/workspace", "-i", "--env", "HOME=/home/agent", "--env", "GIT_CONFIG_COUNT=1", "--env", "GIT_CONFIG_KEY_0=safe.directory", "--env", "GIT_CONFIG_VALUE_0=/workspace"}
+	create = append(create, labels...)
 	for target, source := range mounts {
 		host, err := d.host(source)
 		if err != nil {
@@ -167,7 +189,7 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	err = d.container(ctx, name, r.Demand.Product.RunnerImage, map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth, navegadorMount + ":ro": kit}, env, r.testEnv, []string{"node", "/opt/praxis/adapter.mjs"}, "", stream)
+	err = d.container(ctx, name, r.Demand.Product.RunnerImage, UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.RunnerImage), map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth, navegadorMount + ":ro": kit}, env, r.testEnv, []string{"node", "/opt/praxis/adapter.mjs"}, "", stream)
 	return collect(root, out, auth, stream, err, r)
 }
 func (d *Docker) Check(parent context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
@@ -192,7 +214,7 @@ func (d *Docker) Check(parent context.Context, demand core.Demand, workspace str
 	}
 	err := writeNavegador(kit)
 	if err == nil {
-		err = d.container(ctx, name, demand.Product.RunnerImage, map[string]string{"/workspace": workspace, navegadorMount + ":ro": kit}, vars, env, []string{"/bin/sh", "-lc", c.Command}, "", stream)
+		err = d.container(ctx, name, demand.Product.RunnerImage, UseLabels(demand.ID, "gate", c.Name, demand.Product.RunnerImage), map[string]string{"/workspace": workspace, navegadorMount + ":ro": kit}, vars, env, []string{"/bin/sh", "-lc", c.Command}, "", stream)
 	}
 	if err != nil && ctx.Err() != nil {
 		err = limitError(parent, ctx, limit, err)
