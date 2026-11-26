@@ -638,59 +638,358 @@ func TestWindowsVMRobo(t *testing.T) {
 	t.Fatal("no live progress")
 }
 
-// Sources of consultation in a real VM (decision 31, phase 3), with the VM of the demand kept:
-// the first stage receives the source in C:\w\fontes\<slug> (the guest prints how long it took),
-// the second keeps it, a new commit sends it again. The invalid key ends the agent without
-// consuming any account; the stage still delivers its workspace, so the VM is kept.
+// lookSources is the setup command of the stages of the source tests: it runs in the job right
+// after fontes.ps1 and before the agent, and tells what the guest holds in C:\w\fontes and
+// whether a part of a source is still in the share.
+const lookSources = `echo == fontes na VM
+if exist C:\w\fontes (dir /b C:\w\fontes) else (echo sem C:\w\fontes)
+for /d %%F in (C:\w\fontes\*) do for /f %%N in ('dir /s /b /a-d "%%F" ^| find /c /v ""') do echo FONTE %%~nxF: %%N arquivos
+if exist %S%\fonte.*.tar (echo PARTES NO COMPARTILHAMENTO) else (echo SEM PARTES NO COMPARTILHAMENTO)
+if exist "C:\w\fontes\erp\leia me.txt" for /f "usebackq delims=" %%L in ("C:\w\fontes\erp\leia me.txt") do echo LEIAME=%%L
+if exist C:\w\fontes\erp\regras\r000.pas for /f "usebackq delims=" %%L in ("C:\w\fontes\erp\regras\r000.pas") do echo R000=%%L
+if exist C:\w\fontes\erp\antigo.txt echo ANTIGO PRESENTE
+if exist "C:\w\fontes\erp\módulo fiscal\cálculo do imposto.pas" echo ACENTO PRESENTE`
+
+// sourceStage runs one stage of the source tests in w: the agent is launched with an invalid key,
+// which ends it without consuming any account; the stage still delivers its workspace, so a kept
+// VM stays. setup runs before the agent (lookSources). Nothing of a source may come back with
+// the workspace. Returns run.log.
+func sourceStage(t *testing.T, w *WinVM, root string, demand core.Demand, id, setup string, sources ...SourceCopy) string {
+	t.Helper()
+	workspace := filepath.Join(root, "runs", id, "workspace")
+	gitInit(t, workspace)
+	os.WriteFile(filepath.Join(workspace, "programa.pas"), []byte("program Exemplo;\r\n"), 0600)
+	if setup != "" {
+		demand.Product.SetupCommand = setup + "\nexit /b 0"
+	}
+	r := Request{Demand: demand, Run: core.Run{ID: id, Stage: core.Analysis}, Agent: core.Agent{Harness: "claude", AuthMode: "api_key"}, Credential: "sk-invalid-key-for-launch-test", Workspace: workspace, Prompt: `Liste C:\w\fontes e responda apenas com o parecer.`, Sources: sources}
+	start := time.Now()
+	_, err := w.Execute(context.Background(), r)
+	b, _ := os.ReadFile(filepath.Join(root, "runs", id, "run.log"))
+	log := string(b)
+	t.Logf("%s (%s): %v\n%s", id, time.Since(start).Round(time.Second), err, log)
+	if strings.Contains(log, "Falha ao preparar") || strings.Contains(fmt.Sprint(err), "fonte de consulta") {
+		t.Fatal(id + ": source not delivered")
+	}
+	if strings.Contains(log, "recomeça numa VM nova") {
+		t.Fatal(id + ": the kept VM was replaced")
+	}
+	filepath.WalkDir(workspace, func(p string, d os.DirEntry, err error) error {
+		if err == nil && (d.Name() == "regras" || d.Name() == "leia me.txt" || d.Name() == "contrato" || d.Name() == "fontes") {
+			t.Fatal(id + ": a source came back with the workspace: " + p)
+		}
+		return nil
+	})
+	return log
+}
+
+// gitInit makes dir a repository, as the snapshot of a stage or gate is: a kept VM asks git
+// which of the files it holds are ignored.
+func gitInit(t *testing.T, dir string) {
+	t.Helper()
+	os.MkdirAll(dir, 0700)
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+}
+
+func mustContain(t *testing.T, what, text string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(text, w) {
+			t.Fatalf("%s: misses %q", what, w)
+		}
+	}
+}
+
+func mustNotContain(t *testing.T, what, text string, unwanted ...string) {
+	t.Helper()
+	for _, w := range unwanted {
+		if strings.Contains(text, w) {
+			t.Fatalf("%s: has %q", what, w)
+		}
+	}
+}
+
+func removeTestVMs(t *testing.T, w *WinVM) {
+	t.Cleanup(func() {
+		ids, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=praxis.instance="+w.Instance).Output()
+		for _, id := range strings.Fields(string(ids)) {
+			exec.Command("docker", "rm", "-f", id).Run()
+		}
+	})
+}
+
+// Sources of consultation in a real kept VM (decision 31, phase 3), one demand, one VM, the
+// whole cycle: the first stage receives the source in C:\w\fontes\<slug> and the parts leave the
+// share; a gate and the second stage keep it; a stage that changes it makes the next one receive
+// it again as in the commit; a new commit replaces the folder whole (a file of the old commit
+// goes); a source included later arrives; a source the demand no longer has leaves the VM.
+// Nothing of C:\w\fontes comes back with any workspace.
 //
 //	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=<imagem com agente de sessão>
-//	go test -v ./internal/runner -run TestWindowsVMSources -count=1 -timeout 40m
+//	go test -v ./internal/runner -run '^TestWindowsVMSources$' -count=1 -timeout 60m
 func TestWindowsVMSources(t *testing.T) {
 	if os.Getenv("PRAXIS_WINVM_TEST") != "1" {
 		t.Skip("explicit Windows VM integration test; needs an image with the session agent")
 	}
 	w, root := realVM(t)
 	w.Channel, w.Reuse = ChannelSession, true
-	filter := "label=praxis.instance=" + w.Instance
-	t.Cleanup(func() {
-		ids, _ := exec.Command("docker", "ps", "-aq", "--filter", filter).Output()
-		for _, id := range strings.Fields(string(ids)) {
-			exec.Command("docker", "rm", "-f", id).Run()
-		}
-	})
-	files := map[string]string{"módulo fiscal/cálculo do imposto.pas": "unit Imposto;\r\n", "leia me.txt": "olá"}
+	removeTestVMs(t, w)
+	files := map[string]string{"módulo fiscal/cálculo do imposto.pas": "unit Imposto;\r\n", "leia me.txt": "original", "antigo.txt": "só no commit c1"}
 	for i := 0; i < 300; i++ {
 		files[fmt.Sprintf("regras/r%03d.pas", i)] = strings.Repeat("x", i*37)
 	}
 	erp := sourceCopy(t, "erp", "c1", files)
+	delete(files, "antigo.txt")
 	files["regras/r000.pas"] = "mudou"
 	erp2 := sourceCopy(t, "erp", "c2", files)
+	api := sourceCopy(t, "api", "c1", map[string]string{"contrato/pedido.json": `{"versao": 1}`})
 	demand := core.Demand{ID: "fontes-" + core.ID()[:8], Product: core.Product{Platform: "windows", VMImage: os.Getenv("PRAXIS_VM_TEST_IMAGE")}}
-	stage := func(id string, s SourceCopy) string {
-		t.Helper()
-		workspace := filepath.Join(root, "runs", id, "workspace")
-		os.MkdirAll(workspace, 0700)
-		if out, err := exec.Command("git", "init", workspace).CombinedOutput(); err != nil {
-			t.Fatal(string(out))
+	defer w.Release(demand.ID)
+
+	// a, h: the source arrives whole, with accents and spaces, and its parts leave the share.
+	log := sourceStage(t, w, root, demand, "r1", lookSources, erp)
+	mustContain(t, "r1", log, "erp enviada (303 arquivos", `Fonte de consulta erp: 303 arquivos em C:\w\fontes\erp`, "FONTE erp: 303 arquivos", "SEM PARTES NO COMPARTILHAMENTO", "LEIAME=original", "ACENTO PRESENTE", "ANTIGO PRESENTE", "Conferencia das fontes de consulta: 1 fonte(s)")
+
+	// A gate of the kept VM keeps the source and sees it.
+	gates := filepath.Join(root, "runs", "g1", "gates")
+	gitInit(t, gates)
+	res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "fontes", Kind: "build", TimeoutSeconds: 300, Command: `dir /b C:\w\fontes` + "\n" + `if not exist "C:\w\fontes\erp\leia me.txt" exit /b 5`}, nil)
+	t.Logf("g1 (%d ms): %v\n%s", res.DurationMS, err, res.Output)
+	if err != nil || !res.Passed {
+		t.Fatal("the gate of the kept VM does not see the source", err)
+	}
+
+	// b: the second stage does not receive it again; f: this one changes it.
+	log = sourceStage(t, w, root, demand, "r2", lookSources+"\r\n"+`>"C:\w\fontes\erp\leia me.txt" echo alterado-pelo-trabalho`, erp)
+	mustContain(t, "r2", log, "erp já estava na VM", "FONTE erp: 303 arquivos", "LEIAME=original", "Fonte de consulta erp alterada nesta VM")
+	mustNotContain(t, "r2", log, "Fonte de consulta erp: 303", "erp enviada")
+
+	// f: the changed source is sent again, as in the commit.
+	log = sourceStage(t, w, root, demand, "r3", lookSources, erp)
+	mustContain(t, "r3", log, "erp enviada (303 arquivos", "LEIAME=original", "SEM PARTES NO COMPARTILHAMENTO")
+
+	// c: a new commit replaces the folder whole; d: a source included later arrives.
+	log = sourceStage(t, w, root, demand, "r4", lookSources, erp2, api)
+	mustContain(t, "r4", log, "erp enviada (302 arquivos", "api enviada (1 arquivos", "FONTE erp: 302 arquivos", "FONTE api: 1 arquivos", "R000=mudou", "SEM PARTES NO COMPARTILHAMENTO")
+	mustNotContain(t, "r4", log, "ANTIGO PRESENTE")
+
+	// e: the source the demand no longer has leaves the VM; the other one stays.
+	log = sourceStage(t, w, root, demand, "r5", lookSources, api)
+	mustContain(t, "r5", log, "erp retirada da VM", "api já estava na VM", "FONTE api: 1 arquivos")
+	mustNotContain(t, "r5", log, "FONTE erp", "LEIAME=", "api enviada")
+}
+
+// Without a kept VM every stage boots its own and receives every source, under both channels:
+// ssh (session 0) and session (the desktop). PRAXIS_VM_TEST_CHANNEL picks one; empty runs both.
+//
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=<imagem com agente de sessão>
+//	go test -v ./internal/runner -run TestWindowsVMSourcesOneJobVM -count=1 -timeout 60m
+func TestWindowsVMSourcesOneJobVM(t *testing.T) {
+	if os.Getenv("PRAXIS_WINVM_TEST") != "1" {
+		t.Skip("explicit Windows VM integration test; needs a prepared image")
+	}
+	channels := []string{ChannelSSH, ChannelSession}
+	if c := os.Getenv("PRAXIS_VM_TEST_CHANNEL"); c != "" {
+		channels = []string{c}
+	}
+	for _, channel := range channels {
+		t.Run(channel, func(t *testing.T) {
+			t.Parallel()
+			w, root := realVM(t)
+			w.Channel = channel
+			removeTestVMs(t, w)
+			erp := sourceCopy(t, "erp", "c1", map[string]string{"módulo fiscal/cálculo do imposto.pas": "unit Imposto;\r\n", "leia me.txt": "original", "regras/r001.pas": "regra"})
+			demand := core.Demand{ID: "fontes-" + core.ID()[:8], Product: core.Product{Platform: "windows", VMImage: os.Getenv("PRAXIS_VM_TEST_IMAGE")}}
+			log := sourceStage(t, w, root, demand, "r1", lookSources, erp)
+			mustContain(t, channel, log, "erp enviada (3 arquivos", `Fonte de consulta erp: 3 arquivos em C:\w\fontes\erp`, "FONTE erp: 3 arquivos", "SEM PARTES NO COMPARTILHAMENTO", "LEIAME=original", "ACENTO PRESENTE")
+			if entries, _ := os.ReadDir(filepath.Join(root, "runs", "r1", "vm")); len(entries) != 0 {
+				t.Fatal("the control folder of the stage survived", entries)
+			}
+		})
+	}
+}
+
+// bigSource is a synthetic repository of n small files in a deep tree, like a large ERP.
+func bigSource(t *testing.T, n int) SourceCopy {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "fontes", "grande-c1")
+	line := "    Resultado := Resultado + Valor * Aliquota; // regra fiscal sintética\r\n"
+	for i := 0; i < n; i++ {
+		name := filepath.Join(dir, fmt.Sprintf("modulo%02d", i%12), fmt.Sprintf("sub%02d", i/12%9), fmt.Sprintf("area%02d", i/108%7), fmt.Sprintf("nivel%02d", i/756%6), fmt.Sprintf("unidade%05d.pas", i))
+		if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
+			t.Fatal(err)
 		}
-		r := Request{Demand: demand, Run: core.Run{ID: id, Stage: core.Analysis}, Agent: core.Agent{Harness: "claude", AuthMode: "api_key"}, Credential: "sk-invalid-key-for-launch-test", Workspace: workspace, Prompt: `Liste C:\w\fontes\erp e responda apenas com o parecer.`, Sources: []SourceCopy{s}}
-		start := time.Now()
-		_, err := w.Execute(context.Background(), r)
-		log, _ := os.ReadFile(filepath.Join(root, "runs", id, "run.log"))
-		t.Logf("%s (%s): %v\n%s", id, time.Since(start).Round(time.Second), err, log)
-		if strings.Contains(string(log), "Falha ao preparar") || strings.Contains(fmt.Sprint(err), "fonte de consulta") {
-			t.Fatal("source not delivered")
+		if err := os.WriteFile(name, []byte(fmt.Sprintf("unit U%05d;\r\n", i)+strings.Repeat(line, 1+i%40)), 0644); err != nil {
+			t.Fatal(err)
 		}
-		return string(log)
 	}
-	if log := stage("r1", erp); !strings.Contains(log, "erp enviada (302 arquivos") || !strings.Contains(log, `Fonte de consulta erp: 302 arquivos em C:\w\fontes\erp`) {
-		t.Fatal("first stage did not receive the source")
+	return SourceCopy{DemandSource: core.DemandSource{ProductID: "p-grande", Slug: "grande", Name: "Grande", RepoURL: "https://example.com/grande.git", Branch: "main", Commit: "c1", Purpose: "consulta"}, Dir: dir}
+}
+
+// The cost of a large source in a kept VM: how long it takes to build the parts on the
+// controller and to extract them in the guest, and how long the check at the end of each job
+// takes (the guest prints both; the phases of the job are in the log of the controller). The
+// second stage keeps the source and only checks it. PRAXIS_VM_TEST_FILES: how many files
+// (50000 when empty).
+//
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=<imagem com agente de sessão>
+//	go test -v ./internal/runner -run TestWindowsVMLargeSource -count=1 -timeout 60m
+func TestWindowsVMLargeSource(t *testing.T) {
+	if os.Getenv("PRAXIS_WINVM_TEST") != "1" {
+		t.Skip("explicit Windows VM integration test; needs an image with the session agent")
 	}
-	if log := stage("r2", erp); !strings.Contains(log, "erp já estava na VM") || strings.Contains(log, "Fonte de consulta erp: 302") {
-		t.Fatal("source sent again to the same VM")
+	n := 50000
+	if v, err := strconv.Atoi(os.Getenv("PRAXIS_VM_TEST_FILES")); err == nil && v > 0 {
+		n = v
 	}
-	if log := stage("r3", erp2); !strings.Contains(log, "erp enviada") || !strings.Contains(log, `Fonte de consulta erp: 302 arquivos`) {
-		t.Fatal("new commit not sent")
+	w, root := realVM(t)
+	w.Channel, w.Reuse = ChannelSession, true
+	removeTestVMs(t, w)
+	start := time.Now()
+	big := bigSource(t, n)
+	t.Logf("fonte sintética de %d arquivos gerada em %s", n, time.Since(start).Round(time.Second))
+	demand := core.Demand{ID: "fontes-" + core.ID()[:8], Product: core.Product{Platform: "windows", VMImage: os.Getenv("PRAXIS_VM_TEST_IMAGE")}}
+	defer w.Release(demand.ID)
+	log := sourceStage(t, w, root, demand, "r1", "", big)
+	mustContain(t, "r1", log, fmt.Sprintf("grande enviada (%d arquivos", n), fmt.Sprintf("Fonte de consulta grande: %d arquivos", n), "Conferencia das fontes de consulta: 1 fonte(s)")
+	log = sourceStage(t, w, root, demand, "r2", "", big)
+	mustContain(t, "r2", log, "grande já estava na VM", "Conferencia das fontes de consulta: 1 fonte(s)")
+	mustNotContain(t, "r2", log, "alterada nesta VM")
+
+	// Where the time of the extraction goes, for a person to read: one folder of the source,
+	// extracted by one tar from the share and from the local disk, and the antivirus state.
+	gates := filepath.Join(root, "runs", "g1", "gates")
+	gitInit(t, gates)
+	os.WriteFile(filepath.Join(gates, "onde.ps1"), crlf(extractionCost), 0600)
+	res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "onde", Kind: "build", TimeoutSeconds: 1800, Command: "powershell -NoProfile -ExecutionPolicy Bypass -File onde.ps1"}, nil)
+	t.Logf("onde vai o tempo (%d ms): %v\n%s", res.DurationMS, err, res.Output)
+}
+
+// extractionCost times one folder of the large source (modulo00, about 4 thousand files): a tar
+// of it on the local disk, the copy of that tar to the share, and its extraction by one tar
+// from the share and from the local disk.
+const extractionCost = `$ErrorActionPreference = 'Continue'
+"processadores=" + [Environment]::ProcessorCount
+try { $m = Get-MpComputerStatus; "antivirus: tempo real=" + $m.RealTimeProtectionEnabled + ", servico=" + $m.AMServiceEnabled } catch { "antivirus: " + $_.Exception.Message }
+$base = 'C:\w\onde'
+if (Test-Path $base) { cmd /c rd /s /q $base }
+[void][IO.Directory]::CreateDirectory($base)
+function Time([string]$what, [scriptblock]$do) { $w = [Diagnostics.Stopwatch]::StartNew(); & $do; $what + ': ' + [Math]::Round($w.Elapsed.TotalSeconds, 1) + ' s (codigo ' + $LASTEXITCODE + ')' }
+Time 'tar local da pasta modulo00' { & tar.exe -cf "$base\m.tar" -C C:\w\fontes\grande modulo00 }
+Time 'copia do tar para o compartilhamento' { cmd /c copy /y "$base\m.tar" "%S%\m.tar" }
+[void][IO.Directory]::CreateDirectory("$base\a"); [void][IO.Directory]::CreateDirectory("$base\b")
+Time 'extracao lendo do compartilhamento' { & tar.exe -xf "$env:S\m.tar" -C "$base\a" }
+Time 'extracao lendo do disco local' { & tar.exe -xf "$base\m.tar" -C "$base\b" }
+"arquivos: " + @(Get-ChildItem "$base\a" -Recurse -File).Count + " e " + @(Get-ChildItem "$base\b" -Recurse -File).Count
+Remove-Item -LiteralPath "$env:S\m.tar" -Force
+cmd /c rd /s /q $base
+`
+
+// extractionRace runs, inside a gate, the "in" of a copy of workspace.ps1 many times on small
+// parts (four tiny ones: each tar ends at once) and a few times on 4 parts of 2000 files, in a
+// folder of its own, and counts the runs that ended with a code other than 0. Prints the
+// median time of each.
+const extractionRace = `param([int]$runs = 200)
+$ErrorActionPreference = 'Continue'
+$base = 'C:\w\corrida'
+$ws = 'C:\w\workspace\zz-corrida'
+if (Test-Path $base) { cmd /c rd /s /q $base }
+$script = Join-Path (Get-Location) 'corrida-workspace.ps1'
+function Make-Parts([string]$share, [int]$files) {
+    $src = Join-Path $share 'src'
+    for ($p = 0; $p -lt 4; $p++) {
+        $d = Join-Path $src ('zz-corrida\p' + $p)
+        [void][IO.Directory]::CreateDirectory($d)
+        for ($i = 0; $i -lt $files; $i++) { [IO.File]::WriteAllText((Join-Path $d ('a' + $i + '.txt')), ('parte ' + $p + ' arquivo ' + $i)) }
+        & tar.exe -cf (Join-Path $share ('workspace.' + $p + '.tar')) -C $src ('zz-corrida/p' + $p)
+    }
+    cmd /c rd /s /q $src
+    Copy-Item -LiteralPath $script -Destination (Join-Path $share 'workspace.ps1')
+}
+function Run-Extractions([string]$name, [string]$share, [int]$runs, [int]$expected) {
+    $failed = 0
+    $times = New-Object System.Collections.Generic.List[double]
+    for ($i = 1; $i -le $runs; $i++) {
+        if (Test-Path $ws) { cmd /c rd /s /q $ws }
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $said = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $share 'workspace.ps1') in 2>&1
+        $code = $LASTEXITCODE
+        $times.Add($watch.Elapsed.TotalMilliseconds)
+        $count = @(Get-ChildItem -LiteralPath $ws -Recurse -File -ErrorAction SilentlyContinue).Count
+        if ($code -ne 0 -or $count -ne $expected) {
+            $failed++
+            if ($failed -le 5) { 'FALHA ' + $name + ' ' + $i + ': codigo ' + $code + ', ' + $count + ' arquivos: ' + (($said | ForEach-Object { "$_" }) -join ' | ') }
+        }
+    }
+    $times.Sort()
+    'CORRIDA ' + $name + ': ' + $failed + ' falhas em ' + $runs + ' extracoes; mediana ' + [Math]::Round($times[[int]($times.Count / 2)]) + ' ms'
+}
+Make-Parts (Join-Path $base 'pequenas') 1
+Run-Extractions 'pequenas' (Join-Path $base 'pequenas') $runs 4
+Make-Parts (Join-Path $base 'medias') 2000
+Run-Extractions 'medias' (Join-Path $base 'medias') 5 8000
+if (Test-Path $ws) { cmd /c rd /s /q $ws }
+cmd /c rd /s /q $base
+`
+
+// The extraction of the workspace in a real VM (item 4 of the validation of decision 31, phase 3):
+// Windows PowerShell 5.1 loses the exit code of a process of Start-Process that ends before its
+// handle is read, which would make a workspace of tiny parts fail with "Falha ao extrair o
+// workspace" (code 90). First workspace.ps1 itself, many times in one gate; then the real path,
+// gates of a kept VM whose workspace changes a few small files each time (more than one part).
+// PRAXIS_VM_TEST_RUNS: extractions in the gate (200 when empty); a tenth of them are gates.
+//
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=<imagem com agente de sessão>
+//	go test -v ./internal/runner -run TestWindowsVMWorkspaceExtraction -count=1 -timeout 60m
+func TestWindowsVMWorkspaceExtraction(t *testing.T) {
+	if os.Getenv("PRAXIS_WINVM_TEST") != "1" {
+		t.Skip("explicit Windows VM integration test; needs an image with the session agent")
 	}
-	w.Release(demand.ID)
+	runs := 200
+	if v, err := strconv.Atoi(os.Getenv("PRAXIS_VM_TEST_RUNS")); err == nil && v > 0 {
+		runs = v
+	}
+	w, root := realVM(t)
+	w.Channel, w.Reuse = ChannelSession, true
+	removeTestVMs(t, w)
+	demand := core.Demand{ID: "corrida-" + core.ID()[:8], Product: core.Product{Platform: "windows", VMImage: os.Getenv("PRAXIS_VM_TEST_IMAGE")}}
+	defer w.Release(demand.ID)
+	gates := filepath.Join(root, "runs", "g", "gates")
+	gitInit(t, gates)
+	os.WriteFile(filepath.Join(gates, "corrida.ps1"), crlf(extractionRace), 0600)
+	os.WriteFile(filepath.Join(gates, "corrida-workspace.ps1"), crlf(workspacePS1), 0600)
+	// Ballast: with parts of thousands of files, the extraction of this gate's own workspace does
+	// not end before its handle is read, whatever workspace.ps1 this controller has.
+	for i := 0; i < 8000; i++ {
+		put(t, gates, fmt.Sprintf("lastro/%d/%d.txt", i%40, i), strings.Repeat("l", 512))
+	}
+	res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "corrida", Kind: "build", TimeoutSeconds: 3600, Command: "powershell -NoProfile -ExecutionPolicy Bypass -File corrida.ps1 -runs " + strconv.Itoa(runs)}, nil)
+	t.Logf("workspace.ps1 no convidado (%s): %v\n%s", time.Duration(res.DurationMS)*time.Millisecond, err, res.Output)
+	if err != nil || !res.Passed {
+		t.Fatal(err)
+	}
+	mustContain(t, "corrida", res.Output, "CORRIDA pequenas: 0 falhas", "CORRIDA medias: 0 falhas")
+
+	// The real path: each gate sends only the 8 files that changed, in more than one part.
+	failed := 0
+	for i := 1; i <= max(runs/10, 1); i++ {
+		for f := 0; f < 8; f++ {
+			os.WriteFile(filepath.Join(gates, fmt.Sprintf("pequeno%d.txt", f)), []byte(fmt.Sprintf("rodada %d arquivo %d", i, f)), 0600)
+		}
+		res, err := w.Check(context.Background(), demand, gates, core.Check{Name: "pequeno", Kind: "build", TimeoutSeconds: 300, Command: "type pequeno0.txt"}, nil)
+		if err != nil || !res.Passed || strings.Contains(res.Output, "Falha ao extrair") || strings.Contains(res.Output, "recomeça numa VM nova") {
+			failed++
+			t.Logf("gate %d (%d ms): %v\n%s", i, res.DurationMS, err, res.Output)
+			if failed >= 3 {
+				break
+			}
+			continue
+		}
+		t.Logf("gate %d: %d ms", i, res.DurationMS)
+	}
+	if failed > 0 {
+		t.Fatalf("%d gates of the kept VM failed to take a small workspace", failed)
+	}
 }

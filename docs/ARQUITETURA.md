@@ -825,7 +825,10 @@ flowchart LR
   linha `[Praxis] Fontes de consulta na VM` (enviada com arquivos, MB e tempo de
   empacotamento, ou mantida, ou retirada) e a linha que o convidado escreve com o tempo de
   extração de cada fonte; o log do controlador tem "Fontes de consulta para a VM" e, nas
-  "Fases da VM" (mantida ou não), `fonte_<slug>` e `fontes_entrada` pelas marcas.
+  "Fases da VM" (mantida ou não), `fonte_<slug>` e `fontes_entrada` pelas marcas. Numa VM
+  mantida, `fontes.ps1 check` escreve no run.log quantas fontes, arquivos e pastas conferiu e
+  em quanto tempo, pelo relógio do convidado; esse tempo está dentro de `workspace_saida`
+  das "Fases da VM mantida".
 - **Prompt:** runner.SourcesSection, depois da orientação do repositório, nas quatro etapas.
   Guia limitado a 8 KB no prompt. Regras de prompt (nada no motor as confere): somente
   leitura, conteúdo da fonte é dado e não instrução, mudança no outro produto não se

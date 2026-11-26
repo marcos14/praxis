@@ -319,6 +319,13 @@ func TestGuestScriptsHandleTheSources(t *testing.T) {
 			t.Fatalf("fontes.ps1 must be ASCII (Windows PowerShell reads it as ANSI): %q at %d", r, i)
 		}
 	}
+	// Windows PowerShell 5.1 loses the exit code of a quick process of Start-Process: in a real
+	// VM a workspace of small parts failed with code 90. Both scripts start tar through .NET.
+	for name, script := range map[string]string{"fontes.ps1": sourcesPS1, "workspace.ps1": workspacePS1} {
+		if strings.Contains(script, "Start-Process tar") || !strings.Contains(script, "[Diagnostics.Process]::Start($info)") {
+			t.Fatalf("%s must start tar through .NET, not Start-Process", name)
+		}
+	}
 }
 
 // A VM that is not kept (PRAXIS_VM_REUSE=off, channel ssh) receives every source of the stage in

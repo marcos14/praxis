@@ -575,9 +575,15 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     mantém e confere, sem receber. A VM não tem proteção contra escrita (diferente do `:ro`
     do container): nada de C:\w\fontes volta, a cópia do controlador nunca é montada e o
     prompt ganhou uma regra para Windows. O envio conta no limite da etapa e é registrado no
-    run.log e nas "Fases da VM". Validado sem VM real: testes com convidado falso e
-    fontes.ps1 executado no Windows PowerShell 5.1 desta máquina, fora de uma VM (achou que
-    Start-Process perde o código de saída de um tar rápido; o workspace.ps1 tem o mesmo
-    padrão e não foi mudado). Não validado numa VM real: extração pelo compartilhamento
-    Samba, tempo de uma fonte grande, conferência no fim de cada trabalho e o teste
-    TestWindowsVMSources (pulado sem PRAXIS_WINVM_TEST).
+    run.log e nas "Fases da VM"; a conferência do fim escreve no run.log quanto levou.
+    Validado em VMs reais em 2026-11-26 (docs/VALIDACAO.md; testes reais em
+    winvm_real_test.go, pulados sem PRAXIS_WINVM_TEST): TestWindowsVMSources (VM mantida:
+    envio, manutenção, reenvio da alterada, commit novo, inclusão, retirada, nada volta no
+    workspace, partes apagadas), TestWindowsVMSourcesOneJobVM (canais ssh e session) e
+    TestWindowsVMLargeSource (50 mil arquivos: 2 s para empacotar, de 4 a 6,5 min
+    para extrair no convidado de 2 núcleos, 5 a 7 s de conferência). A validação achou no
+    workspace.ps1 o defeito do Start-Process visto no fontes.ps1 (155 falsas falhas de
+    extração em 200 com partes pequenas, código 90 já na primeira etapa de um workspace
+    pequeno); corrigido do mesmo jeito (TestWindowsVMWorkspaceExtraction). Não validado numa
+    VM real: falha de envio (94) e troca por VM nova, agente de verdade alterando a fonte,
+    fontes grandes em várias VMs ao mesmo tempo e o caminho pelo motor e pelo painel.

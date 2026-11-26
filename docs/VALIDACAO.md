@@ -684,6 +684,63 @@ Não verificado: `docker compose` com outro nome de projeto (o compose.yaml fixa
 atributos ARIA do autocompletar foram conferidos); viewport de celular nas listas de fontes;
 "Atualizar fontes" pelo painel (a rota tem teste Go).
 
+## Fontes de consulta e extração do workspace em VMs Windows reais (2026-11-26)
+
+Decisão 31, fase 3, até então conferida só com convidado falso. Servidor Ubuntu (40 núcleos,
+57 GB), Docker com KVM, imagem `win11-leve-v2` (Windows 11, 4 GB e 2 núcleos pelo
+template.env, agente de sessão; a imagem de produção desta máquina), container
+`dockurr/windows`. Go rodou dentro da `praxis-runner:local`, como root, com o socket Docker
+e a pasta de trabalho montados no mesmo caminho do host (TMPDIR nela), porque as VMs montam
+por caminho do host as pastas que o teste cria. Cada teste usou a própria instância
+(`test<id>`) e a camada de sobreposição sobre a imagem; a instalação da máquina, a pasta de
+dados e as imagens não foram tocadas. O agente das etapas foi o Claude Code com chave
+inválida (recusada com 401, sem consumo); a etapa ainda entrega o workspace e a VM fica
+mantida. O que o convidado tem em C:\w\fontes foi lido pelo comando de preparo do produto
+(Product.SetupCommand), que roda no mesmo trabalho logo depois do fontes.ps1 e antes do
+agente.
+
+| Verificação | Resultado |
+|---|---|
+| TestWindowsVMSources como estava no commit da fase 3 | Reprovado na primeira etapa, numa VM nova: código 90, "Falha ao extrair o workspace na VM" (workspace de 17 arquivos, partes pequenas). É o defeito abaixo, não as fontes |
+| TestWindowsVMWorkspaceExtraction com o workspace.ps1 original: dentro de um gate, `workspace.ps1 in` 200 vezes sobre 4 partes de 1 arquivo e 5 vezes sobre 4 partes de 2000 arquivos | Reprovado: **155 falsas falhas em 200** (os 4 arquivos extraídos certos e código 1, sem mensagem do tar); 0 em 5 com as partes grandes (14,0 s de mediana) |
+| O mesmo com o workspace.ps1 corrigido | Aprovado (22 min): 0 falhas em 200 e 0 em 5 (13,6 s); depois, 20 gates da VM mantida com 8 arquivos alterados a cada um (mais de uma parte): 20 aprovados, de 10 a 32 s cada |
+| A/B intercalado no mesmo gate (TestWindowsVMCheck, canal session, VM nova), original e corrigido alternados | Partes pequenas: original 47 falhas em 60, corrigido 0 em 60 (mediana 1,40 s contra 1,83 s: as falsas falhas do original terminam antes de esperar o tar). Partes de 2000 arquivos, 6 de cada: 15,2 s contra 15,5 s de mediana, mínimo 13,7 s contra 13,5 s: sem regressão na extração |
+| TestWindowsVMSources ampliado (canal session, VM mantida, uma demanda, cinco etapas e um gate), `go test -v ./internal/runner -run '^TestWindowsVMSources$'` | Aprovado (7 min 42 s, boot de 1 min 45 s). (a) etapa 1: fonte de 303 arquivos (nomes com acento e espaço) em C:\w\fontes\erp, 3 s na VM; (h) partes já fora do compartilhamento quando o preparo roda; gate seguinte vê a fonte e a mantém; (b) etapa 2: "já estava na VM", nenhuma extração; o preparo dela altera um arquivo da fonte e a conferência do fim diz "alterada nesta VM"; (f) etapa 3: reenviada e o arquivo volta ao conteúdo do commit; (c) etapa 4, commit novo: pasta trocada inteira (302 arquivos, o arquivo que só existia no commit antigo sumiu, o alterado tem o conteúdo novo); (d) fonte incluída (api) chega na mesma etapa; (e) etapa 5 sem a erp: "erp retirada da VM", só api em C:\w\fontes; (g) em nenhuma das cinco etapas o workspace devolvido tem arquivo ou pasta das fontes; a VM não foi trocada em nenhum momento |
+| TestWindowsVMSourcesOneJobVM (VM por trabalho, sem manter), subtestes em paralelo | Aprovado: (i) canal ssh (2 min 26 s) e canal session (3 min 55 s) recebem a fonte em C:\w\fontes\erp, partes fora do compartilhamento, acentos; pasta de controle apagada |
+| TestWindowsVMLargeSource, fonte sintética de 50 mil arquivos pequenos (74 MB) em árvore de 5 níveis, VM mantida | Aprovado nas duas rodadas. Empacotamento no controlador: 2,1 a 2,3 s. Extração no convidado (4 partes em paralelo): **350 s** com só esta VM ligada (390 s com outras duas VMs de teste ligadas); `fonte_grande=5m52s` nas "Fases da VM mantida". Conferência no fim de cada trabalho (55.412 arquivos e pastas): **5,3 a 7 s**; etapa seguinte "já estava na VM" e só conferiu (30 s no total) |
+| Onde vai o tempo (gate do mesmo teste, uma pasta da fonte, 4.167 arquivos, um tar só) | Extração lendo do compartilhamento 13,4 s, lendo do disco local 14,1 s: o compartilhamento não pesa, o custo é criar arquivos no convidado (2 núcleos, antivírus em tempo real ligado na imagem). Copiar o tar de 6 MB para o compartilhamento: 0,1 s |
+| A mesma fonte de 50 mil arquivos numa VM não mantida (rodada avulsa, de uma cópia do repositório com um teste a mais, descartada) | 259,5 s no convidado (`fonte_grande=4m23s`) |
+| A mesma árvore de 50 mil arquivos como workspace de um gate (TestWindowsVMCheck, VM nova) e, dentro do gate, extraída do disco local | Workspace: `workspace_entrada=3m1s` (inclui a espera do agente de sessão, de 30 s a 1 min nos outros trabalhos). Do disco local: um tar só 188 s, 4 tars em paralelo 105 s: as partes em paralelo ajudam mesmo com 2 núcleos |
+| `go build ./...`, `go vet ./...`, `go test ./... -count=1 -timeout 15m` e `node --check web/app.js` com o código final | Aprovados |
+
+Corrigido: o workspace.ps1 iniciava cada tar por `Start-Process -PassThru`, que no Windows
+PowerShell 5.1 perde o código de saída de um processo que termina antes de o script ler o
+handle (o mesmo achado do fontes.ps1). Com partes pequenas, a extração era dada como falha
+(código 90): numa VM nova a etapa ou o gate falhava; numa VM mantida, o trabalho recomeçava
+numa VM nova. Em produção o efeito só aparece quando o que vai para a VM é pequeno (uma VM
+mantida que recebe poucos arquivos alterados, um produto pequeno); o ERP manda partes
+grandes. Agora o tar é iniciado pelo .NET, como no fontes.ps1, com stderr e stdout lidos
+pelo script e escritos só em caso de falha, com o código do tar. TestGuestScriptsHandleTheSources
+recusa `Start-Process tar` nos dois scripts. Acrescentado: `fontes.ps1 check` escreve no
+run.log "Conferencia das fontes de consulta: N fonte(s), M arquivos e pastas, X s na VM."
+
+Observado e não explicado: a fonte grande levou de 260 a 390 s no convidado (VM não
+mantida, VM mantida sozinha, VM mantida com outras duas VMs de teste ligadas), mais que a
+mesma árvore como workspace (cerca de 2 a 3 min), pelo mesmo empacotamento e com o tar
+iniciado do mesmo jeito; a conferência pelo inventário depois da extração custa só uns
+6 s. Vale medir de novo antes da fase 4, em que a fonte de compilação vai sempre. Também
+não investigado: numa VM mantida, cada trabalho gasta de 5 a 39 s entre a marca do
+controlador e o workspace pronto (`workspace_entrada`) mesmo com 8 a 18 arquivos, e cerca de
+1 min no primeiro trabalho depois do boot.
+
+Não verificado: a imagem `delphi12-v3` e o repositório real do ERP (a fonte grande foi
+sintética); várias VMs extraindo fontes grandes ao mesmo tempo; um agente de verdade
+alterando a fonte (a alteração veio do comando de preparo, no mesmo trabalho, que passa pela
+mesma conferência) e um gate alterando a fonte; a falha de envio (código 94) numa VM real e
+a troca por uma VM nova; o caminho completo pelo motor e pelo painel ("Atualizar fontes",
+"Incluir") com VM (os testes chamam o executor com as cópias das fontes); os demais testes
+reais de VM (TestWindowsVMReal, Desktop, Heartbeat, Robo) não foram repetidos.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

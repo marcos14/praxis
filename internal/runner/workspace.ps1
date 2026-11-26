@@ -42,16 +42,29 @@ if ($mode -eq 'in') {
     # A part without files is only the end mark of the archive.
     $parts = @($parts | Where-Object { $_.Length -gt 1024 })
     if ($parts.Count -eq 0) { exit 0 }
-    # What tar says goes to a file: a process started here does not write to the output of the job.
-    $jobs = @($parts | ForEach-Object { Start-Process tar -ArgumentList '-xf', $_.FullName, '-C', $ws -NoNewWindow -PassThru -RedirectStandardError ('C:\w\' + $_.Name + '.err') })
-    # WaitForExit, not Wait-Process: that one fails when a small part ends before it looks.
-    $jobs | ForEach-Object { $null = $_.Handle }
-    $jobs | ForEach-Object { $_.WaitForExit() }
-    $failed = @($jobs | Where-Object { $_.ExitCode -ne 0 }).Count
+    # Started by .NET, not by Start-Process: Windows PowerShell loses the exit code of a process
+    # of Start-Process that ends before its handle is read (a small part), and the extraction
+    # was given as failed (seen in a real VM; the same as fontes.ps1). What tar says is read
+    # here, never written to the output of the job by tar itself.
+    $jobs = @()
     foreach ($part in $parts) {
-        $said = 'C:\w\' + $part.Name + '.err'
-        if ($failed -gt 0 -and (Test-Path -LiteralPath $said)) { Get-Content -LiteralPath $said -TotalCount 20 | ForEach-Object { Write-Output ($part.Name + ': ' + $_) } }
-        Remove-Item -LiteralPath $said -Force -ErrorAction SilentlyContinue
+        $info = New-Object Diagnostics.ProcessStartInfo 'tar.exe'
+        $info.Arguments = '-xf "' + $part.FullName + '" -C "' + $ws + '"'
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $process = [Diagnostics.Process]::Start($info)
+        $jobs += New-Object PSObject -Property @{ Name = $part.Name; Process = $process; Out = $process.StandardOutput.ReadToEndAsync(); Err = $process.StandardError.ReadToEndAsync() }
+    }
+    foreach ($job in $jobs) { $job.Process.WaitForExit() }
+    $failed = 0
+    foreach ($job in $jobs) {
+        if ($job.Process.ExitCode -eq 0) { continue }
+        $failed++
+        $said = @(($job.Err.Result + $job.Out.Result).Split("`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -First 20)
+        foreach ($line in $said) { Write-Output ($job.Name + ': ' + $line.TrimEnd()) }
+        Write-Output ($job.Name + ': tar terminou com codigo ' + $job.Process.ExitCode)
     }
     if ($failed -gt 0) { exit 1 }
     exit 0

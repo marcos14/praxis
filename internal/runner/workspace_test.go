@@ -101,7 +101,7 @@ func TestPackWorkspace(t *testing.T) {
 	if used < 2 {
 		t.Fatal("files not spread over the parts:", used)
 	}
-	if script, err := os.ReadFile(filepath.Join(share, workspaceScript)); err != nil || !strings.Contains(string(script), "Wait-Process") {
+	if script, err := os.ReadFile(filepath.Join(share, workspaceScript)); err != nil || !strings.Contains(string(script), "WaitForExit()") {
 		t.Fatal("extraction script missing:", err)
 	}
 	for _, name := range []string{"src/", "src/módulo/", "src/módulo/unit.pas", ".git/HEAD", "vazio.txt", "pasta-vazia/"} {

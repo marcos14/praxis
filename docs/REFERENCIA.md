@@ -789,8 +789,10 @@ ao container:
 - **Gates.** Não recebem fontes (como no container). Numa VM mantida, a pasta da etapa
   anterior continua lá durante os gates, que não devem depender dela.
 - **Tempo.** O envio conta no limite de tempo da etapa, como o do workspace. O run.log da
-  etapa diz o que foi enviado ou mantido (arquivos, MB, tempo para empacotar) e quanto a VM
-  levou para extrair cada fonte. Uma fonte grande custa em cada VM nova: limite as pastas.
+  etapa diz o que foi enviado ou mantido (arquivos, MB, tempo para empacotar), quanto a VM
+  levou para extrair cada fonte e, numa VM mantida, quanto levou a conferência do fim do
+  trabalho ("Conferencia das fontes de consulta: ... s na VM"). Uma fonte grande custa em
+  cada VM nova: limite as pastas.
 - **Falha.** Fonte que não chega inteira à VM falha a etapa antes do agente, com o slug no
   erro; numa VM mantida, a etapa recomeça uma vez numa VM nova antes de falhar.
 
@@ -1033,8 +1035,10 @@ VM):
   `workspace.3.tar`) e a lista `workspace.list` (tamanho, data e caminho de cada arquivo).
   A VM extrai as 4 partes ao mesmo tempo em C:\w\workspace com o `tar` do Windows, pelo
   script `workspace.ps1`. O custo está em criar cada arquivo dentro da VM, por isso as
-  partes em paralelo. O repositório do snapshot é criado sem compressão, porque é
-  descartável.
+  partes em paralelo. Cada `tar` é iniciado pelo .NET, não por `Start-Process`: no Windows
+  PowerShell 5.1 este perde o código de saída de um processo que termina rápido, e um
+  workspace pequeno era dado como "Falha ao extrair o workspace" (visto numa VM real em
+  2026-11-26). O repositório do snapshot é criado sem compressão, porque é descartável.
 - **Saída:** a VM compara o que tem com a lista e entrega só o que mudou: os arquivos novos
   e alterados em `workspace.out.zip` e, em `workspace.out.list`, o que mudou e o que foi
   removido. Uma etapa que alterou três arquivos devolve três arquivos. Se essa entrega

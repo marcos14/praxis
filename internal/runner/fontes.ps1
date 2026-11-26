@@ -58,6 +58,8 @@ foreach ($line in [IO.File]::ReadAllLines((Join-Path $share 'fontes.list'), $utf
 
 if ($mode -eq 'check') {
     try {
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $entries = 0
         $answer = New-Object System.Collections.Generic.List[string]
         foreach ($f in $list) {
             $slug = $f[1]
@@ -65,13 +67,19 @@ if ($mode -eq 'check') {
             try {
                 $dir = Join-Path $root $slug
                 $record = Join-Path $state ($slug + '.txt')
-                if ([IO.Directory]::Exists($dir) -and [IO.File]::Exists($record) -and (Get-Inventory $dir) -ceq [IO.File]::ReadAllText($record, $utf8)) { $result = 'ok' }
+                if ([IO.Directory]::Exists($dir) -and [IO.File]::Exists($record)) {
+                    $now = Get-Inventory $dir
+                    if ($now -ne '') { $entries += $now.Split("`n").Count }
+                    if ($now -ceq [IO.File]::ReadAllText($record, $utf8)) { $result = 'ok' }
+                }
             } catch { }
             if ($result -ne 'ok') { Write-Output ('Fonte de consulta ' + $slug + ' alterada nesta VM: o proximo trabalho recebe de novo a copia do commit congelado.') }
             $answer.Add($slug + $tab + $result)
         }
         [IO.File]::WriteAllLines((Join-Path $share 'fontes.check.tmp'), $answer, $utf8)
         Move-Item -LiteralPath (Join-Path $share 'fontes.check.tmp') -Destination (Join-Path $share 'fontes.check') -Force
+        # What the check costs at the end of every job of a kept VM.
+        Write-Output ('Conferencia das fontes de consulta: ' + $list.Count + ' fonte(s), ' + $entries + ' arquivos e pastas, ' + [Math]::Round($watch.Elapsed.TotalSeconds, 1) + ' s na VM.')
         exit 0
     } catch {
         Write-Output ('Conferencia das fontes de consulta falhou: ' + $_.Exception.Message)
