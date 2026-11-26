@@ -381,6 +381,53 @@ func TestWindowsDemandsRespectVMCapacity(t *testing.T) {
 	}
 }
 
+// roomRunner is an executor whose server has no room for one more VM while full is set.
+type roomRunner struct {
+	*fakeRunner
+	full bool
+}
+
+func (r *roomRunner) Room(string, string) error {
+	if r.full {
+		return fmt.Errorf("%w: memória livre de 3.0 GB", runner.ErrNoResources)
+	}
+	return nil
+}
+
+// A Windows demand whose VM does not fit in the server waits in the queue, with one event
+// and the reason on the resources page, and starts by itself when there is room.
+func TestWindowsDemandWaitsForRoomInTheServer(t *testing.T) {
+	e, d, a, f, _ := fixture(t)
+	r := &roomRunner{fakeRunner: f, full: true}
+	e.Runner = r
+	d.Product.Platform, d.Product.VMImage = "windows", "win11-delphi"
+	d.Status = "queued"
+	e.Store.Put("demand", d.ID, d)
+	e.Store.Put("agent", a.ID, a)
+	e.Tick(context.Background())
+	e.Tick(context.Background())
+	var saved core.Demand
+	e.Store.Get("demand", d.ID, &saved)
+	_, _, held := e.Limits()
+	if saved.Status != "queued" || !strings.Contains(held[d.ID], "memória livre") || strings.Count(eventKinds(t, e, d.ID), "waiting_resources") != 1 {
+		t.Fatal(saved.Status, held, eventKinds(t, e, d.ID))
+	}
+	e.mu.Lock()
+	r.full = false
+	e.mu.Unlock()
+	e.Tick(context.Background())
+	e.wg.Wait()
+	e.Store.Get("demand", d.ID, &saved)
+	if _, _, held = e.Limits(); len(held) != 0 || saved.StartedAt == "" {
+		t.Fatal("did not start with room", held, saved.Status)
+	}
+	// The limits change while the controller runs.
+	e.SetLimits(7, 5)
+	if c, v, _ := e.Limits(); c != 7 || v != 5 {
+		t.Fatal(c, v)
+	}
+}
+
 // hungRunner freezes the VM of the next stageHangs executions and checkHangs gates.
 type hungRunner struct {
 	*fakeRunner

@@ -100,6 +100,7 @@ dois têm um **papel**, e o papel é um conjunto de **permissões**:
 | `demands.operate` | Pausar, retomar, cancelar e priorizar demandas, conceder ciclos e aplicar limites |
 | `demands.decide` | Aprovar ou devolver propostas; aceitar ou converter mudança de regra de negócio |
 | `screen.view` | Assistir à tela das VMs e do navegador dos testes |
+| `settings.manage` | Alterar os limites de execução (demandas e VMs ao mesmo tempo, reserva do servidor) |
 
 Ler (demandas, quadro, time, atividade, evidências, a lista resumida de produtos) não exige
 permissão: vale para qualquer usuário ou chave. As permissões são globais; não há restrição
@@ -477,8 +478,24 @@ com atualização a cada 5 segundos:
 
 - **Servidor:** processador (percentual de todos os núcleos e carga), memória usada e
   livre, disco do sistema de arquivos da pasta de dados e VMs de demanda ligadas contra o
-  limite (`PRAXIS_MAX_VMS`). Um bloco avisa "Alto" a partir de 75% e "No limite" a partir
+  limite de VMs. Um bloco avisa "Alto" a partir de 75% e "No limite" a partir
   de 90%.
+- **Limites de execução** (só para quem tem `settings.manage`; os papéis de fábrica, fora
+  o Administrador, não têm): demandas ao mesmo tempo (todos os produtos, padrão 4), VMs
+  Windows ao mesmo tempo (trabalhando ou à espera, padrão 2) e reserva do servidor
+  (padrão 10%). Valem na hora, sem reiniciar: o que está em execução não é interrompido e
+  a fila segue os novos limites na rodada seguinte. Ficam gravados no banco;
+  `PRAXIS_MAX_VMS` só dá o valor inicial de VMs enquanto nada foi salvo no painel.
+- **Reserva do servidor.** Antes de ligar cada VM, o controlador confere se, com ela, o
+  servidor continua com a reserva livre de memória (a RAM do `template.env` da imagem mais
+  512 MB, contando também as VMs admitidas nos últimos 3 minutos, que ainda não ocuparam a
+  memória delas), de processador (uso atual mais os núcleos da VM) e de disco da pasta de
+  dados (8 GB para o disco da VM). Sem folga, a demanda fica na fila, sem sortear agente,
+  com o evento "Aguardando recursos do servidor" e o motivo no bloco de mesmo nome desta
+  página, e segue sozinha quando houver folga; uma VM que só ficaria à espera não é
+  ligada. Demanda que já tem a VM dela, ou que tem uma VM à espera, não depende da folga.
+  Os limites de quantidade continuam valendo: a reserva protege o servidor quando o limite
+  configurado é maior do que o hardware comporta naquele momento.
 - **Última hora:** processador e memória, um ponto a cada 15 segundos. O histórico fica na
   memória do controlador e recomeça quando ele reinicia.
 - **Consumo por demanda:** containers e VMs de cada demanda em execução, com processador
@@ -830,7 +847,7 @@ PRAXIS_VM_IMAGES_DIR=D:/Windows_vm
 | Variável | Padrão | Uso |
 |---|---|---|
 | PRAXIS_VM_IMAGES_DIR | vazio (desativado) | Pasta das imagens, como o daemon Docker a enxerga |
-| PRAXIS_MAX_VMS | 2 | Demandas Windows simultâneas e, com a VM da demanda, total de VMs ligadas (trabalhando ou à espera); cada VM usa a RAM/CPU do template |
+| PRAXIS_MAX_VMS | 2 | Valor inicial do limite de VMs (demandas Windows simultâneas e total de VMs ligadas, trabalhando ou à espera). Depois que os limites são salvos na página Recursos, vale o do painel |
 | PRAXIS_VM_USER / PRAXIS_VM_PASSWORD | Docker / admin | Usuário do Windows criado pelo template |
 | PRAXIS_VM_NETWORK | vazio | Rede Docker entre controlador e VMs; o compose já define |
 | PRAXIS_VM_CONTAINER_IMAGE | dockurr/windows | Imagem do container que hospeda a VM |
@@ -936,7 +953,8 @@ verificações. Como funciona:
   controlador mantém VMs já ligadas e sem demanda; a primeira etapa de uma demanda pega
   uma delas em vez de esperar o boot, e outra é ligada no lugar. Uma VM à espera é
   trocada depois de 24 h; se o boot dela falha, a próxima tentativa é em 10 min.
-- **Limite.** `PRAXIS_MAX_VMS` vale para o total de VMs ligadas. Quando uma demanda precisa
+- **Limite.** O limite de VMs (página Recursos) vale para o total de VMs ligadas, e
+  nenhuma VM é ligada sem a reserva do servidor (veja Recursos). Quando uma demanda precisa
   de uma VM e o limite foi atingido, sai primeiro uma VM à espera e depois a VM de demanda
   parada há mais tempo (a demanda dela pega outra na etapa seguinte).
 - **Recursos.** Na página Recursos, a VM aparece como "VM da demanda", com a demanda e a
@@ -1229,7 +1247,9 @@ aparece enquanto houver diferença.
 | GET | /api/v1/runs/{id}/artifacts/{arquivo} | Baixar evidência autenticada; com `?inline=1`, um print (png, jpg, gif, webp) é exibido no lugar, para a galeria "Imagens da execução" da página da demanda |
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
-| GET | /api/v1/resources | Uso do servidor (processador, memória, disco), histórico da última hora e consumo por demanda, por imagem e por container |
+| GET | /api/v1/resources | Uso do servidor (processador, memória, disco), histórico da última hora, consumo por demanda, por imagem e por container, e as demandas que aguardam recursos do servidor (`waiting`, com o motivo) |
+| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent` |
+| PUT | /api/v1/settings | Altera os três limites (1 a 64, 1 a 64 e 0 a 50); valem na hora. Exige `settings.manage` |
 | GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
 | POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |
 | POST | /api/v1/demands/{id}/retry | Liberar demanda pausada ou retomar com nova sessão |

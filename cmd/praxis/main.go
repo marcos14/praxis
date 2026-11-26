@@ -140,11 +140,24 @@ func run() error {
 		vm.Idle = time.Duration(n) * time.Minute
 	}
 	e := engine.New(s, v, &gitops.Git{Root: root}, &runner.Router{Linux: docker, Windows: vm}, forge.New(), root)
+	// Execution limits: saved in the panel (they win), or the first values, where
+	// PRAXIS_MAX_VMS still gives the limit of VMs of an installation that never saved its own.
+	first := core.DefaultSettings
 	if n, err := strconv.Atoi(os.Getenv("PRAXIS_MAX_VMS")); err == nil && n > 0 {
-		e.MaxVMs = n
+		first.MaxVMs = n
 	}
-	// The VMs that wait (for a demand, or for the next stage of theirs) count in the same limit.
-	vm.MaxVMs = e.MaxVMs
+	// What the server and each container use now, for the resources page, and the guard that
+	// keeps a reserve of the server before each VM boots.
+	usage := &monitor.Monitor{Root: root, Instance: docker.Instance, Uses: vm.Uses}
+	guard := &monitor.Guard{M: usage}
+	vm.Admit = guard.Admit
+	apply := func(c core.Settings) {
+		e.SetLimits(c.MaxConcurrent, c.MaxVMs)
+		// The VMs that wait (for a demand, or for the next stage of theirs) count in the same limit.
+		vm.SetMaxVMs(c.MaxVMs)
+		guard.SetReserve(c.ReservePercent)
+	}
+	apply(engine.LoadSettings(s, first))
 	// Notices: the link goes to the public URL only when it was set; the installation webhook
 	// holds the key of the space, so it leaves the environment of the child processes and the
 	// error never repeats it.
@@ -182,10 +195,8 @@ func run() error {
 	}()
 	address := env("PRAXIS_ADDR", "127.0.0.1:8095")
 	public := env("PRAXIS_PUBLIC_URL", "http://localhost:8095")
-	// What the server and each container use now, for the resources page (read-only).
-	usage := &monitor.Monitor{Root: root, Instance: docker.Instance, Uses: vm.Uses}
 	go usage.Run(ctx)
-	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler(), Screens: screens, Monitor: usage}
+	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler(), Screens: screens, Monitor: usage, Defaults: first, Apply: apply}
 	server := &http.Server{Addr: address, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
 	errs := make(chan error, 1)
 	go func() { slog.Info("Interface disponível", "url", public); errs <- server.ListenAndServe() }()

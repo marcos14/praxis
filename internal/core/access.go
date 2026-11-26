@@ -13,6 +13,7 @@ const (
 	PermDemandsOperate = "demands.operate"
 	PermDemandsDecide  = "demands.decide"
 	PermScreen         = "screen.view"
+	PermSettings       = "settings.manage"
 )
 
 // AdminRole is the factory role that always holds every permission, computed here and never
@@ -35,6 +36,7 @@ var Permissions = []Permission{
 	{PermDemandsOperate, "Conduzir demandas", "Pausa, retoma, cancela e prioriza demandas, concede ciclos e aplica limites."},
 	{PermDemandsDecide, "Decidir demandas", "Aprova ou devolve propostas e aceita ou converte mudanças de regra de negócio."},
 	{PermScreen, "Assistir à tela", "Assiste à tela das VMs e do navegador dos testes em andamento."},
+	{PermSettings, "Limites de execução", "Altera quantas demandas e VMs rodam ao mesmo tempo e a reserva de recursos do servidor."},
 }
 
 // AllPermissions returns the ids of the whole catalog.

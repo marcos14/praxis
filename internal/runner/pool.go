@@ -398,7 +398,8 @@ func (w *WinVM) reconcile() {
 		}
 	}
 	for _, image := range w.wanted {
-		for waiting[image] < w.Waiting && (w.MaxVMs <= 0 || len(w.pool) < w.MaxVMs) && time.Since(w.failed[image]) > warmRetry {
+		// A VM that only waits is not booted over the reserve of the server.
+		for waiting[image] < w.Waiting && (w.MaxVMs <= 0 || len(w.pool) < w.MaxVMs) && time.Since(w.failed[image]) > warmRetry && w.fits(context.Background(), image, false) == nil {
 			w.bootLocked(image)
 			waiting[image]++
 		}

@@ -1,0 +1,36 @@
+package api
+
+import (
+	"strings"
+	"testing"
+)
+
+// The execution limits are read by anyone, saved only with settings.manage, validated, put
+// in force at once and kept for the next start.
+func TestExecutionLimitsAreSavedAndApplied(t *testing.T) {
+	ts, s := apiFixture(t)
+	if code, body := req(t, ts, "GET", "/settings", "viewer", "", nil); code != 200 || !strings.Contains(body, `"max_concurrent":4`) || !strings.Contains(body, `"reserve_percent":10`) {
+		t.Fatal(code, body)
+	}
+	if code, _ := req(t, ts, "PUT", "/settings", "requester", `{"max_concurrent":6,"max_vms":5,"reserve_percent":10}`, nil); code != 403 {
+		t.Fatal(code)
+	}
+	for _, bad := range []string{`{"max_concurrent":0,"max_vms":5,"reserve_percent":10}`, `{"max_concurrent":6,"max_vms":65,"reserve_percent":10}`, `{"max_concurrent":6,"max_vms":5,"reserve_percent":51}`} {
+		if code, body := req(t, ts, "PUT", "/settings", "admin", bad, nil); code != 400 {
+			t.Fatal(bad, code, body)
+		}
+	}
+	if code, body := req(t, ts, "PUT", "/settings", "admin", `{"max_concurrent":6,"max_vms":5,"reserve_percent":15}`, nil); code != 200 {
+		t.Fatal(code, body)
+	}
+	if code, body := req(t, ts, "GET", "/settings", "viewer", "", nil); code != 200 || !strings.Contains(body, `"max_concurrent":6`) || !strings.Contains(body, `"max_vms":5`) || !strings.Contains(body, `"reserve_percent":15`) {
+		t.Fatal(code, body)
+	}
+	if _, body := req(t, ts, "GET", "/resources", "viewer", "", nil); !strings.Contains(body, "Medição de recursos desativada") {
+		t.Fatal(body)
+	}
+	var n int
+	if err := s.DB.QueryRow("SELECT count(*) FROM events WHERE kind='settings_saved' AND message LIKE '%6 demanda(s) e 5 VM(s)%15%'").Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+}

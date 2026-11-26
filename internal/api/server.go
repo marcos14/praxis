@@ -34,6 +34,11 @@ type Server struct {
 	Web       http.Handler
 	Screens   *runner.ScreenHub // Windows VMs in progress, watchable from the panel; nil: none
 	Monitor   *monitor.Monitor  // server and container consumption; nil: not measured
+	// Execution limits (settings.go): Defaults are the values while none was saved in the
+	// panel; Apply puts saved ones in force in the engine, the VMs and the guard of the server.
+	Defaults   core.Settings
+	Apply      func(core.Settings)
+	settingsMu sync.Mutex
 	loginMu   sync.Mutex
 	attempts  map[string][]time.Time
 }
@@ -106,6 +111,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/runs/{id}/activity", s.auth("", http.HandlerFunc(s.activity)))
 	m.Handle("GET /api/v1/team", s.auth("", http.HandlerFunc(s.team)))
 	m.Handle("GET /api/v1/resources", s.auth("", http.HandlerFunc(s.resources)))
+	m.Handle("GET /api/v1/settings", s.auth("", http.HandlerFunc(s.settings)))
+	m.Handle("PUT /api/v1/settings", s.auth(core.PermSettings, http.HandlerFunc(s.saveSettings)))
 	m.Handle("GET /api/v1/screens/{id}/frame", s.auth(core.PermScreen, http.HandlerFunc(s.screenFrame)))
 	m.Handle("POST /api/v1/demands/{id}/{action}", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.control)))
 	m.Handle("GET /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.tokens)))

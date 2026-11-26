@@ -419,3 +419,18 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - A VM ligada só enxerga trabalho novo porque o Samba sobe sem lease de diretório
       (vmEntry); o laço, o lançador (job.ps1) e os scripts chegam a cada boot, sem imagem nova.
     - PRAXIS_VM_REUSE=off volta a uma VM por trabalho (e à VM compartilhada das verificações).
+29. 2026-11-26: limites de execução no painel e reserva do servidor, pedido pelo usuário ao
+    cadastrar mais agentes do que os limites deixavam trabalhar (3 VMs no .env e 4 demandas
+    fixas no código).
+    - core.Settings (demandas ao mesmo tempo, VMs ao mesmo tempo, reserva em %) fica no
+      banco, é editado na página Recursos por quem tem settings.manage (só o Administrador
+      de fábrica) e vale na hora, sem reiniciar. PRAXIS_MAX_VMS só dá o valor inicial.
+    - O limite é protegido pelo hardware: antes de cada VM subir (WinVM.launch, o ponto por
+      onde toda VM passa), monitor.Guard confere se o servidor fica com a reserva (padrão
+      10%) de memória, processador e disco. A memória da VM vem do template.env da imagem,
+      lido por um container porque o controlador não enxerga a pasta de imagens; VM
+      admitida conta pela memória pedida por 3 min, até ocupá-la de fato.
+    - Sem folga nada falha: o motor pergunta antes de sortear o agente (runner.Roomer) e a
+      demanda espera na fila com o evento waiting_resources; se a VM for recusada depois
+      (corrida entre duas demandas), runner.ErrNoResources devolve a demanda à fila. VM que
+      só ficaria à espera não é ligada.

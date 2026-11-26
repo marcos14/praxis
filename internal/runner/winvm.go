@@ -64,6 +64,14 @@ type WinVM struct {
 	Waiting int
 	Idle    time.Duration
 	MaxVMs  int
+	// Admit is the guard of the server (room.go): asked before every boot whether the
+	// memory, the processor and the disk hold one more VM, keeping the reserve; with reserve
+	// it also counts the VM as booting. nil: no guard. ReadTemplate replaces, in tests, the
+	// reading of the template.env of an image.
+	Admit        func(need Need, reserve bool) error
+	ReadTemplate func(ctx context.Context, image string) (string, error)
+	nmu          sync.Mutex
+	needs        map[string]imageNeed
 	// Launch boots a VM and returns its command channel. Tests replace it.
 	Launch func(ctx context.Context, name, image string, share Share) (Guest, func(), error)
 	mu     sync.Mutex
@@ -247,6 +255,10 @@ func (w *WinVM) launch(ctx context.Context, name, image string, share Share) (Gu
 		return nil, nil, errors.New("pasta de imagens de VM contém caracteres não suportados")
 	}
 	if err := w.ensureKVM(ctx); err != nil {
+		return nil, nil, err
+	}
+	// The last word before a VM takes memory: the server keeps its reserve.
+	if err := w.fits(ctx, image, true); err != nil {
 		return nil, nil, err
 	}
 	dir := filepath.Join(w.Root, "vms", name)

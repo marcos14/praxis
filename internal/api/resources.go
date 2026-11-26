@@ -100,9 +100,19 @@ func (s *Server) resources(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(byImage, func(i, j int) bool { return byImage[i].Memory > byImage[j].Memory })
 	active, _ := s.Engine.Live()
+	concurrent, maxVMs, held := s.Engine.Limits()
+	// Demands that wait for resources of the server, with the reason the guard gave.
+	waiting := []map[string]string{}
+	for id, reason := range held {
+		var d core.Demand
+		s.Store.Get("demand", id, &d)
+		waiting = append(waiting, map[string]string{"id": id, "title": d.Title, "reason": reason})
+	}
+	sort.Slice(waiting, func(i, j int) bool { return waiting[i]["id"] < waiting[j]["id"] })
 	respond(w, 200, map[string]any{
 		"at": snap.At, "note": snap.Note, "host": snap.Host, "history": snap.History,
-		"limits":     map[string]int{"max_concurrent": s.Engine.MaxConcurrent, "max_vms": s.Engine.MaxVMs, "active": len(active), "vms": vms},
+		"limits":     map[string]int{"max_concurrent": concurrent, "max_vms": maxVMs, "active": len(active), "vms": vms},
+		"waiting":    waiting,
 		"demands":    byDemand,
 		"images":     byImage,
 		"containers": containers,

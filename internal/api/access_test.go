@@ -269,6 +269,7 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsCreate, "DELETE", "/demands/nao-existe/attachment", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/cycles", `{"additional":1}`},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/limits", ""},
+	{core.PermSettings, "PUT", "/settings", "{}"},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/pause", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/prioritize", ""},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/proposal/approve", ""},
@@ -279,7 +280,7 @@ var accessProbes = []accessProbe{
 }
 
 // Reading is open to anyone authenticated.
-var readRoutes = []string{"/me", "/demands", "/board", "/team", "/limits", "/system", "/products"}
+var readRoutes = []string{"/me", "/demands", "/board", "/team", "/limits", "/system", "/products", "/settings"}
 
 func TestEachPermissionOpensOnlyItsRoutes(t *testing.T) {
 	ts, s := apiFixture(t)
@@ -335,7 +336,7 @@ func TestRolesCRUD(t *testing.T) {
 		Permissions []core.Permission `json:"permissions"`
 	}
 	json.Unmarshal([]byte(body), &list)
-	if code != 200 || len(list.Roles) != 4 || len(list.Permissions) != 8 || list.Permissions[0].Label == "" {
+	if code != 200 || len(list.Roles) != 4 || len(list.Permissions) != len(core.Permissions) || list.Permissions[0].Label == "" {
 		t.Fatal(code, body)
 	}
 	factory := map[string]string{"admin": "Administrador", "manager": "Gestor", "requester": "Solicitante", "viewer": "Leitor"}
@@ -344,7 +345,7 @@ func TestRolesCRUD(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-	if list.Roles[0].ID != "admin" || len(list.Roles[0].Permissions) != 8 || len(list.Roles[3].Permissions) != 0 {
+	if list.Roles[0].ID != "admin" || len(list.Roles[0].Permissions) != len(core.Permissions) || len(list.Roles[3].Permissions) != 0 {
 		t.Fatal(list.Roles)
 	}
 	if !strings.Contains(body, `"permissions":[]`) {

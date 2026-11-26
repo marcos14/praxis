@@ -297,8 +297,8 @@ Todos os comandos em `/opt/praxis`.
 - **Disco.** Os registros e evidências das execuções ficam em `/srv/praxis/data/runs` e não
   são apagados sozinhos. Acompanhe com `sudo du -sh /srv/praxis/*` e `docker system df`.
 - **Variáveis** que valem a pena conhecer no `.env` (lista completa na
-  [referência](docs/REFERENCIA.md)): `PRAXIS_MAX_VMS` (VMs Windows ao mesmo tempo, padrão
-  2) e `PRAXIS_NOTIFY_WEBHOOK` (webhook de avisos para os produtos sem webhook próprio).
+  [referência](docs/REFERENCIA.md)): `PRAXIS_MAX_VMS` (valor inicial de VMs Windows ao mesmo
+  tempo, padrão 2; depois o limite é o da página Recursos) e `PRAXIS_NOTIFY_WEBHOOK` (webhook de avisos para os produtos sem webhook próprio).
 
 ## 8. Problemas comuns
 

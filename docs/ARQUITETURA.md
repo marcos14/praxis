@@ -229,8 +229,11 @@ flowchart LR
   como qualquer erro: não há laço.
 - **Adaptador:** o mesmo deploy/adapter.mjs, embutido no binário e entregue a cada
   execução; no Windows resolve o alvo dos shims .cmd do npm para não passar por shell.
-- **Capacidade:** PRAXIS_MAX_VMS limita demandas Windows simultâneas, além dos limites
-  global e por produto.
+- **Capacidade:** os limites de demandas e de VMs simultâneas ficam no banco
+  (core.Settings, página Recursos; PRAXIS_MAX_VMS só dá o valor inicial), além do limite
+  por produto. Antes de cada VM subir, o guardião (monitor.Guard, runner.WinVM.Admit)
+  confere a reserva de memória, processador e disco do servidor; sem folga a demanda
+  espera na fila (runner.ErrNoResources nunca é falha).
 - **VM da demanda** (internal/runner/pool.go, PRAXIS_VM_REUSE): uma VM serve todos os
   trabalhos de uma demanda. Ela roda um laço que espera `job.N.go` no compartilhamento;
   cada trabalho tem a pasta `job.N`. O controlador guarda o estado do workspace da VM

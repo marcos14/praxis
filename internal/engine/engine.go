@@ -39,6 +39,7 @@ type Engine struct {
 	MaxVMs        int // simultaneous demands on Windows products; each one works in a VM
 	mu            sync.Mutex
 	active        map[string]active
+	held          map[string]string // demands that wait for resources of the server, with the reason
 	gates         map[string]*gate // product check in progress, by demand
 	wg            sync.WaitGroup
 
@@ -70,9 +71,39 @@ type LiveGate struct {
 }
 
 func New(s *store.Store, v *security.Vault, g *gitops.Git, r runner.Executor, p forge.Publisher, root string) *Engine {
-	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: 4, MaxVMs: 2, active: map[string]active{}, gates: map[string]*gate{}}
+	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: core.DefaultSettings.MaxConcurrent, MaxVMs: core.DefaultSettings.MaxVMs, active: map[string]active{}, gates: map[string]*gate{}, held: map[string]string{}}
 	e.noticeCtx, e.noticeCancel = context.WithCancel(context.Background())
 	return e
+}
+
+// SetLimits changes the limits of simultaneous demands and VMs while the controller runs;
+// the queue follows them from the next round on. Work in progress is never interrupted.
+func (e *Engine) SetLimits(concurrent, vms int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.MaxConcurrent, e.MaxVMs = concurrent, vms
+}
+
+// Limits returns the limits in force and why demands wait for resources of the server
+// (demand ID -> reason; empty when none does).
+func (e *Engine) Limits() (concurrent, vms int, held map[string]string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	held = map[string]string{}
+	for id, reason := range e.held {
+		held[id] = reason
+	}
+	return e.MaxConcurrent, e.MaxVMs, held
+}
+
+// hold records that a demand waits for resources of the server: one event when the wait
+// starts, and the current reason for the resources page. The caller holds mu.
+func (e *Engine) hold(d core.Demand, err error) {
+	reason := security.Redact(err.Error())
+	if _, waiting := e.held[d.ID]; !waiting {
+		e.Store.Event(d.ID, "waiting_resources", "Aguardando recursos do servidor: "+reason+". A demanda segue sozinha quando houver folga.")
+	}
+	e.held[d.ID] = reason
 }
 
 // Live returns the demands in execution (demand ID -> agent ID; empty agent while
@@ -382,7 +413,18 @@ func (e *Engine) Tick(ctx context.Context) {
 		return
 	}
 	e.warm()
-	for _, d := range Queue(ds) {
+	queue := Queue(ds)
+	// A demand that left the queue no longer waits for resources.
+	for id := range e.held {
+		waiting := false
+		for _, d := range queue {
+			waiting = waiting || d.ID == id
+		}
+		if !waiting {
+			delete(e.held, id)
+		}
+	}
+	for _, d := range queue {
 		if _, ok := e.active[d.ID]; ok || len(e.active) >= e.MaxConcurrent {
 			continue
 		}
@@ -406,6 +448,14 @@ func (e *Engine) Tick(ctx context.Context) {
 		if count >= p.MaxConcurrent || (d.Product.Windows() && vms >= e.MaxVMs) {
 			continue
 		}
+		// The server keeps its reserve: a demand whose VM would have to boot over it waits
+		// here, before an agent is drawn, and goes on by itself when there is room.
+		if r, ok := e.Runner.(runner.Roomer); ok && d.Product.Windows() && d.Stage != core.Publish {
+			if err := r.Room(d.ID, d.Product.VMImage); err != nil {
+				e.hold(d, err)
+				continue
+			}
+		}
 		var agent core.Agent
 		if d.Stage != core.Publish {
 			var ok bool
@@ -423,6 +473,7 @@ func (e *Engine) Tick(ctx context.Context) {
 		}
 		runCtx, cancel := context.WithCancel(ctx)
 		e.active[d.ID] = active{agent: agent.ID, product: d.ProductID, windows: d.Product.Windows(), cancel: cancel}
+		delete(e.held, d.ID)
 		d.Status = "running"
 		d.Error = ""
 		d.UpdatedAt = core.Now()
@@ -469,6 +520,12 @@ func (e *Engine) Tick(ctx context.Context) {
 				// The controller is stopping (a pause or a cancellation was handled above): the
 				// stage did not fail. The demand stays as running and the next start queues it
 				// again (Recover), as after an abrupt stop; no human is called.
+			} else if err != nil && errors.Is(err, runner.ErrNoResources) {
+				// The VM did not boot because the server was at its reserve (another one took
+				// the room first): nothing failed. Back to the queue, which waits for room.
+				d.Status = "queued"
+				d.Error = ""
+				e.hold(d, err)
 			} else if err != nil && e.retryHungVM(&d, err) {
 				// Back in the queue for a new VM; the failed run keeps the error.
 			} else if err != nil {
