@@ -110,6 +110,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/demands/{id}/proposal/returns/{rid}/{name}", s.auth("", http.HandlerFunc(s.returnImage)))
 	m.Handle("POST /api/v1/demands/{id}/rule/accept", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.acceptRule)))
 	m.Handle("POST /api/v1/demands/{id}/rule/convert", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.convertRule)))
+	m.Handle("POST /api/v1/demands/{id}/link/create", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.createLinked)))
+	m.Handle("POST /api/v1/demands/{id}/link/skip", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.skipLinked)))
 	m.Handle("GET /api/v1/demands/{id}/attachment", s.auth("", http.HandlerFunc(s.downloadAttachment)))
 	m.Handle("PUT /api/v1/demands/{id}/attachment", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.replaceAttachment)))
 	m.Handle("DELETE /api/v1/demands/{id}/attachment", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.removeAttachment)))

@@ -76,7 +76,9 @@ func LimitChanges(snapshot, current Product) []string {
 // demand stopped by the cycle limit waits for development (the next step if a
 // human grants more cycles). The proposal of an improvement waiting for a human stays
 // in the analysis column, where it was made; a bug blocked because it changes a business
-// rule stays in the column of the stage that blocked it (analysis or review). Publication
+// rule stays in the column of the stage that blocked it (analysis or review); a demand waiting
+// for a decision on a linked demand stays in the analysis column, which declared it, and one
+// waiting for the PR of its linked demand waits for development. Publication
 // runs without an agent right after the final review, so it stays in the review column
 // until the PR/MR exists.
 func Column(d Demand) string {
@@ -90,6 +92,8 @@ func Column(d Demand) string {
 	case d.Status == RuleBlocked && d.Stage == Review:
 		return "review"
 	case d.Status == RuleBlocked:
+		return "analysis"
+	case d.Status == LinkPending:
 		return "analysis"
 	case InBacklog(d):
 		return "backlog"

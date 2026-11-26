@@ -41,6 +41,7 @@ type Engine struct {
 	active        map[string]active
 	held          map[string]string // demands that wait for resources of the server, with the reason
 	gates         map[string]*gate // product check in progress, by demand
+	following     map[string]bool  // demands whose source moves to the commit of their linked demand (link.go)
 	wg            sync.WaitGroup
 
 	// Notices of demands that wait for a human (notify.go).
@@ -71,7 +72,7 @@ type LiveGate struct {
 }
 
 func New(s *store.Store, v *security.Vault, g *gitops.Git, r runner.Executor, p forge.Publisher, root string) *Engine {
-	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: core.DefaultSettings.MaxConcurrent, MaxVMs: core.DefaultSettings.MaxVMs, active: map[string]active{}, gates: map[string]*gate{}, held: map[string]string{}}
+	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: core.DefaultSettings.MaxConcurrent, MaxVMs: core.DefaultSettings.MaxVMs, active: map[string]active{}, gates: map[string]*gate{}, held: map[string]string{}, following: map[string]bool{}}
 	e.noticeCtx, e.noticeCancel = context.WithCancel(context.Background())
 	return e
 }
@@ -401,6 +402,11 @@ func Staffable(agents []core.Agent, d core.Demand) bool {
 // executor's copy of the demand before it is saved.
 func keepHuman(d *core.Demand, current core.Demand) {
 	d.Priority = current.Priority
+	// A linked demand cancelled while the stage ran gave the decision back to a human
+	// (unlinkCancelled); a stage only sets the link of a demand that had none.
+	if current.Link != nil {
+		d.Link = current.Link
+	}
 }
 
 func (e *Engine) Tick(ctx context.Context) {
@@ -429,6 +435,11 @@ func (e *Engine) Tick(ctx context.Context) {
 	}
 	for _, d := range queue {
 		if _, ok := e.active[d.ID]; ok || len(e.active) >= e.MaxConcurrent {
+			continue
+		}
+		// A demand of origin waits for the open PR of its linked demand, or for a human whose
+		// decision on it was undone (link.go).
+		if e.linkQueue(ctx, d) {
 			continue
 		}
 		var p core.Product
@@ -522,9 +533,9 @@ func (e *Engine) Tick(ctx context.Context) {
 			if d.PRURL != "" {
 				d.Status = "pr_open"
 				d.Error = ""
-			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked)) {
-				// A proposal or a business rule block that reached a human keeps waiting for
-				// one: that already holds the demand, and pausing it would only repeat the stage.
+			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked && d.Status != core.LinkPending)) {
+				// A proposal, a business rule block or a linked demand that reached a human keeps
+				// waiting for one: that already holds the demand, and pausing it would only repeat the stage.
 				d.Status = current.Status
 				d.Error = current.Error
 			} else if err != nil && runCtx.Err() != nil {
@@ -711,7 +722,18 @@ func (e *Engine) Control(id, action, by string) error {
 	if err := e.Store.Put("demand", id, d); err != nil {
 		return err
 	}
-	return e.Store.Event(id, kind, message)
+	if err := e.Store.Event(id, kind, message); err != nil {
+		return err
+	}
+	if action == "cancel" {
+		// A linked demand cancelled before its PR gives the decision back to a human; the linked
+		// demand of a cancelled origin goes on, and says so.
+		e.unlinkCancelled(d, by)
+		if d.Link != nil && d.Link.Decision != nil && d.Link.Decision.DemandID != "" && d.Link.Commit == "" {
+			e.Store.Event(d.Link.Decision.DemandID, "link_cancelled", fmt.Sprintf("A demanda de origem “%s” foi cancelada por %s. Esta demanda continua; cancele-a também se a mudança não for mais necessária.", d.Title, by))
+		}
+	}
+	return nil
 }
 
 var ErrNotBacklog = errors.New("um agente já assumiu esta demanda; o pedido não pode mais ser alterado")
@@ -960,7 +982,13 @@ func (e *Engine) ruleBlocked(id string) (core.Demand, error) {
 func (e *Engine) blockRule(d *core.Demand, r core.Run, rule core.BusinessRule) {
 	d.RuleBlock = &core.RuleDeclaration{BusinessRule: rule, Stage: d.Stage, RunID: r.ID, AgentID: r.AgentID, CreatedAt: core.Now()}
 	d.Status, d.Error = core.RuleBlocked, ""
-	e.waitHuman(*d, core.RuleBlocked, fmt.Sprintf("Bloqueada na %s: a correção muda regra de negócio (%s). %s", stageLabels[d.Stage], ruleAnswers[rule.Changes], rule.Change))
+	e.waitHuman(*d, core.RuleBlocked, ruleMessage(*d))
+}
+
+// ruleMessage is the notice of the business rule block of a demand.
+func ruleMessage(d core.Demand) string {
+	rule := d.RuleBlock.BusinessRule
+	return fmt.Sprintf("Bloqueada na %s: a correção muda regra de negócio (%s). %s", stageLabels[d.RuleBlock.Stage], ruleAnswers[rule.Changes], rule.Change)
 }
 
 // AcceptRule records that a human accepted the business rule change of a blocked bug, which
@@ -1349,6 +1377,22 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err = core.ValidateReport(d.Kind, d.Stage, res.Report); err != nil {
 		return err
 	}
+	// A linked demand is declared only by an approved analysis (decision 31, phase 5), once per
+	// demand: a later declaration is recorded and ignored.
+	if d.Stage != core.Analysis || res.Report.Verdict != "passed" {
+		res.Report.LinkedDemand = nil
+	}
+	var link *core.DemandLink
+	if l := res.Report.LinkedDemand; l != nil && d.Link != nil {
+		e.Store.Event(d.ID, "link_ignored", fmt.Sprintf("A análise declarou de novo mudança em outro produto (@%s: %s); a declaração anterior, no produto %s, continua valendo.", l.Source, l.Title, d.Link.ProductName))
+	} else if l != nil {
+		target, err := e.linkProduct(*d, l.Source)
+		if err != nil {
+			return err
+		}
+		link = &core.DemandLink{LinkRequest: *l, ProductID: target.ID, ProductName: target.Name, RunID: r.ID, AgentID: a.ID, DeclaredAt: core.Now()}
+		link.Source = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(l.Source), "@"))
+	}
 	// The stage delivered its report: its notes have served.
 	os.RemoveAll(progress)
 	r.Report = &res.Report
@@ -1432,8 +1476,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		r.Screens = res.Screens
 		// The proposal waits for a human; development starts only once it is approved.
 		d.Proposal = &core.DemandProposal{Proposal: *res.Report.Proposal, RunID: r.ID, AgentID: a.ID, CreatedAt: core.Now(), Screens: res.Screens}
-		d.Status, d.Error = core.AwaitingApproval, ""
 		e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+		if link != nil {
+			// The linked demand is decided before the proposal.
+			e.declareLink(d, link, core.AwaitingApproval)
+			return nil
+		}
+		d.Status, d.Error = core.AwaitingApproval, ""
 		e.waitHuman(*d, core.AwaitingApproval, "Proposta da análise aguardando aprovação de um humano.")
 		return nil
 	}
@@ -1441,8 +1490,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	switch d.Stage {
 	case core.Analysis:
 		if bug && rule.Blocks() {
-			// Before any development is spent: a human decides.
+			// Before any development is spent: a human decides, first on the linked demand.
 			e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+			if link != nil {
+				d.RuleBlock = &core.RuleDeclaration{BusinessRule: *rule, Stage: d.Stage, RunID: r.ID, AgentID: r.AgentID, CreatedAt: core.Now()}
+				e.declareLink(d, link, core.RuleBlocked)
+				return nil
+			}
 			e.blockRule(d, r, *rule)
 			return nil
 		}
@@ -1574,5 +1628,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	d.Status = "queued"
 	e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+	if link != nil {
+		e.declareLink(d, link, "queued")
+	}
 	return nil
 }

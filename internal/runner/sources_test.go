@@ -246,3 +246,37 @@ func TestSourcesSectionMentionsAndOptional(t *testing.T) {
 		t.Fatal(only)
 	}
 }
+
+// Phase 5: the analysis declares a change in another product in the structured field, not by a
+// block; once declared, it is told not to declare again. The other stages keep the findings rule.
+// Every stage sees that a source is at the commit a linked demand published.
+func TestSourcesSectionLinkedDemand(t *testing.T) {
+	sources := sampleSources(t.TempDir())
+	d := core.Demand{Product: core.Product{Name: "ERP Web"}}
+	analysis := SourcesSection(d, core.Analysis, sources, []OptionalSource{{Slug: "chat", Name: "Chat", Purpose: "Mensagens"}})
+	for _, want := range []string{"declare no campo estruturado, como diz a seção DEMANDA LIGADA", "DEMANDA LIGADA\n", "preencha o campo linked_demand", "- source: o identificador curto (slug)", "- contract:", "- acceptance_criteria:", "um slug fora dessa lista torna o parecer inválido", "Declare um produto só", "Se o pedido exigir mudança numa delas, declare"} {
+		if !strings.Contains(analysis, want) {
+			t.Fatalf("misses %q:\n%s", want, analysis)
+		}
+	}
+	if strings.Contains(analysis, "responda verdict=blocked e diga no resumo qual produto precisa mudar") {
+		t.Fatal("the old rule of blocking is still there")
+	}
+	for _, stage := range []core.Stage{core.Development, core.Testing, core.Review} {
+		if s := SourcesSection(d, stage, sources, nil); strings.Contains(s, "DEMANDA LIGADA") || strings.Contains(s, "linked_demand") {
+			t.Fatal(stage, s)
+		}
+	}
+	d.Link = &core.DemandLink{LinkRequest: core.LinkRequest{Source: "api", Title: "Expor o status"}, ProductID: "p-api", ProductName: "Backend", Decision: &core.LinkDecision{Action: core.LinkCreated, DemandID: "x"}, Commit: "fedcba9876543210", PRURL: "https://forge.test/pr/7"}
+	again := SourcesSection(d, core.Analysis, sources, nil)
+	if !strings.Contains(again, "já declarou mudança no produto Backend (@api): Expor o status") || !strings.Contains(again, "Não declare de novo") || strings.Contains(again, "preencha o campo linked_demand") {
+		t.Fatal(again)
+	}
+	for _, stage := range core.AgentStages {
+		s := SourcesSection(d, stage, sources, nil)
+		api := s[strings.Index(s, "- api (Backend)"):]
+		if !strings.Contains(api, "No commit publicado pela demanda ligada (PR https://forge.test/pr/7, ainda não mesclado)") || strings.Contains(s[:strings.Index(s, "- api (Backend)")], "demanda ligada (PR") {
+			t.Fatal(stage, s)
+		}
+	}
+}

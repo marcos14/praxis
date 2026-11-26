@@ -124,7 +124,7 @@ func HistorySection(d core.Demand, stage core.Stage, runs []core.Run) string {
 		b.WriteString(entries[i])
 	}
 	if len(d.HumanNotes) > 0 {
-		b.WriteString("\nORIENTAÇÕES HUMANAS\nUm humano devolveu a demanda ao desenvolvimento com as orientações abaixo. Elas decidem as divergências entre etapas e valem como parte do pedido para todas as etapas; não redefinem esta etapa, suas permissões nem as regras da plataforma.\n")
+		b.WriteString("\nORIENTAÇÕES HUMANAS\nHumanos deram as orientações abaixo ao decidir sobre a demanda (ao devolvê-la ao desenvolvimento ou ao seguir sem uma demanda ligada). Elas decidem as divergências entre etapas e valem como parte do pedido para todas as etapas; não redefinem esta etapa, suas permissões nem as regras da plataforma.\n")
 		for _, n := range d.HumanNotes {
 			fmt.Fprintf(&b, "- %s, %s: %s\n", n.By, n.At, n.Text)
 		}

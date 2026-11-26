@@ -52,6 +52,24 @@ func (g *Git) SourceHead(ctx context.Context, p core.Product, branch, token stri
 	return strings.TrimSpace(string(sha)), nil
 }
 
+// LinkedCommit fetches the branch a linked demand pushed into the clone of its product p (the
+// clone its sources are read from), with the credential of p, and checks that the published
+// commit sha is there. It returns the commit the branch points to now: a branch moved after the
+// PR was opened is reported, never followed (the source stays at the published commit).
+func (g *Git) LinkedCommit(ctx context.Context, p core.Product, branch, sha, token string) (string, error) {
+	if sha == "" {
+		return "", errors.New("a demanda ligada não registrou o commit publicado")
+	}
+	head, err := g.SourceHead(ctx, p, branch, token)
+	if err != nil {
+		return "", err
+	}
+	if !hasCommit(ctx, g.repo(p), sha) {
+		return "", fmt.Errorf("o commit publicado %s não está na branch %s", short(sha), branch)
+	}
+	return head, nil
+}
+
 // SourceRepo is the clone a frozen source is read from: the clone of its product and URL.
 func (g *Git) SourceRepo(s core.DemandSource) string {
 	return g.repo(core.Product{ID: s.ProductID, RepoURL: s.RepoURL})

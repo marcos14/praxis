@@ -32,7 +32,7 @@ type boardStep struct {
 	Status string     `json:"status"` // verdict of the latest finished run of the stage
 }
 type boardAttention struct {
-	Kind   string `json:"kind"` // awaiting_approval, rule_blocked, cycle_limit, impasse, publish_failed, failed, no_agent, product_disabled
+	Kind   string `json:"kind"` // awaiting_approval, rule_blocked, link_pending, cycle_limit, impasse, publish_failed, failed, no_agent, product_disabled
 	Reason string `json:"reason"`
 }
 type boardCard struct {
@@ -61,6 +61,10 @@ type boardCard struct {
 	// LimitChanges is what the "limits" action would change: time limits of the current
 	// registration that differ from the ones this demand froze.
 	LimitChanges []string `json:"limit_changes,omitempty"`
+	// Link is the other demand of a link (decision 31, phase 5); WaitingLink marks a demand of
+	// origin that waits in the queue for the open PR of its linked demand.
+	Link        *linkView `json:"link,omitempty"`
+	WaitingLink bool      `json:"waiting_link,omitempty"`
 }
 type boardFile struct {
 	Name  string `json:"name"`
@@ -101,6 +105,10 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 	names := map[string]boardAgent{}
 	for _, a := range agents {
 		names[a.ID] = boardAgent{Name: a.Name, Harness: a.Harness}
+	}
+	byID := map[string]core.Demand{}
+	for _, d := range demands {
+		byID[d.ID] = d
 	}
 	byDemand := map[string][]core.Run{}
 	for _, run := range runs {
@@ -160,10 +168,25 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			c.Holder = h
 		}
 		c.Attention = attention(d, agents, enabled)
+		if d.Status == core.LinkPending && d.Link != nil {
+			c.Attention = linkAttention(d, linkReference(d, registered))
+		}
 		if c.Attention == nil && d.Status != "running" && d.Status != "pr_open" {
 			c.Note = d.Error
 		}
+		c.Link = linkOf(d, byID)
+		if c.WaitingLink = core.WaitsLinkedPR(d) && d.Status == "queued"; c.WaitingLink && c.Link != nil {
+			c.Note = "Esperando a demanda ligada: o desenvolvimento só começa quando “" + c.Link.Title + "” (" + c.Link.Product + ") tiver PR aberto."
+		}
 		c.Actions = actions(d, active)
+		if !active && d.Status == core.LinkPending && core.LinkUndecided(d) {
+			// Create the linked demand, unless the product cannot receive one; go on without it.
+			decide := []string{"skip_link"}
+			if p, ok := registered[d.Link.ProductID]; ok && !p.ReferenceOnly && p.Enabled {
+				decide = []string{"create_link", "skip_link"}
+			}
+			c.Actions = append(c.Actions[:len(c.Actions)-1], append(decide, "cancel")...)
+		}
 		if p, ok := registered[d.ProductID]; ok && !active && core.Contains(c.Actions, "cancel") {
 			if c.LimitChanges = core.LimitChanges(d.Product, p); len(c.LimitChanges) > 0 {
 				c.Actions = append(c.Actions[:len(c.Actions)-1], "limits", "cancel")

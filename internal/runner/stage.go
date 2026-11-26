@@ -144,6 +144,11 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if r.Demand.Kind != core.Improvement || r.Run.Stage != core.Analysis {
 		result.Report.Proposal = nil
 	}
+	// Nor is a linked demand: only the analysis declares one (the engine keeps it only in an
+	// approved analysis).
+	if r.Run.Stage != core.Analysis {
+		result.Report.LinkedDemand = nil
+	}
 	if err = core.ValidateReport(r.Demand.Kind, r.Run.Stage, result.Report); err != nil || result.Report.Verdict != "passed" {
 		return result, err
 	}

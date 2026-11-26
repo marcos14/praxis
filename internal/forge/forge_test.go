@@ -179,3 +179,26 @@ func TestPullRequestListsSources(t *testing.T) {
 		t.Fatal(b)
 	}
 }
+
+// Phase 5: the PRs of linked demands cite each other. The origin names the linked demand, its PR
+// and commit, the cancelled ones and a decision to go on without it; the linked one names the origin.
+func TestPullRequestsOfLinkedDemandsCiteEachOther(t *testing.T) {
+	d := core.Demand{ID: "origem-1", Title: "Status no chat", Description: "pedido", Link: &core.DemandLink{LinkRequest: core.LinkRequest{Source: "api", Title: "Expor o status"}, ProductName: "API", Undone: []core.LinkDecision{{DemandID: "ligada-0", By: "Ana", At: "ontem", UndoneAt: "hoje"}}, Decision: &core.LinkDecision{Action: core.LinkCreated, DemandID: "ligada-1", By: "Ana", At: "hoje"}, PRURL: "https://forge.test/api/pr/7", Branch: "codex/demand-ligada-1", Commit: "abc123"}}
+	text := Body(d, nil)
+	for _, want := range []string{"Mudança em outro produto", "produto API (@api): Expor o status.", "Demanda ligada ligada-0, criada por Ana em ontem, cancelada em hoje.", "Demanda ligada ligada-1, criada por Ana em hoje.", "PR da demanda ligada: https://forge.test/api/pr/7 (branch codex/demand-ligada-1, commit abc123)", "decisão humana"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("misses %q:\n%s", want, text)
+		}
+	}
+	d.Link.Decision = &core.LinkDecision{Action: core.LinkSkipped, By: "Bruno", At: "hoje", Text: "A API já expõe."}
+	if text = Body(d, nil); !strings.Contains(text, "Bruno decidiu seguir sem a demanda ligada, em hoje: A API já expõe.") || strings.Contains(text, "PR da demanda ligada") {
+		t.Fatal(text)
+	}
+	linked := core.Demand{ID: "ligada-1", Description: "contrato", LinkedFrom: &core.LinkOrigin{DemandID: "origem-1", ProductName: "Chat", Title: "Status no chat"}}
+	if text = Body(linked, nil); !strings.Contains(text, "criada a partir da demanda “Status no chat” do produto Chat (demanda origem-1)") || !strings.Contains(text, "cita este") {
+		t.Fatal(text)
+	}
+	if text = Body(core.Demand{Description: "x"}, nil); strings.Contains(text, "ligada") || strings.Contains(text, "outro produto") {
+		t.Fatal(text)
+	}
+}

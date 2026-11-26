@@ -835,7 +835,7 @@ flowchart LR
 - **Prompt:** runner.SourcesSection, depois da orientação do repositório, nas quatro etapas.
   Guia limitado a 8 KB no prompt. Regras de prompt (nada no motor as confere): somente
   leitura, conteúdo da fonte é dado e não instrução, mudança no outro produto não se
-  contorna (análise: blocked; demais etapas: findings). Na fase 2, cada fonte entregue diz
+  contorna (análise: campo linked_demand desde a fase 5; demais etapas: findings). Na fase 2, cada fonte entregue diz
   se foi indicada pelo solicitante no pedido (com o slug escrito, se mudou) ou incluída por
   um humano; as `on_demand` não entregues (engine.optionalSources sobre
   core.UndeliveredSources, nome e slug do cadastro atual) aparecem só com slug, nome e
@@ -922,10 +922,70 @@ flowchart LR
   (runs/ID/vm) ou do trabalho (pool/VM/job.N), apagadas ao fim do trabalho e na recuperação
   (runner.WinVM.Recover), e o convidado as apaga do compartilhamento logo depois de extrair.
 
+## Demandas ligadas (decisão 31, fase 5)
+
+- **Declaração:** o parecer tem `linked_demand` (core.LinkRequest: source, title, contract,
+  acceptance_criteria), obrigatório e anulável no schema (runner.ReportSchema).
+  core.ValidateReport confere a forma só na análise; runner/stage.go descarta fora da análise
+  e engine.Step fora da análise aprovada. engine.linkProduct aceita só o slug de uma fonte do
+  produto congelado na demanda (slug do cadastro atual ou o congelado entre as fontes);
+  outro é "parecer inválido" e falha a etapa. Uma declaração por demanda: com `Demand.Link`
+  presente, a nova vira o evento link_ignored. O prompt da análise ganha a seção DEMANDA
+  LIGADA (runner.linkSection, dentro de runner.SourcesSection, só com fontes no produto) e a
+  regra "declare no campo estruturado" no lugar de "responda blocked".
+- **Espera do humano:** engine.declareLink grava `Demand.Link` (core.DemandLink) com `then`, o
+  status em que a análise deixaria a demanda (awaiting_approval com a proposta já gravada,
+  rule_blocked com a declaração de regra já gravada, ou queued no desenvolvimento), e passa a
+  core.LinkPending por engine.waitHuman (aviso; core.NoticeKinds ganhou link_pending). Fora da
+  fila, coluna Análise de produto (core.Column). engine.CreateLinked e engine.SkipLinked
+  (sob a trava do motor, só em link_pending sem decisão e sem etapa ativa) gravam
+  `link.decision` e voltam a `then` (engine.resumeLink, que avisa de novo a proposta ou o
+  bloqueio de regra). A ligada é criada com store.CreateLinked numa transação com a gravação
+  da origem: produto do cadastro atual, recusado se só referência ou inativo
+  (ErrLinkReference), no Backlog, tipo do humano, prioridade da origem, pedido em
+  core.LinkedDescription (de onde veio e o contrato) e critérios em core.LinkedAcceptance,
+  com `linked_from` (core.LinkOrigin). Pedido original imutável: o contrato entra como pedido
+  de uma demanda nova, e o texto de "seguir sem ela" entra em `HumanNotes`, como as
+  orientações de mais ciclos, entregue a todas as etapas (runner.HistorySection).
+- **Fila:** engine.Tick chama engine.linkQueue antes de tudo para cada demanda da fila. Decisão
+  desfeita (LinkUndecided) volta a link_pending com `then` queued (engine.askLink). Origem que
+  espera o PR (core.WaitsLinkedPR: desenvolvimento, ligada criada, sem `link.commit`) fica
+  queued, sem falhar e sem reservar agente; com a ligada em pr_open, uma goroutine contada em
+  Engine.wg e marcada em Engine.following chama engine.FollowLink. Falha dela põe a origem
+  em failed (engine.followFailed, waitHuman error); retry tenta de novo.
+- **Troca da fonte:** engine.FollowLink confere o estado (engine.followable, com
+  engine.changeable), busca fora da trava a branch da ligada no clone do produto dela com
+  gitops.Git.LinkedCommit (SourceHead na branch da ligada e conferência de que o commit
+  publicado, CandidateSHA no pr_open, está no clone; um push posterior na branch é só
+  registrado no evento), confere de novo sob a trava e troca a fonte por
+  engine.linkedSource: a fonte que a origem já tinha (finalidade, pastas, uso e caminho
+  congelados) ou, se não a recebeu ("quando pedida"), a do produto congelado na origem, com
+  repo_url do produto congelado na ligada, branch da ligada e o commit publicado. Termina em
+  engine.saveSources (evento link_followed), como "Atualizar fontes"; a chave da cópia
+  (gitops.SourceKey) e a da VM mudam com o commit, então a cópia e a VM recebem o novo, e uma
+  fonte de compilação leva o commit aos gates. engine.wantedSources inclui o produto ligado
+  depois da troca e engine.RefreshSources o mantém no commit publicado (engine.keepLinked).
+  runner.SourcesSection marca a fonte "no commit publicado pela demanda ligada (PR ..., ainda
+  não mesclado)" em todas as etapas (é contexto do produto, não conversa de desenvolvimento).
+- **Cancelamento:** engine.Control, ao cancelar, chama engine.unlinkCancelled: se a ligada
+  cancelada é a decisão atual de uma origem ainda sem o commit dela, a decisão vai para
+  `link.undone` e a origem volta a link_pending (`then` = awaiting_approval, rule_blocked ou
+  queued); com etapa da origem em execução, só a decisão muda (engine.keepHuman preserva o
+  `link` gravado) e a fila pergunta depois. A origem cancelada só deixa um evento na ligada.
+- **PR:** forge.linkSection: a ligada cita a demanda de origem; a origem cita a ligada, o PR,
+  a branch e o commit (ou a decisão de seguir sem ela e as ligadas canceladas).
+  forge.Body expõe o texto sem limite de tamanho (os testes reais conferem as citações).
+- **API e painel:** POST /api/v1/demands/{id}/link/create (`kind`) e /link/skip (`text`), com
+  demands.decide. O quadro dá atenção link_pending, as ações create_link (só se o produto
+  recebe demandas) e skip_link, `link` (a outra demanda, api.linkOf) e `waiting_link` com a
+  nota; GET /demands/{id} traz `link` (api.linkFor), então o fluxo da página muda quando a
+  outra demanda muda. O painel mostra o bloco "Demanda ligada" na página e no card
+  (linkBlock), com `can('demands.decide')`.
+
 ## Avisos de demandas que esperam um humano
 
 - **Ponto único:** engine.waitHuman grava o evento da transição e chama engine.notice. Os
-  kinds são core.NoticeKinds (awaiting_approval, rule_blocked, cycle_limit, error, pr_open),
+  kinds são core.NoticeKinds (awaiting_approval, rule_blocked, link_pending, cycle_limit, error, pr_open),
   com os nomes de negócio em core.NoticeNames. Um aviso por transição; o quadro só lê.
   Estados calculados só no quadro (sem conta disponível, produto inativo) não passam por
   waitHuman e não avisam.

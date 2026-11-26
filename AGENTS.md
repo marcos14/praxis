@@ -631,3 +631,42 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     (EROFS) e, na VM, faz a fonte ser reenviada no trabalho seguinte. Não validado: compilação de
     verdade (Delphi) usando a fonte, o caminho completo pelo motor e pelo painel com VM, falha
     de envio (94) numa VM real, várias VMs ao mesmo tempo com fonte grande de compilação.
+    Fase 5 implementada em 2026-11-26: o parecer ganha `linked_demand` (core.LinkRequest:
+    source, title, contract, acceptance_criteria; obrigatório e anulável em runner.ReportSchema,
+    forma conferida por core.ValidateReport só na análise, descartado fora dela em
+    runner/stage.go e fora da análise aprovada em engine.Step). engine.linkProduct aceita só o
+    slug de uma fonte do produto congelado (cadastro atual ou congelado); outro é "parecer
+    inválido" e falha a etapa. O prompt da análise troca "responda blocked" pela seção DEMANDA
+    LIGADA (runner.linkSection em SourcesSection). engine.declareLink grava Demand.Link
+    (core.DemandLink, com `then`: o status em que a análise deixaria a demanda) e passa a
+    core.LinkPending por waitHuman (NoticeKinds ganhou link_pending; coluna Análise de
+    produto), antes da proposta e do bloqueio de regra (gravados, decididos depois).
+    engine.CreateLinked (POST /api/v1/demands/{id}/link/create, `kind`, demands.decide) cria a
+    ligada no Backlog do produto atual (recusa só referência e inativo: ErrLinkReference), com
+    core.LinkedDescription (contrato no pedido de uma demanda nova), core.LinkedAcceptance,
+    prioridade da origem e Demand.LinkedFrom, na mesma transação que grava a origem
+    (store.CreateLinked); engine.SkipLinked (/link/skip, `text` obrigatório) grava a decisão e
+    uma HumanNote. Os dois voltam a `then` (engine.resumeLink). engine.linkQueue, em Tick: a
+    origem em desenvolvimento com a ligada sem PR (core.WaitsLinkedPR) fica queued sem reservar
+    agente; com a ligada em pr_open, engine.FollowLink em segundo plano (Engine.following, wg)
+    busca a branch da ligada no clone do produto dela (gitops.Git.LinkedCommit), troca a fonte
+    por engine.linkedSource (uso, caminho, finalidade e pastas do produto congelado na origem,
+    commit publicado, mesmo "quando pedida") e termina em engine.saveSources (evento
+    link_followed); falha põe a origem em failed (retomável). wantedSources inclui o produto
+    ligado e RefreshSources o mantém no commit publicado (engine.keepLinked). Cancelar a ligada
+    antes do PR (engine.unlinkCancelled em Control) move a decisão para `link.undone` e volta a
+    origem a link_pending; com etapa em execução, engine.keepHuman preserva o `link` gravado e a
+    fila pergunta depois. forge.linkSection: os PRs se citam (forge.Body para os testes).
+    Painel: bloco "Demanda ligada" na página e no card, ações create_link/skip_link com
+    can('demands.decide'), card com `link` e `waiting_link`, GET /demands/{id} com `link`.
+    Decidido pelo mais seguro e simples: uma declaração por demanda (mais de um produto, a
+    análise responde blocked para um humano dividir o pedido; uma reanálise não declara de novo
+    e uma declaração posterior vira o evento link_ignored); só a análise aprovada declara;
+    ligada que falha deixa a origem esperando; o PR da ligada não muda depois de aberto, e um
+    push manual na branch dela não é seguido (fica o commit publicado); origem cancelada não
+    cancela a ligada (evento nela); cadeia permitida, cada elo com decisão humana; o texto de
+    seguir sem ela vai a todas as etapas como as outras orientações humanas; o contrato não
+    entra no pedido da origem, só no da ligada (o desenvolvimento o lê no plano da análise).
+    Demandas existentes não precisam de migração (campos novos opcionais). Validado de verdade
+    (docs/VALIDACAO.md): Docker (TestDockerPipelineLinked, root e uid 1000) e navegador
+    (test/ligadas-web.sh). Não validado: PR real, ligada com fonte de compilação, VM Windows.

@@ -21,7 +21,7 @@ import (
 
 // wantedSources is the single point that chooses the sources a demand receives, from the list
 // of the product frozen at creation: the "always" ones, the "on demand" ones the request
-// mentions and the ones a human included later. The choice is by product ID, so a source whose
+// mentions, the ones a human included later and the one a linked demand published. The choice is by product ID, so a source whose
 // slug was renamed after the mention is still chosen. Same rule on both platforms.
 func wantedSources(d core.Demand) []core.Source {
 	asked := map[string]bool{}
@@ -30,6 +30,10 @@ func wantedSources(d core.Demand) []core.Source {
 	}
 	for _, i := range d.IncludedSources {
 		asked[i.ProductID] = true
+	}
+	// The source of a linked product follows the commit its linked demand published (link.go).
+	if d.Link != nil && d.Link.Commit != "" {
+		asked[d.Link.ProductID] = true
 	}
 	var out []core.Source
 	for _, s := range d.Product.Sources {
@@ -264,6 +268,7 @@ func (e *Engine) RefreshSources(ctx context.Context, id, by string) (core.Demand
 	if err = e.refreshable(d); err != nil {
 		return d, err
 	}
+	fresh = keepLinked(d, fresh)
 	old := map[string]core.DemandSource{}
 	for _, s := range d.Sources {
 		old[s.ProductID] = s

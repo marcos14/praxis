@@ -156,6 +156,24 @@ func (s *Store) CreateDemand(d core.Demand, key, hash string) (core.Demand, bool
 	s.changes.Add(1)
 	return d, false, err
 }
+// CreateLinked creates a linked demand and saves its demand of origin, which records the link, in
+// one transaction: neither exists without the other.
+func (s *Store) CreateLinked(linked, origin core.Demand) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO documents(kind,id,body,created) VALUES('demand',?,?,?)", linked.ID, core.JSON(linked), linked.CreatedAt); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE documents SET body=? WHERE kind='demand' AND id=?", core.JSON(origin), origin.ID); err != nil {
+		return err
+	}
+	err = tx.Commit()
+	s.changes.Add(1)
+	return err
+}
 func (s *Store) Runs(id string) ([]core.Run, error) {
 	all, err := List[core.Run](s, "run")
 	if err != nil {

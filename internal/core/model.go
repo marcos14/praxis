@@ -117,10 +117,10 @@ type Product struct {
 
 // NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman),
 // in the order the panel shows them; each one can send a notice.
-var NoticeKinds = []string{AwaitingApproval, RuleBlocked, "cycle_limit", "error", "pr_open"}
+var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, "cycle_limit", "error", "pr_open"}
 
 // NoticeNames are the NoticeKinds in business language, in notices and in the panel.
-var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge"}
+var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge"}
 type Agent struct {
 	ID            string  `json:"id"`
 	Name          string  `json:"name"`
@@ -209,6 +209,10 @@ type Demand struct {
 	// IncludedSources are the "on demand" sources a human included after the backlog
 	// (engine.IncludeSource); a later refresh keeps them.
 	IncludedSources []SourceInclusion `json:"included_sources,omitempty"`
+	// Link is the change in another product the analysis declared (link.go), with the human
+	// decision on it; LinkedFrom, in a linked demand, is the demand that asked for it.
+	Link       *DemandLink `json:"link,omitempty"`
+	LinkedFrom *LinkOrigin `json:"linked_from,omitempty"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
@@ -422,6 +426,9 @@ type Report struct {
 	// Impasse, in a changes_requested of the tester or the reviewer, says that the request
 	// repeats one already tried and refused or opposes another stage: a human decides.
 	Impasse string `json:"impasse,omitempty"`
+	// LinkedDemand, only in an approved analysis, declares that the request needs a change in
+	// another product, one of the sources of this one (link.go); null elsewhere.
+	LinkedDemand *LinkRequest `json:"linked_demand,omitempty"`
 }
 type CheckResult struct {
 	Name       string `json:"name"`
@@ -640,6 +647,11 @@ func ValidateReport(kind string, s Stage, r Report) error {
 		}
 		if (s == Analysis || s == Review) && kind == Bug && !r.BusinessRule.Complete() {
 			return errors.New("parecer de correção sem a declaração de regra de negócio completa (changes no, yes ou uncertain, regra atual, origem e o que muda)")
+		}
+		if s == Analysis {
+			if err := ValidateLinkRequest(r.LinkedDemand); err != nil {
+				return err
+			}
 		}
 		if (s == Testing || s == Review) && len(r.Evidence) == 0 {
 			return errors.New("aprovação sem evidências")

@@ -771,6 +771,33 @@ VM; várias VMs ao mesmo tempo; o canal ssh com fonte de compilação (o envio �
 fase 3, validada nos dois canais); imagem de produto Linux que tenha na raiz uma pasta com o
 nome escolhido (a montagem a cobriria).
 
+## Demandas ligadas com Docker e navegador reais (2026-11-26)
+
+Decisão 31, fase 5. Mesmo arranjo das seções anteriores: Go e Node dentro da
+`praxis-runner:local` com o socket Docker e a pasta de trabalho no mesmo caminho do host;
+`praxis-runner:test` reconstruída (test/fake-cli.mjs passou a declarar `linked_demand` quando o
+pedido traz `[ligada:<slug>]`, a criar na ligada o arquivo que o contrato pede e a exigir, no
+desenvolvimento da origem, o arquivo em `/fontes/<slug>` que só o commit da ligada tem);
+controlador de teste de uma imagem própria do código atual (`praxis-controller:fase5`),
+removida depois. A instalação da máquina, a pasta de dados e as imagens não foram tocadas;
+nenhum container de teste ficou. Sem VM Windows: a fase não muda o executor de VM.
+
+| Verificação | Resultado |
+|---|---|
+| TestDockerPipelineLinked (`PRAXIS_DOCKER_TEST=1 go test ./internal/engine -run TestDockerPipeline -count=1 -v`), pela fila real (engine.Tick) com três contas do harness falso nos dois harnesses, dois produtos com repositórios Git locais ("Chat" com a fonte @api "quando pedida" e @regras só referência; "API de Webhooks" recebe demandas) e um publicador que guarda o texto de cada PR (forge.Body) | Aprovado (21 s; com TestDockerPipeline e TestDockerPipelineInputs, 36 s). (1) A análise da correção declara mudança em @api e para em `link_pending`; a ligada é criada (correção, no Backlog, com o contrato no pedido) e percorre as quatro etapas e a publicação (push na branch dela) enquanto a origem fica `queued` no desenvolvimento, sem nenhuma execução; com o PR aberto a fonte api passa ao commit publicado (`link_followed`) e o desenvolvimento da origem lê `/fontes/api/contrato.txt` ("contrato entregue pela demanda ligada"), presente também em testes e homologação, cujos prompts dizem "No commit publicado pela demanda ligada (PR ..."; a análise não recebeu /fontes/api. O PR da origem cita o PR, a branch, o commit e o ID da ligada; o da ligada cita a demanda de origem. (2) Declaração em @regras (só referência): criar é recusado, "seguir sem ela" leva o texto ao prompt de desenvolvimento e testes. (3) Ligada cancelada: a origem volta a `link_pending` com a decisão em `undone`, a fila não a pega, e seguir sem ela a leva aos testes |
+| O mesmo como uid 1000 | Aprovado (21 s) |
+| test/ligadas-web.sh (novo; Chromium, controlador em container, porta 18098, `PRAXIS_QA_IMAGE=praxis-controller:fase5`) | Aprovado (34 s). Três correções param na análise com a tag "Decidir a demanda ligada" e o motivo (a de @regras diz "só de referência"). No card: contrato e critérios, sem os botões entre as ações genéricas; "Criar demanda ligada" exige o tipo (envio bloqueado sem ele), cria como correção e o card reabre com "Esperando a demanda ligada"; no quadro a origem vai para "Aguardando desenvolvimento" com a tag e "Esperando o PR da ligada", a ligada mostra a tag "Demanda ligada", e o card da origem tem a nota com o título e o produto da ligada. Página da origem: bloco "Demanda ligada" com quem criou e o tipo e o link para a ligada; página da ligada: "Demanda de origem" com o link de volta, o contrato no pedido e nenhuma decisão. Produto só referência na página: só "Seguir sem ela"; texto vazio bloqueado pelo navegador, só espaços recusado pelo servidor ("explique a decisão"), texto aceito vira orientação humana. Seguir sem ela pelo card. A ligada roda e para na publicação (sem credencial, esperado) e a origem continua esperando, com uma execução só. Nenhum erro de script |
+| Testes unitários novos: internal/engine/link_test.go, internal/api/link_test.go (rotas, card, páginas, só referência), internal/core/link_test.go, internal/forge (citações), internal/runner (seção DEMANDA LIGADA), matriz TestEachPermissionOpensOnlyItsRoutes com as duas rotas | Aprovados |
+| `go build ./...`, `go vet ./...`, `go test ./... -count=1 -timeout 15m` e `node --check web/app.js` | Aprovados |
+
+Não verificado: um PR real (o provedor é simulado no teste do motor; o controlador em
+container para na publicação por falta de credencial, então o navegador não viu a origem sair
+da fila, só o motor viu); uma ligada cuja fonte é de compilação (a troca usa o mesmo
+saveSources e a mesma chave de cópia da fase 4, coberta em teste unitário só pelo caminho de
+consulta); o aviso no Google Chat de `link_pending` com webhook real; modelos de verdade
+preenchendo `linked_demand` (o schema estrito foi conferido por TestReportSchemaIsStrict, não
+por um CLI real); VM Windows com demanda ligada.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

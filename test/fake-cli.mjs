@@ -80,6 +80,12 @@ for(const name of Object.keys(process.env).filter(k=>k.startsWith('FIXTURE_')).s
 const report={verdict:'passed',summary:'Fixture verificou o comportamento solicitado.',plan:[],assumptions:[],findings:[],evidence:[],tests:[],proposal:null,business_rule:null};
 // A bug: the analysis and the review declare that the fix keeps the business rule.
 if(['analysis','review'].includes(req.stage)&&prompt.includes('REGRA DE NEGÓCIO (CORREÇÃO)'))report.business_rule={changes:'no',current_rule:'A soma devolve a soma aritmética dos dois números.',source:'O próprio pedido.',change:'Não muda: a correção só faz o código cumprir a regra pedida.'};
+// Linked demands (decision 31, phase 5): an analysis whose request carries [ligada:<slug>] declares
+// the change in that source, unless the prompt says the demand already has a declaration.
+if(req.stage==='analysis'){
+  const m=/\[ligada:([a-z0-9-]+)\]/.exec(prompt);
+  if(m&&prompt.includes('DEMANDA LIGADA')&&!prompt.includes('Não declare de novo'))report.linked_demand={source:m[1],title:'Contrato para a demanda de origem',contract:'Criar contrato.txt na raiz do repositório. [criar-arquivo:contrato.txt]',acceptance_criteria:['contrato.txt existe na raiz do repositório']};
+}
 // A plan in two phases: the development prompt then asks for one subagent per phase.
 if(req.stage==='analysis')report.plan=['Fase 1 - Soma: Implementar soma e testar entradas positivas e negativas em sum.cjs; independente; pronta quando sum(2,3) for 5.','Fase 2 - Testes: teste unitário em unit.test.cjs; depende da fase 1; pronta quando node --test passar.'];
 if(req.stage==='development'){
@@ -93,6 +99,16 @@ if(req.stage==='development'){
     await subagent('Fase 1 - Soma',async id=>{sum();action('node -e "console.log(require(\'./sum.cjs\').sum(2,3))"',execFileSync('node',['-e',"console.log(require('./sum.cjs').sum(2,3))"],{cwd:'/workspace'}).toString(),id);return 'Fase 1 concluída: sum.cjs criado; sum(2,3) = 5.';});
     await subagent('Fase 2 - Testes',async id=>{unit();await pause();action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString(),id);return 'Fase 2 concluída: unit.test.cjs passou.';});
   }else{sum();unit();}
+  // A linked demand creates what the contract of its request asks for ([criar-arquivo:<name>]).
+  if(prompt.includes('Demanda ligada: a análise da demanda'))for(const [,name] of prompt.matchAll(/\[criar-arquivo:([\w.-]+)\]/g)){
+    fs.writeFileSync('/workspace/'+name,'contrato entregue pela demanda ligada\n');action('echo contrato > '+name,'criado');
+  }
+  // The demand of origin reads what only the commit of its linked demand has ([ler-fonte:<slug>/<file>]).
+  for(const [,file] of prompt.matchAll(/\[ler-fonte:([\w./-]+)\]/g)){
+    const path='/fontes/'+file;
+    if(!fs.existsSync(path))throw new Error('fonte sem o arquivo da demanda ligada: '+path);
+    action('cat '+path,fs.readFileSync(path,'utf8'));
+  }
   // The stage agent verifies the integrated result itself.
   action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
 }

@@ -150,6 +150,7 @@ func body(d core.Demand, runs []core.Run, max int) string {
 		}
 	}
 	b += sourcesSection(d)
+	b += linkSection(d)
 	b += ruleSection(d, runs)
 	if max > 0 {
 		b = cut(b, max-len([]rune(footer)))
@@ -171,6 +172,40 @@ func sourcesSection(d core.Demand) string {
 			use = "compilação, em " + s.Path + " a partir da raiz do repositório, também nas verificações automáticas"
 		}
 		b += fmt.Sprintf("\n- %s (%s): %s, branch %s, commit %s; uso: %s", s.Slug, s.Name, s.RepoURL, s.Branch, s.Commit, use)
+	}
+	return b
+}
+
+// Body is the text of the pull request as a provider without a size limit receives it.
+func Body(d core.Demand, runs []core.Run) string { return body(d, runs, 0) }
+
+// linkSection makes the PRs of linked demands cite each other (decision 31, phase 5): the PR of
+// the demand of origin names the linked demand and its PR, whose commit it was validated with,
+// or the human decision to go on without it; the PR of the linked demand, opened first, names
+// the demand of origin. Merge and its order stay human.
+func linkSection(d core.Demand) string {
+	b := ""
+	if o := d.LinkedFrom; o != nil {
+		b += fmt.Sprintf("\n\nDemanda ligada\n\nEsta demanda foi criada a partir da demanda “%s” do produto %s (demanda %s), cuja análise declarou que o pedido dela exige esta mudança. O PR daquela demanda cita este e foi validado com este produto no commit deste PR. O merge e a ordem dos merges são decisão humana.", o.Title, o.ProductName, o.DemandID)
+	}
+	l := d.Link
+	if l == nil {
+		return b
+	}
+	b += fmt.Sprintf("\n\nMudança em outro produto\n\nA análise declarou que o pedido exige mudança no produto %s (@%s): %s.", l.ProductName, l.Source, l.Title)
+	for _, u := range l.Undone {
+		b += fmt.Sprintf("\n- Demanda ligada %s, criada por %s em %s, cancelada em %s.", u.DemandID, u.By, u.At, u.UndoneAt)
+	}
+	switch {
+	case l.Decision == nil:
+		b += "\n- Sem decisão humana registrada."
+	case l.Decision.Action == core.LinkSkipped:
+		b += fmt.Sprintf("\n- %s decidiu seguir sem a demanda ligada, em %s: %s", l.Decision.By, l.Decision.At, l.Decision.Text)
+	default:
+		b += fmt.Sprintf("\n- Demanda ligada %s, criada por %s em %s.", l.Decision.DemandID, l.Decision.By, l.Decision.At)
+		if l.PRURL != "" {
+			b += fmt.Sprintf("\n- PR da demanda ligada: %s (branch %s, commit %s). Este PR foi validado com o produto %s nesse commit, ainda não mesclado: confira os dois PRs juntos; o merge e a ordem dos merges são decisão humana.", l.PRURL, l.Branch, l.Commit, l.ProductName)
+		}
 	}
 	return b
 }

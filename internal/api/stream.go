@@ -44,7 +44,8 @@ func (s *Server) demandView(id string, after int64) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"demand": d, "column": core.Column(d), "runs": runs, "events": events, "screen": s.Screens.ForDemand(d.ID)}, nil
+	// link: the other demand of a link (decision 31, phase 5), so the page follows it too.
+	return map[string]any{"demand": d, "column": core.Column(d), "runs": runs, "events": events, "screen": s.Screens.ForDemand(d.ID), "link": s.linkFor(d)}, nil
 }
 
 var errNoDemand = errors.New("demanda não encontrada")

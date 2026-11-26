@@ -278,6 +278,8 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/proposal/return", `{"text":"falta"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/rule/accept", ""},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/rule/convert", `{"text":"vira melhoria"}`},
+	{core.PermDemandsDecide, "POST", "/demands/nao-existe/link/create", `{"kind":"bug"}`},
+	{core.PermDemandsDecide, "POST", "/demands/nao-existe/link/skip", `{"text":"segue sem ela"}`},
 	{core.PermScreen, "GET", "/screens/nao-existe/frame", ""},
 }
 
