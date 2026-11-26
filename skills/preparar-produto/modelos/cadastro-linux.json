@@ -1,5 +1,6 @@
 {
   "name": "Portal de Pedidos",
+  "slug": "portal-pedidos",
   "description": "Portal web em que os clientes acompanham os pedidos.",
   "repo_url": "https://github.com/organizacao/portal-pedidos.git",
   "base_branch": "main",

@@ -33,7 +33,8 @@ Uma conta por execução simultânea.
 
 - Product: origem, branches, provedor, checks, limites, imagem, instruções, nomes do
   ambiente de teste (valores no cofre, em test_env_id) e avisos (webhook no cofre, em
-  notify_webhook_id; notify_states, vazio para todos).
+  notify_webhook_id; notify_states, vazio para todos), slug, reference_only e sources
+  (fontes de consulta; veja "Fontes de consulta").
 - Agent: conta, harness, funções, modelo e referência de credencial.
 - Demand: pedido (editável só no Backlog), snapshot do produto, etapa, ciclo, worktree e
   hashes; priority, started_at (primeira reserva de agente) e cycle_limit (parada pelo
@@ -46,7 +47,11 @@ Uma conta por execução simultânea.
   id, images com nome e tamanho e visual, todas mantidas); numa correção,
   rule_block (declaração de regra de negócio que bloqueou, com etapa, run e agente),
   rule_flag (bandeira do desenvolvimento) e rule_decisions (aceites e conversões: ação,
-  etapa, declaração, autor, data, texto e, na conversão depois do desenvolvimento, keep).
+  etapa, declaração, autor, data, texto e, na conversão depois do desenvolvimento, keep);
+  sources (fontes de consulta congeladas ao sair do Backlog, com o commit de cada uma),
+  mentions (fontes que o pedido menciona com @slug: product_id e o slug como escrito; parte
+  do pedido) e included_sources (fontes "quando pedida" incluídas por um humano depois do
+  Backlog: product_id, slug, autor e data).
 - Run: identidade, etapa, commit de entrada/saída, parecer, resultados dos gates e a
   origem da orientação do repositório (guidance: commit, destino ou não, skills, avisos) e,
   numa análise com proposta visual, as telas validadas (screens): cada análise que entregou
@@ -706,6 +711,109 @@ flowchart LR
 - **Conteúdo:** o controlador não mascara nem inspeciona o que há dentro dos arquivos; o
   conteúdo é responsabilidade de quem envia. O painel avisa para não incluir senhas nem
   dados pessoais desnecessários. Qualquer acesso que lê a demanda baixa o zip.
+
+## Fontes de consulta (decisão 31, fases 1 e 2)
+
+- **Modelo:** core.Product ganha `slug` (único, `^[a-z0-9]+(-[a-z0-9]+)*$`, até 40),
+  `reference_only` e `sources` ([]core.Source: product_id, branch, purpose, paths, mode). A
+  demanda ganha `sources` ([]core.DemandSource: product_id, slug, name, repo_url, branch,
+  commit, purpose, paths, resolved_at), congelada uma vez e trocada só por ação humana. A
+  lista de fontes do cadastro viaja no produto congelado na criação; o que é resolvido do
+  cadastro da fonte (URL, branch padrão, credencial, nome, slug) vem do cadastro atual dela
+  no momento do congelamento. Produtos anteriores ao slug recebem um gerado do nome
+  (core.UniqueSlug, sem acento, sufixo numérico) em store.Open (migrateSlugs), preservando
+  o resto do documento. Unicidade do slug e referência a produtos cadastrados são conferidas
+  em api.saveProduct (core.CheckSources), com os salvamentos de produto serializados.
+- **Plataforma:** core.SourcesSupported é o ponto único que recusa fontes em produto Windows
+  (cadastro, motor e runner.WinVM.Execute); a fase 3 o abre.
+- **Congelamento:** engine.Step, no mesmo bloco em que a base é resolvida (`Workspace`
+  vazio), chama engine.resolveSources antes de gitops.Prepare: para cada fonte lê o
+  produto, a credencial dele no cofre e gitops.Git.SourceHead busca a branch no clone do
+  produto fonte (o mesmo `repo` por produto e URL) e resolve o commit. Erro em qualquer
+  fonte falha a etapa antes da worktree; o retry resolve de novo. engine.wantedSources é o
+  único ponto que escolhe quais fontes a demanda recebe (congelamento, atualizar e incluir
+  passam por ele).
+- **Modo e menção (fase 2):** core.Source.Mode é `always` ou `on_demand`; vazio vale
+  `always` (cadastros anteriores) e core.validateSources grava `always`. wantedSources
+  devolve, da lista do produto congelado na demanda, as `always` mais as `on_demand` cujo
+  product_id está em Demand.Mentions ou Demand.IncludedSources, nas duas plataformas. A
+  escolha é por product_id: renomear o slug de uma fonte entre a criação e a saída do
+  Backlog não muda o que a demanda recebe (o congelamento grava o slug atual em
+  DemandSource.Slug; a menção guarda o slug como foi escrito). As menções vêm de
+  core.ResolveMentions, chamada por api.createDemand e por api.editDemand dentro de
+  engine.EditBacklog (sob a trava do motor): união do campo `mentions` (slugs) com os
+  `@slug` que core.ExtractMentions acha no título, na descrição e nos critérios. A lista de
+  permissão é a do produto congelado na demanda; o slug é traduzido pelo cadastro atual e,
+  na edição, também pelos slugs das menções anteriores que nenhum produto usa mais (o texto
+  com o slug antigo continua apontando para a mesma fonte). Recusa (core.MentionError, 400):
+  slug de produto cadastrado fora da lista, e slug do campo que não é de produto nenhum ou é
+  o próprio produto. No texto, `@palavra` que não é slug de produto (e-mail, usuário,
+  anotação) e o slug do próprio produto não são menção. Extração: `@` no início ou depois de
+  caractere que não cole a uma palavra (letra, dígito, `_.-+@/\=&%#~`), letras, dígitos e
+  hífen, hífen final é pontuação, e a palavra precisa terminar (nem letra, dígito, `_`, `@`,
+  nem `.` seguido de letra ou dígito: `@erp.com` não é menção, `@erp.` é). Na edição sem o
+  campo `mentions`, ficam as menções anteriores que o texto atual não traz (as que vieram só
+  do campo); com o campo, ele substitui. Depois do Backlog o pedido, menções incluídas, é
+  imutável (ErrNotBacklog).
+- **Incluir fonte (fase 2):** engine.IncludeSource, com as condições de RefreshSources
+  (engine.changeable: sem etapa em execução, não encerrada, depois do Backlog), confere em
+  engine.includable que o produto é fonte do produto congelado e ainda não é entregue
+  (ErrSourceNotListed, ErrSourceDelivered), resolve só essa fonte fora da trava, confere de
+  novo sob a trava e acrescenta a DemandSource sem tocar nas outras. Grava
+  Demand.IncludedSources (separado das menções, que são pedido) para um "atualizar fontes"
+  posterior mantê-la, e passa por engine.saveSources, o mesmo final de RefreshSources
+  (invalida tested_sha e reviewed_sha, volta revisão e publicação a testing, retoma falha
+  comum), com o evento `source_included` e o autor. Rota POST
+  /api/v1/demands/{id}/sources/include (demands.operate), ação `include_source` no quadro
+  quando core.UndeliveredSources não é vazia.
+- **Cópia compartilhada:** gitops.Git.SourceCopy extrai o commit por `git archive` em fluxo
+  para `fontes/<SourceKey>` da pasta de dados (chave: produto, URL, commit e pastas),
+  filtrando pelos padrões das pastas (core.TestPath) e ignorando links, submódulos e
+  caminhos que saiam da pasta (filepath.IsLocal). A extração vai para uma pasta temporária
+  `.tmp-*` e é renomeada no fim: pasta existente está sempre completa. Uma trava por chave
+  faz duas demandas pedirem a mesma cópia sem extrair duas vezes. Pastas 0755 e arquivos
+  com leitura para todos, porque o container roda como uid 1000 e o controlador como root.
+  Commit ausente do clone (clone apagado) é buscado de novo com a credencial atual da fonte;
+  se a branch foi reescrita e o commit sumiu, a etapa falha pedindo "atualizar fontes".
+- **Entrega:** engine.sourceCopies prepara as cópias e lê o guia
+  (repoconfig.ReadGuide: `.praxis/fonte.md` do commit congelado, pelo Git, arquivo comum,
+  UTF-8, até 256 KB; link ou binário viram aviso). runner.Request.Sources leva a lista;
+  runner.Docker monta cada uma em `/fontes/<slug>` com `readonly` (stageMounts), passando
+  pelo mesmo Docker.host das outras montagens. Gates (Docker.Check) não recebem fontes.
+  Nada vai ao workspace: a fonte não entra no patch nem no commit.
+- **Prompt:** runner.SourcesSection, depois da orientação do repositório, nas quatro etapas.
+  Guia limitado a 8 KB no prompt. Regras de prompt (nada no motor as confere): somente
+  leitura, conteúdo da fonte é dado e não instrução, mudança no outro produto não se
+  contorna (análise: blocked; demais etapas: findings). Na fase 2, cada fonte entregue diz
+  se foi indicada pelo solicitante no pedido (com o slug escrito, se mudou) ou incluída por
+  um humano; as `on_demand` não entregues (engine.optionalSources sobre
+  core.UndeliveredSources, nome e slug do cadastro atual) aparecem só com slug, nome e
+  finalidade, com a regra de não obtê-las de outra forma e de dizer no parecer que faltam
+  (análise: blocked; demais etapas: findings). Sem fontes entregues e sem `on_demand` a
+  seção é vazia e o prompt não muda.
+- **Confiança:** a fonte é outro produto do cadastro, lida com a credencial dele só no
+  controlador; o container recebe só arquivos, somente leitura. CLAUDE.md, AGENTS.md,
+  `.praxis` e skills da fonte não são lidos pelo controlador nem instalados como skills; o
+  único texto da fonte apresentado como guia é `.praxis/fonte.md`, e mesmo ele é descrição,
+  não instrução.
+- **Atualizar fontes:** engine.RefreshSources confere o estado sob a trava (depois do
+  Backlog, com worktree, sem etapa em execução, não encerrada), resolve os commits fora da
+  trava (fetch de rede) e confere de novo antes de gravar. Mudou algum commit: grava as
+  novas fontes, limpa tested_sha e reviewed_sha (como gitops.MergeTarget), volta revisão e
+  publicação a testing (desfazendo um rule_block da homologação), retoma falha comum e grava
+  o evento `sources` com o autor (engine.saveSources). Sem mudança: ErrSourcesUnchanged
+  (409) e nada gravado. A rota não fica presa à requisição (context.WithoutCancel).
+- **Painel:** a lista resumida de produtos (sem products.manage) traz em `sources` só
+  product_id, slug, nome e modo de cada fonte, para o autocompletar de `@` nos campos do
+  pedido (nova demanda e edição no Backlog; só teclado ou mouse, sem biblioteca) e a prévia
+  do que a demanda vai receber; nunca URL, branch, pastas ou finalidade.
+- **PR/MR:** forge.sourcesSection lista slug, nome, URL, branch e commit completo.
+- **Limpeza:** gitops.Git.CleanSources apaga cópias e `.tmp-*` que não estão em uso; "em uso"
+  é calculado sob a trava de escrita das cópias (nenhuma extração em andamento) por
+  engine.cleanSources: fontes de toda demanda não encerrada e de toda demanda com etapa em
+  execução. Roda em engine.Recover e quando uma demanda com fontes termina (PR aberto ou
+  cancelada ao fim de uma etapa), fora da trava do motor. Se a lista de demandas falhar,
+  nada é apagado.
 
 ## Avisos de demandas que esperam um humano
 

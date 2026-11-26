@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -38,6 +39,9 @@ type Request struct {
 	// Progress is the folder of the working notes of this stage (ProgressDir), which outlives
 	// the run; empty for none.
 	Progress string
+	// Sources are the sources of consultation of the demand (sources.go), mounted read-only
+	// outside the workspace; never handed to the gates.
+	Sources []SourceCopy
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv TestEnv
 }
@@ -110,20 +114,36 @@ func UseLabels(demandID, use, what, image string) []string {
 	}
 	return []string{"--label", LabelDemand + "=" + demandID, "--label", LabelUse + "=" + use, "--label", LabelWhat + "=" + clean(what), "--label", LabelImage + "=" + clean(image)}
 }
-func (d *Docker) container(ctx context.Context, name, image string, labels []string, mounts map[string]string, env []string, secret TestEnv, args []string, input string, out io.Writer) error {
-	create := []string{"create", "--name", name, "--label", "praxis.instance=" + d.Instance, "--init", "--user", "1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256", "--memory=4g", "--cpus=2", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=1g", "--tmpfs", "/home/agent:rw,nosuid,uid=1000,gid=1000,mode=0700,size=512m", "--workdir", "/workspace", "-i", "--env", "HOME=/home/agent", "--env", "GIT_CONFIG_COUNT=1", "--env", "GIT_CONFIG_KEY_0=safe.directory", "--env", "GIT_CONFIG_VALUE_0=/workspace"}
-	create = append(create, labels...)
-	for target, source := range mounts {
-		host, err := d.host(source)
+// mountArgs turns mounts (container path, with ":ro" for read-only, to a path under the data
+// directory) into docker --mount arguments, with each source as the Docker host sees it.
+func (d *Docker) mountArgs(mounts map[string]string) ([]string, error) {
+	targets := make([]string, 0, len(mounts))
+	for target := range mounts {
+		targets = append(targets, target)
+	}
+	sort.Strings(targets)
+	args := []string{}
+	for _, target := range targets {
+		host, err := d.host(mounts[target])
 		if err != nil {
-			return err
+			return nil, err
 		}
 		mount := "type=bind,source=" + host + ",target=" + strings.TrimSuffix(target, ":ro")
 		if strings.HasSuffix(target, ":ro") {
 			mount += ",readonly"
 		}
-		create = append(create, "--mount", mount)
+		args = append(args, "--mount", mount)
 	}
+	return args, nil
+}
+func (d *Docker) container(ctx context.Context, name, image string, labels []string, mounts map[string]string, env []string, secret TestEnv, args []string, input string, out io.Writer) error {
+	create := []string{"create", "--name", name, "--label", "praxis.instance=" + d.Instance, "--init", "--user", "1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256", "--memory=4g", "--cpus=2", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=1g", "--tmpfs", "/home/agent:rw,nosuid,uid=1000,gid=1000,mode=0700,size=512m", "--workdir", "/workspace", "-i", "--env", "HOME=/home/agent", "--env", "GIT_CONFIG_COUNT=1", "--env", "GIT_CONFIG_KEY_0=safe.directory", "--env", "GIT_CONFIG_VALUE_0=/workspace"}
+	create = append(create, labels...)
+	binds, err := d.mountArgs(mounts)
+	if err != nil {
+		return err
+	}
+	create = append(create, binds...)
 	for _, e := range env {
 		create = append(create, "--env", e)
 	}
@@ -192,13 +212,29 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	err = d.container(ctx, name, r.Demand.Product.RunnerImage, UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.RunnerImage), stageMounts(r, in, out, auth, kit), stageEnv(r, env), r.testEnv, []string{"node", "/opt/praxis/adapter.mjs"}, "", stream)
+	return collect(root, out, auth, stream, err, r)
+}
+
+// stageMounts are the mounts of the container of a stage: the workspace, the run's folders,
+// the web navigation tool, the progress notes and, read-only, the sources of consultation.
+func stageMounts(r Request, in, out, auth, kit string) map[string]string {
 	mounts := map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth, navegadorMount + ":ro": kit}
 	if r.Progress != "" {
 		mounts["/progress"] = r.Progress
+	}
+	for target, source := range sourceMounts(r.Sources) {
+		mounts[target] = source
+	}
+	return mounts
+}
+
+// stageEnv adds the variables that follow the mounts of stageMounts.
+func stageEnv(r Request, env []string) []string {
+	if r.Progress != "" {
 		env = append(env, "PRAXIS_PROGRESS=/progress")
 	}
-	err = d.container(ctx, name, r.Demand.Product.RunnerImage, UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.RunnerImage), mounts, env, r.testEnv, []string{"node", "/opt/praxis/adapter.mjs"}, "", stream)
-	return collect(root, out, auth, stream, err, r)
+	return env
 }
 func (d *Docker) Check(parent context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
 	start := time.Now()

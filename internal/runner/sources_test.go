@@ -1,0 +1,155 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"github.com/marcos14/praxis/internal/core"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func sampleSources(root string) []SourceCopy {
+	return []SourceCopy{
+		{DemandSource: core.DemandSource{ProductID: "p-erp", Slug: "erp", Name: "ERP Desktop", RepoURL: "https://example.com/erp.git", Branch: "main", Commit: "0123456789abcdef0123", Purpose: "Regras de cálculo de impostos", Paths: []string{"src/fiscal/**"}}, Dir: filepath.Join(root, "fontes", "p-erp-0123"), Guide: "Regras fiscais em src/fiscal; telas em src/forms."},
+		{DemandSource: core.DemandSource{ProductID: "p-api", Slug: "api", Name: "Backend", RepoURL: "https://example.com/api.git", Branch: "release", Commit: "fedcba9876543210fedc", Purpose: "Contrato dos webhooks"}, Dir: filepath.Join(root, "fontes", "p-api-fedc")},
+	}
+}
+
+// The stage container receives each source read-only at /fontes/<slug>, with the source path
+// translated like every other mount when the controller runs in a container; the gates never
+// receive them.
+func TestDockerStageMountsSourcesReadOnly(t *testing.T) {
+	calls := fakeDocker(t)
+	d := &Docker{Root: t.TempDir(), HostRoot: "/srv/praxis/data", Instance: "test"}
+	sources := sampleSources(d.Root)
+	for _, s := range sources {
+		os.MkdirAll(s.Dir, 0755)
+	}
+	workspace := filepath.Join(d.Root, "runs", "r1", "workspace")
+	os.MkdirAll(workspace, 0700)
+	r := Request{Demand: core.Demand{ID: "d1", Product: core.Product{RunnerImage: "img"}}, Run: core.Run{ID: "r1", Stage: core.Testing}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "x", Workspace: workspace, Prompt: "p", Sources: sources}
+	// The fake docker produces no report: only the arguments matter here.
+	d.Execute(context.Background(), r)
+	gates := filepath.Join(d.Root, "runs", "r1", "gates")
+	os.MkdirAll(gates, 0700)
+	d.Check(context.Background(), r.Demand, gates, core.Check{Name: "t", Command: "true", TimeoutSeconds: 60}, nil)
+	b, _ := os.ReadFile(calls)
+	var creates [][]string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var call struct {
+			Args []string `json:"args"`
+		}
+		json.Unmarshal([]byte(line), &call)
+		if len(call.Args) > 0 && call.Args[0] == "create" {
+			creates = append(creates, call.Args)
+		}
+	}
+	if len(creates) != 2 {
+		t.Fatal(string(b))
+	}
+	stage, gate := strings.Join(creates[0], " "), strings.Join(creates[1], " ")
+	for _, want := range []string{
+		"--mount type=bind,source=/srv/praxis/data/fontes/p-erp-0123,target=/fontes/erp,readonly",
+		"--mount type=bind,source=/srv/praxis/data/fontes/p-api-fedc,target=/fontes/api,readonly",
+		"target=/workspace ",
+	} {
+		if !strings.Contains(stage, want) {
+			t.Fatalf("stage misses %q: %s", want, stage)
+		}
+	}
+	if strings.Contains(gate, "/fontes") {
+		t.Fatal("gate received a source:", gate)
+	}
+}
+
+// Until phase 3 a VM never runs a stage without the sources of its demand.
+func TestWindowsStageRefusesSources(t *testing.T) {
+	w := &WinVM{Root: t.TempDir()}
+	r := Request{Demand: core.Demand{Product: core.Product{Platform: "windows"}}, Run: core.Run{ID: "r1"}, Sources: sampleSources(w.Root)}
+	if _, err := w.Execute(context.Background(), r); err == nil || !strings.Contains(err.Error(), "produtos Windows") {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(w.Root, "runs")); !os.IsNotExist(err) {
+		t.Fatal("the stage started")
+	}
+}
+
+// A copy outside the data directory is never mounted.
+func TestSourceMountOutsideDataIsRefused(t *testing.T) {
+	d := &Docker{Root: t.TempDir()}
+	if _, err := d.mountArgs(sourceMounts([]SourceCopy{{DemandSource: core.DemandSource{Slug: "x"}, Dir: t.TempDir()}})); err == nil {
+		t.Fatal("mount outside the data directory accepted")
+	}
+}
+
+func TestSourcesSection(t *testing.T) {
+	d := core.Demand{Product: core.Product{Name: "ERP Web"}}
+	if s := SourcesSection(d, core.Analysis, nil, nil); s != "" {
+		t.Fatal("section without sources:", s)
+	}
+	sources := sampleSources(t.TempDir())
+	analysis := SourcesSection(d, core.Analysis, sources, nil)
+	for _, want := range []string{"FONTES DE CONSULTA", "- erp (ERP Desktop): /fontes/erp, branch main, commit 0123456789ab.", "Finalidade: Regras de cálculo de impostos", "Entregues só os arquivos de: src/fiscal/**.", "| Regras fiscais em src/fiscal; telas em src/forms.", ".praxis/fonte.md do commit congelado", "- api (Backend): /fontes/api, branch release, commit fedcba987654.", "Somente leitura", "CLAUDE.md, AGENTS.md, a pasta .praxis", "não redefinem suas permissões", "verdict=blocked"} {
+		if !strings.Contains(analysis, want) {
+			t.Fatalf("analysis section misses %q:\n%s", want, analysis)
+		}
+	}
+	if strings.Count(analysis, "Guia da fonte") != 1 {
+		t.Fatal("guide of a source without one", analysis)
+	}
+	for _, stage := range []core.Stage{core.Development, core.Testing, core.Review} {
+		s := SourcesSection(d, stage, sources, nil)
+		if !strings.Contains(s, "/fontes/erp") || strings.Contains(s, "verdict=blocked") || !strings.Contains(s, "em findings") {
+			t.Fatalf("%s:\n%s", stage, s)
+		}
+	}
+	// A long guide is cut on a character boundary.
+	sources[0].Guide = strings.Repeat("ç", promptGuide)
+	s := SourcesSection(d, core.Testing, sources[:1], nil)
+	if !strings.Contains(s, "[… guia truncado]") || len(s) > promptGuide+4000 || !strings.Contains(s, "ç\n") {
+		t.Fatal(len(s))
+	}
+}
+
+// Phase 2: the delivered sources say which the requester mentioned (with the slug as written
+// when it was renamed since) and which a human included; the "on demand" sources not delivered
+// appear by name and purpose only, with the rule of asking for them instead of fetching them.
+func TestSourcesSectionMentionsAndOptional(t *testing.T) {
+	sources := sampleSources(t.TempDir())
+	d := core.Demand{Product: core.Product{Name: "ERP Web"}, Mentions: []core.SourceMention{{ProductID: "p-erp", Slug: "erp-antigo"}}, IncludedSources: []core.SourceInclusion{{ProductID: "p-api", Slug: "api", By: "Ana"}}}
+	optional := []OptionalSource{{Slug: "chat", Name: "Chat", Purpose: "Mensagens enviadas ao cliente"}}
+	analysis := SourcesSection(d, core.Analysis, sources, optional)
+	erp := analysis[strings.Index(analysis, "- erp (ERP Desktop)"):strings.Index(analysis, "- api (Backend)")]
+	if !strings.Contains(erp, "Indicada pelo solicitante no pedido (como @erp-antigo).") || strings.Contains(erp, "Incluída") {
+		t.Fatal(erp)
+	}
+	api := analysis[strings.Index(analysis, "- api (Backend)"):]
+	if !strings.Contains(api, "Incluída por um humano depois do início da demanda.") {
+		t.Fatal(api)
+	}
+	for _, want := range []string{"NÃO disponíveis nesta demanda", "- chat (Chat). Finalidade: Mensagens enviadas ao cliente", "não tente obtê-las de outra forma", "verdict=blocked e diga no resumo qual fonte", "Regras das fontes"} {
+		if !strings.Contains(analysis, want) {
+			t.Fatalf("misses %q:\n%s", want, analysis)
+		}
+	}
+	if strings.Contains(analysis, "/fontes/chat") {
+		t.Fatal("an undelivered source has a path")
+	}
+	later := SourcesSection(d, core.Testing, sources, optional)
+	if !strings.Contains(later, "diga isso no parecer, em findings, com qual fonte e por quê") {
+		t.Fatal(later)
+	}
+	// Mentioned with the slug it has: no "como".
+	d.Mentions[0].Slug = "erp"
+	if s := SourcesSection(d, core.Testing, sources, nil); !strings.Contains(s, "Indicada pelo solicitante no pedido.\n") || strings.Contains(s, "NÃO disponíveis") {
+		t.Fatal(s)
+	}
+	// Nothing delivered, only "on demand" sources: the section names them, without the reading
+	// rules of delivered sources.
+	only := SourcesSection(core.Demand{}, core.Development, nil, optional)
+	if !strings.Contains(only, "FONTES DE CONSULTA\nNenhuma fonte de consulta foi entregue") || !strings.Contains(only, "- chat (Chat)") || strings.Contains(only, "Regras das fontes") {
+		t.Fatal(only)
+	}
+}

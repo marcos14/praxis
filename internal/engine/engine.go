@@ -305,6 +305,9 @@ func (e *Engine) Recover(ctx context.Context) error {
 			}
 		}
 	}
+	// Copies of sources of consultation that no unfinished demand uses, and copies left half
+	// made by the interruption.
+	e.cleanSources()
 	return nil
 }
 func (e *Engine) Loop(ctx context.Context) {
@@ -500,6 +503,14 @@ func (e *Engine) Tick(ctx context.Context) {
 		go func(d core.Demand, a core.Agent) {
 			defer e.wg.Done()
 			defer cancel()
+			// A demand that ended (PR/MR, cancellation) may leave copies of sources nobody uses;
+			// they are removed after the engine lock is released (cleanSources takes it).
+			finished := false
+			defer func() {
+				if finished {
+					e.cleanSources()
+				}
+			}()
 			err := e.Step(runCtx, &d, a)
 			e.mu.Lock()
 			defer e.mu.Unlock()
@@ -557,6 +568,7 @@ func (e *Engine) Tick(ctx context.Context) {
 				k.Release(d.ID)
 			}
 			delete(e.active, d.ID)
+			finished = len(d.Sources) > 0 && (d.Status == "pr_open" || d.Status == "cancelled")
 		}(d, agent)
 	}
 }
@@ -1180,6 +1192,16 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		return err
 	}
 	if d.Workspace == "" {
+		// Leaving the backlog: the sources of consultation the demand receives (wantedSources:
+		// the "always" ones and the ones the request mentions) are frozen with the base, from
+		// the current registration of each source product. A source that cannot be resolved
+		// stops here, before the worktree exists, so the retry resolves them again.
+		if d.Sources, err = e.resolveSources(ctx, wantedSources(*d)); err != nil {
+			return err
+		}
+		if len(d.Sources) > 0 {
+			e.Store.Event(d.ID, "sources_frozen", "Fontes de consulta congeladas: "+sourcesList(d.Sources)+".")
+		}
 		if err = e.Git.Prepare(ctx, d, token); err != nil {
 			return err
 		}
@@ -1288,6 +1310,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		return err
 	}
+	// The sources of consultation go to the four stages, never to the gates.
+	sources, err := e.sourceCopies(ctx, d)
+	if err != nil {
+		return err
+	}
 	// The stage and, in testing, the gates receive the test environment through the context.
 	ctx = runner.WithTestEnv(ctx, env)
 	// The working notes of this stage outlive the run: an interrupted stage continues from them.
@@ -1295,8 +1322,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err = os.MkdirAll(progress, 0700); err != nil {
 		return err
 	}
-	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names())
-	req := runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress}
+	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
+	req := runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
 	if d.Proposal != nil && len(d.Proposal.Screens) > 0 {
 		// The screens stay in the artifacts of the analysis that produced them (no copy in the data).
 		req.Screens = filepath.Join(e.Root, "runs", d.Proposal.RunID, "output")

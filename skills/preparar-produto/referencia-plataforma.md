@@ -84,6 +84,8 @@ ValidateProduct).
 |---|---|---|---|
 | 1 | Nome do produto | `name` | Obrigatório |
 | 2 | Descrição para o time de negócio | `description` | Livre |
+| 2a | Identificador curto (slug) | `slug` | Minúsculas, números e hífen, até 40, único na instalação. Vazio: gerado do nome sem acentos (numa edição, vazio mantém o atual). É a pasta do produto quando ele é fonte de outro (`/fontes/<slug>`) |
+| 2b | Só referência | `reference_only` | Padrão `false`. Com `true` o produto só serve de fonte de consulta: não recebe demandas e `checks` pode ser vazio; o resto do cadastro continua obrigatório |
 | | *Seção "Repositório e entrega"* | | |
 | 3 | URL Git ou caminho local | `repo_url` | Obrigatório. URL HTTPS (http:// é recusado), sem credencial na URL; a credencial só é usada em URL HTTPS. Caminho local é um caminho no disco do controlador (serve para teste, não publica PR; seção 11). **Imutável depois de criado** |
 | 4 | Branch de origem das worktrees | `base_branch` | Obrigatório; painel sugere `main` |
@@ -92,6 +94,8 @@ ValidateProduct).
 | 7 | Identificador no provedor | `repository` | Obrigatório. GitHub: `organização/repositório`. Azure: `projeto/repositório` |
 | 8 | URL da API / instância (opcional para GitHub e GitLab públicos) | `forge_url` | HTTPS, sem credencial nem parâmetros. Obrigatório no Azure (`https://dev.azure.com/organização`) |
 | 9 | Credencial Git e criação de PR/MR | `credential` | **Segredo**: só escrita, vai ao cofre. Sem ela, repositório privado não clona e o PR não abre |
+| | *Seção "Fontes de consulta"* | | |
+| 9a | Produto fonte, Branch, Quando a demanda recebe, Finalidade, Pastas (uma linha por fonte) | `sources[]`: `product_id`, `branch`, `mode`, `purpose`, `paths` | Opcional, até 10. `mode`: `always` (sempre, o padrão) ou `on_demand` (quando pedida: só a demanda cujo pedido menciona `@slug` da fonte, ou em que um humano a inclui depois); use `on_demand` para fonte grande ou que só algumas demandas precisam. Outro produto já cadastrado (nunca o próprio, sem repetição); branch vazia = destino da fonte; finalidade obrigatória, até 500 caracteres, vai ao prompt; pastas com a sintaxe dos padrões de teste (vazio: tudo). **Produto Windows com fontes é recusado** nesta fase. As etapas leem a fonte somente leitura em `/fontes/<slug>`, no commit congelado quando a demanda sai do Backlog; o guia `.praxis/fonte.md` do repositório da fonte vai ao prompt (até 8 KB) |
 | | *Seção "Ambiente e verificações obrigatórias"* | | |
 | 10 | Plataforma de execução | `platform` | `linux` (padrão) ou `windows` |
 | 11 | Imagem de VM Windows | `vm_image` | Obrigatório no Windows: minúsculas, números, `.`, `-`, `_`, até 64. Ignorado no Linux |
@@ -338,6 +342,7 @@ Arquivos que a plataforma interpreta, relativos a `.praxis/`:
 | `instrucoes.md` | Vai para o prompt de todas as etapas (até 24 KB; acima disso, o começo e um aviso apontando para o arquivo completo) |
 | `skills/<nome>/SKILL.md` | Vira skill do produto; os demais arquivos de `skills/<nome>/` são o apoio dela |
 | `ambiente-teste.env` | Descrição das variáveis do ambiente de teste (nomes e comentários, sem valores) |
+| `fonte.md` | Guia do produto quando **outro** produto o consulta como fonte: onde ficam regras, contratos e telas neste repositório. Lido do commit congelado na demanda do outro produto e posto no prompt dela como descrição (até 8 KB), nunca como instrução. As demais orientações desta pasta não valem para quem consulta |
 
 Qualquer outro arquivo da pasta é entregue como está, para consulta.
 

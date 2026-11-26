@@ -767,6 +767,13 @@ func diagnosed(parent context.Context, s sessionChannel, out io.Writer, err erro
 }
 
 func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
+	// The sources of consultation do not reach the VMs yet (decision 31, phase 3): a stage never
+	// runs without the sources frozen in its demand.
+	if len(r.Sources) > 0 {
+		if err := core.SourcesSupported(r.Demand.Product); err != nil {
+			return Result{}, err
+		}
+	}
 	r.testEnv = TestEnvFrom(ctx)
 	r.Prompt += windowsSessionNote(w.Channel == ChannelSession)
 	root := filepath.Join(w.Root, "runs", r.Run.ID)

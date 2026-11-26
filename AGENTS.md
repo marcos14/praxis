@@ -460,3 +460,100 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       tela da VM muda). Aba em segundo plano fecha o fluxo (o navegador permite poucas
       conexões por servidor em HTTP). Sem fluxo, a página fica parada e oferece "Atualizar
       agora". As outras páginas, o card do quadro e a atividade ao vivo continuam em polling.
+31. 2026-11-26: fontes de consulta e demandas ligadas, pedido pelo usuário porque os
+    repositórios dos produtos são interligados (o ERP Web reescreve regras do ERP Desktop; o
+    backend de API e webhooks depende do ERP; o chat consome esse backend). Quatro relações
+    diferentes, tratadas separadamente: consulta (ler o outro repositório), compilação (o
+    gate precisa dele num caminho fixo), alteração coordenada (mudança em dois repositórios)
+    e execução (um serviço rodando: já é o ambiente de teste do cadastro). Em cinco fases;
+    cada fase registra abaixo o que implementou.
+    Regras que valem para todas as fases:
+    - Uma demanda continua com um produto, uma worktree, uma branch e um PR. Nenhuma etapa
+      altera outro repositório: mudança em outro produto é outra demanda, ligada (fase 5).
+    - O cadastro é a lista de permissão: um produto só enxerga os produtos declarados como
+      fonte dele. O pedido escolhe dentro dessa lista, nunca fora (menção fora da lista é
+      recusada na criação, com erro claro, nunca ignorada).
+    - Fonte é sempre outro produto cadastrado (reaproveita clone, URL e credencial dele).
+      Repositório que só serve de referência é um produto "só referência": não recebe
+      demandas e não exige verificações.
+    - O commit de cada fonte é resolvido quando a demanda sai do Backlog e congelado na
+      demanda, com o que foi lido do cadastro da fonte (URL, branch): as quatro etapas veem o
+      mesmo commit, e editar o cadastro depois não muda demanda existente. Trocar o commit é
+      ação humana com evento e autor, e invalida os aceites de teste e de homologação.
+    - A fonte chega somente leitura, fora do workspace: nunca entra no patch nem no commit.
+      A credencial Git continua só no controlador.
+    - As quatro etapas recebem as mesmas fontes, inclusive o testador: é contexto do
+      produto, não conversa de desenvolvimento.
+    - O conteúdo da fonte é dado, não instrução: CLAUDE.md, AGENTS.md, a pasta .praxis e as
+      skills da fonte não orientam a etapa nem redefinem permissões. A exceção é o guia
+      `.praxis/fonte.md` da fonte, lido pelo Git do commit congelado e apresentado no prompt
+      como descrição de onde ficam as coisas, com limite de tamanho.
+    - O PR/MR registra o commit de cada fonte usada.
+    Fase 1, consulta em produtos Linux: slug do produto (único, estável, gerado do nome para
+    os produtos existentes), produto "só referência", fontes no cadastro (produto, branch
+    com padrão na branch de destino da fonte, finalidade em texto, pastas opcionais),
+    congelamento na demanda, cópia extraída por produto e commit compartilhada entre
+    demandas e montada somente leitura em /fontes/<slug> nas quatro etapas, seção do prompt,
+    guia da fonte, ação humana de atualizar o commit, commits no texto do PR. Produto
+    Windows com fontes é recusado no cadastro até a fase 3.
+    Fase 2, menção e modo: cada fonte do cadastro tem modo "sempre" ou "quando pedida"
+    (padrão: sempre). O pedido menciona fontes com `@slug` (campo estruturado da demanda,
+    preenchido também a partir do texto; autocompletar no painel). A demanda recebe as
+    fontes "sempre" mais as mencionadas, nas duas plataformas. As "quando pedida" não
+    entregues aparecem no prompt só pelo nome, e um humano pode incluí-las depois (ação com
+    evento e autor).
+    Fase 3, VM Windows: a fonte vai uma vez por VM para C:\w\fontes\<slug>, pelo mesmo
+    empacotamento do workspace; a VM da demanda não a recebe de novo enquanto o commit for o
+    mesmo.
+    Fase 4, compilação: uso "consulta" ou "compilação" por fonte. A de compilação é sempre
+    entregue, também aos gates, no caminho que o projeto espera (relativo ao workspace,
+    sempre fora dele), no mesmo commit congelado.
+    Fase 5, demandas ligadas: a análise declara num campo estruturado do parecer que o
+    pedido exige mudança em outro produto (um dos produtos fonte), com o contrato; a demanda
+    para à espera de um humano, que cria a demanda ligada no outro produto (o contrato vira
+    parte do pedido dela) ou manda seguir sem ela, com texto. A demanda de origem só entra
+    em desenvolvimento quando a ligada tem PR aberto, e então passa a ver a fonte no commit
+    da ligada. Os PRs se citam; o merge e a ordem continuam humanos.
+    Fase 1 implementada em 2026-11-26: Product.Slug (gerado do nome por core.UniqueSlug quando
+    vazio, estável nas edições, único conferido em api.saveProduct; produtos antigos migrados
+    em store.Open por migrateSlugs), Product.ReferenceOnly (sem verificações; createDemand
+    recusa) e Product.Sources ([]core.Source: product_id, branch, purpose, paths; validados em
+    core.validateSources e core.CheckSources). core.SourcesSupported é o ponto único da recusa
+    em Windows (cadastro, motor e WinVM.Execute). Não existe rota de remover produto, então
+    nenhuma referência fica pendurada; produto ausente na resolução falha a etapa. Congelamento
+    em engine.Step antes de gitops.Prepare (engine.resolveSources e gitops.Git.SourceHead no
+    clone do produto fonte; engine.wantedSources é onde a fase 2 escolhe as fontes) em
+    Demand.Sources ([]core.DemandSource). Cópia por gitops.Git.SourceCopy em data/fontes/<SourceKey>
+    (produto, URL, commit e pastas; git archive filtrado por core.TestPath, sem links e
+    submódulos, pasta temporária e rename, trava por chave, leitura para todos), limpa por
+    gitops.Git.CleanSources via engine.cleanSources em Recover e ao fim de demanda com PR ou
+    cancelada. Entrega em runner.Request.Sources, montada `/fontes/<slug>` somente leitura em
+    runner.stageMounts (gates não recebem); guia por repoconfig.ReadGuide; prompt em
+    runner.SourcesSection (8 KB de guia). Ação humana POST /api/v1/demands/{id}/sources
+    (demands.operate, engine.RefreshSources, evento `sources`, ErrSourcesUnchanged sem mudança;
+    revisão e publicação voltam a testing), ação "sources" no quadro; PR por
+    forge.sourcesSection. A extração lê o archive inteiro mesmo com pastas (filtro no
+    controlador, não pathspec).
+    Fase 2 implementada em 2026-11-26: core.Source.Mode (`always` ou `on_demand`; vazio vale
+    always, validado em core.validateSources, select no editor de fontes, "(quando pedida)"
+    no card). Demand.Mentions ([]core.SourceMention: product_id e o slug como escrito) é a
+    união do campo `mentions` (slugs) com os `@slug` de título, descrição e critérios
+    (core.ExtractMentions: e-mail, `@x.com` e `@` colado a palavra não são menção), resolvida
+    por core.ResolveMentions em api.createDemand e em api.editDemand dentro de
+    engine.EditBacklog, contra as fontes do produto congelado na demanda e o cadastro atual;
+    fora da lista é core.MentionError (400), `@palavra` que não é produto é ignorada. A escolha
+    é por product_id: slug renomeado entre a criação e a saída do Backlog não muda a fonte
+    entregue (e na edição o slug antigo das menções anteriores ainda a resolve). Na edição sem
+    `mentions` ficam as menções que o texto atual não traz. engine.wantedSources devolve as
+    always mais as mencionadas ou incluídas. Prompt: runner.SourcesSection marca "indicada
+    pelo solicitante no pedido" e "incluída por um humano" e lista as `on_demand` não
+    entregues (runner.OptionalSource por engine.optionalSources e core.UndeliveredSources)
+    com a regra de pedir em vez de obter (análise: blocked). Ação humana
+    engine.IncludeSource (POST /api/v1/demands/{id}/sources/include, demands.operate, por
+    product_id ou slug, evento `source_included`, ação `include_source` no quadro): mesmas
+    condições de RefreshSources (engine.changeable), resolve só a fonte incluída, grava
+    Demand.IncludedSources (mantida por um atualizar posterior) e termina em
+    engine.saveSources, o mesmo final de RefreshSources. A lista resumida de produtos traz em
+    `sources` só product_id, slug, name e mode. Painel: autocompletar de `@` (bindMentions,
+    teclado e mouse) e prévia do que a demanda recebe (requestMentions) na criação e na
+    edição; página da demanda com menção, inclusão e as não entregues com "Incluir".

@@ -149,11 +149,25 @@ func body(d core.Demand, runs []core.Run, max int) string {
 			}
 		}
 	}
+	b += sourcesSection(d)
 	b += ruleSection(d, runs)
 	if max > 0 {
 		b = cut(b, max-len([]rune(footer)))
 	}
 	return b + footer
+}
+
+// sourcesSection records the sources of consultation the stages read, with the commit of each
+// one (decision 31): whoever merges knows which version of the other products was consulted.
+func sourcesSection(d core.Demand) string {
+	if len(d.Sources) == 0 {
+		return ""
+	}
+	b := "\n\nFontes de consulta (somente leitura)\n"
+	for _, s := range d.Sources {
+		b += fmt.Sprintf("\n- %s (%s): %s, branch %s, commit %s", s.Slug, s.Name, s.RepoURL, s.Branch, s.Commit)
+	}
+	return b
 }
 
 // later compares two core.Now() instants as times (RFC3339Nano drops trailing zeros).

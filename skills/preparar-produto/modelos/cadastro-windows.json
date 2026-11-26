@@ -1,5 +1,6 @@
 {
   "name": "Estoque Desktop",
+  "slug": "estoque-desktop",
   "description": "Aplicação desktop de controle de estoque usada nas lojas.",
   "repo_url": "https://dev.azure.com/organizacao/Estoque/_git/estoque-desktop",
   "base_branch": "main",

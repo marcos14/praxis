@@ -241,7 +241,7 @@ function demandsView(){
 }
 function productsView(){
   $('#content').innerHTML=head('Produtos','O contexto e as regras de trabalho de cada produto.',`<button class="btn primary" id="new-product">${icon('plus')}Cadastrar produto</button>`)+
-  (state.products.length?`<div class="cards">${state.products.map(p=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('box')}</span><div><h3>${esc(p.name)}</h3><span class="small muted">${p.enabled?'Ativo':'Inativo'} · ${esc(p.provider)}</span></div><button class="btn small" data-edit-product="${p.id}">Editar</button></div><p>${esc(p.description||'Nenhuma descrição adicionada.')}</p><div class="resource-data"><div><span>Branch de origem</span><strong class="mono">${esc(p.base_branch)}</strong></div><div><span>Destino do PR / MR</span><strong class="mono">${esc(p.target_branch)}</strong></div><div><span>Demandas simultâneas</span><strong>${p.max_concurrent}</strong></div><div><span>Verificações obrigatórias</span><strong>${p.checks.length}</strong></div><div><span>Avisos no Google Chat</span><strong>${p.notify_webhook_id?'Webhook do produto':'Webhook da instalação, se houver'}</strong></div></div></article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('box')}</div><h3>Qual produto vamos evoluir?</h3><p>Cadastre o repositório, as branches e os comandos que confirmam a qualidade de uma entrega.</p></div></section>`);
+  (state.products.length?`<div class="cards">${state.products.map(p=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('box')}</span><div><h3>${esc(p.name)}</h3><span class="small muted">${p.enabled?'Ativo':'Inativo'} · ${esc(p.provider)} · <span class="mono">${esc(p.slug||'')}</span>${p.reference_only?' · Só referência':''}</span></div><button class="btn small" data-edit-product="${p.id}">Editar</button></div><p>${esc(p.description||'Nenhuma descrição adicionada.')}</p><div class="resource-data"><div><span>Branch de origem</span><strong class="mono">${esc(p.base_branch)}</strong></div><div><span>Destino do PR / MR</span><strong class="mono">${esc(p.target_branch)}</strong></div>${p.reference_only?'<div><span>Demandas</span><strong>Não recebe: serve de fonte de consulta</strong></div>':`<div><span>Demandas simultâneas</span><strong>${p.max_concurrent}</strong></div><div><span>Verificações obrigatórias</span><strong>${(p.checks||[]).length}</strong></div>`}<div><span>Fontes de consulta</span><strong>${p.sources?.length?esc(p.sources.map(s=>(state.products.find(x=>x.id===s.product_id)?.slug||'produto removido')+(s.mode==='on_demand'?' (quando pedida)':'')).join(', ')):'Nenhuma'}</strong></div><div><span>Avisos no Google Chat</span><strong>${p.notify_webhook_id?'Webhook do produto':'Webhook da instalação, se houver'}</strong></div></div></article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('box')}</div><h3>Qual produto vamos evoluir?</h3><p>Cadastre o repositório, as branches e os comandos que confirmam a qualidade de uma entrega.</p></div></section>`);
   $('#new-product').onclick=()=>productForm();$$('[data-edit-product]').forEach(b=>b.onclick=()=>productForm(state.products.find(p=>p.id===b.dataset.editProduct)));
 }
 function agentsView(){
@@ -283,6 +283,7 @@ function detailView(){
     }).catch(()=>{});
   });
   attachmentPanel(d,state.detail.column==='backlog');
+  sourcesPanel(d);
   rulePanel(d);
   proposalPanel(d);
   watchNote();
@@ -540,13 +541,16 @@ function convertRuleForm(d,back){
   const k=$('[name=keep]',modal);if(k)k.required=true;
 }
 function demandForm(){
-  if(!state.products.filter(p=>p.enabled).length){toast('Cadastre um produto ativo antes de abrir uma demanda.');if(can('products.manage'))location.hash='#/products';return}
+  // A reference-only product serves as a source of consultation of others and receives no demand.
+  const open=state.products.filter(p=>p.enabled&&!p.reference_only);
+  if(!open.length){toast('Cadastre um produto ativo antes de abrir uma demanda.');if(can('products.manage'))location.hash='#/products';return}
   formDialog('O que seu produto precisa?','Descreva o resultado esperado. O time organiza o trabalho técnico.',
-    select('Produto','product_id',state.products.filter(p=>p.enabled).map(p=>[p.id,p.name]),state.products[0]?.id)+
+    select('Produto','product_id',open.map(p=>[p.id,p.name]),open[0]?.id)+
     kindFields()+
     field('Dê um título para a demanda','title','','Ex.: Permitir exportar o relatório de vendas')+
     area('O que precisa mudar?','description','','Conte o problema, quem é afetado e como você espera que funcione.')+
     area('Como saberemos que está pronto?','acceptance','','Ex.: O usuário consegue exportar o período selecionado. O arquivo contém as mesmas informações da tela.')+
+    mentionBox+
     `<label class="field"><span>Material de apoio (opcional)</span><input type="file" name="attachment" accept=".zip,application/zip"><small>Um arquivo .zip com logs, prints, exemplos ou protótipos para o time entender melhor o problema. ${attachmentHint} <span data-limits></span></small></label>`+
     '<label class="checkbox-label"><input type="checkbox" name="paused">Criar em espera: nenhum agente começa até alguém liberar no quadro</label>'+
     '<label class="checkbox-label"><input type="checkbox" name="priority">Prioridade: atender antes das demandas sem prioridade</label>'+
@@ -560,6 +564,8 @@ function demandForm(){
       if(state.page!=='board')location.hash='#/demands/'+d.id;
       toast(fd.has('paused')?'Demanda criada em espera. Libere no quadro quando quiser iniciar.':'Demanda recebida. O time iniciará assim que houver uma conta disponível.');},'Enviar para o time');
   bindKind();
+  const chosen=$('[name=product_id]',modal),mentions=requestMentions(modal,()=>open.find(p=>p.id===chosen.value));
+  chosen.addEventListener('change',mentions.draw);
   loadLimits().then(l=>{const el=$('[data-limits]',modal);if(l&&el)el.textContent='Limite: '+l.text+'.';});
 }
 function checkRow(c={}){
@@ -571,13 +577,25 @@ const noticeStates=[['awaiting_approval','Proposta aguardando aprovação'],['ru
 function envRow(name=''){
   return `<div class="env-row"><div class="form-grid"><label class="field"><span>Nome da variável</span><input name="env_name" value="${esc(name)}" placeholder="Ex.: ERP_SENHA_BANCO" ${name?'readonly':''} autocomplete="off"></label><label class="field"><span>${name?'Novo valor (vazio mantém o atual)':'Valor'}</span><input type="password" name="env_value" autocomplete="new-password" placeholder="${name?'••••••••':'Valor secreto'}"></label></div><div class="check-row-footer"><span class="small muted">${name?'Valor guardado no cofre':''}</span><button type="button" class="btn text small" data-remove-env>Remover</button></div></div>`;
 }
+// Source of consultation (decision 31): another registered product the stages read, read-only.
+// The branch is optional (empty: the target branch of the source); the folders limit the copy.
+function sourceRow(s={},selfID=''){
+  const others=state.products.filter(x=>x.id!==selfID).map(x=>[x.id,`${x.name}${x.slug?' ('+x.slug+')':''}${x.reference_only?' · só referência':''}`]);
+  if(s.product_id&&!others.some(([id])=>id===s.product_id))others.push([s.product_id,'Produto removido do cadastro']);
+  return `<div class="source-row check-row"><div class="form-grid">${select('Produto fonte','source_product',[['','Escolha um produto'],...others],s.product_id||'')}${field('Branch (vazio: destino da fonte)','source_branch',s.branch||'','Ex.: main')}</div>${select('Quando a demanda recebe','source_mode',[['always','Sempre'],['on_demand','Quando pedida (@slug no pedido ou incluída por um humano)']],s.mode||'always')}${field('Finalidade (vai para o prompt)','source_purpose',s.purpose||'','Ex.: regras de cálculo de impostos que o ERP Web reescreve')}${field('Pastas (opcional)','source_paths',(s.paths||[]).join(', '),'Padrões separados por vírgula, ex.: src/fiscal/**, docs/**. Vazio: o repositório inteiro')}<div class="check-row-footer"><span></span><button type="button" class="btn text small" data-remove-source>Remover</button></div></div>`;
+}
 function productForm(p={}){
   const body=field('Nome do produto','name',p.name)+area('Descrição para o time de negócio','description',p.description)+
+    field('Identificador curto (slug)','slug',p.slug||'','Vazio: gerado do nome, ex.: erp-desktop')+
+    '<div class="form-hint">Minúsculas, números e hífen, único na instalação. É a pasta deste produto quando ele é fonte de consulta de outro (<code>/fontes/&lt;slug&gt;</code>). Demandas que já começaram guardam o identificador que usaram.</div>'+
+    `<label class="checkbox-label"><input type="checkbox" name="reference_only" ${p.reference_only?'checked':''}>Só referência: o repositório serve de fonte de consulta para outros produtos e não recebe demandas (as verificações deixam de ser obrigatórias)</label>`+
     '<div class="form-section"><h3>Repositório e entrega</h3></div>'+field('URL Git ou caminho local','repo_url',p.repo_url,'https://…')+
     '<div class="form-grid">'+field('Branch de origem das worktrees','base_branch',p.base_branch||'main')+field('Branch de destino dos PRs / MRs','target_branch',p.target_branch||'main')+'</div>'+
     '<div class="form-grid">'+select('Provedor','provider',[['github','GitHub'],['gitlab','GitLab'],['azure','Azure DevOps']],p.provider||'github')+field('Identificador no provedor','repository',p.repository,'organização/repositório ou projeto/repositório')+'</div>'+
     field('URL da API / instância (opcional para GitHub e GitLab públicos)','forge_url',p.forge_url,'Azure: https://dev.azure.com/sua-organizacao')+
     field(p.credential_id?'Nova credencial Git/PR (deixe vazio para manter)':'Credencial Git e criação de PR/MR','credential','','Token com acesso ao repositório','password')+
+    '<div class="form-section"><h3>Fontes de consulta</h3></div><div class="form-hint">Outros produtos cadastrados que as etapas deste produto podem ler, somente leitura e fora do workspace. Uma fonte "sempre" vai para toda demanda; uma "quando pedida" só para a demanda cujo pedido a menciona com <code>@slug</code> ou em que um humano a inclui depois (nas outras demandas, as etapas só sabem que ela existe). O commit de cada fonte é resolvido, com o cadastro e a credencial dela, quando a demanda sai do Backlog, e fica congelado na demanda. O guia <code>.praxis/fonte.md</code> do repositório da fonte, se existir, vai para o prompt. Produtos Windows ainda não aceitam fontes.</div>'+
+    `<div id="sources">${(p.sources||[]).map(s=>sourceRow(s,p.id)).join('')}</div><button type="button" id="add-source" class="btn small">${icon('plus')}Adicionar fonte</button>`+
     '<div class="form-section"><h3>Ambiente e verificações obrigatórias</h3></div>'+'<div class="form-grid">'+select('Plataforma de execução','platform',[['linux','Linux (container)'],['windows','Windows (VM descartável)']],p.platform||'linux')+field('Imagem de VM Windows','vm_image',p.vm_image,'Nome da imagem pronta, ex.: windows11_delphi_12.3')+'</div>'+
     field('Imagem Docker de execução (Linux)','runner_image',p.runner_image||'praxis-runner:local')+
     '<div class="form-hint">Em produtos Windows, etapas e verificações rodam em uma VM clonada da imagem informada e descartada ao final. As verificações são executadas pelo cmd; use <code>powershell -File</code> quando precisar.</div>'+
@@ -601,8 +619,12 @@ function productForm(p={}){
   formDialog(p.id?'Configurar produto':'Cadastrar produto','Defina uma vez o contexto que guiará todas as demandas.',body,async(fd,form)=>{
     const data=Object.fromEntries(fd);data.enabled=fd.has('enabled');data.stage_harness=routingData(fd);data.test_patterns=String(fd.get('test_patterns')).split('\n').map(x=>x.trim()).filter(Boolean);
     for(const k of ['max_concurrent','max_iterations','stage_timeout_minutes'])data[k]=Number(data[k]);
-    data.checks=$$('.check-row',form).map(row=>({name:$('[name=check_name]',row).value,kind:$('[name=check_kind]',row).value,command:$('[name=check_command]',row).value,paths:$('[name=check_paths]',row).value.split(',').map(x=>x.trim()).filter(Boolean),timeout_seconds:Number($('[name=check_timeout]',row).value)}));
-    for(const k of Object.keys(data))if(k.startsWith('route_')||k.startsWith('check_')||k.startsWith('env_'))delete data[k];
+    data.checks=$$('#checks .check-row',form).map(row=>({name:$('[name=check_name]',row).value,kind:$('[name=check_kind]',row).value,command:$('[name=check_command]',row).value,paths:$('[name=check_paths]',row).value.split(',').map(x=>x.trim()).filter(Boolean),timeout_seconds:Number($('[name=check_timeout]',row).value)}));
+    data.reference_only=fd.has('reference_only');
+    // A reference-only product needs no checks: the empty suggested row is not sent.
+    if(data.reference_only)data.checks=data.checks.filter(c=>c.command.trim());
+    data.sources=$$('.source-row',form).map(row=>({product_id:$('[name=source_product]',row).value,mode:$('[name=source_mode]',row).value,branch:$('[name=source_branch]',row).value.trim(),purpose:$('[name=source_purpose]',row).value.trim(),paths:$('[name=source_paths]',row).value.split(',').map(x=>x.trim()).filter(Boolean)})).filter(s=>s.product_id||s.purpose);
+    for(const k of Object.keys(data))if(k.startsWith('route_')||k.startsWith('check_')||k.startsWith('env_')||k.startsWith('source_'))delete data[k];
     // The complete list of names goes every time; values only when typed (write-only).
     data.test_env=[];data.test_env_values={};
     for(const row of $$('.env-row',form)){const name=$('[name=env_name]',row).value.trim(),value=$('[name=env_value]',row).value;if(!name)continue;data.test_env.push(name);if(value)data.test_env_values[name]=value;}
@@ -618,6 +640,8 @@ function productForm(p={}){
   $('#add-check').onclick=()=>{$('#checks').insertAdjacentHTML('beforeend',checkRow());bind()};bind();
   const bindEnv=()=>$$('[data-remove-env]',modal).forEach(b=>b.onclick=()=>b.closest('.env-row').remove());
   $('#add-env').onclick=()=>{$('#env-rows').insertAdjacentHTML('beforeend',envRow());bindEnv()};bindEnv();
+  const bindSources=()=>$$('[data-remove-source]',modal).forEach(b=>b.onclick=()=>b.closest('.source-row').remove());
+  $('#add-source').onclick=()=>{$('#sources').insertAdjacentHTML('beforeend',sourceRow({},p.id));bindSources()};bindSources();
   if(p.id)$('[name=repo_url]',modal).readOnly=true;
   const test=$('#notify-test');
   if(test)test.onclick=async()=>{const out=$('#notify-test-result');test.disabled=true;out.textContent='Enviando…';
@@ -724,7 +748,7 @@ const shortStage={analysis:'Análise',development:'Dev',testing:'Teste',review:'
 const boardEmpty={backlog:'Nenhuma demanda esperando início.',done:'Nenhum PR/MR aberto ainda.',cancelled:'Nenhuma demanda cancelada.'};
 // Permission of each board action (the routes check the same).
 const actionPerm=a=>a==='edit'?'demands.create':a.endsWith('_proposal')||a.endsWith('_rule')?'demands.decide':'demands.operate';
-const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',limits:'Aplicar limites do cadastro',approve_proposal:'Aprovar proposta',return_proposal:'Devolver',accept_rule:'Aceitar proposta',convert_rule:'Converter em melhoria',cancel:'Cancelar demanda'};
+const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',limits:'Aplicar limites do cadastro',sources:'Atualizar fontes',include_source:'Incluir fonte',approve_proposal:'Aprovar proposta',return_proposal:'Devolver',accept_rule:'Aceitar proposta',convert_rule:'Converter em melhoria',cancel:'Cancelar demanda'};
 // Waiting for a human decision (proposal, business rule) is not a failure: amber instead of red.
 const humanWait=c=>['awaiting_approval','rule_blocked'].includes(c.attention?.kind);
 const attentionTone=c=>humanWait(c)?'approval':'attention';
@@ -780,14 +804,14 @@ function drawBoard(){
   if(focused&&!document.activeElement?.closest?.('[data-card]'))$(`[data-card="${CSS.escape(focused)}"]`,root)?.focus({preventScroll:true});
   tick();
 }
-const eventTitles={awaiting_approval:'Proposta aguardando aprovação',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório'};
-const eventIcons={guidance:'book',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message'};
+const eventTitles={awaiting_approval:'Proposta aguardando aprovação',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta'};
+const eventIcons={guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 function eventItem(e){
   let text=esc(e.message),tone=['error','cycle_limit','impasse'].includes(e.kind)?'failed':['rework','vm_retry','awaiting_approval','rule_blocked','rule_flag','notice_failed'].includes(e.kind)?'warn':'';
   if(e.kind==='pr_open')text=`<a href="${esc(safeURL(e.message))}" target="_blank" rel="noopener noreferrer">${esc(e.message)}</a>`;
   if(e.kind==='check'){const m=/^(.*): (true|false)$/.exec(e.message);if(m){text=`${esc(m[1])} · ${m[2]==='true'?'passou':'falhou'}`;tone=m[2]==='true'?'ok':'failed';}}
-  const human=['control','priority','edited','cycles','limits','proposal_approved','proposal_returned','rule_accepted','converted'].includes(e.kind);
+  const human=['control','priority','edited','cycles','limits','sources','source_included','proposal_approved','proposal_returned','rule_accepted','converted'].includes(e.kind);
   return `<li class="ctl ${tone}${human?' human':''}"><span class="act-icon">${icon(eventIcons[e.kind]||'info')}</span><div class="ctl-main"><div class="ctl-head"><strong>${esc(eventTitles[e.kind]||e.kind)}</strong><time>${esc(date(e.created_at))}</time></div><p>${text}</p></div></li>`;
 }
 function runItem(r,names){
@@ -839,6 +863,7 @@ async function refreshCard(){
     (hasRule(d)?`<h3 class="card-section">Regra de negócio <span class="pill">${rulePill(d)}</span></h3>${ruleBlock(d,can('demands.decide')&&c.actions.includes('accept_rule'))}`:'')+
     (d.proposal?`<h3 class="card-section">Proposta <span class="pill">${proposalPill(d)}</span></h3>${proposalBlock(d,can('demands.decide')&&c.actions.includes('approve_proposal'),data.runs)}`:'')+
     attachmentSection(d,c.actions.includes('edit'))+
+    sourcesSection(d,false)+
     `<h3 class="card-section">Linha do tempo</h3>${cardTimeline(data,board.agents||{})}`;
   $('#modal-title').textContent=d.title;
   $('#card-sub').textContent=`${c.product} · ${col}`;
@@ -856,7 +881,9 @@ async function refreshCard(){
 async function cardAction(c,d,act,button){
   if(act==='edit')return editDemandForm(d);
   if(act==='cycles')return cyclesForm(d);
+  if(act==='include_source')return includeSourceForm(d);
   if(act==='limits'&&!confirm(`Aplicar a esta demanda os limites de tempo atuais do cadastro do produto?\n\n${(c.limit_changes||[]).join('\n')}\n\nO restante do produto continua como estava quando a demanda foi criada. Uma demanda parada por falha é retomada.`))return;
+  if(act==='sources'&&!confirm(sourcesConfirm))return;
   if(act==='cancel'&&!confirm('Cancelar esta demanda? Ela sai do fluxo; artefatos e branch são preservados para um desenvolvedor humano continuar por outros meios.'))return;
   button.disabled=true;
   try{await send('/demands/'+encodeURIComponent(c.id)+'/'+act,{});live.cardHTML='';await refreshCard()}catch(err){toast(err.message)}finally{button.disabled=false}
@@ -865,9 +892,14 @@ function editDemandForm(d){
   formDialog('Editar pedido','Possível somente enquanto a demanda está no Backlog. A alteração fica registrada na linha do tempo.',
     kindFields(d.kind||'',!!d.visual_proposal)+
     field('Título','title',d.title)+area('O que precisa mudar?','description',d.description)+area('Critérios de aceite (requisitos adicionais, regras de teste, escopo)','acceptance',d.acceptance)+
+    mentionBox+
     '<details open><summary>Preferência de harness por etapa</summary>'+routingFields(d.stage_harness)+'</details>',
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id),{kind:fd.get('kind'),visual_proposal:fd.has('visual_proposal'),title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd)},'PUT');toast('Pedido atualizado.');setTimeout(()=>openCard(d.id),0);},'Salvar pedido');
+    async fd=>{await send('/demands/'+encodeURIComponent(d.id),{kind:fd.get('kind'),visual_proposal:fd.has('visual_proposal'),title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd),mentions:mentions.kept},'PUT');toast('Pedido atualizado.');setTimeout(()=>openCard(d.id),0);},'Salvar pedido');
   bindKind();
+  // The mentions that came only from the structured field (an integration) stay unless removed;
+  // the ones of the text follow the text.
+  const original=textMentions(d.title,d.description,d.acceptance);
+  const mentions=requestMentions(modal,()=>d.product,(d.mentions||[]).filter(m=>!original.includes(m.slug)).map(m=>sourceInfo(m.product_id).slug||m.slug));
 }
 function cyclesForm(d){
   formDialog(d.impasse?'Decidir o impasse':'Permitir mais ciclos',d.impasse?`As etapas pediram coisas que não cabem juntas, e mais um ciclo sozinho não resolveria. Escreva a decisão: ela vale para todas as etapas daqui em diante, e a demanda volta ao desenvolvimento.`:`Ciclo ${d.iteration} de ${d.product.max_iterations}. A demanda volta ao desenvolvimento com os achados pendentes; o limite muda só para esta demanda.`,
@@ -928,6 +960,155 @@ function bindAttachment(root,d,done){
       try{await loadLimits();checkZip(f);const fd=new FormData();fd.append('attachment',f);toast('Enviando o anexo…');await upload(path,fd,'PUT');toast('Anexo salvo.');await done()}catch(err){toast(err.message)}finally{b.disabled=false}};
     input.click();
   });
+}
+// Sources of consultation (decision 31): frozen in the demand when it left the Backlog, with the
+// commit of each one: the "always" sources, the "on demand" ones the request mentions (@slug) and
+// the ones a human included later. Refreshing (POST /demands/{id}/sources) and including
+// (POST /demands/{id}/sources/include) are human actions that invalidate testing and review; the
+// server checks permission and state.
+const sourcesChangeable=d=>!!(d.workspace&&!['running','pr_open','cancelled'].includes(d.status));
+// Slug and name of a product by ID: the summary list (without products.manage) brings them in the
+// sources of each product too, so a disabled source is still named.
+function sourceInfo(id){
+  for(const p of state.products){
+    if(p.id===id)return {slug:p.slug||'',name:p.name};
+    const s=(p.sources||[]).find(x=>x.product_id===id&&x.slug);if(s)return {slug:s.slug,name:s.name};
+  }
+  return {slug:'',name:'Produto não cadastrado'};
+}
+// The sources of a product (registration or the one frozen in a demand) with slug, name and mode.
+const productSources=p=>(p?.sources||[]).map(s=>({...(s.slug?{slug:s.slug,name:s.name}:sourceInfo(s.product_id)),product_id:s.product_id,mode:s.mode||'always',purpose:s.purpose||''}));
+const undelivered=d=>productSources(d.product).filter(s=>s.mode==='on_demand'&&!(d.sources||[]).some(x=>x.product_id===s.product_id));
+const sourcesPill=d=>d.workspace?'CONGELADAS':'NO CADASTRO';
+function sourcesBlock(d,may){
+  const list=productSources(d.product),mentioned=new Map((d.mentions||[]).map(m=>[m.product_id,m])),included=new Map((d.included_sources||[]).map(i=>[i.product_id,i]));
+  const how=id=>{const m=mentioned.get(id),i=included.get(id);return m?`<br><span class="small">Mencionada pelo solicitante (@${esc(m.slug)})</span>`:i?`<br><span class="small">Incluída por ${esc(i.by)} em ${esc(date(i.at))}</span>`:''};
+  if(!d.workspace){
+    if(!list.length)return '';
+    const gets=list.filter(s=>s.mode!=='on_demand'||mentioned.has(s.product_id)),rest=list.filter(s=>!gets.includes(s));
+    return (gets.length?`<ul class="att-files" aria-label="Fontes que a demanda vai receber">${gets.map(s=>`<li><span><strong>${esc(s.slug)}</strong> · ${esc(s.name)}${how(s.product_id)}</span><span class="small muted">${s.mode==='on_demand'?'quando pedida':'sempre'}</span></li>`).join('')}</ul>`:'<p class="muted small">Nenhuma fonte será entregue: as do produto são só quando pedidas.</p>')+
+      (rest.length?`<p class="muted small">Quando pedidas e não mencionadas: ${rest.map(s=>'@'+esc(s.slug)).join(', ')}. Mencione no pedido (editável no Backlog) para a demanda recebê-las.</p>`:'')+
+      '<p class="muted small">O commit de cada fonte é resolvido e congelado quando um agente assumir a demanda.</p>';
+  }
+  const missing=undelivered(d);let html='';
+  if(d.sources?.length)html+=`<ul class="att-files" aria-label="Fontes de consulta">${d.sources.map(s=>`<li><span><strong>${esc(s.slug)}</strong> · ${esc(s.name)}<br><span class="mono small">${esc(s.branch)} @ ${esc((s.commit||'').slice(0,12))}</span>${s.paths?.length?` <span class="small muted">· pastas: ${esc(s.paths.join(', '))}</span>`:''}<br><span class="small muted">${esc(s.purpose)}</span>${how(s.product_id)}</span><span class="small muted">${esc(date(s.resolved_at))}</span></li>`).join('')}</ul>`+
+    (may?`<div class="actions att-actions"><button type="button" class="btn small" data-sources-refresh>Atualizar fontes</button></div>`:'')+
+    `<p class="muted small">As etapas leem as fontes nestes commits, somente leitura, em <span class="mono">/fontes/&lt;slug&gt;</span>. Atualizar resolve de novo o commit de cada fonte pelo cadastro atual e, se algum mudar, invalida os aceites de teste e homologação.</p>`;
+  if(missing.length)html+=`<div class="detail-label">Quando pedidas, não entregues</div><ul class="att-files" aria-label="Fontes não entregues">${missing.map(s=>`<li><span><strong>${esc(s.slug)}</strong> · ${esc(s.name)}<br><span class="small muted">${esc(s.purpose)}</span></span>${may?`<button type="button" class="btn small" data-source-include="${esc(s.product_id)}" data-slug="${esc(s.slug)}">Incluir</button>`:''}</li>`).join('')}</ul><p class="muted small">As etapas sabem que estas fontes existem, mas não as recebem. ${includeHint}</p>`;
+  return html;
+}
+const includeHint='Incluir resolve o commit da fonte pelo cadastro atual, sem mudar as outras, e invalida os aceites de teste e homologação, porque muda o que as etapas veem.';
+function sourcesSection(d,actions){
+  const html=sourcesBlock(d,actions);
+  return html?`<h3 class="card-section">Fontes de consulta <span class="pill">${sourcesPill(d)}</span></h3><div class="att">${html}</div>`:'';
+}
+function sourcesPanel(d){
+  const anchor=$('.detail-grid > aside > section'),html=sourcesBlock(d,can('demands.operate')&&sourcesChangeable(d));
+  if(!anchor||!html)return;
+  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="sources-panel"><div class="panel-head"><h2>Fontes de consulta</h2><span class="pill">${sourcesPill(d)}</span></div><div class="panel-body att">${html}</div></section>`);
+  bindSources($('#sources-panel'),d,refresh);
+}
+const sourcesConfirm='Atualizar as fontes de consulta desta demanda?\n\nO commit de cada fonte é resolvido de novo pelo cadastro atual. Se algum mudar, os aceites de teste e homologação são invalidados e uma demanda em homologação ou publicação volta aos testes. Sem mudança, nada é alterado.';
+const includeConfirm=slug=>`Incluir a fonte @${slug} nesta demanda?\n\n${includeHint} Uma demanda em homologação ou publicação volta aos testes; uma parada por falha é retomada.`;
+const includeSource=(d,id)=>send('/demands/'+encodeURIComponent(d.id)+'/sources/include',{product_id:id});
+function bindSources(root,d,done){
+  if(!root)return;
+  const b=$('[data-sources-refresh]',root);
+  if(b)b.onclick=async()=>{if(!confirm(sourcesConfirm))return;b.disabled=true;
+    try{await send('/demands/'+encodeURIComponent(d.id)+'/sources',{});toast('Fontes atualizadas.');await done()}catch(err){toast(err.message)}finally{b.disabled=false}};
+  $$('[data-source-include]',root).forEach(i=>i.onclick=async()=>{if(!confirm(includeConfirm(i.dataset.slug)))return;i.disabled=true;
+    try{await includeSource(d,i.dataset.sourceInclude);toast('Fonte incluída.');await done()}catch(err){toast(err.message)}finally{i.disabled=false}});
+}
+// The card action: choose one of the "on demand" sources the demand did not receive.
+function includeSourceForm(d){
+  const missing=undelivered(d);
+  formDialog('Incluir fonte de consulta','Uma fonte "quando pedida" do produto que esta demanda não recebeu. A inclusão fica na linha do tempo com o seu nome.',
+    select('Fonte','product_id',missing.map(s=>[s.product_id,`@${s.slug} · ${s.name}`]),missing[0]?.product_id)+`<div class="form-hint">${includeHint} Uma demanda em homologação ou publicação volta aos testes; uma parada por falha é retomada.</div>`,
+    async fd=>{await includeSource(d,fd.get('product_id'));toast('Fonte incluída.');setTimeout(()=>openCard(d.id),0);},'Incluir fonte');
+}
+// Mentions of sources in the request (@slug). The server finds them in the title, the
+// description and the acceptance criteria (core.ExtractMentions) and refuses a mention outside
+// the sources of the product; the panel helps to write them and shows the effect before sending.
+const mentionBox='<div class="mention-preview" data-mention-preview aria-live="polite"></div>';
+const mentionGlue=/[\p{L}\p{N}_.\-+@/\\=&%#~]/u;
+// @slug candidates of the texts, as the server reads them: not glued to a word before (an e-mail,
+// a path), ending the word after ("@erp." is a mention, "@erp.com" is not); a final hyphen is
+// punctuation.
+function textMentions(...texts){
+  const out=[];
+  for(const text of texts){
+    const re=/@([A-Za-z0-9-]+)/g;let m;
+    while((m=re.exec(text||''))){
+      const i=m.index,j=i+1+m[1].length,slug=m[1].replace(/-+$/,'').toLowerCase();
+      const before=i>0?[...text.slice(Math.max(0,i-2),i)].pop():'',next=[...text.slice(j,j+2)][0]||'';
+      if((before&&mentionGlue.test(before))||!slug||slug.length>40||/[\p{L}\p{N}_@]/u.test(next))continue;
+      if(next==='.'&&/[A-Za-z0-9]/.test(text[j+1]||''))continue;
+      if(!out.includes(slug))out.push(slug);
+    }
+  }
+  return out;
+}
+// What the demand will receive: the "always" sources and the mentioned ones. kept are the
+// mentions of the structured field (edit), removable here; the ones of the text follow the text.
+function mentionPreview(p,list,inText,kept){
+  if(!list.length)return '';
+  const known=new Set();
+  for(const x of state.products){if(x.slug)known.add(x.slug);for(const s of x.sources||[])if(s.slug)known.add(s.slug);}
+  const mine=new Set(list.map(s=>s.slug)),bad=inText.filter(s=>known.has(s)&&!mine.has(s)&&s!==p?.slug);
+  const rows=list.map(s=>{
+    const onDemand=s.mode==='on_demand',text=inText.includes(s.slug),field=kept.includes(s.slug);
+    const how=!onDemand?'sempre':text?'mencionada no pedido':field?`mencionada <button type="button" class="btn text small" data-unmention="${esc(s.slug)}">Retirar</button>`:'quando pedida: não recebe';
+    return `<li><span><strong>@${esc(s.slug)}</strong> · ${esc(s.name)}</span><span>${how}</span></li>`;
+  }).join('');
+  return `<div class="detail-label">Fontes de consulta desta demanda</div><ul class="att-files" aria-label="Fontes de consulta desta demanda">${rows}</ul>`+
+    `<p class="muted small">A demanda recebe as fontes "sempre" e as que o pedido menciona com <span class="mono">@slug</span> no título, na descrição ou nos critérios. Digite @ num desses campos para escolher.</p>`+
+    bad.map(s=>`<p class="form-error">@${esc(s)} não é fonte de consulta deste produto: o envio será recusado. Retire a menção ou peça a quem cadastra produtos para incluí-la.</p>`).join('');
+}
+// Binds the autocomplete and the preview to the request fields of a form; product() is the
+// product chosen (registration, summary or the one frozen in the demand).
+function requestMentions(form,product,kept=[]){
+  const fields=['title','description','acceptance'].map(n=>$(`[name=${n}]`,form)).filter(Boolean),box=$('[data-mention-preview]',form);
+  const draw=()=>{if(!box)return;box.innerHTML=mentionPreview(product(),productSources(product()),textMentions(...fields.map(f=>f.value)),kept);
+    $$('[data-unmention]',box).forEach(b=>b.onclick=()=>{kept.splice(kept.indexOf(b.dataset.unmention),1);draw()});};
+  bindMentions(fields,()=>productSources(product()),draw);draw();
+  return {kept,draw};
+}
+// Autocomplete of @slug: a list under the field, by keyboard (arrows, Enter or Tab to choose,
+// Escape to close) and by mouse. Choosing writes @slug in place of what was typed after the @.
+let mentionSeq=0;
+function bindMentions(fields,sources,changed){
+  const menu=document.createElement('div');menu.className='mention-menu';menu.id='mention-menu-'+(++mentionSeq);menu.setAttribute('role','listbox');menu.setAttribute('aria-label','Fontes de consulta do produto');menu.hidden=true;
+  let target=null,items=[],active=0,at=0;
+  const close=()=>{menu.hidden=true;items=[];if(target){target.setAttribute('aria-expanded','false');target.removeAttribute('aria-activedescendant');}};
+  const token=el=>{const before=el.value.slice(0,el.selectionStart??el.value.length),m=/(^|[^\p{L}\p{N}_.\-+@/\\=&%#~])@([A-Za-z0-9-]*)$/u.exec(before);return m?{at:before.length-m[2].length-1,query:m[2].toLowerCase()}:null};
+  const draw=()=>{menu.innerHTML=items.map((s,i)=>`<div role="option" id="${menu.id}-${i}" class="mention-option${i===active?' active':''}" aria-selected="${i===active}" data-i="${i}"><strong>@${esc(s.slug)}</strong><span>${esc(s.name)}${s.mode==='on_demand'?' · quando pedida':''}</span></div>`).join('');target.setAttribute('aria-activedescendant',`${menu.id}-${active}`);};
+  const open=el=>{
+    const t=token(el);if(!t){if(target===el)close();return}
+    const q=t.query;items=sources().filter(s=>s.slug&&(s.slug.startsWith(q)||s.name.toLowerCase().includes(q)));
+    if(!items.length){close();return}
+    if(target!==el){target?.setAttribute('aria-expanded','false');target=el;active=0;el.closest('.field').after(menu);}
+    at=t.at;active=Math.min(active,items.length-1);menu.hidden=false;el.setAttribute('aria-expanded','true');draw();
+  };
+  const choose=i=>{
+    const s=items[i],el=target;if(!s||!el)return;
+    const end=el.selectionStart??el.value.length,before=el.value.slice(0,at),after=el.value.slice(end);
+    const insert='@'+s.slug+(after===''||/^[\p{L}\p{N}]/u.test(after)?' ':'');
+    el.value=before+insert+after;const pos=before.length+insert.length;el.focus();el.setSelectionRange(pos,pos);close();changed();
+  };
+  menu.addEventListener('mousedown',e=>e.preventDefault());
+  menu.addEventListener('click',e=>{const o=e.target.closest('[data-i]');if(o)choose(Number(o.dataset.i));});
+  for(const el of fields){
+    el.setAttribute('aria-autocomplete','list');el.setAttribute('aria-controls',menu.id);el.setAttribute('aria-expanded','false');
+    el.addEventListener('input',()=>{open(el);changed();});
+    el.addEventListener('click',()=>open(el));
+    el.addEventListener('blur',()=>setTimeout(()=>{if(document.activeElement!==el&&target===el)close()},100));
+    el.addEventListener('keydown',e=>{
+      if(menu.hidden||target!==el)return;
+      if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();active=(active+(e.key==='ArrowDown'?1:items.length-1))%items.length;draw();}
+      else if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();choose(active);}
+      else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}
+    });
+  }
 }
 // Live view: read-only polling of /team and /runs/{id}/activity. Nothing here controls an execution.
 const live={resources:null,resourcesHTML:'',resourcesAt:0,team:null,teamHTML:'',gateHTML:'',runs:{},viewing:null,card:null,cardHTML:'',skew:0,busy:false};

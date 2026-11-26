@@ -159,3 +159,22 @@ func TestPullRequestTextFitsTheProvider(t *testing.T) {
 		t.Fatal("description sent over the limit:", n)
 	}
 }
+
+// The PR/MR records the sources of consultation the stages read, with the full commit of each
+// one; a demand without sources keeps the text it had.
+func TestPullRequestListsSources(t *testing.T) {
+	d := core.Demand{Description: "pedido", CandidateSHA: "abc", Sources: []core.DemandSource{
+		{Slug: "erp", Name: "ERP Desktop", RepoURL: "https://example.com/erp.git", Branch: "main", Commit: "0123456789abcdef0123456789abcdef01234567"},
+		{Slug: "api", Name: "Backend", RepoURL: "https://example.com/api.git", Branch: "release", Commit: "fedcba9876543210fedcba9876543210fedcba98"},
+	}}
+	b := body(d, nil, 0)
+	for _, want := range []string{"Fontes de consulta (somente leitura)", "- erp (ERP Desktop): https://example.com/erp.git, branch main, commit 0123456789abcdef0123456789abcdef01234567", "- api (Backend): https://example.com/api.git, branch release, commit fedcba9876543210fedcba9876543210fedcba98"} {
+		if !strings.Contains(b, want) {
+			t.Fatalf("missing %q:\n%s", want, b)
+		}
+	}
+	d.Sources = nil
+	if b := body(d, nil, 0); strings.Contains(b, "Fontes de consulta") {
+		t.Fatal(b)
+	}
+}

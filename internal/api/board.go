@@ -232,5 +232,15 @@ func actions(d core.Demand, active bool) []string {
 	if !active && d.Status == core.RuleBlocked && d.RuleBlock != nil {
 		out = append(out, "accept_rule", "convert_rule")
 	}
+	// Refresh the sources of consultation (engine.RefreshSources): after the backlog, with no
+	// stage running.
+	if !active && len(d.Sources) > 0 && d.Workspace != "" && !core.InBacklog(d) {
+		out = append(out, "sources")
+	}
+	// Include an "on demand" source the demand did not receive (engine.IncludeSource): same
+	// moment as the refresh.
+	if !active && d.Workspace != "" && !core.InBacklog(d) && len(core.UndeliveredSources(d)) > 0 {
+		out = append(out, "include_source")
+	}
 	return append(out, "cancel")
 }

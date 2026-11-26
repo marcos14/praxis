@@ -237,7 +237,15 @@ if (product) {
   const range = (k, lo, hi, def) => { const v = p[k] ?? 0; if (v !== 0 && (!Number.isInteger(v) || v < lo || v > hi)) err(`${name}: ${k} deve estar entre ${lo} e ${hi}`); if (!v) note(`${k} ausente: a plataforma usa ${def}.`); };
   range('max_concurrent', 1, 16, 2); range('max_iterations', 1, 10, 3); range('stage_timeout_minutes', 1, 240, 45);
   const checks = Array.isArray(p.checks) ? p.checks : [];
-  if (!checks.length) err(`${name}: cadastre pelo menos uma verificação obrigatória`);
+  if (!checks.length && !p.reference_only) err(`${name}: cadastre pelo menos uma verificação obrigatória`);
+  if (p.slug && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(p.slug) || String(p.slug || '').length > 40) err(`${name}: slug deve ter minúsculas, números e hífen, até 40 caracteres`);
+  const sources = Array.isArray(p.sources) ? p.sources : [];
+  if (sources.length && platform === 'windows') err(`${name}: produto Windows ainda não aceita fontes de consulta`);
+  for (const s of sources) {
+    if (!String(s.product_id || '').trim() || !String(s.purpose || '').trim()) err(`${name}: cada fonte de consulta precisa de product_id (outro produto já cadastrado) e purpose`);
+    if (s.mode && !['always', 'on_demand'].includes(String(s.mode).trim())) err(`${name}: mode de uma fonte de consulta deve ser always (sempre) ou on_demand (quando pedida)`);
+    for (const pat of s.paths || []) if (pat.includes('..') || pat.startsWith('/') || pat.includes('\\')) err(`${name}: pasta inválida numa fonte de consulta: ${pat}`);
+  }
   const seen = new Set();
   let gateSeconds = 0;
   for (const c of checks) {

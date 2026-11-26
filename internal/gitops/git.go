@@ -21,8 +21,9 @@ import (
 )
 
 type Git struct {
-	Root string
-	mu   sync.Mutex
+	Root    string
+	mu      sync.Mutex
+	sources sourceLocks // extracted copies of sources of consultation (sources.go)
 }
 
 // AuthorName and AuthorEmail sign every commit the platform creates, including the ones
@@ -98,7 +99,19 @@ func (g *Git) repo(p core.Product) string {
 	digest := sha256.Sum256([]byte(p.RepoURL))
 	return filepath.Join(g.Root, "repos", fmt.Sprintf("%s-%x", p.ID, digest[:8]))
 }
-func (g *Git) fetch(ctx context.Context, p core.Product, token string) (string, error) {
+// fetch updates the clone of the product (creating it when missing) with its base and target
+// branches; extra names more branches to fetch (a product read as a source of another one).
+func (g *Git) fetch(ctx context.Context, p core.Product, token string, extra ...string) (string, error) {
+	branches := []string{}
+	for _, b := range append([]string{p.BaseBranch, p.TargetBranch}, extra...) {
+		if b != "" && !core.Contains(branches, b) {
+			branches = append(branches, b)
+		}
+	}
+	return g.fetchBranches(ctx, p, token, branches)
+}
+
+func (g *Git) fetchBranches(ctx context.Context, p core.Product, token string, branches []string) (string, error) {
 	dir := g.repo(p)
 	if _, err := os.Stat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
 		if err = os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
@@ -108,7 +121,11 @@ func (g *Git) fetch(ctx context.Context, p core.Product, token string) (string, 
 			return "", err
 		}
 	}
-	_, err := Run(ctx, dir, token, p.RepoURL, nil, "fetch", "--prune", "origin", "+refs/heads/"+p.BaseBranch+":refs/remotes/origin/"+p.BaseBranch, "+refs/heads/"+p.TargetBranch+":refs/remotes/origin/"+p.TargetBranch)
+	args := []string{"fetch", "--prune", "origin"}
+	for _, b := range branches {
+		args = append(args, "+refs/heads/"+b+":refs/remotes/origin/"+b)
+	}
+	_, err := Run(ctx, dir, token, p.RepoURL, nil, args...)
 	return dir, err
 }
 func Head(ctx context.Context, dir string) (string, error) {

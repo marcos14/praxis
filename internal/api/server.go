@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,7 @@ type Server struct {
 	Defaults   core.Settings
 	Apply      func(core.Settings)
 	settingsMu sync.Mutex
+	productMu  sync.Mutex // serializes product saves: unique slug, sources pointing to registered products
 	loginMu   sync.Mutex
 	attempts  map[string][]time.Time
 	// closing ends the open streams of demand pages (stream.go) when the server stops.
@@ -101,6 +103,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("PUT /api/v1/demands/{id}", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.editDemand)))
 	m.Handle("POST /api/v1/demands/{id}/cycles", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.moreCycles)))
 	m.Handle("POST /api/v1/demands/{id}/limits", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.applyLimits)))
+	m.Handle("POST /api/v1/demands/{id}/sources", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.refreshSources)))
+	m.Handle("POST /api/v1/demands/{id}/sources/include", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.includeSource)))
 	m.Handle("POST /api/v1/demands/{id}/proposal/approve", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.approveProposal)))
 	m.Handle("POST /api/v1/demands/{id}/proposal/return", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.returnProposal)))
 	m.Handle("GET /api/v1/demands/{id}/proposal/returns/{rid}/{name}", s.auth("", http.HandlerFunc(s.returnImage)))
@@ -157,11 +161,26 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !who(r).Can(core.PermProducts) {
+		byID := map[string]core.Product{}
+		for _, p := range ps {
+			byID[p.ID] = p
+		}
 		out := []map[string]any{}
 		for _, p := range ps {
-			if p.Enabled {
-				out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "enabled": p.Enabled})
+			if !p.Enabled {
+				continue
 			}
+			// The sources only as the request needs them to mention one (@slug): slug, name and
+			// mode; never the URL, the branch or the folders of a repository.
+			sources := []map[string]string{}
+			for _, src := range p.Sources {
+				mode := src.Mode
+				if mode == "" {
+					mode = core.SourceAlways
+				}
+				sources = append(sources, map[string]string{"product_id": src.ProductID, "slug": byID[src.ProductID].Slug, "name": byID[src.ProductID].Name, "mode": mode})
+			}
+			out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "enabled": p.Enabled, "slug": p.Slug, "reference_only": p.ReferenceOnly, "sources": sources})
 		}
 		respond(w, 200, out)
 		return
@@ -196,6 +215,10 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	p.CredentialID = ""
 	p.NotifyWebhookID = ""
 	p.CreatedAt = core.Now()
+	// The slug is unique and the sources point to registered products: saves are serialized so
+	// that two of them never take the same slug.
+	s.productMu.Lock()
+	defer s.productMu.Unlock()
 	var old core.Product
 	if p.ID != "" {
 		if err := s.Store.Get("product", p.ID, &old); err != nil {
@@ -212,7 +235,25 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	} else {
 		p.ID = core.ID()
 	}
-	for _, err := range []error{core.ValidateProduct(&p), gitops.ValidateRepo(p.RepoURL), gitops.ValidateBranch(p.BaseBranch), gitops.ValidateBranch(p.TargetBranch), forge.Validate(p)} {
+	products, err := store.List[core.Product](s.Store, "product")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	// Empty slug: the current one when editing (it is stable), one generated from the name otherwise.
+	if p.Slug = strings.TrimSpace(p.Slug); p.Slug == "" {
+		p.Slug = old.Slug
+	}
+	if p.Slug == "" {
+		taken := map[string]bool{}
+		for _, other := range products {
+			if other.ID != p.ID {
+				taken[other.Slug] = true
+			}
+		}
+		p.Slug = core.UniqueSlug(p.Name, taken)
+	}
+	for _, err := range []error{core.ValidateProduct(&p), gitops.ValidateRepo(p.RepoURL), gitops.ValidateBranch(p.BaseBranch), gitops.ValidateBranch(p.TargetBranch), forge.Validate(p), core.CheckSources(p, products), sourceBranches(p)} {
 		if err != nil {
 			problem(w, 400, err)
 			return
@@ -249,6 +290,19 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Store.Event("", "product_saved", who(r).Name+" · "+p.Name)
 	respond(w, 200, p)
+}
+
+// sourceBranches checks the branch names typed in the sources of a product.
+func sourceBranches(p core.Product) error {
+	for _, src := range p.Sources {
+		if src.Branch == "" {
+			continue
+		}
+		if err := gitops.ValidateBranch(src.Branch); err != nil {
+			return errors.New("branch inválida numa fonte de consulta: " + src.Branch)
+		}
+	}
+	return nil
 }
 
 // testNotice sends a test message to the webhook the product's notices go to and answers with
@@ -366,6 +420,9 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 
 		Kind           string `json:"kind"`            // bug or improvement, required
 		VisualProposal bool   `json:"visual_proposal"` // improvements only
+		// Mentions are slugs of sources of the product the request asks for, besides the
+		// @slug found in the text (core.ResolveMentions).
+		Mentions []string `json:"mentions"`
 	}
 	// With an attachment the request is multipart: the same JSON in "demand", the zip in "attachment".
 	var up *upload
@@ -394,7 +451,16 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, errors.New("produto não encontrado ou inativo"))
 		return
 	}
-	d := core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: in.Title, Description: in.Description, Acceptance: in.Acceptance, StageHarness: routing(p, in.StageHarness), Status: "queued", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), UpdatedAt: core.Now(), RequestedBy: who(r).Name, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}, Priority: in.Priority, Kind: in.Kind, VisualProposal: in.VisualProposal}
+	if p.ReferenceOnly {
+		problem(w, 400, fmt.Errorf("o produto %s é só de referência: serve de fonte de consulta para outros produtos e não recebe demandas", p.Name))
+		return
+	}
+	mentions, err := s.mentions(p, in.Mentions, nil, in.Title, in.Description, in.Acceptance)
+	if err != nil {
+		problem(w, mentionStatus(err), err)
+		return
+	}
+	d := core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: in.Title, Description: in.Description, Acceptance: in.Acceptance, StageHarness: routing(p, in.StageHarness), Status: "queued", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), UpdatedAt: core.Now(), RequestedBy: who(r).Name, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}, Priority: in.Priority, Kind: in.Kind, VisualProposal: in.VisualProposal, Mentions: mentions}
 	if in.Paused {
 		d.Status = "paused"
 		d.Error = "Criada em espera; nenhum agente assume até ser liberada."
@@ -446,9 +512,32 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		if d.Attachment != nil {
 			message += fmt.Sprintf(", com anexo %s (%d arquivo(s))", d.Attachment.Name, d.Attachment.Files)
 		}
+		if len(d.Mentions) > 0 {
+			message += ", mencionando as fontes de consulta " + core.MentionList(d.Mentions)
+		}
 		s.Store.Event(d.ID, "created", message+".")
 	}
 	respond(w, status, d)
+}
+
+// mentions resolves the sources a request mentions (the structured field and the @slug of the
+// texts) against the sources of its product p, as frozen in the demand, with the current
+// registration translating slugs to products (core.ResolveMentions).
+func (s *Server) mentions(p core.Product, explicit []string, previous []core.SourceMention, texts ...string) ([]core.SourceMention, error) {
+	products, err := store.List[core.Product](s.Store, "product")
+	if err != nil {
+		return nil, err
+	}
+	return core.ResolveMentions(p, explicit, previous, products, texts...)
+}
+
+// mentionStatus is 400 for a mention refused by the rules and 500 for anything else.
+func mentionStatus(err error) int {
+	var refused *core.MentionError
+	if errors.As(err, &refused) {
+		return 400
+	}
+	return 500
 }
 
 // kindNames are the labels of the kinds of demand in events.
@@ -487,6 +576,8 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 
 		Kind           string `json:"kind"`
 		VisualProposal bool   `json:"visual_proposal"`
+		// Mentions replace the structured mentions; the @slug of the texts are added to them.
+		Mentions []string `json:"mentions"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -501,6 +592,29 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.Engine.EditBacklog(r.PathValue("id"), who(r).Name, func(d *core.Demand) ([]string, error) {
 		changed := []string{}
+		// Checked against the sources of the product frozen in the demand, under the engine
+		// lock like the rest of the request. Without the field, the structured mentions stay:
+		// the ones the current text does not carry.
+		explicit := in.Mentions
+		if explicit == nil {
+			inText := map[string]bool{}
+			for _, slug := range core.ExtractMentions(d.Title, d.Description, d.Acceptance) {
+				inText[slug] = true
+			}
+			for _, m := range d.Mentions {
+				if !inText[m.Slug] {
+					explicit = append(explicit, m.Slug)
+				}
+			}
+		}
+		mentions, err := s.mentions(d.Product, explicit, d.Mentions, in.Title, in.Description, in.Acceptance)
+		if err != nil {
+			return nil, err
+		}
+		if !core.SameMentions(mentions, d.Mentions) {
+			changed = append(changed, "fontes mencionadas ("+core.MentionList(mentions)+")")
+		}
+		d.Mentions = mentions
 		if d.Kind != in.Kind {
 			d.Kind = in.Kind
 			changed = append(changed, "tipo ("+kindNames[in.Kind]+")")
@@ -545,7 +659,7 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, engine.ErrNotBacklog):
 			problem(w, 409, err)
 		default:
-			problem(w, 500, err)
+			problem(w, mentionStatus(err), err)
 		}
 		return
 	}
@@ -635,6 +749,67 @@ func proposalResult(w http.ResponseWriter, d core.Demand, err error) {
 // applyLimits brings the time limits of the current product registration to one demand.
 func (s *Server) applyLimits(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Engine.ApplyLimits(r.PathValue("id"), who(r).Name)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			problem(w, 404, errors.New("demanda não encontrada"))
+		} else {
+			problem(w, 409, err)
+		}
+		return
+	}
+	respond(w, 200, d)
+}
+// refreshSources resolves again the commits of the sources of consultation of one demand from
+// the current registration (engine.RefreshSources). Without a new commit it answers 409 saying
+// that nothing changed.
+func (s *Server) refreshSources(w http.ResponseWriter, r *http.Request) {
+	// Not tied to the request: the fetch is not cut halfway by a client that leaves, and the
+	// result reaches the timeline even when it outlasts the response deadline.
+	d, err := s.Engine.RefreshSources(context.WithoutCancel(r.Context()), r.PathValue("id"), who(r).Name)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			problem(w, 404, errors.New("demanda não encontrada"))
+		} else {
+			problem(w, 409, err)
+		}
+		return
+	}
+	respond(w, 200, d)
+}
+
+// includeSource includes in a demand that left the backlog one "on demand" source of its
+// product that it did not receive (engine.IncludeSource). The source is named by product_id or
+// by its current slug.
+func (s *Server) includeSource(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ProductID string `json:"product_id"`
+		Slug      string `json:"slug"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	id := strings.TrimSpace(in.ProductID)
+	if slug := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(in.Slug), "@")); id == "" && slug != "" {
+		products, err := store.List[core.Product](s.Store, "product")
+		if err != nil {
+			problem(w, 500, err)
+			return
+		}
+		for _, p := range products {
+			if p.Slug == slug {
+				id = p.ID
+			}
+		}
+		if id == "" {
+			problem(w, 400, fmt.Errorf("@%s não é o identificador curto de nenhum produto cadastrado", slug))
+			return
+		}
+	}
+	if id == "" {
+		problem(w, 400, errors.New("informe a fonte a incluir: product_id ou slug"))
+		return
+	}
+	d, err := s.Engine.IncludeSource(context.WithoutCancel(r.Context()), r.PathValue("id"), id, who(r).Name)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			problem(w, 404, errors.New("demanda não encontrada"))

@@ -104,6 +104,15 @@ type Product struct {
 	NotifyWebhookID string `json:"notify_webhook_id,omitempty"`
 	// NotifyStates lists the NoticeKinds that send a notice; empty means all of them.
 	NotifyStates []string `json:"notify_states,omitempty"`
+	// Slug is the short, stable identifier of the product, unique in the installation
+	// (lowercase, digits and hyphens): the folder of the product as a source of another one
+	// (/fontes/<slug>). Generated from the name when empty.
+	Slug string `json:"slug"`
+	// ReferenceOnly marks a repository that only serves as a source of other products: it
+	// receives no demand and needs no checks.
+	ReferenceOnly bool `json:"reference_only,omitempty"`
+	// Sources are the products the stages of this product's demands consult (source.go).
+	Sources []Source `json:"sources,omitempty"`
 }
 
 // NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman),
@@ -190,6 +199,16 @@ type Demand struct {
 	// HumanNotes are the guidance humans wrote when they sent the demand back to development
 	// (more cycles, impasse), oldest first. Every later stage receives them.
 	HumanNotes []HumanNote `json:"human_notes,omitempty"`
+	// Sources are the sources of consultation frozen when the demand left the backlog, with
+	// the commit of each one (source.go). Only a human action changes them (engine.RefreshSources).
+	Sources []DemandSource `json:"sources,omitempty"`
+	// Mentions are the sources the request names (@slug, mention.go): part of the request, so
+	// edited only in the backlog. With IncludedSources they choose the "on demand" sources the
+	// demand receives (engine.wantedSources).
+	Mentions []SourceMention `json:"mentions,omitempty"`
+	// IncludedSources are the "on demand" sources a human included after the backlog
+	// (engine.IncludeSource); a later refresh keeps them.
+	IncludedSources []SourceInclusion `json:"included_sources,omitempty"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
@@ -522,7 +541,16 @@ func ValidateProduct(p *Product) error {
 	if p.StageTimeoutMinutes < 1 || p.StageTimeoutMinutes > 240 {
 		return errors.New("timeout deve estar entre 1 e 240 minutos")
 	}
-	if len(p.Checks) == 0 {
+	if p.Slug = strings.TrimSpace(p.Slug); p.Slug != "" {
+		if err := ValidateSlug(p.Slug); err != nil {
+			return err
+		}
+	}
+	if err := validateSources(p); err != nil {
+		return err
+	}
+	// A reference-only product receives no demand: nothing of it is ever checked.
+	if len(p.Checks) == 0 && !p.ReferenceOnly {
 		return errors.New("cadastre pelo menos um comando de verificação obrigatório")
 	}
 	names := map[string]bool{}
@@ -553,7 +581,7 @@ func ValidateProduct(p *Product) error {
 		p.TestPatterns = []string{"tests/**", "test/**", "**/*_test.go", "**/*.test.*", "**/*.spec.*"}
 	}
 	for _, pattern := range p.TestPatterns {
-		if strings.Contains(pattern, "..") || strings.HasPrefix(pattern, "/") || strings.Contains(pattern, "\\") {
+		if !ValidPattern(pattern) {
 			return errors.New("padrão de teste inválido")
 		}
 	}

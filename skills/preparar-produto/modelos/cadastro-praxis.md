@@ -21,6 +21,16 @@ tempo podem ser levados a uma demanda existente, pela ação "Aplicar limites do
 {{uma ou duas frases sem jargão técnico}}
 ```
 
+## Identificador curto (slug)
+
+```text
+{{minúsculas, números e hífen, ex.: portal-pedidos; vazio: gerado do nome}}
+```
+
+## Só referência
+
+{{Não, para um produto que recebe demandas. Sim só quando o repositório serve apenas de fonte de consulta para outros produtos: aí não recebe demandas e as verificações deixam de ser obrigatórias.}}
+
 ## Repositório e entrega
 
 ### URL Git ou caminho local
@@ -65,6 +75,10 @@ tempo podem ser levados a uma demanda existente, pela ação "Aplicar limites do
 
 Preencha no painel: token com leitura das branches de origem e destino, push de branches
 novas e criação de PR/MR {{escopos exatos do provedor, se souber}}. Nunca neste arquivo.
+
+## Fontes de consulta
+
+{{Outros produtos já cadastrados que as etapas devem ler (somente leitura, em /fontes/<slug>), um por linha: produto, branch (vazio: destino da fonte), quando a demanda recebe (sempre, ou quando pedida com @slug no pedido), finalidade (vai ao prompt) e pastas opcionais. Nenhuma, se o código não depende de outro repositório. Produto Windows ainda não aceita fontes. Se este repositório for fonte de outro, proponha um .praxis/fonte.md dizendo onde ficam regras, contratos e telas.}}
 
 ## Ambiente e verificações obrigatórias
 
