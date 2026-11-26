@@ -33,9 +33,10 @@ type Share struct {
 	Labels []string // docker arguments from UseLabels
 }
 
-// WinVM runs stages and gates inside a disposable Windows VM (dockurr/windows).
-// Every execution boots a copy-on-write disk over a prepared image and discards it,
-// so no session, credential or build output survives between stages.
+// WinVM runs stages and gates inside a disposable Windows VM (dockurr/windows): a
+// copy-on-write disk over a prepared image, discarded with the VM. With Reuse the VM serves
+// all the jobs of one demand (pool.go); without it, every job boots its own, so no session
+// or build output survives between stages. A credential never stays in either.
 type WinVM struct {
 	Root, HostRoot, Instance string
 	ImagesDir                string // prepared images, as seen by the Docker daemon
@@ -55,9 +56,21 @@ type WinVM struct {
 	IsolatedGates bool
 	// Channel is how the command reaches the guest: ChannelSSH (default) or ChannelSession.
 	Channel string
+	// Reuse keeps one VM for all the jobs of a demand instead of one VM per job (pool.go);
+	// only under ChannelSession. Waiting is how many VMs of each image in use wait already
+	// booted; Idle, how long the VM of a demand waits for its next job (zero: defaultIdle);
+	// MaxVMs, the limit of VMs kept at once, working or not (zero: none).
+	Reuse   bool
+	Waiting int
+	Idle    time.Duration
+	MaxVMs  int
 	// Launch boots a VM and returns its command channel. Tests replace it.
 	Launch func(ctx context.Context, name, image string, share Share) (Guest, func(), error)
 	mu     sync.Mutex
+	pmu    sync.Mutex // the kept VMs
+	pool   map[string]*poolVM
+	wanted []string             // images of the products in use (Warm)
+	failed map[string]time.Time // last failed boot of a waiting VM, by image
 }
 
 const (
@@ -91,6 +104,12 @@ if [ -f "$img/template.env" ]; then
   tr -d '\r' < "$img/template.env" | grep -E '^[A-Z][A-Z0-9_]*=[A-Za-z0-9._-]*$' > /tmp/template.env || true
   set -a; . /tmp/template.env; set +a
 fi
+# Samba keeps for the guest a lease on the listing of the shared folder and does not break it
+# when the controller writes there from this side: a running VM would not see a new job.
+smbd=$(command -v smbd || true)
+if [ -n "$smbd" ] && [ "$smbd" != /usr/local/sbin/smbd ]; then
+  printf '#!/bin/sh\nexec %s --option="smb3 directory leases=no" "$@"\n' "$smbd" > /usr/local/sbin/smbd && chmod +x /usr/local/sbin/smbd
+fi
 cp "$img"/storage/windows.* /storage/
 qemu-img create -q -f qcow2 -b "$img/storage/data.qcow2" -F qcow2 /storage/data.qcow2
 exec /usr/bin/tini -s /run/entry.sh`
@@ -103,7 +122,8 @@ func guestScript(evidence, body string) []byte {
 	lines := []string{
 		"@echo off",
 		"chcp 65001 >nul",
-		"set S=" + guestShare,
+		// A VM that serves several jobs (pool.go) gives each one its folder of the share.
+		"if not defined S set S=" + guestShare,
 		// The workspace travels as one file each way (workspace.go): copying a large
 		// repository file by file through the share takes many minutes, and much longer with
 		// several VMs at once. Without the archive (older controller data) it is mirrored.
@@ -139,6 +159,8 @@ func guestScript(evidence, body string) []byte {
 
 var executeScript = guestScript(`C:\w\out\robo`, strings.Join([]string{
 	// The CLIs refuse to write through the share (reparse point): work on local copies.
+	// A VM that served another job still has its folders: nothing of it reaches this one.
+	`for %%D in (input auth out) do if exist C:\w\%%D rmdir /s /q C:\w\%%D`,
 	`robocopy %S%\input C:\w\input /E` + guestCopy,
 	`robocopy %S%\auth C:\w\auth /E` + guestCopy,
 	`if not exist C:\w\out mkdir C:\w\out`,
@@ -146,15 +168,19 @@ var executeScript = guestScript(`C:\w\out\robo`, strings.Join([]string{
 	`set PRAXIS_OUT=C:\w\out`,
 	`set PRAXIS_AUTH=C:\w\auth`,
 	`set PRAXIS_WORKSPACE=C:\w\workspace`,
-	`if exist %S%\progress set PRAXIS_PROGRESS=%S%\progress`,
+	// Always in the root of the share, also for a job of a kept VM: the prompt names the path.
+	`if exist ` + guestShare + `\progress set PRAXIS_PROGRESS=` + guestShare + `\progress`,
 	`node %S%\adapter.mjs`,
 	"set ARC=%ERRORLEVEL%",
 	`robocopy C:\w\out %S%\output /E` + guestCopy,
 	`if exist C:\w\auth\codex\auth.json copy /y C:\w\auth\codex\auth.json %S%\auth\codex\auth.json >nul`,
+	// The credential does not stay in a VM that goes on to the next job.
+	`if exist C:\w\auth rmdir /s /q C:\w\auth`,
 	"cmd /c exit %ARC%",
 }, "\r\n"))
 
-var checkScript = guestScript(`C:\w\workspace\`+core.EvidenceDir, `call %S%\check.cmd`)
+// The evidence folder starts empty: a VM that kept the workspace has the one of the gate before.
+var checkScript = guestScript(`C:\w\workspace\`+core.EvidenceDir, "if exist \"%PRAXIS_EVIDENCE%\" rmdir /s /q \"%PRAXIS_EVIDENCE%\"\r\n"+`call %S%\check.cmd`)
 
 // sessionScript is the job of one boot under ChannelSession, called by the session agent
 // after it wrote session.ready. It runs the same run.cmd as the SSH channel, with stdout and
@@ -764,6 +790,9 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if w.kept() {
+		return collect(root, out, auth, stream, w.executeKept(ctx, r, in, out, auth, stream), r)
+	}
 	name := "praxis-" + w.Instance + "-vm-" + r.Run.ID
 	defer w.watchScreen(name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
 	if err = sendWorkspace(ctx, control, r.Workspace); err != nil {
@@ -780,6 +809,19 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 	start := time.Now()
 	id := core.ID()
 	result := core.CheckResult{Name: c.Name, Kind: c.Kind, Command: c.Command}
+	if w.kept() {
+		stream := NewStream(TestEnvFrom(ctx).Values(), live)
+		err := w.checkKept(ctx, demand, workspace, c, stream)
+		stream.Close()
+		result.Passed = err == nil
+		// Some cmd messages keep the OEM code page despite chcp 65001.
+		result.Output = strings.ToValidUTF8(stream.Tail(16000), "?")
+		result.DurationMS = time.Since(start).Milliseconds()
+		if err != nil {
+			result.Output += "\n" + err.Error()
+		}
+		return result, err
+	}
 	control := filepath.Join(filepath.Dir(workspace), "vm-"+id)
 	err := os.MkdirAll(control, 0700)
 	if err == nil {
@@ -831,6 +873,13 @@ func (w *WinVM) Recover(context.Context) error {
 				return err
 			}
 		}
+	}
+	// The kept VMs went with the containers; their shares hold raw output too.
+	w.pmu.Lock()
+	w.pool = nil
+	w.pmu.Unlock()
+	if err := os.RemoveAll(filepath.Join(w.Root, "pool")); err != nil {
+		return err
 	}
 	return os.RemoveAll(filepath.Join(w.Root, "vms"))
 }

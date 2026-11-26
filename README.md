@@ -166,8 +166,9 @@ motivo e o link da demanda.
   testes de navegação em produtos web, a plataforma traz o comando `navegar`, que roda as
   suítes Playwright do produto e guarda prints e relatórios como evidência.
 - **Windows (VM descartável):** para código que só compila e testa no Windows, como Delphi.
-  Cada etapa e cada verificação sobem uma VM nova a partir de uma imagem pronta (com a
-  ferramenta de build instalada) e a destroem ao terminar. A plataforma traz o robô de testes
+  Cada demanda usa uma VM, ligada a partir de uma imagem pronta (com a ferramenta de build
+  instalada): as etapas e as verificações rodam nela, uma depois da outra, e a VM é
+  destruída quando a demanda para ou abre o PR. A plataforma traz o robô de testes
   de interface `robo`, que abre o programa, preenche campos, lê mensagens e tira prints.
 
 Nos dois casos a máquina da etapa recebe uma cópia do código sem histórico e não recebe a

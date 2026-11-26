@@ -36,7 +36,7 @@ type Engine struct {
 	Publisher     forge.Publisher
 	Root          string
 	MaxConcurrent int
-	MaxVMs        int // simultaneous demands on Windows products; each one boots a VM per stage
+	MaxVMs        int // simultaneous demands on Windows products; each one works in a VM
 	mu            sync.Mutex
 	active        map[string]active
 	gates         map[string]*gate // product check in progress, by demand
@@ -381,6 +381,7 @@ func (e *Engine) Tick(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	e.warm()
 	for _, d := range Queue(ds) {
 		if _, ok := e.active[d.ID]; ok || len(e.active) >= e.MaxConcurrent {
 			continue
@@ -493,10 +494,35 @@ func (e *Engine) Tick(ctx context.Context) {
 			if err := e.Store.Put("demand", d.ID, d); err != nil {
 				slog.Error("persistência de demanda", "id", d.ID, "erro", err)
 			}
+			// The machine kept for the demand serves its next stage; a demand that stopped
+			// (a human, a failure, the PR) or only has to publish gives it back.
+			if k, ok := e.Runner.(runner.Keeper); ok && (d.Stage == core.Publish || !core.Contains([]string{"queued", "running", "waiting_agent"}, d.Status)) {
+				k.Release(d.ID)
+			}
 			delete(e.active, d.ID)
 		}(d, agent)
 	}
 }
+// warm tells the executor which VM images the enabled products use: it may keep machines of
+// them booted, waiting for the next demand.
+func (e *Engine) warm() {
+	k, ok := e.Runner.(runner.Keeper)
+	if !ok {
+		return
+	}
+	products, err := store.List[core.Product](e.Store, "product")
+	if err != nil {
+		return
+	}
+	images := []string{}
+	for _, p := range products {
+		if p.Enabled && p.Windows() && p.VMImage != "" {
+			images = core.Add(images, p.VMImage)
+		}
+	}
+	k.Warm(images)
+}
+
 // retryHungVM requeues a stage whose VM froze (runner.ErrVMHung), once per stage and cycle:
 // a frozen VM is a failure of the infrastructure, not of the agent's work, so the stage starts
 // again from the same commit on a new VM without counting a rework cycle. The failed runs
@@ -607,6 +633,10 @@ func (e *Engine) Control(id, action, by string) error {
 	}
 	if a, ok := e.active[id]; ok && (action == "cancel" || action == "pause") {
 		a.cancel()
+	}
+	// A demand that stops does not hold a machine while it waits.
+	if k, ok := e.Runner.(runner.Keeper); ok && (action == "cancel" || action == "pause") {
+		k.Release(id)
 	}
 	d.UpdatedAt = core.Now()
 	if err := e.Store.Put("demand", id, d); err != nil {
@@ -942,7 +972,12 @@ func (e *Engine) snapshot(ctx context.Context, d *core.Demand, dest string) (str
 	if base == "" {
 		base = d.BaseSHA
 	}
-	sha, err := gitops.Snapshot(ctx, d.Workspace, base, d.CandidateSHA, dest)
+	// A machine kept for the demand already has most of the files: they keep its times.
+	var known map[string]gitops.Stamp
+	if k, ok := e.Runner.(runner.Keeper); ok {
+		known = k.Stamps(d.ID)
+	}
+	sha, err := gitops.Snapshot(ctx, d.Workspace, base, d.CandidateSHA, dest, known)
 	if err == nil {
 		patterns := []string{core.EvidenceDir + "/"}
 		if d.Product.Windows() {

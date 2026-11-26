@@ -231,9 +231,15 @@ flowchart LR
   execução; no Windows resolve o alvo dos shims .cmd do npm para não passar por shell.
 - **Capacidade:** PRAXIS_MAX_VMS limita demandas Windows simultâneas, além dos limites
   global e por produto.
+- **VM da demanda** (internal/runner/pool.go, PRAXIS_VM_REUSE): uma VM serve todos os
+  trabalhos de uma demanda. Ela roda um laço que espera `job.N.go` no compartilhamento;
+  cada trabalho tem a pasta `job.N`. O controlador guarda o estado do workspace da VM
+  (poolVM.files) e manda só o que difere do commit (syncIn); gitops.Snapshot recebe as
+  datas dos arquivos que a VM já tem (runner.Keeper.Stamps). VMs à espera por imagem
+  (Keeper.Warm, chamado a cada Tick) e devolução quando a demanda para (Keeper.Release).
 - **Recuperação:** os containers das VMs levam o rótulo da instalação e são removidos
-  com os demais; data/vms e as pastas de controle (runs/*/vm, runs/*/vm-*) são apagados
-  em seguida.
+  com os demais; data/vms, data/pool e as pastas de controle (runs/*/vm, runs/*/vm-*) são
+  apagados em seguida.
 
 O que muda em relação ao isolamento dos containers Linux: o container da VM precisa
 de /dev/kvm, /dev/net/tun e NET_ADMIN, e o agente é administrador no Windows convidado.

@@ -88,9 +88,11 @@ type gateSession struct {
 }
 
 // OpenGates boots the VM of a round of gates. Only the session channel has the job files a
-// round needs; under SSH, or with shared gates turned off, gates run one VM each.
+// round needs; under SSH, with shared gates turned off, or with the VM of the demand kept,
+// gates run one job each.
 func (w *WinVM) OpenGates(ctx context.Context, demand core.Demand, workspace string) (GateSession, error) {
-	if w.Channel != ChannelSession || w.IsolatedGates {
+	// A VM kept for the demand already serves its gates, one job each.
+	if w.Channel != ChannelSession || w.IsolatedGates || w.kept() {
 		return nil, nil
 	}
 	id := core.ID()

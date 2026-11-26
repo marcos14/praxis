@@ -202,12 +202,18 @@ da plataforma) só carrega dentro da plataforma: diga isso no relatório.
 
 (internal/runner/winvm.go, guestScript, checkScript, Check e run)
 
-- **Uma VM nova por etapa e uma por rodada de gates**, a partir da imagem do cadastro. Os
-  gates da rodada rodam na mesma VM, um depois do outro, cada um no seu próprio `cmd`:
-  variáveis e pasta atual não passam de um para o outro; arquivos e processos, sim (o que
-  o gate de compilação gerou o seguinte encontra). Um gate não deve depender de começar
-  numa máquina limpa nem deixar janelas ou processos abertos. Se um gate passa do limite,
-  os restantes rodam cada um numa VM nova.
+- **Uma VM por demanda**, a partir da imagem do cadastro (padrão; `PRAXIS_VM_REUSE=off`
+  volta a uma VM nova por etapa e uma por rodada de gates). A análise, o desenvolvimento,
+  os testes, cada gate e a homologação rodam na mesma máquina, um depois do outro. Antes
+  de cada um, os arquivos versionados da VM são igualados ao commit da etapa; o que o git
+  ignora (saída de compilação) fica, então a compilação seguinte é incremental. Arquivos
+  fora do workspace, programas instalados e mapeamentos de rede também ficam. Processos
+  que uma etapa ou um gate deixou abertos são encerrados ao fim dele.
+- Consequências para o produto: um gate não pode depender de começar numa máquina limpa;
+  o `.gitignore` precisa cobrir toda a saída de compilação (o que não é versionado nem
+  ignorado é apagado da VM antes do trabalho seguinte); o comando de preparo roda a cada
+  trabalho e precisa poder repetir (`if not exist ... net use`). Cada gate roda no seu
+  próprio `cmd`: variáveis e pasta atual não passam de um para o outro.
 - O comando é gravado num `.cmd` (com `@echo off` na frente) e chamado com `call` pelo cmd,
   depois de `chcp 65001` e de `cd /d C:\w\workspace` (a raiz do repositório). PowerShell só
   pelo comando: `powershell -NoProfile -File script.ps1`.

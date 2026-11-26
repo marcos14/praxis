@@ -26,7 +26,17 @@ rem Node, Git e as CLIs dos harnesses.
 if not exist "%ProgramData%\chocolatey\bin\choco.exe" (
   powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = 3072; iex ((New-Object Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))" >> %LOG% 2>&1
 )
+rem O repositorio do Chocolatey as vezes responde 503/504: a instalacao e repetida.
+set TRIES=0
+:tools
+set /a TRIES+=1
 "%ProgramData%\chocolatey\bin\choco.exe" install -y --no-progress nodejs-lts git >> %LOG% 2>&1
+if exist "%ProgramFiles%\nodejs\node.exe" if exist "%ProgramFiles%\Git\cmd\git.exe" goto tools_ok
+if %TRIES% GEQ 5 goto tools_ok
+echo Node ou Git ainda nao instalado, tentativa %TRIES% de 5; repetindo em 30 s...
+ping -n 31 127.0.0.1 >nul
+goto tools
+:tools_ok
 set "PATH=%PATH%;%ProgramFiles%\nodejs;%ProgramFiles%\Git\cmd"
 call npm config set prefix "%ProgramFiles%\nodejs" --location=global >> %LOG% 2>&1
 call npm install -g @anthropic-ai/claude-code @openai/codex >> %LOG% 2>&1
@@ -50,7 +60,7 @@ rem Pasta de trabalho local, fora do antivirus em tempo real.
 if not exist C:\w mkdir C:\w
 powershell -NoProfile -Command "Add-MpPreference -ExclusionPath 'C:\w'" >> %LOG% 2>&1
 
-rem A VM de cada etapa e descartavel: atualizacao automatica so consome tempo e disco.
+rem A VM e descartavel: atualizacao automatica so consome tempo e disco.
 reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU /v NoAutoUpdate /t REG_DWORD /d 1 /f >> %LOG% 2>&1
 rem Notificacao do Windows aparece por cima das janelas e atrapalha os testes de tela.
 reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications /v NoToastApplicationNotification /t REG_DWORD /d 1 /f >> %LOG% 2>&1
@@ -71,6 +81,17 @@ if errorlevel 1 (
   exit /b 1
 )
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$u = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon').DefaultUserName; if (-not $u) { $u = $env:USERNAME }; $a = New-ScheduledTaskAction -Execute 'C:\Windows\System32\cmd.exe' -Argument '/c C:\OEM\session-agent.cmd'; $t = New-ScheduledTaskTrigger -AtLogOn -User $u; $p = New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Highest; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew; Get-ScheduledTask | Where-Object { $_.Actions.Arguments -like '*session-agent.cmd*' } | Unregister-ScheduledTask -Confirm:$false; Register-ScheduledTask -TaskName 'Praxis Sessao' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null; 'agente de sessao instalado para ' + $u" >> %LOG% 2>&1
+
+rem Sem uma destas ferramentas nenhuma etapa roda: a imagem nao e dada como pronta.
+set MISSING=
+for %%T in (node git claude codex python robot) do (where %%T >nul 2>&1 || call set "MISSING=%%MISSING%% %%T")
+if defined MISSING (
+  echo FALTOU INSTALAR:%MISSING%. Veja %LOG% e execute este script de novo.
+  echo [%date% %time%] faltou instalar:%MISSING% >> %LOG%
+  if exist C:\OEM\runner-ready.txt del C:\OEM\runner-ready.txt
+  if exist \\host.lan\Data\ copy /y %LOG% \\host.lan\Data\runner.log >nul 2>&1
+  exit /b 1
+)
 
 echo [%date% %time%] fim >> %LOG%
 echo pronto> C:\OEM\runner-ready.txt

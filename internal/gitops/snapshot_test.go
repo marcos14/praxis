@@ -45,7 +45,7 @@ func TestSnapshotStreamsTheArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	dest := filepath.Join(t.TempDir(), "snapshot")
-	head, err := Snapshot(ctx, repo, "", sha, dest)
+	head, err := Snapshot(ctx, repo, "", sha, dest, nil)
 	if err != nil || head == "" || head == sha {
 		t.Fatal(head, err)
 	}
@@ -76,7 +76,7 @@ func TestSnapshotStreamsTheArchive(t *testing.T) {
 	if out, err := Run(ctx, dest, "", "", nil, "status", "--porcelain"); err != nil || len(out) != 0 {
 		t.Fatalf("snapshot not clean after packing: %q %v", out, err)
 	}
-	if _, err = Snapshot(ctx, repo, "", "0000000000000000000000000000000000000000", filepath.Join(t.TempDir(), "x")); err == nil {
+	if _, err = Snapshot(ctx, repo, "", "0000000000000000000000000000000000000000", filepath.Join(t.TempDir(), "x"), nil); err == nil {
 		t.Fatal("unknown commit accepted")
 	}
 }
@@ -102,7 +102,7 @@ func TestChangesIgnoresAStaleIndexLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	dest := filepath.Join(t.TempDir(), "snapshot")
-	head, err := Snapshot(ctx, repo, "", sha, dest)
+	head, err := Snapshot(ctx, repo, "", sha, dest, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestSnapshotKeepsTheBaseAsParent(t *testing.T) {
 	}
 	candidate := commit("demanda")
 	dest := filepath.Join(t.TempDir(), "snapshot")
-	if _, err := Snapshot(ctx, repo, base, candidate, dest); err != nil {
+	if _, err := Snapshot(ctx, repo, base, candidate, dest, nil); err != nil {
 		t.Fatal(err)
 	}
 	out, err := Run(ctx, dest, "", "", nil, "diff", "--name-status", "HEAD~1", "HEAD")
@@ -175,7 +175,7 @@ func TestSnapshotKeepsTheBaseAsParent(t *testing.T) {
 	}
 	// Without changes there is no parent.
 	same := filepath.Join(t.TempDir(), "igual")
-	if _, err = Snapshot(ctx, repo, candidate, candidate, same); err != nil {
+	if _, err = Snapshot(ctx, repo, candidate, candidate, same, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = Run(ctx, same, "", "", nil, "rev-parse", "--verify", "HEAD~1"); err == nil {

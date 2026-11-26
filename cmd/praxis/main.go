@@ -121,10 +121,30 @@ func run() error {
 	if n, err := strconv.Atoi(os.Getenv("PRAXIS_VM_HANG_MINUTES")); err == nil && n > 0 {
 		vm.Hang = time.Duration(n) * time.Minute
 	}
+	// One VM serves all the stages and gates of a demand unless each job must boot its own.
+	switch os.Getenv("PRAXIS_VM_REUSE") {
+	case "", "demand":
+		vm.Reuse = channel == runner.ChannelSession
+	case "off":
+	default:
+		return errors.New("PRAXIS_VM_REUSE deve ser demand ou off")
+	}
+	// VMs of each image in use that wait already booted for the next demand.
+	vm.Waiting = 1
+	if v := os.Getenv("PRAXIS_VM_WARM"); v != "" {
+		if vm.Waiting, err = strconv.Atoi(v); err != nil || vm.Waiting < 0 || vm.Waiting > 8 {
+			return errors.New("PRAXIS_VM_WARM deve ser um número de 0 a 8")
+		}
+	}
+	if n, err := strconv.Atoi(os.Getenv("PRAXIS_VM_IDLE_MINUTES")); err == nil && n > 0 {
+		vm.Idle = time.Duration(n) * time.Minute
+	}
 	e := engine.New(s, v, &gitops.Git{Root: root}, &runner.Router{Linux: docker, Windows: vm}, forge.New(), root)
 	if n, err := strconv.Atoi(os.Getenv("PRAXIS_MAX_VMS")); err == nil && n > 0 {
 		e.MaxVMs = n
 	}
+	// The VMs that wait (for a demand, or for the next stage of theirs) count in the same limit.
+	vm.MaxVMs = e.MaxVMs
 	// Notices: the link goes to the public URL only when it was set; the installation webhook
 	// holds the key of the space, so it leaves the environment of the child processes and the
 	// error never repeats it.
@@ -163,7 +183,7 @@ func run() error {
 	address := env("PRAXIS_ADDR", "127.0.0.1:8095")
 	public := env("PRAXIS_PUBLIC_URL", "http://localhost:8095")
 	// What the server and each container use now, for the resources page (read-only).
-	usage := &monitor.Monitor{Root: root, Instance: docker.Instance}
+	usage := &monitor.Monitor{Root: root, Instance: docker.Instance, Uses: vm.Uses}
 	go usage.Run(ctx)
 	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler(), Screens: screens, Monitor: usage}
 	server := &http.Server{Addr: address, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}

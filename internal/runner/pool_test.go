@@ -1,0 +1,483 @@
+package runner
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/gitops"
+)
+
+// keptTest plays the kept VMs: for every VM "booted" it runs the loop of serveScript on the
+// share (wait for job.N.go, run job N) and what workspace.ps1 does in the guest (remove,
+// extract, compare with the list, deliver). The disk of each VM is a folder that lasts as
+// long as the VM, so what one job leaves there is what the next one finds.
+type keptTest struct {
+	*WinVM
+	t       *testing.T
+	mu      sync.Mutex
+	boots   []string            // names of the VMs booted, in order
+	dropped map[string]bool     // VMs discarded
+	disks   map[string]string   // workspace of each VM
+	jobs    map[string][]string // per VM: what each job received in its archive, sorted
+	gone    map[string][]string // per VM: what each job was told to remove
+	// refuse makes the next job of a VM that already holds a workspace fail to receive it.
+	refuse bool
+	// act is the job itself: it works on the workspace of the VM and returns the exit status.
+	act func(vm, job, workspace string) int
+}
+
+func keptVM(t *testing.T) *keptTest {
+	t.Helper()
+	k := &keptTest{WinVM: &WinVM{Root: t.TempDir(), Instance: "test", Channel: ChannelSession, Reuse: true, Boot: time.Minute}, t: t, dropped: map[string]bool{}, disks: map[string]string{}, jobs: map[string][]string{}, gone: map[string][]string{}}
+	k.act = func(string, string, string) int { return 0 }
+	k.Launch = func(ctx context.Context, name, image string, share Share) (Guest, func(), error) {
+		if job, _ := os.ReadFile(filepath.Join(share.Root, "session.cmd")); !strings.Contains(string(job), `if exist %R%\job.%N%.go goto run`) {
+			t.Errorf("loop not written before the boot: %q", job)
+		}
+		disk := t.TempDir()
+		stop := make(chan struct{})
+		k.mu.Lock()
+		k.boots = append(k.boots, name)
+		k.disks[name] = disk
+		k.mu.Unlock()
+		go k.serve(name, share.Root, disk, stop)
+		guest := k.sessionGuest(name, share.Root)
+		guest.alive = func(context.Context) error { return nil }
+		guest.diagnose = func() (string, error) { return "diagnóstico", nil }
+		return guest, func() {
+			close(stop)
+			k.mu.Lock()
+			k.dropped[name] = true
+			k.mu.Unlock()
+		}, nil
+	}
+	return k
+}
+
+func (k *keptTest) serve(name, root, disk string, stop chan struct{}) {
+	os.WriteFile(filepath.Join(root, "session.ready"), []byte("1\r\n"), 0600)
+	for n := 1; ; n++ {
+		for {
+			if _, err := os.Stat(filepath.Join(root, fmt.Sprintf("job.%d.go", n))); err == nil {
+				break
+			}
+			os.WriteFile(filepath.Join(root, "serve.alive"), []byte(strconv.Itoa(n)), 0600)
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		job := filepath.Join(root, fmt.Sprintf("job.%d", n))
+		os.WriteFile(filepath.Join(job, "session.alive"), []byte("1"), 0600)
+		code := k.run(name, job, disk)
+		os.WriteFile(filepath.Join(job, "session.exit"), []byte(strconv.Itoa(code)+"\r\n"), 0600)
+	}
+}
+
+// run is one job in the guest: workspace in, the job, workspace out.
+func (k *keptTest) run(name, job, disk string) int {
+	for _, f := range []string{"run.cmd", "job.cmd", "job.ps1", "alive.cmd"} {
+		if _, err := os.Stat(filepath.Join(job, f)); err != nil {
+			k.t.Errorf("job without %s", f)
+		}
+	}
+	var removed, received []string
+	k.mu.Lock()
+	refuse := k.refuse && len(k.jobs[name]) > 0
+	if refuse {
+		k.refuse = false
+	}
+	k.mu.Unlock()
+	if refuse {
+		os.WriteFile(filepath.Join(job, "session.out"), []byte("workspace.0.tar: a.pas: Can't unlink already-existing object\r\n"), 0600)
+		return 90
+	}
+	if raw, err := os.ReadFile(filepath.Join(job, workspaceGone)); err == nil {
+		for _, rel := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			os.Remove(filepath.Join(disk, filepath.FromSlash(rel)))
+			if !strings.HasPrefix(rel, ".git/") {
+				removed = append(removed, rel)
+			}
+		}
+	}
+	for i := 0; i < workspaceParts; i++ {
+		f, err := os.Open(filepath.Join(job, fmt.Sprintf(workspacePart, i)))
+		if err != nil {
+			return 90
+		}
+		tr := tar.NewReader(f)
+		for {
+			h, err := tr.Next()
+			if err != nil {
+				break
+			}
+			to := filepath.Join(disk, filepath.FromSlash(h.Name))
+			if h.Typeflag == tar.TypeDir {
+				os.MkdirAll(to, 0755)
+				continue
+			}
+			os.MkdirAll(filepath.Dir(to), 0755)
+			b, _ := io.ReadAll(tr)
+			os.WriteFile(to, b, 0644)
+			os.Chtimes(to, h.ModTime, h.ModTime)
+			if !strings.HasPrefix(h.Name, ".git/") {
+				received = append(received, h.Name)
+			}
+		}
+		f.Close()
+	}
+	sort.Strings(received)
+	sort.Strings(removed)
+	k.mu.Lock()
+	k.jobs[name] = append(k.jobs[name], strings.Join(received, " "))
+	k.gone[name] = append(k.gone[name], strings.Join(removed, " "))
+	k.mu.Unlock()
+	code := k.act(name, job, disk)
+	// The delivery: what differs from the list the controller sent.
+	known := map[string]string{}
+	raw, _ := os.ReadFile(filepath.Join(job, workspaceList))
+	for _, line := range strings.Split(string(raw), "\n") {
+		if f := strings.SplitN(line, "\t", 3); len(f) == 3 {
+			known[f[2]] = f[0] + "\t" + f[1]
+		}
+	}
+	out, err := os.Create(filepath.Join(job, workspaceDelta+".tmp"))
+	if err != nil {
+		return 91
+	}
+	z := zip.NewWriter(out)
+	var list strings.Builder
+	filepath.Walk(disk, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(disk, p)
+		rel = filepath.ToSlash(rel)
+		state := fmt.Sprintf("%d\t%d", info.Size(), info.ModTime().Unix())
+		before, ok := known[rel]
+		delete(known, rel)
+		if ok && before == state {
+			return nil
+		}
+		b, _ := os.ReadFile(p)
+		e, _ := z.Create(rel)
+		e.Write(b)
+		fmt.Fprintf(&list, "C\t%s\t%s\n", state, rel)
+		return nil
+	})
+	for rel := range known {
+		fmt.Fprintf(&list, "D\t%s\n", rel)
+	}
+	z.Close()
+	out.Close()
+	os.WriteFile(filepath.Join(job, workspaceChange), []byte(list.String()), 0600)
+	os.Rename(filepath.Join(job, workspaceDelta+".tmp"), filepath.Join(job, workspaceDelta))
+	return code
+}
+
+// product is a repository with two versioned files and one commit; it returns the demand.
+func keptDemand(t *testing.T) core.Demand {
+	t.Helper()
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"}, args...)...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	os.WriteFile(filepath.Join(repo, "a.pas"), []byte("unit a;\n"), 0644)
+	os.WriteFile(filepath.Join(repo, "b.pas"), []byte("unit b;\n"), 0644)
+	git("add", "-A")
+	git("commit", "-qm", "base")
+	sha := git("rev-parse", "HEAD")
+	return core.Demand{ID: "d1", Workspace: repo, BaseSHA: sha, CandidateSHA: sha, Product: core.Product{Platform: "windows", VMImage: "win11-delphi"}}
+}
+
+// snapshot is what the engine does before a job: the files of the commit, with the times the
+// VM of the demand already has, and the build output ignored.
+func (k *keptTest) snapshot(d core.Demand) string {
+	k.t.Helper()
+	dest := filepath.Join(k.t.TempDir(), "workspace")
+	if _, err := gitops.Snapshot(context.Background(), d.Workspace, d.BaseSHA, d.CandidateSHA, dest, k.Stamps(d.ID)); err != nil {
+		k.t.Fatal(err)
+	}
+	if err := gitops.Exclude(dest, []string{core.EvidenceDir + "/", "*.dcu"}); err != nil {
+		k.t.Fatal(err)
+	}
+	return dest
+}
+
+func (k *keptTest) check(d core.Demand, dir string) core.CheckResult {
+	k.t.Helper()
+	res, err := k.Check(context.Background(), d, dir, core.Check{Name: "build", Command: "msbuild", TimeoutSeconds: 30}, nil)
+	if err != nil {
+		k.t.Fatal(res.Output, err)
+	}
+	return res
+}
+
+func TestKeptVMServesTheJobsOfADemandAndReceivesOnlyWhatChanged(t *testing.T) {
+	k := keptVM(t)
+	d := keptDemand(t)
+	// First job: the VM is new and receives everything; the job compiles (ignored output) and
+	// leaves a file that is neither versioned nor ignored.
+	k.act = func(_, _, ws string) int {
+		os.WriteFile(filepath.Join(ws, "a.dcu"), []byte("compiled"), 0644)
+		os.WriteFile(filepath.Join(ws, "rascunho.txt"), []byte("x"), 0644)
+		return 0
+	}
+	first := k.snapshot(d)
+	k.check(d, first)
+	if len(k.boots) != 1 || k.jobs[k.boots[0]][0] != "a.pas b.pas" {
+		t.Fatalf("first job: %v %v", k.boots, k.jobs)
+	}
+	for _, f := range []string{"a.dcu", "rascunho.txt"} {
+		if _, err := os.Stat(filepath.Join(first, f)); err != nil {
+			t.Fatalf("%s not delivered", f)
+		}
+	}
+	// The demand advances: b.pas changes and c.pas is new.
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		cmd.Dir = d.Workspace
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	os.WriteFile(filepath.Join(d.Workspace, "b.pas"), []byte("unit b; // changed\n"), 0644)
+	os.WriteFile(filepath.Join(d.Workspace, "c.pas"), []byte("unit c;\n"), 0644)
+	git("add", "-A")
+	git("commit", "-qm", "dev")
+	d.CandidateSHA = git("rev-parse", "HEAD")
+	// Second job, same VM. The first one ran as a gate, which does not vouch for the content
+	// of what it sent, so everything versioned is sent once more; from then on only changes.
+	k.act = func(string, string, string) int { return 0 }
+	req := Request{Demand: d, Run: core.Run{ID: "r2", Stage: core.Testing}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "sk-ant-test-credential", Prompt: "p"}
+	stage := func(id string, act func(vm, job, ws string) int) {
+		t.Helper()
+		k.act = func(vm, job, ws string) int {
+			if b, _ := os.ReadFile(filepath.Join(job, "auth", "credential.json")); !strings.Contains(string(b), "sk-ant-test-credential") {
+				t.Error("credential not in the job folder")
+			}
+			if b, _ := os.ReadFile(filepath.Join(job, "input", "prompt.txt")); !strings.HasPrefix(string(b), "p") {
+				t.Errorf("prompt not in the job folder: %q", b)
+			}
+			os.WriteFile(filepath.Join(job, "session.out"), []byte("token sk-ant-test-credential used\n"), 0600)
+			os.WriteFile(filepath.Join(filepath.Dir(job), "progress", "andamento.md"), []byte("nota"), 0600)
+			code := act(vm, job, ws)
+			os.WriteFile(filepath.Join(job, "output", "report.json"), []byte(`{"verdict":"passed","summary":"ok","plan":["p"],"assumptions":[],"findings":[],"evidence":[{"criterion":"c","action":"a","result":"r","artifact":""}],"tests":[{"name":"t","command":"c","status":"passed"}]}`), 0644)
+			return code
+		}
+		req.Run.ID, req.Workspace, req.Progress = id, k.snapshot(req.Demand), filepath.Join(k.Root, "progress", id)
+		os.MkdirAll(req.Progress, 0700)
+		if res, err := k.Execute(context.Background(), req); err != nil || res.Report.Verdict != "passed" {
+			t.Fatal(res, err)
+		}
+	}
+	stage("r2", func(string, string, string) int { return 0 })
+	vm := k.boots[0]
+	if len(k.boots) != 1 || k.jobs[vm][1] != "a.pas b.pas c.pas" || k.gone[vm][1] != "rascunho.txt" {
+		t.Fatalf("second job: boots %v received %q removed %q", k.boots, k.jobs[vm], k.gone[vm])
+	}
+	// What the job left in the run: output, notes, redacted log; nothing of it in the share.
+	root := filepath.Join(k.Root, "runs", "r2")
+	if log, _ := os.ReadFile(filepath.Join(root, "run.log")); strings.Contains(string(log), "sk-ant-test-credential") || !strings.Contains(string(log), "[REDACTED]") {
+		t.Fatalf("log not redacted: %s", log)
+	}
+	if b, _ := os.ReadFile(filepath.Join(req.Progress, "andamento.md")); string(b) != "nota" {
+		t.Fatal("working notes not saved")
+	}
+	if left, _ := filepath.Glob(filepath.Join(k.Root, "pool", vm, "job.*")); len(left) != 0 {
+		t.Fatalf("job folders left in the share: %v", left)
+	}
+	// Third job, same commit: nothing versioned travels, the build output stayed in the VM and
+	// the stage changes a.pas.
+	stage("r3", func(_, _, ws string) int {
+		if b, _ := os.ReadFile(filepath.Join(ws, "a.dcu")); string(b) != "compiled" {
+			t.Error("build output not kept in the VM")
+		}
+		if _, err := os.Stat(filepath.Join(ws, "rascunho.txt")); err == nil {
+			t.Error("unversioned file of an earlier job still in the VM")
+		}
+		later := time.Now().Add(5 * time.Second)
+		os.WriteFile(filepath.Join(ws, "a.pas"), []byte("unit a; // by the agent\n"), 0644)
+		os.Chtimes(filepath.Join(ws, "a.pas"), later, later)
+		return 0
+	})
+	if k.jobs[vm][2] != "" || k.gone[vm][2] != "" {
+		t.Fatalf("third job: received %q removed %q", k.jobs[vm][2], k.gone[vm][2])
+	}
+	if b, _ := os.ReadFile(filepath.Join(req.Workspace, "a.pas")); !strings.Contains(string(b), "by the agent") {
+		t.Fatal("change of the stage not delivered")
+	}
+	if _, err := os.Stat(filepath.Join(req.Workspace, "a.dcu")); err == nil {
+		t.Fatal("build output the job did not touch was delivered again")
+	}
+	// Fourth job: the commit still has the old a.pas, so the VM gets it back.
+	stage("r4", func(_, _, ws string) int {
+		if b, _ := os.ReadFile(filepath.Join(ws, "a.pas")); string(b) != "unit a;\n" {
+			t.Errorf("VM not equal to the commit: %q", b)
+		}
+		return 0
+	})
+	if k.jobs[vm][3] != "a.pas" {
+		t.Fatalf("fourth job: received %q", k.jobs[vm][3])
+	}
+	// The demand stops: its VM goes.
+	k.Release(d.ID)
+	waitFor(t, func() bool { k.mu.Lock(); defer k.mu.Unlock(); return k.dropped[vm] })
+	if k.Stamps(d.ID) != nil {
+		t.Fatal("VM still known after the release")
+	}
+}
+
+func waitFor(t *testing.T, done func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("condition not reached")
+		}
+	}
+}
+
+func TestKeptVMIsDiscardedWhenAJobDoesNotDeliver(t *testing.T) {
+	k := keptVM(t)
+	d := keptDemand(t)
+	k.check(d, k.snapshot(d))
+	// The job goes over its limit: the state of the VM is unknown, the next job gets another.
+	k.act = func(string, string, string) int { time.Sleep(3 * time.Second); return 0 }
+	res, err := k.Check(context.Background(), d, k.snapshot(d), core.Check{Name: "build", Command: "x", TimeoutSeconds: 1}, nil)
+	if err == nil || res.Passed || !strings.HasPrefix(err.Error(), "limite de tempo da verificação esgotado (1 s)") {
+		t.Fatal(res, err)
+	}
+	waitFor(t, func() bool { k.mu.Lock(); defer k.mu.Unlock(); return k.dropped[k.boots[0]] })
+	k.act = func(string, string, string) int { return 0 }
+	k.check(d, k.snapshot(d))
+	if len(k.boots) != 2 || k.jobs[k.boots[1]][0] != "a.pas b.pas" {
+		t.Fatalf("new VM expected with the whole workspace: %v %v", k.boots, k.jobs)
+	}
+	// A gate that fails still delivers: the VM stays.
+	k.act = func(string, string, string) int { return 3 }
+	if res, err := k.Check(context.Background(), d, k.snapshot(d), core.Check{Name: "build", Command: "x", TimeoutSeconds: 30}, nil); err == nil || res.Passed || !strings.Contains(err.Error(), "código 3") {
+		t.Fatal(res, err)
+	}
+	k.act = func(string, string, string) int { return 0 }
+	k.check(d, k.snapshot(d))
+	if len(k.boots) != 2 {
+		t.Fatalf("VM of a failed gate was discarded: %v", k.boots)
+	}
+}
+
+func TestKeptVMsWaitBootedAndRespectTheLimit(t *testing.T) {
+	k := keptVM(t)
+	k.Waiting, k.MaxVMs = 1, 2
+	k.Warm([]string{"win11-delphi"})
+	waitFor(t, func() bool { k.mu.Lock(); defer k.mu.Unlock(); return len(k.boots) == 1 })
+	// Asking again boots nothing more.
+	k.Warm([]string{"win11-delphi"})
+	d := keptDemand(t)
+	k.check(d, k.snapshot(d))
+	// The demand took the waiting VM, and another one waits in its place.
+	waitFor(t, func() bool { k.mu.Lock(); defer k.mu.Unlock(); return len(k.boots) == 2 })
+	uses := k.Uses()
+	if uses[k.boots[0]][0] != "d1" || uses[k.boots[1]][0] != "" {
+		t.Fatalf("uses: %v", uses)
+	}
+	// A second demand takes the waiting one; the limit of two leaves no room for a third VM.
+	other := keptDemand(t)
+	other.ID = "d2"
+	k.check(other, k.snapshot(other))
+	k.Warm([]string{"win11-delphi"})
+	time.Sleep(100 * time.Millisecond)
+	if len(k.boots) != 2 {
+		t.Fatalf("limit of VMs not respected: %v", k.boots)
+	}
+	// A third demand: the VM that has been free the longest gives its place.
+	third := keptDemand(t)
+	third.ID = "d3"
+	k.check(third, k.snapshot(third))
+	waitFor(t, func() bool { k.mu.Lock(); defer k.mu.Unlock(); return k.dropped[k.boots[0]] })
+	if len(k.boots) != 3 || k.dropped[k.boots[1]] {
+		t.Fatalf("eviction: boots %v dropped %v", k.boots, k.dropped)
+	}
+	// The VM of a demand without a job for longer than Idle goes; an image no longer in use
+	// has no waiting VM.
+	k.Idle = time.Millisecond
+	time.Sleep(20 * time.Millisecond)
+	k.Warm(nil)
+	waitFor(t, func() bool { k.mu.Lock(); defer k.mu.Unlock(); return len(k.dropped) == 3 })
+	if err := k.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(k.Root, "pool")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("shares of the kept VMs survived the recovery")
+	}
+}
+
+func TestKeptVMScriptsAndGates(t *testing.T) {
+	loop := string(serveScript)
+	for _, part := range []string{"\r\n", `set S=%R%\job.%N%`, `powershell -NoProfile -ExecutionPolicy Bypass -File %S%\job.ps1`, `start "" /b cmd /d /c C:\w\alive.cmd`} {
+		if !strings.Contains(loop, part) {
+			t.Fatalf("loop without %q", part)
+		}
+	}
+	// A job finds its own folder as the share, and nothing of the job before.
+	if !strings.Contains(string(executeScript), "if not defined S set S="+guestShare) || !strings.Contains(string(executeScript), `for %%D in (input auth out) do if exist C:\w\%%D rmdir /s /q C:\w\%%D`) || !strings.Contains(string(executeScript), `if exist C:\w\auth rmdir /s /q C:\w\auth`) {
+		t.Fatal(string(executeScript))
+	}
+	if !strings.Contains(jobLauncher, "0x2000") || !strings.Contains(jobLauncher, "session.exit") {
+		t.Fatal("launcher without the job object or the exit status")
+	}
+	if !strings.Contains(vmEntry, `smb3 directory leases=no`) {
+		t.Fatal("share would hide new jobs from a running VM")
+	}
+	// The gates of a round run in the VM of the demand, one job each.
+	k := keptVM(t)
+	if s, err := k.OpenGates(context.Background(), keptDemand(t), t.TempDir()); s != nil || err != nil {
+		t.Fatal(s, err)
+	}
+	// Without the session channel there is no loop to serve the jobs.
+	if (&WinVM{Reuse: true, Channel: ChannelSSH}).kept() {
+		t.Fatal("VM kept under SSH")
+	}
+}
+
+func TestKeptVMThatCannotReceiveTheWorkspaceGivesItsJobToANewOne(t *testing.T) {
+	k := keptVM(t)
+	d := keptDemand(t)
+	k.check(d, k.snapshot(d))
+	// The VM of the demand refuses the files of the second job: the job runs on another VM,
+	// which receives everything, and the output tells what happened.
+	k.refuse = true
+	res := k.check(d, k.snapshot(d))
+	if len(k.boots) != 2 || k.jobs[k.boots[1]][0] != "a.pas b.pas" || !strings.Contains(res.Output, "Can't unlink") || !strings.Contains(res.Output, "recomeça numa VM nova") {
+		t.Fatalf("boots %v jobs %v output %q", k.boots, k.jobs, res.Output)
+	}
+	waitFor(t, func() bool { k.mu.Lock(); defer k.mu.Unlock(); return k.dropped[k.boots[0]] })
+	// A new VM that fails the same way is not tried again.
+	k.check(d, k.snapshot(d))
+	if len(k.boots) != 2 {
+		t.Fatalf("VM not kept after the retry: %v", k.boots)
+	}
+}

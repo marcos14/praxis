@@ -82,6 +82,9 @@ type Monitor struct {
 	Proc     string // /proc, replaceable in tests
 	// Docker runs the Docker CLI and returns its output; replaceable in tests.
 	Docker func(ctx context.Context, args ...string) ([]byte, error)
+	// Uses tells the demand and the job of the VMs kept between jobs, by container name: their
+	// labels cannot, as such a VM is created before it has a demand. nil: none.
+	Uses func() map[string][2]string
 
 	mu         sync.Mutex
 	history    []Sample
@@ -201,6 +204,10 @@ func (m *Monitor) measure(ctx context.Context) ([]Container, string) {
 	}
 	list := []Container{}
 	index := map[string]int{}
+	uses := map[string][2]string{}
+	if m.Uses != nil {
+		uses = m.Uses()
+	}
 	for _, line := range strings.Split(string(out), "\n") {
 		// Empty labels leave empty fields, also at the end of the line.
 		f := append(strings.SplitN(strings.TrimRight(line, "\r"), "\t", 9), make([]string, 9)...)
@@ -211,6 +218,9 @@ func (m *Monitor) measure(ctx context.Context) ([]Container, string) {
 		if f[3] == m.Instance && m.Instance != "" {
 			c.Kind, c.DemandID, c.Use, c.Runs, c.What = "demand", f[4], f[5], f[6], f[8]
 			c.Disk = folder(filepath.Join(m.Root, "vms", c.Name, "storage"))
+			if use, ok := uses[c.Name]; ok {
+				c.DemandID, c.What = use[0], use[1]
+			}
 		} else if f[7] == "controller" && strings.HasPrefix(f[0], "praxis") {
 			c.Kind = "controller"
 		}

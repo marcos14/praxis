@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 type Git struct {
@@ -169,18 +170,49 @@ func (g *Git) MergeTarget(ctx context.Context, d *core.Demand, sha string) error
 	d.ReviewedSHA = ""
 	return err
 }
+// Stamp is a file as a machine that keeps the workspace has it: the content (blob of the
+// product's repository) and the modification time, in seconds.
+type Stamp struct {
+	Blob string
+	Unix int64
+}
+
+// Tree returns the blob of every file of a commit, by path.
+func Tree(ctx context.Context, workspace, sha string) (map[string]string, error) {
+	out, err := Run(ctx, workspace, "", "", nil, "ls-tree", "-rz", sha)
+	if err != nil {
+		return nil, err
+	}
+	blobs := map[string]string{}
+	for _, entry := range strings.Split(string(out), "\x00") {
+		meta, name, _ := strings.Cut(entry, "\t")
+		if f := strings.Fields(meta); len(f) == 3 && f[1] == "blob" {
+			blobs[name] = f[2]
+		}
+	}
+	return blobs, nil
+}
+
 // Snapshot writes the files of sha under dest as a new disposable repository and returns its
 // head. With a base other than sha, the head has one parent holding the files of base: the
 // stage and the gates see what the demand changed with git diff HEAD~1, and a product can
 // build or test only what was affected.
-func Snapshot(ctx context.Context, workspace, base, sha, dest string) (string, error) {
+// known are the files a machine that keeps the workspace already has (nil: none).
+func Snapshot(ctx context.Context, workspace, base, sha, dest string, known map[string]Stamp) (string, error) {
 	tree, err := Run(ctx, workspace, "", "", nil, "ls-tree", "-rz", sha)
 	if err != nil {
 		return "", err
 	}
+	// The files a machine already has with this content keep the time they have there: the
+	// index written below then matches them, and what did not change does not look newer.
+	times := map[string]time.Time{}
 	for _, entry := range strings.Split(string(tree), "\x00") {
 		if strings.HasPrefix(entry, "160000 ") {
 			return "", errors.New("submódulos não são suportados no snapshot")
+		}
+		meta, name, _ := strings.Cut(entry, "\t")
+		if f := strings.Fields(meta); len(f) == 3 && known[name].Blob == f[2] {
+			times[name] = time.Unix(known[name].Unix, 0)
 		}
 	}
 	if err := os.MkdirAll(dest, 0777); err != nil {
@@ -188,7 +220,7 @@ func Snapshot(ctx context.Context, workspace, base, sha, dest string) (string, e
 	}
 	// The archive is read while git writes it: a large product (tens of thousands of files,
 	// gigabytes) must not sit whole in the controller's memory.
-	if err = archive(ctx, workspace, sha, func(r io.Reader) error { return extract(tar.NewReader(r), dest) }); err != nil {
+	if err = archive(ctx, workspace, sha, func(r io.Reader) error { return extract(tar.NewReader(r), dest, times) }); err != nil {
 		return "", err
 	}
 	if _, err = Run(ctx, dest, "", "", nil, "init", "--initial-branch=stage"); err != nil {
@@ -336,7 +368,7 @@ func archive(ctx context.Context, workspace, sha string, read func(io.Reader) er
 
 // extract writes the regular files and directories of a tar under dest; links, devices and
 // paths that leave dest are refused.
-func extract(tr *tar.Reader, dest string) error {
+func extract(tr *tar.Reader, dest string, times map[string]time.Time) error {
 	var err error
 	for {
 		h, e := tr.Next()
@@ -370,6 +402,11 @@ func extract(tr *tar.Reader, dest string) error {
 			f.Close()
 			if e != nil {
 				return e
+			}
+			if when, ok := times[h.Name]; ok {
+				if e = os.Chtimes(file, when, when); e != nil {
+					return e
+				}
 			}
 		default:
 			return fmt.Errorf("snapshot contém link ou tipo não suportado: %s", h.Name)

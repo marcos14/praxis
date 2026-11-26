@@ -25,7 +25,7 @@ está na [referência](docs/REFERENCIA.md).
 - **Memória e processador.** O Praxis conduz até quatro demandas ao mesmo tempo. Cada etapa
   em container usa até 4 GB e 2 processadores. Cada VM Windows usa o que a imagem pede (a
   imagem Delphi deste guia: 6 GB e 4 processadores) e por padrão sobem até duas ao mesmo
-  tempo. Para dois produtos Windows e alguns Linux em paralelo, pense em 32 GB e 8
+  tempo, contando a que fica ligada à espera da próxima demanda (`PRAXIS_VM_WARM`). Para dois produtos Windows e alguns Linux em paralelo, pense em 32 GB e 8
   processadores ou mais.
 - **Disco.** Reserve 100 GB ou mais para `/srv/praxis`. Uma imagem Windows com Delphi ocupa
   cerca de 22 GB, o pacote dela ocupa outro tanto enquanto é instalado, e os registros das
@@ -105,7 +105,7 @@ O que saber:
 
 Pule esta seção se só houver produtos Linux.
 
-Um produto Windows roda cada etapa numa VM descartável, criada a partir de uma **imagem
+Um produto Windows roda cada demanda numa VM descartável, criada a partir de uma **imagem
 pronta**: um Windows com tudo o que é grande ou depende de licença já instalado (Delphi,
 componentes, banco). Preparar a imagem uma vez é o que faz cada etapa começar em um ou dois
 minutos. Os scripts ficam em `deploy/windows`.

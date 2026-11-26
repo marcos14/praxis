@@ -830,14 +830,17 @@ PRAXIS_VM_IMAGES_DIR=D:/Windows_vm
 | Variável | Padrão | Uso |
 |---|---|---|
 | PRAXIS_VM_IMAGES_DIR | vazio (desativado) | Pasta das imagens, como o daemon Docker a enxerga |
-| PRAXIS_MAX_VMS | 2 | Demandas Windows simultâneas; cada VM usa a RAM/CPU do template |
+| PRAXIS_MAX_VMS | 2 | Demandas Windows simultâneas e, com a VM da demanda, total de VMs ligadas (trabalhando ou à espera); cada VM usa a RAM/CPU do template |
 | PRAXIS_VM_USER / PRAXIS_VM_PASSWORD | Docker / admin | Usuário do Windows criado pelo template |
 | PRAXIS_VM_NETWORK | vazio | Rede Docker entre controlador e VMs; o compose já define |
 | PRAXIS_VM_CONTAINER_IMAGE | dockurr/windows | Imagem do container que hospeda a VM |
 | PRAXIS_VM_CHANNEL | session | `session` (área de trabalho; exige o agente de sessão na imagem) ou `ssh` (sessão 0, para imagens sem o agente) |
 | PRAXIS_VM_HANG_MINUTES | 5 | Minutos sem sinal de vida para declarar a VM travada (canal `session`) |
 | PRAXIS_VM_DISK_CACHE | unsafe | Cache do disco da VM no QEMU. O disco é descartado com a VM, então por padrão nada é forçado para o disco do servidor, o que acelera extração do workspace, boot e build. `none` volta à gravação direta |
-| PRAXIS_VM_GATES | shared | `shared`: as verificações de uma rodada usam uma VM só. `isolated`: uma VM para cada verificação |
+| PRAXIS_VM_GATES | shared | `shared`: as verificações de uma rodada usam uma VM só. `isolated`: uma VM para cada verificação. Só vale com `PRAXIS_VM_REUSE=off` |
+| PRAXIS_VM_REUSE | demand | `demand`: uma VM serve todas as etapas e verificações de uma demanda (canal `session`). `off`: cada etapa e cada rodada de verificações liga a sua VM |
+| PRAXIS_VM_WARM | 1 | VMs de cada imagem em uso que ficam ligadas, à espera da próxima demanda (0 a 8; 0 desliga). Cada uma ocupa a RAM do template |
+| PRAXIS_VM_IDLE_MINUTES | 15 | Minutos que a VM de uma demanda espera pela etapa seguinte antes de ser descartada |
 
 **KVM no host do Docker.** As VMs precisam de `/dev/kvm`. Em Linux ele é nativo: basta a
 virtualização ativa na BIOS (`ls /dev/kvm` confirma). Em Windows com Docker Desktop (WSL2)
@@ -892,6 +895,56 @@ descartada e as verificações restantes rodam cada uma numa VM nova. Com
 
 O controlador registra no log, ao fim de cada VM, a linha "Fases da VM" com o tempo de
 boot, de entrada do workspace, do trabalho com a saída e o total.
+
+**Uma VM por demanda** (`PRAXIS_VM_REUSE=demand`, o padrão no canal `session`). A análise, o
+desenvolvimento, os testes, cada verificação e a homologação de uma demanda rodam, um
+depois do outro, na mesma VM, como na máquina de um desenvolvedor. O que se ganha é o boot
+e a cópia do repositório, que deixam de se repetir a cada etapa e a cada rodada de
+verificações. Como funciona:
+
+- **A VM espera trabalhos.** Ao ligar, ela roda um laço que procura o próximo trabalho no
+  compartilhamento (`job.N.go` e a pasta `job.N`, com o que uma VM de um trabalho só
+  encontraria na raiz). O controlador grava o trabalho e acompanha saída, sinal de vida e
+  código de saída pelos mesmos arquivos de sempre, dentro da pasta do trabalho. Para a VM
+  enxergar o que o controlador grava depois do boot, o Samba do container sobe com
+  `smb3 directory leases = no` (o cache de listagem que escondia arquivos novos por minutos).
+- **Só o que mudou viaja.** O controlador guarda o que a VM tem em `C:\w\workspace`
+  (tamanho, data e conteúdo de cada arquivo). Antes de cada trabalho manda apenas os
+  arquivos que diferem do commit da etapa, mais a lista do que apagar. Os arquivos
+  versionados da VM ficam sempre iguais ao commit; dos que não estão no commit, a VM
+  mantém só os que o git ignora (saída de compilação: `.dcu`, `.exe`, `bin/`). Arquivo não
+  versionado e não ignorado deixado por uma etapa é apagado antes da seguinte. Os
+  arquivos que não mudaram mantêm a data que já tinham na VM, então a compilação
+  incremental funciona.
+- **Processos e pastas de trabalho.** Cada trabalho roda dentro de um objeto de trabalho
+  do Windows: ao fim, os processos que ele iniciou e deixou abertos (o programa testado,
+  um servidor de compilação) são encerrados. Aplicativos da loja do Windows ativados pelo
+  sistema ficam fora disso. `C:\w\input`, `C:\w\out` e `C:\w\auth` são apagadas no
+  início de cada etapa, e a credencial do agente também ao fim; a pasta do trabalho no
+  compartilhamento (credencial e saída ainda sem máscara) é removida quando ele termina.
+- **O que uma etapa deixa para a seguinte:** saída de compilação, arquivos fora do
+  workspace (temporários, perfil do usuário), programas instalados, mapeamentos de rede e
+  o registro do Windows. É o custo aceito desta opção. O que garante a entrega continua
+  igual: o patch é calculado pelo controlador sobre o commit, e as verificações rodam
+  sobre os arquivos versionados do commit testado.
+- **Quando a VM é descartada:** a demanda abriu o PR, parou para um humano (proposta,
+  regra de negócio, impasse, falha, pausa, cancelamento) ou ficou
+  `PRAXIS_VM_IDLE_MINUTES` sem trabalho; o trabalho estourou o tempo, travou ou terminou
+  sem entregar o workspace (o estado da VM passa a ser desconhecido: o trabalho seguinte
+  usa outra VM e recebe o repositório inteiro). Uma VM nunca serve duas demandas.
+- **VMs à espera** (`PRAXIS_VM_WARM`). Para cada imagem de produto Windows ativo, o
+  controlador mantém VMs já ligadas e sem demanda; a primeira etapa de uma demanda pega
+  uma delas em vez de esperar o boot, e outra é ligada no lugar. Uma VM à espera é
+  trocada depois de 24 h; se o boot dela falha, a próxima tentativa é em 10 min.
+- **Limite.** `PRAXIS_MAX_VMS` vale para o total de VMs ligadas. Quando uma demanda precisa
+  de uma VM e o limite foi atingido, sai primeiro uma VM à espera e depois a VM de demanda
+  parada há mais tempo (a demanda dela pega outra na etapa seguinte).
+- **Recursos.** Na página Recursos, a VM aparece como "VM da demanda", com a demanda e a
+  etapa ou verificação em andamento, ou "à espera".
+
+O log do controlador traz, por trabalho, "Workspace da VM mantida" (arquivos enviados,
+mantidos e removidos) e "Fases da VM mantida" (espera pela VM e envio, entrada do
+workspace, o trabalho e a saída).
 
 As verificações do produto são executadas pelo **cmd**, dentro de C:\w\workspace,
 como um arquivo .cmd: várias linhas são aceitas e o código de saída decide o gate.

@@ -37,6 +37,7 @@ const (
 	workspaceDeltaN  = "workspace.out.%d.zip" // the same, of gate N of a round (gates.go)
 	workspaceChangeN = "workspace.out.%d.list"
 	workspaceOut     = "workspace.out.tar" // delivery of everything, when the partial one failed
+	workspaceGone    = "workspace.delete"  // files a VM that kept the workspace must remove (pool.go)
 	workspaceMark    = "workspace.ready"   // written by the VM once the workspace is in place
 	workspaceDone    = "workspace.done"    // written by the VM when the job itself ended
 	fileWeight       = 64 << 10            // cost of creating one file, as if it were bytes
@@ -48,8 +49,9 @@ var workspacePS1 string
 // packWorkspace writes the files and folders of dir to the parts of the archive, in the
 // share, with the list of what was sent. Each file goes to the part with the least work so
 // far. A link is sent as the file it points to; anything else that is not a regular file
-// is left out.
-func packWorkspace(ctx context.Context, dir, share string) (err error) {
+// is left out. had, when not nil, is asked about each file: a file the VM already has is
+// left out of the archive and listed with the size and the time it has there.
+func packWorkspace(ctx context.Context, dir, share string, had func(name string, size, unix int64) (int64, int64, bool)) (err error) {
 	type part struct {
 		file   *os.File
 		buffer *bufio.Writer
@@ -134,7 +136,14 @@ func packWorkspace(ctx context.Context, dir, share string) (err error) {
 		}
 		// A name with a tab or a line break cannot be in the list: the VM delivers such a
 		// file as new, which only costs its size.
-		if !strings.ContainsAny(h.Name, "\t\r\n") {
+		listed := !strings.ContainsAny(h.Name, "\t\r\n")
+		if had != nil && listed {
+			if size, unix, skip := had(h.Name, h.Size, h.ModTime.Unix()); skip {
+				_, err := fmt.Fprintf(list, "%d\t%d\t%s\n", size, unix, h.Name)
+				return err
+			}
+		}
+		if listed {
 			fmt.Fprintf(list, "%d\t%d\t%s\n", h.Size, h.ModTime.Unix(), h.Name)
 		}
 		to := parts[0]
@@ -416,7 +425,7 @@ func applyDelta(ctx context.Context, archive, list, dir string) error {
 
 // sendWorkspace puts the archive of the workspace in the share of a VM job.
 func sendWorkspace(ctx context.Context, control, workspace string) error {
-	return packWorkspace(ctx, workspace, control)
+	return packWorkspace(ctx, workspace, control, nil)
 }
 
 // returnWorkspace applies what the VM delivered, when the job got to deliver, and frees the
@@ -424,7 +433,7 @@ func sendWorkspace(ctx context.Context, control, workspace string) error {
 func returnWorkspace(control, workspace string) error {
 	in := func(name string) string { return filepath.Join(control, name) }
 	defer func() {
-		names := []string{workspaceList, workspaceScript, workspaceDelta, workspaceDelta + ".tmp", workspaceChange, workspaceOut, workspaceOut + ".tmp", workspaceMark, workspaceDone}
+		names := []string{workspaceList, workspaceGone, workspaceScript, workspaceDelta, workspaceDelta + ".tmp", workspaceChange, workspaceOut, workspaceOut + ".tmp", workspaceMark, workspaceDone}
 		for i := 0; i < workspaceParts; i++ {
 			names = append(names, fmt.Sprintf(workspacePart, i))
 		}

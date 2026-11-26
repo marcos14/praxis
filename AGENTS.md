@@ -407,3 +407,15 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - A imagem Windows passa a instalar o pacote Python firebird-driver
       (prepare-runner.cmd); imagens já gravadas precisam do pacote pelo comando de preparo
       do produto ou de nova gravação.
+28. 2026-11-25: uma VM Windows por demanda e VMs à espera (internal/runner/pool.go), pedido
+    pelo usuário depois da medição de 60 execuções do ERP: cerca de 10 min de preparo de VM
+    por etapa e uma segunda VM para as verificações. O usuário aceitou o risco de a máquina
+    não ser limpa a cada etapa ("é como o DEV faz hoje").
+    - O que não muda: o patch é do controlador, sobre o commit; os arquivos versionados da
+      VM são igualados ao commit antes de cada trabalho; identidades, sorteio e pareceres.
+    - O que passa de uma etapa à outra: só arquivos ignorados pelo git (saída de
+      compilação) e o que está fora do workspace. Credencial e entradas não passam.
+    - VM cujo trabalho não entregou o workspace é descartada: o estado dela é desconhecido.
+    - A VM ligada só enxerga trabalho novo porque o Samba sobe sem lease de diretório
+      (vmEntry); o laço, o lançador (job.ps1) e os scripts chegam a cada boot, sem imagem nova.
+    - PRAXIS_VM_REUSE=off volta a uma VM por trabalho (e à VM compartilhada das verificações).

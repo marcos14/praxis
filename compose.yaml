@@ -21,6 +21,9 @@ services:
       PRAXIS_VM_HANG_MINUTES: ${PRAXIS_VM_HANG_MINUTES:-5}
       PRAXIS_VM_DISK_CACHE: ${PRAXIS_VM_DISK_CACHE:-unsafe}
       PRAXIS_VM_GATES: ${PRAXIS_VM_GATES:-shared}
+      PRAXIS_VM_REUSE: ${PRAXIS_VM_REUSE:-demand}
+      PRAXIS_VM_WARM: ${PRAXIS_VM_WARM:-1}
+      PRAXIS_VM_IDLE_MINUTES: ${PRAXIS_VM_IDLE_MINUTES:-15}
       # Avisos: webhook do Google Chat dos produtos sem webhook próprio (segredo). Vazio desativa.
       PRAXIS_NOTIFY_WEBHOOK: ${PRAXIS_NOTIFY_WEBHOOK:-}
       # Autor dos commits que a plataforma cria e publica no repositório do produto.

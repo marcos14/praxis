@@ -71,7 +71,7 @@ func TestPackWorkspace(t *testing.T) {
 	os.Chtimes(filepath.Join(ws, "src/módulo/unit.pas"), when, when)
 	linked := os.Symlink(filepath.Join(ws, "vazio.txt"), filepath.Join(ws, "atalho.txt")) == nil
 	share := t.TempDir()
-	if err := packWorkspace(context.Background(), ws, share); err != nil {
+	if err := packWorkspace(context.Background(), ws, share, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]*tar.Header{}
@@ -118,7 +118,7 @@ func TestPackWorkspace(t *testing.T) {
 	// A cancelled stage leaves no half archive.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := packWorkspace(ctx, ws, share); err == nil {
+	if err := packWorkspace(ctx, ws, share, nil); err == nil {
 		t.Fatal("cancelled packing succeeded")
 	}
 	if left, _ := filepath.Glob(filepath.Join(share, "workspace.*.tar")); len(left) != 0 {
