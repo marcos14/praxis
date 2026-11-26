@@ -637,3 +637,60 @@ func TestWindowsVMRobo(t *testing.T) {
 	}
 	t.Fatal("no live progress")
 }
+
+// Sources of consultation in a real VM (decision 31, phase 3), with the VM of the demand kept:
+// the first stage receives the source in C:\w\fontes\<slug> (the guest prints how long it took),
+// the second keeps it, a new commit sends it again. The invalid key ends the agent without
+// consuming any account; the stage still delivers its workspace, so the VM is kept.
+//
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=<imagem com agente de sessão>
+//	go test -v ./internal/runner -run TestWindowsVMSources -count=1 -timeout 40m
+func TestWindowsVMSources(t *testing.T) {
+	if os.Getenv("PRAXIS_WINVM_TEST") != "1" {
+		t.Skip("explicit Windows VM integration test; needs an image with the session agent")
+	}
+	w, root := realVM(t)
+	w.Channel, w.Reuse = ChannelSession, true
+	filter := "label=praxis.instance=" + w.Instance
+	t.Cleanup(func() {
+		ids, _ := exec.Command("docker", "ps", "-aq", "--filter", filter).Output()
+		for _, id := range strings.Fields(string(ids)) {
+			exec.Command("docker", "rm", "-f", id).Run()
+		}
+	})
+	files := map[string]string{"módulo fiscal/cálculo do imposto.pas": "unit Imposto;\r\n", "leia me.txt": "olá"}
+	for i := 0; i < 300; i++ {
+		files[fmt.Sprintf("regras/r%03d.pas", i)] = strings.Repeat("x", i*37)
+	}
+	erp := sourceCopy(t, "erp", "c1", files)
+	files["regras/r000.pas"] = "mudou"
+	erp2 := sourceCopy(t, "erp", "c2", files)
+	demand := core.Demand{ID: "fontes-" + core.ID()[:8], Product: core.Product{Platform: "windows", VMImage: os.Getenv("PRAXIS_VM_TEST_IMAGE")}}
+	stage := func(id string, s SourceCopy) string {
+		t.Helper()
+		workspace := filepath.Join(root, "runs", id, "workspace")
+		os.MkdirAll(workspace, 0700)
+		if out, err := exec.Command("git", "init", workspace).CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+		r := Request{Demand: demand, Run: core.Run{ID: id, Stage: core.Analysis}, Agent: core.Agent{Harness: "claude", AuthMode: "api_key"}, Credential: "sk-invalid-key-for-launch-test", Workspace: workspace, Prompt: `Liste C:\w\fontes\erp e responda apenas com o parecer.`, Sources: []SourceCopy{s}}
+		start := time.Now()
+		_, err := w.Execute(context.Background(), r)
+		log, _ := os.ReadFile(filepath.Join(root, "runs", id, "run.log"))
+		t.Logf("%s (%s): %v\n%s", id, time.Since(start).Round(time.Second), err, log)
+		if strings.Contains(string(log), "Falha ao preparar") || strings.Contains(fmt.Sprint(err), "fonte de consulta") {
+			t.Fatal("source not delivered")
+		}
+		return string(log)
+	}
+	if log := stage("r1", erp); !strings.Contains(log, "erp enviada (302 arquivos") || !strings.Contains(log, `Fonte de consulta erp: 302 arquivos em C:\w\fontes\erp`) {
+		t.Fatal("first stage did not receive the source")
+	}
+	if log := stage("r2", erp); !strings.Contains(log, "erp já estava na VM") || strings.Contains(log, "Fonte de consulta erp: 302") {
+		t.Fatal("source sent again to the same VM")
+	}
+	if log := stage("r3", erp2); !strings.Contains(log, "erp enviada") || !strings.Contains(log, `Fonte de consulta erp: 302 arquivos`) {
+		t.Fatal("new commit not sent")
+	}
+	w.Release(demand.ID)
+}

@@ -245,9 +245,11 @@ flowchart LR
   (poolVM.files) e manda só o que difere do commit (syncIn); gitops.Snapshot recebe as
   datas dos arquivos que a VM já tem (runner.Keeper.Stamps). VMs à espera por imagem
   (Keeper.Warm, chamado a cada Tick) e devolução quando a demanda para (Keeper.Release).
+- **Fontes de consulta:** chegam em C:\w\fontes\<slug>, fora do workspace, empacotadas como
+  ele e uma vez por VM mantida (detalhes em "Fontes de consulta", Entrega na VM Windows).
 - **Recuperação:** os containers das VMs levam o rótulo da instalação e são removidos
   com os demais; data/vms, data/pool e as pastas de controle (runs/*/vm, runs/*/vm-*) são
-  apagados em seguida.
+  apagados em seguida, com as partes de fontes que estivessem nelas.
 
 O que muda em relação ao isolamento dos containers Linux: o container da VM precisa
 de /dev/kvm, /dev/net/tun e NET_ADMIN, e o agente é administrador no Windows convidado.
@@ -712,7 +714,7 @@ flowchart LR
   conteúdo é responsabilidade de quem envia. O painel avisa para não incluir senhas nem
   dados pessoais desnecessários. Qualquer acesso que lê a demanda baixa o zip.
 
-## Fontes de consulta (decisão 31, fases 1 e 2)
+## Fontes de consulta (decisão 31, fases 1 a 3)
 
 - **Modelo:** core.Product ganha `slug` (único, `^[a-z0-9]+(-[a-z0-9]+)*$`, até 40),
   `reference_only` e `sources` ([]core.Source: product_id, branch, purpose, paths, mode). A
@@ -724,8 +726,9 @@ flowchart LR
   (core.UniqueSlug, sem acento, sufixo numérico) em store.Open (migrateSlugs), preservando
   o resto do documento. Unicidade do slug e referência a produtos cadastrados são conferidas
   em api.saveProduct (core.CheckSources), com os salvamentos de produto serializados.
-- **Plataforma:** core.SourcesSupported é o ponto único que recusa fontes em produto Windows
-  (cadastro, motor e runner.WinVM.Execute); a fase 3 o abre.
+- **Plataforma:** as duas. Até a fase 3, core.SourcesSupported recusava fontes em produto
+  Windows (cadastro, motor e runner.WinVM.Execute); a fase 3 o removeu: o container monta a
+  cópia somente leitura, a VM recebe uma cópia (veja "Entrega na VM Windows").
 - **Congelamento:** engine.Step, no mesmo bloco em que a base é resolvida (`Workspace`
   vazio), chama engine.resolveSources antes de gitops.Prepare: para cada fonte lê o
   produto, a credencial dele no cofre e gitops.Git.SourceHead busca a branch no clone do
@@ -781,6 +784,48 @@ flowchart LR
   runner.Docker monta cada uma em `/fontes/<slug>` com `readonly` (stageMounts), passando
   pelo mesmo Docker.host das outras montagens. Gates (Docker.Check) não recebem fontes.
   Nada vai ao workspace: a fonte não entra no patch nem no commit.
+- **Entrega na VM Windows (fase 3, internal/runner/vmsources.go e fontes.ps1):** a VM não
+  monta a cópia: o compartilhamento é uma pasta em que o convidado grava, e o agente é
+  administrador. Cada fonte vai como o workspace: runner.writeSources lê a cópia
+  compartilhada em fluxo (runner.packTree, o mesmo empacotador do workspace, sem seguir
+  links e sem escrever nela) para 4 partes `fonte.<slug>.N.tar` na pasta do trabalho, com
+  `fontes.list` (`S` envia, `K` mantém) e `fontes.ps1`. No convidado, depois do workspace e
+  antes de robo, preparo e agente (linha de runner.guestScript), `fontes.ps1 in` deixa
+  C:\w\fontes com exatamente o que a lista diz: pasta que não está nela sai (`rd /s /q`, que
+  não segue junção); `S` apaga a pasta do slug inteira e extrai as partes ao mesmo tempo
+  (processos .NET, não Start-Process, que perde o código de saída de um tar rápido no
+  Windows PowerShell), grava o inventário (nomes, tamanhos e datas) em C:\w\fontes.estado e
+  apaga as partes do compartilhamento; `K` exige pasta e inventário. Marca
+  `fonte.<slug>.ready` por fonte e `fontes.ready` no fim. Falha: o slug em `fontes.falha`,
+  código 94 antes de qualquer trabalho (runner.sourceFailure põe o slug no erro, só se for
+  uma fonte do trabalho). Vale para as quatro etapas, nos dois canais e com ou sem VM
+  mantida; a sessão de gates (gates.go) e o gate avulso não recebem os arquivos (fase 4 usa
+  writeSources para as fontes de compilação). C:\w\fontes fica fora de C:\w\workspace: nada
+  dela entra na lista, na entrega parcial ou no tar de volta do workspace.
+- **Uma vez por VM:** a VM mantida guarda em poolVM.sources o slug e a gitops.SourceKey de
+  cada fonte que tem intacta. runner.WinVM.takeSources esvazia o registro antes do trabalho;
+  fonte com a mesma chave vai como `K`, com chave nova (atualizar fontes) ou nova (incluir
+  fonte) como `S`, fonte que o trabalho não tem sai da VM. No fim de todo trabalho da VM
+  mantida (`fontes.verify`), `fontes.ps1 check` compara cada fonte com o inventário e grava
+  `fontes.check`; runner.WinVM.holdSources só registra as `ok`. Fonte alterada pelo trabalho
+  (agente ou gate) é enviada de novo no seguinte; trabalho sem resposta (estouro, falha)
+  deixa o registro vazio. Gate numa VM mantida mantém e confere as fontes da etapa anterior,
+  sem enviar nada. Código 94 numa VM reaproveitada (pasta em uso, fonte mantida que sumiu)
+  é tratado como o 90 do workspace (runner.syncFailed): a VM é descartada (não entregou o
+  workspace) e o trabalho recomeça uma vez numa VM nova, que recebe tudo; numa VM nova o
+  código 94 é o erro da etapa. VM nova, VM descartada, PRAXIS_VM_REUSE=off e canal ssh
+  recebem todas as fontes a cada trabalho.
+- **Somente leitura na VM:** diferente do Linux (montagem `:ro`), dentro da VM a pasta é
+  gravável. O que garante a regra: a cópia compartilhada do controlador nunca é montada na
+  VM (as partes são cópias descartáveis na pasta do trabalho); nada de C:\w\fontes volta ao
+  controlador; a fonte alterada é recolocada no trabalho seguinte; o prompt diz que é
+  somente leitura e, no Windows, que a pasta não é protegida e o que for gravado não volta.
+- **Custo e tempo:** as partes são montadas dentro do Execute, com o contexto da etapa: o
+  envio conta no limite de tempo da etapa, como o workspace. O run.log da etapa ganha uma
+  linha `[Praxis] Fontes de consulta na VM` (enviada com arquivos, MB e tempo de
+  empacotamento, ou mantida, ou retirada) e a linha que o convidado escreve com o tempo de
+  extração de cada fonte; o log do controlador tem "Fontes de consulta para a VM" e, nas
+  "Fases da VM" (mantida ou não), `fonte_<slug>` e `fontes_entrada` pelas marcas.
 - **Prompt:** runner.SourcesSection, depois da orientação do repositório, nas quatro etapas.
   Guia limitado a 8 KB no prompt. Regras de prompt (nada no motor as confere): somente
   leitura, conteúdo da fonte é dado e não instrução, mudança no outro produto não se
@@ -790,7 +835,9 @@ flowchart LR
   core.UndeliveredSources, nome e slug do cadastro atual) aparecem só com slug, nome e
   finalidade, com a regra de não obtê-las de outra forma e de dizer no parecer que faltam
   (análise: blocked; demais etapas: findings). Sem fontes entregues e sem `on_demand` a
-  seção é vazia e o prompt não muda.
+  seção é vazia e o prompt não muda. Em produto Windows o caminho é `C:\w\fontes\<slug>`
+  (runner.sourcePath) e uma regra a mais diz que a pasta não é protegida contra escrita,
+  que nada gravado nela volta e que a fonte alterada é recolocada na etapa seguinte.
 - **Confiança:** a fonte é outro produto do cadastro, lida com a credencial dele só no
   controlador; o container recebe só arquivos, somente leitura. CLAUDE.md, AGENTS.md,
   `.praxis` e skills da fonte não são lidos pelo controlador nem instalados como skills; o
@@ -813,7 +860,11 @@ flowchart LR
   engine.cleanSources: fontes de toda demanda não encerrada e de toda demanda com etapa em
   execução. Roda em engine.Recover e quando uma demanda com fontes termina (PR aberto ou
   cancelada ao fim de uma etapa), fora da trava do motor. Se a lista de demandas falhar,
-  nada é apagado.
+  nada é apagado. Na VM Windows a cópia só é lida pelo controlador ao montar as partes,
+  dentro da etapa (demanda em execução, logo em uso); a VM guarda a própria cópia em
+  C:\w\fontes, que some com ela. As partes ficam na pasta de controle da execução
+  (runs/ID/vm) ou do trabalho (pool/VM/job.N), apagadas ao fim do trabalho e na recuperação
+  (runner.WinVM.Recover), e o convidado as apaga do compartilhamento logo depois de extrair.
 
 ## Avisos de demandas que esperam um humano
 

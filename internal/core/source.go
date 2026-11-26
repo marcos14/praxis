@@ -11,7 +11,8 @@ import (
 
 // Sources of consultation (decision 31). A product lists other registered products as its
 // sources: the stages of its demands read them, read-only and outside the workspace, at the
-// commit frozen when the demand leaves the backlog. The registration is the allow list: a
+// commit frozen when the demand leaves the backlog, on both platforms (a container mounts them,
+// a Windows VM receives a copy: runner/vmsources.go). The registration is the allow list: a
 // product only sees the products declared as its sources.
 
 // Limits of the registration of sources.
@@ -97,15 +98,6 @@ type DemandSource struct {
 	ResolvedAt string   `json:"resolved_at"`
 }
 
-// SourcesSupported is the single point that says whether a product can consult sources.
-// Windows products cannot until the sources reach the VMs (decision 31, phase 3).
-func SourcesSupported(p Product) error {
-	if p.Windows() {
-		return errors.New("fontes de consulta ainda não são suportadas em produtos Windows")
-	}
-	return nil
-}
-
 // accents maps the accented letters of Portuguese (and the other Latin-1 ones) to ASCII.
 var accents = strings.NewReplacer(
 	"á", "a", "à", "a", "â", "a", "ã", "a", "ä", "a", "å", "a",
@@ -182,9 +174,6 @@ func validateSources(p *Product) error {
 	if len(p.Sources) == 0 {
 		p.Sources = nil
 		return nil
-	}
-	if err := SourcesSupported(*p); err != nil {
-		return err
 	}
 	if len(p.Sources) > MaxSources {
 		return fmt.Errorf("cadastre até %d fontes de consulta", MaxSources)

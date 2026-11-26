@@ -72,26 +72,25 @@ func TestValidateSources(t *testing.T) {
 		"modo":             func(p *Product) { p.Sources = []Source{{ProductID: "erp", Purpose: "x", Mode: "sometimes"}} },
 		"sem produto":      func(p *Product) { p.Sources = []Source{{Purpose: "x"}} },
 		"slug":             func(p *Product) { p.Slug = "ERP Web" },
-		"windows":          func(p *Product) { p.Platform, p.VMImage = "windows", "win11" },
 		"sem verificações": func(p *Product) { p.Checks = nil },
 	}
 	for name, change := range cases {
 		p := sourceProduct()
 		p.Sources = []Source{{ProductID: "erp", Purpose: "consulta"}}
 		change(&p)
-		err := ValidateProduct(&p)
-		if err == nil {
+		if err := ValidateProduct(&p); err == nil {
 			t.Fatal("accepted:", name)
 		}
-		if name == "windows" && !strings.Contains(err.Error(), "ainda não são suportadas em produtos Windows") {
-			t.Fatal(err)
-		}
 	}
-	// A Windows product without sources is still valid.
+	// A Windows product consults sources too (decision 31, phase 3), and is valid without them.
 	w := sourceProduct()
 	w.Platform, w.VMImage = "windows", "win11"
 	if err := ValidateProduct(&w); err != nil {
 		t.Fatal(err)
+	}
+	w.Sources = []Source{{ProductID: "erp", Purpose: "consulta", Mode: SourceOnDemand, Paths: []string{"src/**"}}}
+	if err := ValidateProduct(&w); err != nil || len(w.Sources) != 1 || w.Sources[0].Mode != SourceOnDemand {
+		t.Fatal(w.Sources, err)
 	}
 }
 

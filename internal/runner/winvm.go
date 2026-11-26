@@ -138,6 +138,9 @@ func guestScript(evidence, body string) []byte {
 		`if not exist C:\w\workspace mkdir C:\w\workspace`,
 		`if exist %S%\` + workspaceScript + ` (powershell -NoProfile -ExecutionPolicy Bypass -File %S%\` + workspaceScript + ` in || (echo Falha ao extrair o workspace na VM. & exit /b 90)) else (robocopy %S%\workspace C:\w\workspace /MIR` + guestCopy + ` & if errorlevel 8 (echo Falha ao copiar o workspace para a VM. & exit /b 90))`,
 		`copy /y nul %S%\` + workspaceMark + ` >nul`,
+		// The sources of consultation, outside the workspace (vmsources.go); only a job that has
+		// them (or a kept VM that must drop them) has the script. A job never runs without them.
+		`if exist %S%\` + sourcesScript + ` (powershell -NoProfile -ExecutionPolicy Bypass -File %S%\` + sourcesScript + ` in || (echo Falha ao preparar as fontes de consulta na VM. & exit /b ` + strconv.Itoa(sourcesExit) + `))`,
 		`robocopy %S%\robo C:\w\robo /MIR` + guestCopy,
 		"if errorlevel 8 (echo Falha ao copiar o robo de testes para a VM. & exit /b 92)",
 		`set "PRAXIS_ROBO=C:\w\robo"`,
@@ -159,6 +162,8 @@ func guestScript(evidence, body string) []byte {
 		`if exist %S%\` + workspaceScript + ` (powershell -NoProfile -ExecutionPolicy Bypass -File %S%\` + workspaceScript + ` out || (tar -cf %S%\` + workspaceOut + `.tmp -C C:\w\workspace . && move /y %S%\` + workspaceOut + `.tmp %S%\` + workspaceOut + ` >nul)) else (robocopy C:\w\workspace %S%\workspace /MIR` + guestCopy + `)`,
 		"if errorlevel 8 (echo Falha ao devolver o workspace da VM. & exit /b 91)",
 		`if exist %S%\` + workspaceScript + ` if not exist %S%\` + workspaceDelta + ` if not exist %S%\` + workspaceOut + ` (echo Falha ao devolver o workspace da VM. & exit /b 91)`,
+		// A kept VM tells which sources the job left as they were extracted; the others go again.
+		`if exist %S%\` + sourcesVerify + ` powershell -NoProfile -ExecutionPolicy Bypass -File %S%\` + sourcesScript + ` check`,
 		"exit /b %RC%",
 		"",
 	}
@@ -706,8 +711,13 @@ func (w *WinVM) run(ctx context.Context, name, image string, share Share, limit 
 		phases := []any{"vm", name, "boot", ready.Sub(started).Round(time.Second).String()}
 		if !in.IsZero() {
 			phases = append(phases, "workspace_entrada", in.Sub(ready).Round(time.Second).String())
+			sources, placed := sourcePhases(share.Root, in)
+			phases = append(phases, sources...)
+			if placed.IsZero() {
+				placed = in
+			}
 			if !done.IsZero() {
-				phases = append(phases, "trabalho", done.Sub(in).Round(time.Second).String())
+				phases = append(phases, "trabalho", done.Sub(placed).Round(time.Second).String())
 				if !back.IsZero() {
 					phases = append(phases, "workspace_saida", back.Sub(done).Round(time.Second).String())
 				}
@@ -767,13 +777,6 @@ func diagnosed(parent context.Context, s sessionChannel, out io.Writer, err erro
 }
 
 func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
-	// The sources of consultation do not reach the VMs yet (decision 31, phase 3): a stage never
-	// runs without the sources frozen in its demand.
-	if len(r.Sources) > 0 {
-		if err := core.SourcesSupported(r.Demand.Product); err != nil {
-			return Result{}, err
-		}
-	}
 	r.testEnv = TestEnvFrom(ctx)
 	r.Prompt += windowsSessionNote(w.Channel == ChannelSession)
 	root := filepath.Join(w.Root, "runs", r.Run.ID)
@@ -815,9 +818,18 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 	name := "praxis-" + w.Instance + "-vm-" + r.Run.ID
 	defer w.watchScreen(name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
 	if err = sendWorkspace(ctx, control, r.Workspace); err != nil {
+		stream.Close()
 		return Result{}, err
 	}
-	err = w.run(ctx, name, r.Demand.Product.VMImage, share, 0, stream)
+	// A new VM receives every source of the stage; the building counts in the time of the stage.
+	sources := stageSources(r.Sources)
+	sent, err := writeSources(ctx, control, sources, nil, false)
+	if err != nil {
+		stream.Close()
+		return Result{}, err
+	}
+	reportSources(stream, name, sent)
+	err = sourceFailure(control, sources, w.run(ctx, name, r.Demand.Product.VMImage, share, 0, stream))
 	if back := returnWorkspace(control, r.Workspace); back != nil && err == nil {
 		err = back
 	}

@@ -622,6 +622,35 @@ não levou uma demanda até esses estados); "Ver tela" recusado para o Leitor nu
 test/controller.sh e os scripts de Linux depois dessas mudanças (não tocam no controle de
 acesso; o equivalente em PowerShell foi repetido); uso por várias pessoas ao mesmo tempo.
 
+## Fontes de consulta na VM Windows (2026-11-26)
+
+Decisão 31, fase 3: as fontes de consulta chegam às etapas de produto Windows em
+C:\w\fontes\<slug>, uma vez por VM mantida. Não havia VM Windows disponível: nenhuma VM foi
+ligada nesta validação.
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `go vet ./...`, `go test ./... -count=1` e `node --check web/app.js` com o código final | Aprovados |
+| Cadastro: produto Windows com fontes pela API e por core.ValidateProduct | Aceito (antes recusado) |
+| Empacotamento de uma fonte (TestPackSourceForTheVM): nomes com acento e espaço, arquivo de 48 MB, arquivo vazio | Partes extraídas iguais à cópia, byte a byte e com as datas; menos de 16 MB alocados para os 48 MB; cópia compartilhada sem mudança; cópia ilegível falha com o slug sem deixar parte; slug inválido recusado |
+| Roteiro da VM (TestGuestScriptsHandleTheSources) | Fontes depois do workspace e antes do robo e do agente, com código 94; conferência depois da entrega do workspace; o mesmo nas três formas de trabalho; fontes.ps1 só com ASCII |
+| VM não mantida com convidado falso (TestWindowsStageReceivesSources) | Cada etapa recebe todas as fontes; a cópia compartilhada não é montada; linha no run.log; falha com o slug no erro; gate sem fontes |
+| VM mantida com convidado falso (TestKeptVMReceivesEachSourceOnce) | Primeira etapa recebe tudo; gate e etapa seguinte mantêm; commit novo troca a pasta inteira (arquivo da versão antiga some); fonte incluída é enviada e a retirada sai da VM; fonte alterada pelo agente volta como no commit no trabalho seguinte; etapa sem fontes esvazia C:\w\fontes; VM nova recebe tudo; nada de fonte no workspace devolvido |
+| Falha numa VM mantida (TestKeptVMThatCannotTakeASourceGivesItsJobToANewOne) | VM reaproveitada que não recebe a fonte: etapa recomeça numa VM nova, que recebe tudo; VM nova que falha: erro com o slug e VM descartada; nenhuma parte deixada nos compartilhamentos; recuperação apaga data/pool |
+| fontes.ps1 no Windows PowerShell 5.1 desta máquina, fora de uma VM (parâmetro de pasta base numa pasta temporária, partes geradas por runner.writeSources) | Três fontes extraídas (acento, espaço, 5 MB, fonte vazia), partes apagadas, marcas gravadas, conferência "ok"; arquivo alterado vira "changed"; nova extração troca a pasta inteira e apaga pasta estranha; junção deixada numa fonte retirada é removida sem apagar o destino; fonte mantida ausente e parte truncada falham com o slug em fontes.falha e a mensagem do tar |
+
+Achado no caminho: no Windows PowerShell 5.1, `Start-Process -PassThru` perde o código de
+saída de um tar que termina antes de o script ler o handle do processo; com partes pequenas
+as quatro extrações eram dadas como falhas. O fontes.ps1 inicia o tar pelo .NET
+(System.Diagnostics.Process). O workspace.ps1 usa o mesmo padrão e não foi mudado nesta
+fase; com partes do workspace grandes o tar não termina antes da leitura do handle.
+
+Não verificado, por falta de VM: a extração pelo compartilhamento Samba (`\\host.lan\Data`)
+e a remoção das partes por ele; o tempo de uma fonte grande (ERP) e o custo da conferência
+no fim de cada trabalho; as linhas de cmd do run.cmd executadas no convidado; o canal ssh
+com fontes; TestWindowsVMSources (winvm_real_test.go, pulado sem PRAXIS_WINVM_TEST), que
+confere o envio, a manutenção e o reenvio numa VM mantida real.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

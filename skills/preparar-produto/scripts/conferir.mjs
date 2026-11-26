@@ -240,7 +240,6 @@ if (product) {
   if (!checks.length && !p.reference_only) err(`${name}: cadastre pelo menos uma verificação obrigatória`);
   if (p.slug && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(p.slug) || String(p.slug || '').length > 40) err(`${name}: slug deve ter minúsculas, números e hífen, até 40 caracteres`);
   const sources = Array.isArray(p.sources) ? p.sources : [];
-  if (sources.length && platform === 'windows') err(`${name}: produto Windows ainda não aceita fontes de consulta`);
   for (const s of sources) {
     if (!String(s.product_id || '').trim() || !String(s.purpose || '').trim()) err(`${name}: cada fonte de consulta precisa de product_id (outro produto já cadastrado) e purpose`);
     if (s.mode && !['always', 'on_demand'].includes(String(s.mode).trim())) err(`${name}: mode de uma fonte de consulta deve ser always (sempre) ou on_demand (quando pedida)`);

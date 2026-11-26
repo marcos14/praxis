@@ -38,9 +38,8 @@ func sourceMounts(sources []SourceCopy) map[string]string {
 // sourcePath is the folder of a source as the stage sees it.
 func sourcePath(d core.Demand, slug string) string {
 	if d.Product.Windows() {
-		// Phase 3 of decision 31 delivers the sources to the VM here; until then a Windows
-		// product cannot register sources (core.SourcesSupported).
-		return `C:\w\fontes\` + slug
+		// A copy the VM receives once (vmsources.go).
+		return sourcesGuest + `\` + slug
 	}
 	return SourcesMount + "/" + slug
 }
@@ -109,6 +108,10 @@ func SourcesSection(d core.Demand, stage core.Stage, sources []SourceCopy, optio
 	}
 	if len(sources) > 0 {
 		sourceRules(&b, stage)
+		if d.Product.Windows() {
+			// A VM cannot mount the copy read-only: the rule is the same, the protection is not.
+			fmt.Fprintf(&b, "- Na VM Windows a pasta %s não é protegida contra escrita, mas vale a mesma regra: não grave nela (nem arquivos de compilação ou rascunho; use uma pasta sua fora dela, como C:\\w\\rascunho). Nada do que for gravado ali volta para a demanda, e uma fonte alterada é recolocada como no commit congelado na etapa seguinte.\n", sourcesGuest)
+		}
 	}
 	if len(optional) > 0 {
 		b.WriteString("\nFontes deste produto entregues só quando pedidas, NÃO disponíveis nesta demanda:\n")

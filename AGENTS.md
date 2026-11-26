@@ -557,3 +557,27 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     `sources` só product_id, slug, name e mode. Painel: autocompletar de `@` (bindMentions,
     teclado e mouse) e prévia do que a demanda recebe (requestMentions) na criação e na
     edição; página da demanda com menção, inclusão e as não entregues com "Incluir".
+    Fase 3 implementada em 2026-11-26: core.SourcesSupported foi removido (cadastro, motor,
+    WinVM.Execute, aviso do painel e conferir.mjs aceitam fontes em produto Windows). A VM
+    recebe cada fonte em C:\w\fontes\<slug> (runner.sourcePath), fora do workspace:
+    runner.writeSources (internal/runner/vmsources.go) lê a cópia compartilhada em fluxo por
+    runner.packTree (o empacotador do workspace, sem seguir links) para 4 partes
+    `fonte.<slug>.N.tar` na pasta do trabalho, com fontes.list (S envia, K mantém) e
+    fontes.ps1, que runner.guestScript chama depois do workspace e antes de robo, preparo e
+    agente (extração em paralelo por processos .NET, pasta do slug trocada inteira, partes
+    apagadas do compartilhamento, inventário em C:\w\fontes.estado, marcas por fonte para
+    runner.sourcePhases). Falha: código 94 com o slug (runner.sourceFailure); numa VM
+    reaproveitada é tratada como o 90 do workspace (runner.syncFailed: VM descartada, uma
+    tentativa numa VM nova). Uma vez por VM: poolVM.sources (slug → gitops.SourceKey),
+    esvaziado antes do trabalho (WinVM.takeSources) e preenchido só com o que fontes.ps1
+    check confirmou intacto no fim (WinVM.holdSources); chave nova reenvia, fonte ausente da
+    etapa sai da VM, fonte alterada pelo trabalho é reenviada no seguinte; gate da VM mantida
+    mantém e confere, sem receber. A VM não tem proteção contra escrita (diferente do `:ro`
+    do container): nada de C:\w\fontes volta, a cópia do controlador nunca é montada e o
+    prompt ganhou uma regra para Windows. O envio conta no limite da etapa e é registrado no
+    run.log e nas "Fases da VM". Validado sem VM real: testes com convidado falso e
+    fontes.ps1 executado no Windows PowerShell 5.1 desta máquina, fora de uma VM (achou que
+    Start-Process perde o código de saída de um tar rápido; o workspace.ps1 tem o mesmo
+    padrão e não foi mudado). Não validado numa VM real: extração pelo compartilhamento
+    Samba, tempo de uma fonte grande, conferência no fim de cada trabalho e o teste
+    TestWindowsVMSources (pulado sem PRAXIS_WINVM_TEST).

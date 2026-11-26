@@ -685,8 +685,8 @@ para as skills do harness e peça ao agente para seguir o `SKILL.md`.
 
 Quando o código de um produto depende de outro (o ERP Web reescreve regras do ERP Desktop, o
 backend de webhooks depende do ERP), as etapas podem ler o outro repositório: somente
-leitura, fora do workspace, num commit congelado na demanda. Nesta fase, só produtos Linux
-(container) consultam fontes; produto Windows com fontes é recusado no cadastro.
+leitura, fora do workspace, num commit congelado na demanda. Produtos Linux (container) e
+Windows (VM) consultam fontes; veja em "O que o agente vê" a diferença entre os dois.
 
 **Cadastro.** No formulário do produto:
 
@@ -769,6 +769,31 @@ etapas, em findings) para um humano incluí-las. Sem fontes entregues e sem font
 pedida", o prompt é o de sempre. A linha do tempo registra o congelamento e, a cada etapa,
 as fontes usadas.
 
+**Na VM Windows.** A fonte chega em `C:\w\fontes\<slug>`, fora de `C:\w\workspace`, antes de
+o agente começar (depois do workspace e antes do comando de preparo do produto). A VM não
+monta a cópia do controlador: recebe uma cópia dela, empacotada como o workspace (partes tar
+extraídas ao mesmo tempo, apagadas do compartilhamento logo depois). Diferenças em relação
+ao container:
+
+- **Somente leitura na prática, não por proteção.** O agente é administrador na VM e a pasta
+  é gravável. Nada do que ele gravar ali volta ao controlador nem entra no patch, e a cópia do
+  controlador nunca fica exposta à VM. O prompt diz que é somente leitura e que a pasta não é
+  protegida.
+- **Uma vez por VM.** Com a VM da demanda mantida (PRAXIS_VM_REUSE, canal session), a fonte
+  vai só no primeiro trabalho; os seguintes a mantêm enquanto o commit (e as pastas) forem os
+  mesmos. "Atualizar fontes" com commit novo ou "Incluir fonte" fazem a etapa seguinte enviar
+  a fonte nova, que substitui a pasta inteira; fonte que a demanda deixou de ter sai da VM. No
+  fim de cada trabalho a VM confere se cada fonte continua como foi extraída; a que foi
+  alterada é enviada de novo no trabalho seguinte. VM nova, VM descartada, PRAXIS_VM_REUSE=off
+  e canal ssh recebem todas as fontes a cada etapa.
+- **Gates.** Não recebem fontes (como no container). Numa VM mantida, a pasta da etapa
+  anterior continua lá durante os gates, que não devem depender dela.
+- **Tempo.** O envio conta no limite de tempo da etapa, como o do workspace. O run.log da
+  etapa diz o que foi enviado ou mantido (arquivos, MB, tempo para empacotar) e quanto a VM
+  levou para extrair cada fonte. Uma fonte grande custa em cada VM nova: limite as pastas.
+- **Falha.** Fonte que não chega inteira à VM falha a etapa antes do agente, com o slug no
+  erro; numa VM mantida, a etapa recomeça uma vez numa VM nova antes de falhar.
+
 **Guia da fonte.** O arquivo `.praxis/fonte.md` do repositório da fonte, lido pelo Git no
 commit congelado (nunca de uma cópia), descreve onde ficam as coisas nele (regras de
 cálculo, contratos, telas). Vai para o prompt como descrição, até 8 KB (o resto é cortado
@@ -804,7 +829,8 @@ da demanda ou se a demanda já receber a fonte.
 uma vez em `fontes/` da pasta de dados (pelo `git archive`, sem links nem submódulos, que
 ficam de fora sem falhar a etapa) e compartilhada pelas demandas que consultam o mesmo
 conteúdo. As cópias que nenhuma demanda em andamento usa são apagadas quando uma demanda
-termina (PR aberto ou cancelada) e na recuperação após reinício.
+termina (PR aberto ou cancelada) e na recuperação após reinício. Para uma VM Windows a cópia
+só é lida ao montar as partes que vão para ela; a VM guarda a sua, que some com ela.
 
 ## Verificações do produto
 

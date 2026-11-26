@@ -114,9 +114,6 @@ func (e *Engine) sourceCopies(ctx context.Context, d *core.Demand) ([]runner.Sou
 	if len(d.Sources) == 0 {
 		return nil, nil
 	}
-	if err := core.SourcesSupported(d.Product); err != nil {
-		return nil, err
-	}
 	out := []runner.SourceCopy{}
 	warnings := []string{}
 	for _, s := range d.Sources {

@@ -38,11 +38,20 @@ type keptTest struct {
 	refuse bool
 	// act is the job itself: it works on the workspace of the VM and returns the exit status.
 	act func(vm, job, workspace string) int
+	// The sources of consultation of each VM (what fontes.ps1 does: vmsources_test.go): the
+	// folder that plays C:\w\fontes, what each source held after its extraction, and per job the
+	// sources received (sorted, "-" for a job without the script). failSource makes the
+	// extraction of a source fail.
+	fontes     map[string]string
+	extracted  map[string]map[string]string
+	sourceJobs map[string][]string
+	failSource func(vm, slug string) bool
 }
 
 func keptVM(t *testing.T) *keptTest {
 	t.Helper()
-	k := &keptTest{WinVM: &WinVM{Root: t.TempDir(), Instance: "test", Channel: ChannelSession, Reuse: true, Boot: time.Minute}, t: t, dropped: map[string]bool{}, disks: map[string]string{}, jobs: map[string][]string{}, gone: map[string][]string{}}
+	k := &keptTest{WinVM: &WinVM{Root: t.TempDir(), Instance: "test", Channel: ChannelSession, Reuse: true, Boot: time.Minute}, t: t, dropped: map[string]bool{}, disks: map[string]string{}, jobs: map[string][]string{}, gone: map[string][]string{},
+		fontes: map[string]string{}, extracted: map[string]map[string]string{}, sourceJobs: map[string][]string{}}
 	k.act = func(string, string, string) int { return 0 }
 	k.Launch = func(ctx context.Context, name, image string, share Share) (Guest, func(), error) {
 		if job, _ := os.ReadFile(filepath.Join(share.Root, "session.cmd")); !strings.Contains(string(job), `if exist %R%\job.%N%.go goto run`) {
@@ -53,6 +62,8 @@ func keptVM(t *testing.T) *keptTest {
 		k.mu.Lock()
 		k.boots = append(k.boots, name)
 		k.disks[name] = disk
+		k.fontes[name] = t.TempDir()
+		k.extracted[name] = map[string]string{}
 		k.mu.Unlock()
 		go k.serve(name, share.Root, disk, stop)
 		guest := k.sessionGuest(name, share.Root)
@@ -147,7 +158,11 @@ func (k *keptTest) run(name, job, disk string) int {
 	k.jobs[name] = append(k.jobs[name], strings.Join(received, " "))
 	k.gone[name] = append(k.gone[name], strings.Join(removed, " "))
 	k.mu.Unlock()
+	if code := k.sourcesIn(name, job); code != 0 {
+		return code
+	}
 	code := k.act(name, job, disk)
+	defer k.sourcesCheck(name, job)
 	// The delivery: what differs from the list the controller sent.
 	known := map[string]string{}
 	raw, _ := os.ReadFile(filepath.Join(job, workspaceList))

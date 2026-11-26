@@ -47,14 +47,16 @@ func TestProductSlugReferenceOnlyAndSources(t *testing.T) {
 	}
 	for name, fields := range map[string]map[string]any{
 		"produto inexistente": {"sources": []any{map[string]any{"product_id": "nao-existe", "purpose": "x"}}},
-		"windows":             {"platform": "windows", "vm_image": "win11", "sources": []any{map[string]any{"product_id": erp.ID, "purpose": "x"}}},
 		"branch":              {"sources": []any{map[string]any{"product_id": erp.ID, "purpose": "x", "branch": "a..b"}}},
 	} {
 		if code, _, out := save("POST", "/products", fields); code != 400 {
 			t.Fatal(name, code, out)
-		} else if name == "windows" && !strings.Contains(out, "ainda não são suportadas") {
-			t.Fatal(out)
 		}
+	}
+	// A Windows product registers sources too (decision 31, phase 3): the VM receives a copy.
+	if code, win, out := save("POST", "/products", map[string]any{"name": "ERP Delphi", "platform": "windows", "vm_image": "win11",
+		"sources": []any{map[string]any{"product_id": erp.ID, "purpose": "Regras", "mode": "on_demand"}}}); code != 200 || len(win.Sources) != 1 || win.Sources[0].Mode != core.SourceOnDemand {
+		t.Fatal(code, out)
 	}
 	// A product cannot be its own source.
 	if code, _, out := save("PUT", "/products/"+web.ID, map[string]any{"slug": "web", "sources": []any{map[string]any{"product_id": web.ID, "purpose": "x"}}}); code != 400 || !strings.Contains(out, "dele mesmo") {

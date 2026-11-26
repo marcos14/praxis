@@ -64,15 +64,21 @@ func TestDockerStageMountsSourcesReadOnly(t *testing.T) {
 	}
 }
 
-// Until phase 3 a VM never runs a stage without the sources of its demand.
-func TestWindowsStageRefusesSources(t *testing.T) {
-	w := &WinVM{Root: t.TempDir()}
-	r := Request{Demand: core.Demand{Product: core.Product{Platform: "windows"}}, Run: core.Run{ID: "r1"}, Sources: sampleSources(w.Root)}
-	if _, err := w.Execute(context.Background(), r); err == nil || !strings.Contains(err.Error(), "produtos Windows") {
-		t.Fatal(err)
+// In a Windows VM the prompt names the folder of the copy the VM received, with Windows paths,
+// and says that the folder is not protected but the rule is the same.
+func TestSourcesSectionInWindows(t *testing.T) {
+	d := core.Demand{Product: core.Product{Name: "ERP Delphi", Platform: "windows", VMImage: "win11"}}
+	s := SourcesSection(d, core.Development, sampleSources(t.TempDir()), nil)
+	for _, want := range []string{`- erp (ERP Desktop): C:\w\fontes\erp, branch main`, `- api (Backend): C:\w\fontes\api,`, "Somente leitura", `a pasta C:\w\fontes não é protegida contra escrita`, "Nada do que for gravado ali volta para a demanda"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("misses %q:\n%s", want, s)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(w.Root, "runs")); !os.IsNotExist(err) {
-		t.Fatal("the stage started")
+	if strings.Contains(s, "/fontes/") {
+		t.Fatal("Linux path in a Windows prompt:", s)
+	}
+	if linux := SourcesSection(core.Demand{}, core.Development, sampleSources(t.TempDir()), nil); strings.Contains(linux, "protegida contra escrita") {
+		t.Fatal(linux)
 	}
 }
 

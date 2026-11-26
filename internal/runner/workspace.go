@@ -51,7 +51,42 @@ var workspacePS1 string
 // far. A link is sent as the file it points to; anything else that is not a regular file
 // is left out. had, when not nil, is asked about each file: a file the VM already has is
 // left out of the archive and listed with the size and the time it has there.
-func packWorkspace(ctx context.Context, dir, share string, had func(name string, size, unix int64) (int64, int64, bool)) (err error) {
+func packWorkspace(ctx context.Context, dir, share string, had func(name string, size, unix int64) (int64, int64, bool)) error {
+	script := filepath.Join(share, workspaceScript)
+	if err := os.WriteFile(script, crlf(workspacePS1), 0600); err != nil {
+		return fmt.Errorf("empacotar o workspace para a VM: %w", err)
+	}
+	if _, err := packTree(ctx, dir, share, packing{part: workspacePart, list: workspaceList, links: true, had: had}); err != nil {
+		os.Remove(script)
+		return fmt.Errorf("empacotar o workspace para a VM: %w", err)
+	}
+	return nil
+}
+
+// crlf is a script for the guest with Windows line ends.
+func crlf(script string) []byte {
+	return []byte(strings.ReplaceAll(strings.ReplaceAll(script, "\r\n", "\n"), "\n", "\r\n"))
+}
+
+// packing says how packTree writes a folder to the share.
+type packing struct {
+	part  string // name of each of the workspaceParts parts in the share, with %d for its number
+	list  string // name of the list of the files sent; empty: no list
+	links bool   // a link is sent as the file it points to; false: left out
+	had   func(name string, size, unix int64) (int64, int64, bool)
+}
+
+// packed is what packTree put in the archive.
+type packed struct {
+	files int
+	bytes int64
+}
+
+// packTree writes the files and folders of dir to workspaceParts tar files in the share, read
+// in a stream: nothing of dir is held in memory and nothing is written in it. Each file goes to
+// the part with the least work so far, so that the VM extracts the parts at the same time. When
+// it fails, nothing it wrote is left in the share.
+func packTree(ctx context.Context, dir, share string, p packing) (sent packed, err error) {
 	type part struct {
 		file   *os.File
 		buffer *bufio.Writer
@@ -60,7 +95,7 @@ func packWorkspace(ctx context.Context, dir, share string, had func(name string,
 	}
 	parts := make([]*part, workspaceParts)
 	names := []string{}
-	var list *bufio.Writer
+	list := bufio.NewWriter(io.Discard)
 	closers := []func() error{}
 	defer func() {
 		for _, p := range parts {
@@ -77,7 +112,6 @@ func packWorkspace(ctx context.Context, dir, share string, had func(name string,
 			for _, name := range names {
 				os.Remove(name)
 			}
-			err = fmt.Errorf("empacotar o workspace para a VM: %w", err)
 		}
 	}()
 	create := func(name string) (*os.File, error) {
@@ -89,36 +123,38 @@ func packWorkspace(ctx context.Context, dir, share string, had func(name string,
 		return f, err
 	}
 	for i := range parts {
-		f, err := create(fmt.Sprintf(workspacePart, i))
+		f, err := create(fmt.Sprintf(p.part, i))
 		if err != nil {
-			return err
+			return sent, err
 		}
 		buffer := bufio.NewWriterSize(f, 1<<20)
 		parts[i] = &part{file: f, buffer: buffer, tar: tar.NewWriter(buffer)}
 	}
-	f, err := create(workspaceList)
-	if err != nil {
-		return err
+	if p.list != "" {
+		f, err := create(p.list)
+		if err != nil {
+			return sent, err
+		}
+		list = bufio.NewWriterSize(f, 1<<20)
+		closers = append(closers, list.Flush, f.Close)
 	}
-	list = bufio.NewWriterSize(f, 1<<20)
-	closers = append(closers, list.Flush, f.Close)
-	if err = os.WriteFile(filepath.Join(share, workspaceScript), []byte(strings.ReplaceAll(strings.ReplaceAll(workspacePS1, "\r\n", "\n"), "\n", "\r\n")), 0600); err != nil {
-		return err
-	}
-	names = append(names, filepath.Join(share, workspaceScript))
-	return filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+	had := p.had
+	err = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(dir, p)
+		rel, err := filepath.Rel(dir, path)
 		if err != nil || rel == "." {
 			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			if info, err = os.Stat(p); err != nil || !info.Mode().IsRegular() {
+			if !p.links {
+				return nil
+			}
+			if info, err = os.Stat(path); err != nil || !info.Mode().IsRegular() {
 				return nil
 			}
 		}
@@ -153,7 +189,7 @@ func packWorkspace(ctx context.Context, dir, share string, had func(name string,
 			}
 		}
 		to.load += h.Size + fileWeight
-		source, err := os.Open(p)
+		source, err := os.Open(path)
 		if err != nil {
 			return err
 		}
@@ -165,8 +201,11 @@ func packWorkspace(ctx context.Context, dir, share string, had func(name string,
 		if n, err := io.Copy(to.tar, io.LimitReader(source, h.Size)); err != nil || n != h.Size {
 			return fmt.Errorf("arquivo mudou durante o empacotamento: %s", rel)
 		}
+		sent.files++
+		sent.bytes += h.Size
 		return nil
 	})
+	return sent, err
 }
 
 // delivery writes what comes from the VM into the workspace. The VM is where the agent

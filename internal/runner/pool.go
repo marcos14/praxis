@@ -129,8 +129,8 @@ type fileState struct {
 	blob       string // content in the product's repository, when it is known to be that
 }
 
-// poolVM is one kept VM. The fields are guarded by WinVM.pmu, except files, which only the
-// job in progress changes (a demand runs one job at a time) and replaces under the lock.
+// poolVM is one kept VM. The fields are guarded by WinVM.pmu, except files and sources, which
+// only the job in progress changes (a demand runs one job at a time) and replaces under the lock.
 type poolVM struct {
 	name, image, root string
 	demand            string // empty while it waits for one
@@ -144,6 +144,9 @@ type poolVM struct {
 	guest             Guest
 	cancel            context.CancelFunc
 	files             map[string]fileState
+	// sources are the sources of consultation the VM holds intact in C:\w\fontes, by slug, with
+	// the gitops.SourceKey of each (vmsources.go).
+	sources map[string]string
 }
 
 func (w *WinVM) kept() bool { return w.Reuse && w.Channel == ChannelSession }
@@ -162,7 +165,7 @@ func (w *WinVM) bootLocked(image string) *poolVM {
 	}
 	name := "praxis-" + w.Instance + "-vm-pool-" + core.ID()
 	ctx, cancel := context.WithCancel(context.Background())
-	v := &poolVM{name: name, image: image, root: filepath.Join(w.Root, "pool", name), born: time.Now(), used: time.Now(), booted: make(chan struct{}), cancel: cancel, files: map[string]fileState{}}
+	v := &poolVM{name: name, image: image, root: filepath.Join(w.Root, "pool", name), born: time.Now(), used: time.Now(), booted: make(chan struct{}), cancel: cancel, files: map[string]fileState{}, sources: map[string]string{}}
 	w.pool[name] = v
 	go func() {
 		defer close(v.booted)
@@ -664,8 +667,13 @@ func phases(v *poolVM, job string, started, sent time.Time) {
 	fields := []any{"vm", v.name, "trabalho", v.jobs, "vm_e_envio", sent.Sub(started).Round(time.Second).String()}
 	if !in.IsZero() {
 		fields = append(fields, "workspace_entrada", in.Sub(sent).Round(time.Second).String())
+		sources, placed := sourcePhases(job, in)
+		fields = append(fields, sources...)
+		if placed.IsZero() {
+			placed = in
+		}
 		if !done.IsZero() {
-			fields = append(fields, "trabalho_em_si", done.Sub(in).Round(time.Second).String(), "workspace_saida", time.Since(done).Round(time.Second).String())
+			fields = append(fields, "trabalho_em_si", done.Sub(placed).Round(time.Second).String(), "workspace_saida", time.Since(done).Round(time.Second).String())
 		}
 	}
 	slog.Info("Fases da VM mantida", append(fields, "total", time.Since(started).Round(time.Second).String())...)
@@ -676,20 +684,31 @@ func phases(v *poolVM, job string, started, sent time.Time) {
 // job folder and what the job wrote is copied back.
 func (w *WinVM) executeKept(ctx context.Context, r Request, in, out, auth string, stream io.Writer) error {
 	reused, err := w.executeOnce(ctx, r, in, out, auth, stream)
-	if syncFailed(ctx, reused, err) {
-		slog.Warn("VM mantida não recebeu o workspace; etapa repetida numa VM nova", "demanda", r.Demand.ID, "etapa", r.Run.Stage)
-		io.WriteString(stream, "\n[Praxis] A VM mantida da demanda não recebeu os arquivos alterados; a etapa recomeça numa VM nova, com o repositório inteiro.\n")
+	if what := syncFailed(ctx, reused, err); what != "" {
+		slog.Warn("VM mantida não recebeu "+what+"; etapa repetida numa VM nova", "demanda", r.Demand.ID, "etapa", r.Run.Stage)
+		io.WriteString(stream, "\n[Praxis] A VM mantida da demanda não recebeu "+what+"; a etapa recomeça numa VM nova, que recebe o repositório e as fontes inteiros.\n")
 		_, err = w.executeOnce(ctx, r, in, out, auth, stream)
 	}
 	return err
 }
 
 // syncFailed reports a job that never started because a VM that already held a workspace could
-// not be made equal to the commit (a file in use or protected, left by the job before). The
-// VM was discarded; the job is worth one more try on a new one, which receives everything.
-func syncFailed(ctx context.Context, reused bool, err error) bool {
+// not be made equal to the commit (a file in use or protected, left by the job before), or could
+// not take or keep the sources of consultation of the job: what it did not receive, or "". The
+// VM was discarded (it delivered nothing); the job is worth one more try on a new one, which
+// receives everything. On a new VM the same failure is the error of the job.
+func syncFailed(ctx context.Context, reused bool, err error) string {
 	var exit *exitError
-	return reused && ctx.Err() == nil && errors.As(err, &exit) && exit.code == 90
+	if !reused || ctx.Err() != nil || !errors.As(err, &exit) {
+		return ""
+	}
+	switch exit.code {
+	case 90:
+		return "os arquivos alterados"
+	case sourcesExit:
+		return "as fontes de consulta"
+	}
+	return ""
 }
 
 func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string, stream io.Writer) (reused bool, err error) {
@@ -729,9 +748,16 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 	if err == nil {
 		err = w.syncIn(ctx, v, job, r.Demand, r.Workspace, true)
 	}
+	// The sources go once per VM: only the ones it does not hold with the same key.
+	sources, had := stageSources(r.Sources), w.takeSources(v)
+	var sent []sourceSent
+	if err == nil {
+		sent, err = writeSources(ctx, job, sources, had, true)
+	}
 	if err != nil {
 		return reused, err
 	}
+	reportSources(stream, v.name, sent)
 	defer w.watchScreen(v.name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
 	// The working notes reach the data folder while the stage runs: they must outlive it.
 	notes := make(chan struct{})
@@ -749,8 +775,9 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 			}
 		}
 	}()
-	sent := time.Now()
-	err = w.start(ctx, v, job, 0, stream)
+	began := time.Now()
+	err = sourceFailure(job, sources, w.start(ctx, v, job, 0, stream))
+	w.holdSources(v, job, sources)
 	close(notes)
 	<-saved
 	if r.Progress != "" {
@@ -764,7 +791,7 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 			os.WriteFile(filepath.Join(auth, "codex", "auth.json"), b, 0600)
 		}
 	}
-	phases(v, job, started, sent)
+	phases(v, job, started, began)
 	reusable, back := w.syncOut(v, job, r.Workspace)
 	if back != nil && err == nil {
 		err = back
@@ -776,9 +803,9 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 // checkKept runs a gate in the VM of its demand.
 func (w *WinVM) checkKept(ctx context.Context, d core.Demand, workspace string, c core.Check, stream io.Writer) error {
 	reused, err := w.checkOnce(ctx, d, workspace, c, stream)
-	if syncFailed(ctx, reused, err) {
-		slog.Warn("VM mantida não recebeu o workspace; verificação repetida numa VM nova", "demanda", d.ID, "verificacao", c.Name)
-		io.WriteString(stream, "\n[Praxis] A VM mantida da demanda não recebeu os arquivos alterados; a verificação recomeça numa VM nova, com o repositório inteiro.\n")
+	if what := syncFailed(ctx, reused, err); what != "" {
+		slog.Warn("VM mantida não recebeu "+what+"; verificação repetida numa VM nova", "demanda", d.ID, "verificacao", c.Name)
+		io.WriteString(stream, "\n[Praxis] A VM mantida da demanda não recebeu "+what+"; a verificação recomeça numa VM nova, com o repositório inteiro.\n")
 		_, err = w.checkOnce(ctx, d, workspace, c, stream)
 	}
 	return err
@@ -804,13 +831,21 @@ func (w *WinVM) checkOnce(ctx context.Context, d core.Demand, workspace string, 
 	if err == nil {
 		err = w.syncIn(ctx, v, job, d, workspace, false)
 	}
+	// A gate receives no source (decision 31, phase 4 delivers the ones of compilation): the VM
+	// keeps the ones of the stage before, and they are checked at the end like after a stage.
+	had := w.takeSources(v)
+	sources := keptSources(had)
+	if err == nil {
+		_, err = writeSources(ctx, job, sources, had, true)
+	}
 	if err != nil {
 		return reused, err
 	}
 	defer w.watchScreen(v.name, ScreenInfo{DemandID: d.ID, Kind: "gate", Gate: c.Name})()
-	sent := time.Now()
-	err = w.start(ctx, v, job, time.Duration(c.TimeoutSeconds)*time.Second, stream)
-	phases(v, job, started, sent)
+	began := time.Now()
+	err = sourceFailure(job, sources, w.start(ctx, v, job, time.Duration(c.TimeoutSeconds)*time.Second, stream))
+	w.holdSources(v, job, sources)
+	phases(v, job, started, began)
 	reusable, back := w.syncOut(v, job, workspace)
 	if back != nil && err == nil {
 		err = back
