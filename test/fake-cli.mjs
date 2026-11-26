@@ -65,6 +65,17 @@ if(fs.existsSync('/fontes'))for(const slug of fs.readdirSync('/fontes').sort()){
     throw new Error('fonte de consulta aceitou escrita: '+target);
   }
 }
+// Sources of compilation (decision 31, phase 4): at the path the prompt gives, from /workspace;
+// read as uid 1000 and refused for writing, like the sources of consultation.
+for(const [,rel] of prompt.matchAll(/Uso: compilação\. Fica em (\.\.\/[^ ]+) a partir do workspace/g)){
+  const dir='/workspace/'+rel;
+  const files=fs.readdirSync(dir,{recursive:true}).map(f=>dir+'/'+f).filter(f=>fs.statSync(f).isFile()).sort();
+  action('id -u && cat '+files.join(' '),execFileSync('id',['-u']).toString()+files.map(f=>fs.readFileSync(f,'utf8')).join(''));
+  for(const target of [dir+'/escrita-do-agente.txt',...files.slice(0,1)]){
+    try{fs.appendFileSync(target,'gravado pelo agente\n');}catch(e){action('echo x >> '+target,'escrita recusada: '+e.code);continue;}
+    throw new Error('fonte de compilação aceitou escrita: '+target);
+  }
+}
 for(const name of Object.keys(process.env).filter(k=>k.startsWith('FIXTURE_')).sort())action('echo $'+name,process.env[name]);
 const report={verdict:'passed',summary:'Fixture verificou o comportamento solicitado.',plan:[],assumptions:[],findings:[],evidence:[],tests:[],proposal:null,business_rule:null};
 // A bug: the analysis and the review declare that the fix keeps the business rule.

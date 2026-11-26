@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/marcos14/praxis/internal/core"
 	"os"
 	"path/filepath"
@@ -14,6 +15,77 @@ func sampleSources(root string) []SourceCopy {
 	return []SourceCopy{
 		{DemandSource: core.DemandSource{ProductID: "p-erp", Slug: "erp", Name: "ERP Desktop", RepoURL: "https://example.com/erp.git", Branch: "main", Commit: "0123456789abcdef0123", Purpose: "Regras de cálculo de impostos", Paths: []string{"src/fiscal/**"}}, Dir: filepath.Join(root, "fontes", "p-erp-0123"), Guide: "Regras fiscais em src/fiscal; telas em src/forms."},
 		{DemandSource: core.DemandSource{ProductID: "p-api", Slug: "api", Name: "Backend", RepoURL: "https://example.com/api.git", Branch: "release", Commit: "fedcba9876543210fedc", Purpose: "Contrato dos webhooks"}, Dir: filepath.Join(root, "fontes", "p-api-fedc")},
+	}
+}
+
+// buildSource is a source of compilation at ../lib-comum, as the engine delivers it.
+func buildSource(root string) SourceCopy {
+	return SourceCopy{DemandSource: core.DemandSource{ProductID: "p-lib", Slug: "lib", Name: "Componentes", RepoURL: "https://example.com/lib.git", Branch: "main", Commit: "aaaabbbbccccddddeeee", Purpose: "Componentes que o projeto compila", Use: core.SourceBuild, Path: "../lib-comum"}, Dir: filepath.Join(root, "fontes", "p-lib-aaaa")}
+}
+
+// dockerCreates runs a stage and a gate of a Linux product with the fake docker and returns the
+// arguments of the two containers created.
+func dockerCreates(t *testing.T, sources []SourceCopy) (stage, gate string, errs [2]error) {
+	t.Helper()
+	calls := fakeDocker(t)
+	d := &Docker{Root: t.TempDir(), HostRoot: "/srv/praxis/data", Instance: "test"}
+	for i := range sources {
+		sources[i].Dir = filepath.Join(d.Root, "fontes", sources[i].Slug)
+		os.MkdirAll(sources[i].Dir, 0755)
+	}
+	workspace := filepath.Join(d.Root, "runs", "r1", "workspace")
+	os.MkdirAll(workspace, 0700)
+	r := Request{Demand: core.Demand{ID: "d1", Product: core.Product{RunnerImage: "img"}}, Run: core.Run{ID: "r1", Stage: core.Testing}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "x", Workspace: workspace, Prompt: "p", Sources: sources}
+	// The fake docker produces no report: only the arguments matter here.
+	_, errs[0] = d.Execute(context.Background(), r)
+	gates := filepath.Join(d.Root, "runs", "r1", "gates")
+	os.MkdirAll(gates, 0700)
+	_, errs[1] = d.Check(WithBuildSources(context.Background(), sources), r.Demand, gates, core.Check{Name: "t", Command: "true", TimeoutSeconds: 60}, nil)
+	b, _ := os.ReadFile(calls)
+	var creates []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var call struct {
+			Args []string `json:"args"`
+		}
+		json.Unmarshal([]byte(line), &call)
+		if len(call.Args) > 0 && call.Args[0] == "create" {
+			creates = append(creates, strings.Join(call.Args, " "))
+		}
+	}
+	for len(creates) < 2 {
+		creates = append(creates, "")
+	}
+	return creates[0], creates[1], errs
+}
+
+// Phase 4: a source of compilation is mounted read-only where its path leads from /workspace, in
+// the stage and in the gate; the gate still never receives a source of consultation. A path the
+// registration would refuse is refused again at the delivery, and nothing runs.
+func TestDockerBuildSourceReachesStageAndGate(t *testing.T) {
+	sources := append(sampleSources(""), buildSource(""))
+	stage, gate, errs := dockerCreates(t, sources)
+	lib := "--mount type=bind,source=/srv/praxis/data/fontes/lib,target=/lib-comum,readonly"
+	if !strings.Contains(stage, lib) || !strings.Contains(stage, "target=/fontes/erp,readonly") || strings.Contains(stage, "target=/fontes/lib") {
+		t.Fatal("stage:", stage, errs)
+	}
+	if !strings.Contains(gate, lib) || strings.Contains(gate, "target=/fontes") || !strings.Contains(gate, "gates,target=/workspace") || errs[1] != nil {
+		t.Fatal("gate:", gate, errs)
+	}
+	// Without sources of compilation the gate is as before.
+	if _, gate, _ := dockerCreates(t, sampleSources("")); strings.Contains(gate, "lib-comum") || strings.Contains(gate, "target=/fontes") {
+		t.Fatal(gate)
+	}
+	for _, bad := range [][]string{{"../workspace"}, {"../../etc"}, {"lib-comum"}, {"../libs", "../libs/x"}} {
+		list := []SourceCopy{}
+		for i, p := range bad {
+			s := buildSource("")
+			s.Slug, s.Path = fmt.Sprintf("lib%d", i), p
+			list = append(list, s)
+		}
+		stage, gate, errs := dockerCreates(t, list)
+		if stage != "" || gate != "" || errs[0] == nil || errs[1] == nil || !strings.Contains(errs[1].Error(), "na entrega") {
+			t.Fatal(bad, stage, gate, errs)
+		}
 	}
 }
 
@@ -69,13 +141,24 @@ func TestDockerStageMountsSourcesReadOnly(t *testing.T) {
 func TestSourcesSectionInWindows(t *testing.T) {
 	d := core.Demand{Product: core.Product{Name: "ERP Delphi", Platform: "windows", VMImage: "win11"}}
 	s := SourcesSection(d, core.Development, sampleSources(t.TempDir()), nil)
-	for _, want := range []string{`- erp (ERP Desktop): C:\w\fontes\erp, branch main`, `- api (Backend): C:\w\fontes\api,`, "Somente leitura", `a pasta C:\w\fontes não é protegida contra escrita`, "Nada do que for gravado ali volta para a demanda"} {
+	for _, want := range []string{`- erp (ERP Desktop): C:\w\fontes\erp, branch main`, `- api (Backend): C:\w\fontes\api,`, "Somente leitura", `as pastas das fontes (C:\w\fontes) não são protegidas contra escrita`, "Nada do que for gravado ali volta para a demanda"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("misses %q:\n%s", want, s)
 		}
 	}
-	if strings.Contains(s, "/fontes/") {
-		t.Fatal("Linux path in a Windows prompt:", s)
+	if strings.Contains(s, "/fontes/") || strings.Contains(s, "Uso: compilação") {
+		t.Fatal("Linux path or compilation in a Windows prompt:", s)
+	}
+	// A source of compilation: its folder beside the workspace, the path the project uses, and the
+	// gates receive it.
+	s = SourcesSection(d, core.Testing, append(sampleSources(t.TempDir()), buildSource(t.TempDir())), nil)
+	for _, want := range []string{`- lib (Componentes): C:\w\lib-comum, branch main, commit aaaabbbbcccc.`, "Uso: compilação. Fica em ../lib-comum a partir do workspace", "as verificações automáticas (gates) a recebem no mesmo caminho e no mesmo commit", `as pastas das fontes (C:\w\fontes, C:\w\lib-comum) não são protegidas`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("misses %q:\n%s", want, s)
+		}
+	}
+	if only := SourcesSection(d, core.Testing, []SourceCopy{buildSource(t.TempDir())}, nil); !strings.Contains(only, `as pastas das fontes (C:\w\lib-comum) não são`) {
+		t.Fatal(only)
 	}
 	if linux := SourcesSection(core.Demand{}, core.Development, sampleSources(t.TempDir()), nil); strings.Contains(linux, "protegida contra escrita") {
 		t.Fatal(linux)
@@ -110,6 +193,10 @@ func TestSourcesSection(t *testing.T) {
 		if !strings.Contains(s, "/fontes/erp") || strings.Contains(s, "verdict=blocked") || !strings.Contains(s, "em findings") {
 			t.Fatalf("%s:\n%s", stage, s)
 		}
+	}
+	// A source of compilation in a container: where its path leads from /workspace.
+	if s := SourcesSection(d, core.Development, []SourceCopy{buildSource(t.TempDir())}, nil); !strings.Contains(s, "- lib (Componentes): /lib-comum, branch main") || !strings.Contains(s, "Fica em ../lib-comum a partir do workspace") || strings.Contains(s, "/fontes/lib") {
+		t.Fatal(s)
 	}
 	// A long guide is cut on a character boundary.
 	sources[0].Guide = strings.Repeat("ç", promptGuide)

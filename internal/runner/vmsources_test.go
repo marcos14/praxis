@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,7 +21,9 @@ import (
 )
 
 // sourcesIn plays fontes.ps1 "in" in the guest of a kept VM: C:\w\fontes is made to hold exactly
-// the list, a "S" source replaced whole by its parts, a "K" source kept (missing: failure).
+// the list, a "S" source replaced whole by its parts, a "K" source kept (missing: failure). A source
+// of compilation goes to its folder under C:\w (the third field), and the folder of one the VM no
+// longer has there is removed.
 func (k *keptTest) sourcesIn(vm, job string) int {
 	k.mu.Lock()
 	root, extracted, fail := k.fontes[vm], k.extracted[vm], k.failSource
@@ -44,22 +47,38 @@ func (k *keptTest) sourcesIn(vm, job string) int {
 		return sourcesExit
 	}
 	lines := sourceLines(k.t, job)
-	wanted := map[string]bool{}
+	consult, kept := map[string]bool{}, map[string]string{}
 	for _, l := range lines {
-		wanted[l[1]] = true
+		if l[2] == "" {
+			consult[l[1]] = true
+		}
+		if l[0] == "K" {
+			kept[l[1]] = k.guestFolder(vm, l)
+		}
 	}
+	k.mu.Lock()
+	for slug, dir := range k.where[vm] {
+		if kept[slug] != dir {
+			os.RemoveAll(dir)
+			delete(k.where[vm], slug)
+			delete(extracted, slug)
+		}
+	}
+	k.mu.Unlock()
 	entries, _ := os.ReadDir(root)
 	for _, e := range entries {
-		if !wanted[e.Name()] {
+		if !consult[e.Name()] {
 			os.RemoveAll(filepath.Join(root, e.Name()))
 			k.mu.Lock()
-			delete(extracted, e.Name())
+			if _, elsewhere := k.where[vm][e.Name()]; !elsewhere {
+				delete(extracted, e.Name())
+			}
 			k.mu.Unlock()
 		}
 	}
 	var sent []string
 	for _, l := range lines {
-		slug, dir := l[1], filepath.Join(root, l[1])
+		slug, dir := l[1], k.guestFolder(vm, l)
 		parts, _ := filepath.Glob(filepath.Join(job, "fonte."+slug+".*.tar"))
 		if l[0] == "K" {
 			k.mu.Lock()
@@ -87,6 +106,9 @@ func (k *keptTest) sourcesIn(vm, job string) int {
 		}
 		k.mu.Lock()
 		extracted[slug] = inventory(dir)
+		if l[2] != "" {
+			k.where[vm][slug] = dir
+		}
 		k.mu.Unlock()
 		sent = append(sent, slug)
 		os.WriteFile(filepath.Join(job, fmt.Sprintf(sourceReady, slug)), []byte("1"), 0600)
@@ -97,13 +119,23 @@ func (k *keptTest) sourcesIn(vm, job string) int {
 	return 0
 }
 
+// guestFolder is the folder of the VM that plays where the guest puts the source of a line.
+func (k *keptTest) guestFolder(vm string, l [3]string) string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if l[2] == "" {
+		return filepath.Join(k.fontes[vm], l[1])
+	}
+	return filepath.Join(filepath.Dir(k.fontes[vm]), filepath.FromSlash(strings.ReplaceAll(l[2], `\`, "/")))
+}
+
 // sourcesCheck plays fontes.ps1 "check" at the end of a job of a kept VM.
 func (k *keptTest) sourcesCheck(vm, job string) {
 	if _, err := os.Stat(filepath.Join(job, sourcesVerify)); err != nil {
 		return
 	}
 	k.mu.Lock()
-	root, extracted := k.fontes[vm], k.extracted[vm]
+	extracted := k.extracted[vm]
 	k.mu.Unlock()
 	var answer strings.Builder
 	for _, l := range sourceLines(k.t, job) {
@@ -111,7 +143,7 @@ func (k *keptTest) sourcesCheck(vm, job string) {
 		k.mu.Lock()
 		before, ok := extracted[l[1]]
 		k.mu.Unlock()
-		if ok && inventory(filepath.Join(root, l[1])) == before {
+		if ok && inventory(k.guestFolder(vm, l)) == before {
 			state = "ok"
 		}
 		fmt.Fprintf(&answer, "%s\t%s\r\n", l[1], state)
@@ -119,23 +151,29 @@ func (k *keptTest) sourcesCheck(vm, job string) {
 	os.WriteFile(filepath.Join(job, sourcesChecked), []byte(answer.String()), 0600)
 }
 
-func sourceLines(t *testing.T, share string) [][2]string {
+// sourceLines reads the list of sources of a job: S or K, the slug and, for a source of
+// compilation, its folder under C:\w (empty for one of consultation).
+func sourceLines(t *testing.T, share string) [][3]string {
 	raw, err := os.ReadFile(filepath.Join(share, sourcesList))
 	if err != nil {
 		t.Error("script of the sources without the list")
 		return nil
 	}
-	var out [][2]string
+	var out [][3]string
 	for _, line := range strings.Split(string(raw), "\r\n") {
 		if line == "" {
 			continue
 		}
 		f := strings.Split(line, "\t")
-		if len(f) != 2 || (f[0] != "S" && f[0] != "K") {
+		if (len(f) != 2 && len(f) != 3) || (f[0] != "S" && f[0] != "K") {
 			t.Errorf("bad line in the list of sources: %q", line)
 			continue
 		}
-		out = append(out, [2]string{f[0], f[1]})
+		l := [3]string{f[0], f[1]}
+		if len(f) == 3 {
+			l[2] = f[2]
+		}
+		out = append(out, l)
 	}
 	return out
 }
@@ -582,5 +620,247 @@ func TestKeptVMThatCannotTakeASourceGivesItsJobToANewOne(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(k.Root, "pool")); !os.IsNotExist(err) || len(left()) != 0 {
 		t.Fatal("shares survived the recovery")
+	}
+}
+
+// buildCopy is a source of compilation at path, as the engine delivers it.
+func buildCopy(t *testing.T, slug, commit, path string, files map[string]string) SourceCopy {
+	t.Helper()
+	s := sourceCopy(t, slug, commit, files)
+	s.Use, s.Path = core.SourceBuild, path
+	return s
+}
+
+// Phase 4, a VM per job: a source of compilation goes to its folder under C:\w (the third field of
+// the list) in the stage and also in the gate, which receives none of consultation; a path the
+// registration would refuse is refused at the delivery, before any VM boots.
+func TestWindowsBuildSourceReachesStageAndGate(t *testing.T) {
+	erp := sourceCopy(t, "erp", "c1", map[string]string{"regras/imposto.pas": "unit Imposto;"})
+	lib := buildCopy(t, "lib", "l1", "../lib-comum", map[string]string{"src/Comum.pas": "unit Comum;"})
+	var list string
+	var parts []string
+	mode := "stage"
+	w, _, _ := fakeVM(t, func(s Share, out io.Writer) error {
+		b, _ := os.ReadFile(filepath.Join(s.Root, sourcesList))
+		list = string(b)
+		parts, _ = filepath.Glob(filepath.Join(s.Root, "fonte.*.tar"))
+		if mode == "fail" {
+			os.WriteFile(filepath.Join(s.Root, sourcesFailed), []byte("lib"), 0600)
+			io.WriteString(out, "Falha ao preparar a fonte de consulta lib na VM: pasta em uso ou protegida: C:\\w\\lib-comum\n")
+			return &exitError{sourcesExit}
+		}
+		if mode == "gate" {
+			return nil
+		}
+		report := `{"verdict":"passed","summary":"ok","plan":["p"],"assumptions":[],"findings":[],"evidence":[],"tests":[]}`
+		return os.WriteFile(filepath.Join(s.Mounts["output"], "report.json"), []byte(report), 0644)
+	})
+	launches := 0
+	launch := w.Launch
+	w.Launch = func(ctx context.Context, name, image string, share Share) (Guest, func(), error) {
+		launches++
+		return launch(ctx, name, image, share)
+	}
+	workspace := filepath.Join(w.Root, "runs", "r1", "workspace")
+	os.MkdirAll(workspace, 0700)
+	d := windowsDemand()
+	r := Request{Demand: d, Run: core.Run{ID: "r1", Stage: core.Analysis}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "x", Workspace: workspace, Prompt: "p", Sources: []SourceCopy{erp, lib}}
+	if res, err := w.Execute(context.Background(), r); err != nil || res.Report.Verdict != "passed" {
+		t.Fatal(res, err)
+	}
+	if list != "S\terp\r\nS\tlib\tlib-comum\r\n" || len(parts) != 2*workspaceParts {
+		t.Fatalf("list %q, parts %v", list, parts)
+	}
+	if log, _ := os.ReadFile(filepath.Join(w.Root, "runs", "r1", "run.log")); !strings.Contains(string(log), `lib enviada para C:\w\lib-comum (1 arquivos`) {
+		t.Fatalf("run.log: %s", log)
+	}
+	// The gate receives the source of compilation, at the same folder, and nothing else.
+	mode = "gate"
+	gates := filepath.Join(w.Root, "runs", "r1", "gates")
+	os.MkdirAll(gates, 0700)
+	ctx := WithBuildSources(context.Background(), r.Sources)
+	res, err := w.Check(ctx, d, gates, core.Check{Name: "build", Command: "msbuild", TimeoutSeconds: 60}, nil)
+	if err != nil || !res.Passed || list != "S\tlib\tlib-comum\r\n" || len(parts) != workspaceParts || !strings.Contains(res.Output, `lib enviada para C:\w\lib-comum`) {
+		t.Fatal(res, err, list, parts)
+	}
+	// The guest could not put it in place: the gate fails naming it.
+	mode = "fail"
+	if res, err := w.Check(ctx, d, gates, core.Check{Name: "build", Command: "msbuild", TimeoutSeconds: 60}, nil); err == nil || res.Passed || !strings.Contains(err.Error(), "fonte de consulta lib não foi entregue na VM") {
+		t.Fatal(res, err)
+	}
+	// A path refused at the delivery: nothing boots.
+	before := launches
+	for _, bad := range []string{"../fontes", "../workspace/lib", "../../lib", `C:\lib`} {
+		wrong := lib
+		wrong.Path = bad
+		r.Run.ID = "r9"
+		if _, err := w.Execute(context.Background(), Request{Demand: d, Run: core.Run{ID: "r9", Stage: core.Testing}, Agent: r.Agent, Credential: "x", Workspace: workspace, Prompt: "p", Sources: []SourceCopy{wrong}}); err == nil || !strings.Contains(err.Error(), "na entrega") {
+			t.Fatal(bad, err)
+		}
+		if _, err := w.Check(WithBuildSources(context.Background(), []SourceCopy{wrong}), d, gates, core.Check{Name: "build", Command: "msbuild", TimeoutSeconds: 60}, nil); err == nil || !strings.Contains(err.Error(), "na entrega") {
+			t.Fatal(bad, err)
+		}
+	}
+	two := buildCopy(t, "lib2", "l1", "../LIB-comum/x", nil)
+	if _, err := w.Check(WithBuildSources(context.Background(), []SourceCopy{lib, two}), d, gates, core.Check{Name: "build", Command: "msbuild", TimeoutSeconds: 60}, nil); err == nil || !strings.Contains(err.Error(), "uma dentro da outra") {
+		t.Fatal(err)
+	}
+	if launches != before {
+		t.Fatal("a VM booted for a refused path")
+	}
+}
+
+// The gates of a round share a VM: the source of compilation goes once, before the first gate,
+// and a failure to put it in place loses the session (the gates are then run one VM each).
+func TestGateSessionReceivesBuildSourceOnce(t *testing.T) {
+	lib := buildCopy(t, "lib", "l1", "../libs/comum", map[string]string{"Comum.pas": "unit Comum;"})
+	erp := sourceCopy(t, "erp", "c1", map[string]string{"a.pas": "a"})
+	guest := &loopGuest{t: t, codes: map[int]string{1: "0", 2: "0"}}
+	launches, lists := 0, []string{}
+	w := &WinVM{Root: t.TempDir(), Instance: "test", Channel: ChannelSession}
+	w.Launch = func(_ context.Context, name, image string, share Share) (Guest, func(), error) {
+		launches++
+		guest.share = share
+		b, _ := os.ReadFile(filepath.Join(share.Root, sourcesList))
+		parts, _ := filepath.Glob(filepath.Join(share.Root, "fonte.lib.*.tar"))
+		lists = append(lists, fmt.Sprintf("%s|%d", b, len(parts)))
+		return guest, func() {}, nil
+	}
+	workspace := filepath.Join(t.TempDir(), "gates")
+	put(t, workspace, "src/unit.pas", "unit U;")
+	demand := windowsDemand()
+	demand.Product.Checks = []core.Check{{Name: "Compilar", Command: "build.cmd", TimeoutSeconds: 30}, {Name: "Testes", Command: "test.cmd", TimeoutSeconds: 30}}
+	ctx := WithBuildSources(context.Background(), []SourceCopy{erp, lib})
+	session, err := w.OpenGates(ctx, demand, workspace)
+	if err != nil || session == nil {
+		t.Fatal(session, err)
+	}
+	for _, c := range demand.Product.Checks {
+		if res, err := session.Check(ctx, c, nil); err != nil || !res.Passed {
+			t.Fatal(res, err)
+		}
+	}
+	session.Close()
+	if launches != 1 || strings.Join(lists, " ") != "S\tlib\tlibs\\comum\r\n|"+strconv.Itoa(workspaceParts) {
+		t.Fatal(launches, lists)
+	}
+}
+
+// Phase 4, a kept VM: a source of compilation goes once to its folder under C:\w and stays while
+// its key and its path are the same, for stages and gates alike; a gate on a VM that does not have
+// it sends it (and only it); a gate that changes it makes the next job send it again; a new path
+// moves it (the old folder goes); a job without it removes its folder. Nothing of it reaches the
+// workspace.
+func TestKeptVMReceivesBuildSourceOnce(t *testing.T) {
+	k := keptVM(t)
+	d := keptDemand(t)
+	erp := sourceCopy(t, "erp", "c1", map[string]string{"regras/imposto.pas": "v1"})
+	lib := buildCopy(t, "lib", "l1", "../lib-comum", map[string]string{"src/Comum.pas": "unit Comum;"})
+	moved := lib
+	moved.Path = "../libs/comum"
+	report := `{"verdict":"passed","summary":"ok","plan":["p"],"assumptions":[],"findings":[],"evidence":[{"criterion":"c","action":"a","result":"r","artifact":""}],"tests":[{"name":"t","command":"c","status":"passed"}]}`
+	n := 0
+	var touch func(vm string)
+	k.act = func(vm, job, ws string) int {
+		if touch != nil {
+			touch(vm)
+			touch = nil
+		}
+		os.WriteFile(filepath.Join(job, "output", "report.json"), []byte(report), 0644)
+		return 0
+	}
+	noLeak := func(ws string) {
+		t.Helper()
+		for _, f := range []string{"src/Comum.pas", "Comum.pas", "lib-comum", "regras"} {
+			if _, e := os.Stat(filepath.Join(ws, filepath.FromSlash(f))); e == nil {
+				t.Errorf("%s reached the workspace", f)
+			}
+		}
+	}
+	stage := func(sources ...SourceCopy) {
+		t.Helper()
+		n++
+		req := Request{Demand: d, Run: core.Run{ID: fmt.Sprintf("r%d", n), Stage: core.Testing}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "x", Prompt: "p", Workspace: k.snapshot(d), Sources: sources}
+		if res, err := k.Execute(context.Background(), req); err != nil || res.Report.Verdict != "passed" {
+			t.Fatal(res, err)
+		}
+		noLeak(req.Workspace)
+	}
+	gate := func(sources ...SourceCopy) string {
+		t.Helper()
+		ws := k.snapshot(d)
+		res, err := k.Check(WithBuildSources(context.Background(), sources), d, ws, core.Check{Name: "build", Command: "msbuild", TimeoutSeconds: 30}, nil)
+		if err != nil || !res.Passed {
+			t.Fatal(res.Output, err)
+		}
+		noLeak(ws)
+		return res.Output
+	}
+	jobs := func() string {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		var all []string
+		for _, vm := range k.boots {
+			all = append(all, strings.Join(k.sourceJobs[vm], "|"))
+		}
+		return strings.Join(all, " // ")
+	}
+	guestDir := func(rel string) string {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		return filepath.Join(filepath.Dir(k.fontes[k.boots[len(k.boots)-1]]), filepath.FromSlash(rel))
+	}
+	read := func(rel string) string {
+		b, _ := os.ReadFile(guestDir(rel))
+		return string(b)
+	}
+	// The stage receives both, each where it belongs.
+	stage(erp, lib)
+	if read("lib-comum/src/Comum.pas") != "unit Comum;" || read("fontes/erp/regras/imposto.pas") != "v1" {
+		t.Fatal("sources not in place")
+	}
+	if _, err := os.Stat(guestDir("fontes/lib")); err == nil {
+		t.Fatal("source of compilation also in C:\\w\\fontes")
+	}
+	// The gate keeps both: nothing is sent, and it says so.
+	if out := gate(erp, lib); !strings.Contains(out, "lib já estava na VM, no mesmo commit") {
+		t.Fatal(out)
+	}
+	if got := jobs(); got != "erp lib|" {
+		t.Fatal(got)
+	}
+	// A new VM: the gate sends only the source of compilation.
+	k.Release(d.ID)
+	gate(erp, lib)
+	if got := jobs(); !strings.HasSuffix(got, " // lib") || read("lib-comum/src/Comum.pas") != "unit Comum;" {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat(guestDir("fontes/erp")); err == nil {
+		t.Fatal("gate received a source of consultation")
+	}
+	// The next stage sends erp and keeps lib; the next gate changes lib, so the stage after it
+	// receives lib again, as in the commit.
+	stage(erp, lib)
+	touch = func(vm string) { os.WriteFile(guestDir("lib-comum/src/Comum.pas"), []byte("alterado"), 0644) }
+	gate(erp, lib)
+	stage(erp, lib)
+	if got := jobs(); !strings.HasSuffix(got, " // lib|erp||lib") || read("lib-comum/src/Comum.pas") != "unit Comum;" {
+		t.Fatal(got, read("lib-comum/src/Comum.pas"))
+	}
+	// A new path moves it: the old folder goes.
+	stage(erp, moved)
+	if got := jobs(); !strings.HasSuffix(got, "|lib") || read("libs/comum/src/Comum.pas") != "unit Comum;" {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat(guestDir("lib-comum")); err == nil {
+		t.Fatal("old folder of the source of compilation left in the VM")
+	}
+	// A job without it removes its folder.
+	stage(erp)
+	if _, err := os.Stat(guestDir("libs/comum")); err == nil {
+		t.Fatal("source of compilation left in the VM")
+	}
+	if b, _ := os.ReadFile(filepath.Join(lib.Dir, "src", "Comum.pas")); string(b) != "unit Comum;" {
+		t.Fatal("the shared copy changed")
 	}
 }

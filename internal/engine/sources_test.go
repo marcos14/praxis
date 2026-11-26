@@ -6,6 +6,7 @@ import (
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/gitops"
 	"github.com/marcos14/praxis/internal/runner"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -262,5 +263,81 @@ func TestRefreshSourcesReopensReviewBlock(t *testing.T) {
 	got, err := e.RefreshSources(context.Background(), d.ID, "Ana")
 	if err != nil || got.Stage != core.Testing || got.Status != "queued" || got.RuleBlock != nil || got.TestedSHA != "" {
 		t.Fatalf("%v %+v", err, got)
+	}
+}
+
+// gateRunner records, besides the requests of the stages, the sources of compilation each gate
+// receives through the context.
+type gateRunner struct {
+	recordingRunner
+	gates [][]runner.SourceCopy
+}
+
+func (r *gateRunner) Execute(ctx context.Context, req runner.Request) (runner.Result, error) {
+	return r.recordingRunner.Execute(ctx, req)
+}
+
+func (r *gateRunner) Check(ctx context.Context, d core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
+	r.gates = append(r.gates, runner.BuildSourcesFrom(ctx))
+	return r.fakeRunner.Check(ctx, d, workspace, c, live)
+}
+
+// Phase 4: a source of compilation is frozen with its use and path, reaches the four stages (the
+// prompt says where it is) and also every gate that runs, at the same commit; a gate never receives
+// a source of consultation, and a gate that does not apply runs as before (skipped). The events and
+// the PR/MR say the use.
+func TestBuildSourceReachesStagesAndGates(t *testing.T) {
+	e, d, a, f, pub := fixture(t)
+	rec := &gateRunner{recordingRunner: recordingRunner{fakeRunner: f}}
+	e.Runner = rec
+	ctx := context.Background()
+	erp, _ := sourceProduct(t, e)
+	lib, _ := namedSourceProduct(t, e, "Componentes", "lib")
+	d.Product.Sources = []core.Source{{ProductID: erp.ID, Purpose: "Regras"}, {ProductID: lib.ID, Purpose: "Componentes do projeto", Use: core.SourceBuild, Path: "../lib-comum"}}
+	d.Product.Checks = append(d.Product.Checks, core.Check{Name: "Só docs", Command: "true", TimeoutSeconds: 60, Paths: []string{"docs/**"}})
+	e.Store.Put("demand", d.ID, d)
+	for d.Stage != core.Publish {
+		if err := e.Step(ctx, d, stageAgent(a, d.Stage)); err != nil {
+			t.Fatal(d.Stage, err)
+		}
+		e.Store.Put("demand", d.ID, d)
+	}
+	if len(d.Sources) != 2 || d.Sources[1].Use != core.SourceBuild || d.Sources[1].Path != "../lib-comum" || d.Sources[0].Build() {
+		t.Fatalf("%+v", d.Sources)
+	}
+	for _, req := range rec.requests {
+		if len(req.Sources) != 2 || !req.Sources[1].Build() || !strings.Contains(req.Prompt, "- lib (Componentes): /lib-comum, branch main") || !strings.Contains(req.Prompt, "Fica em ../lib-comum a partir do workspace") {
+			t.Fatalf("%s: %+v\n%s", req.Run.Stage, req.Sources, req.Prompt)
+		}
+	}
+	// Only the gates that run: the one of docs/** does not apply and is recorded as skipped.
+	if len(rec.gates) != len(d.Product.Checks)-1 {
+		t.Fatal(len(rec.gates))
+	}
+	for _, got := range rec.gates {
+		if len(got) != 1 || got[0].Slug != "lib" || got[0].Commit != d.Sources[1].Commit || got[0].Path != "../lib-comum" || got[0].Dir == "" {
+			t.Fatalf("gate sources: %+v", got)
+		}
+	}
+	runs, _ := e.Store.Runs(d.ID)
+	skipped := false
+	for _, r := range runs {
+		for _, c := range r.Checks {
+			skipped = skipped || (c.Name == "Só docs" && c.Skipped)
+		}
+	}
+	if !skipped {
+		t.Fatal("conditional gate not skipped")
+	}
+	events, _ := e.Store.Events(d.ID, 0)
+	frozen := false
+	for _, ev := range events {
+		frozen = frozen || (ev.Kind == "sources_frozen" && strings.Contains(ev.Message, "lib @ ") && strings.Contains(ev.Message, "para compilação em ../lib-comum"))
+	}
+	if !frozen {
+		t.Fatal(events)
+	}
+	if err := e.Step(ctx, d, a); err != nil || d.Status != "pr_open" || pub.calls != 1 {
+		t.Fatal(err, d.Status)
 	}
 }

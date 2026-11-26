@@ -170,15 +170,18 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 			if !p.Enabled {
 				continue
 			}
-			// The sources only as the request needs them to mention one (@slug): slug, name and
-			// mode; never the URL, the branch or the folders of a repository.
+			// The sources only as the request needs them to mention one (@slug): slug, name, mode
+			// and use; never the URL, the branch, the folders or the path of a repository.
 			sources := []map[string]string{}
 			for _, src := range p.Sources {
-				mode := src.Mode
+				mode, use := src.Mode, src.Use
 				if mode == "" {
 					mode = core.SourceAlways
 				}
-				sources = append(sources, map[string]string{"product_id": src.ProductID, "slug": byID[src.ProductID].Slug, "name": byID[src.ProductID].Name, "mode": mode})
+				if use == "" {
+					use = core.SourceConsult
+				}
+				sources = append(sources, map[string]string{"product_id": src.ProductID, "slug": byID[src.ProductID].Slug, "name": byID[src.ProductID].Name, "mode": mode, "use": use})
 			}
 			out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "enabled": p.Enabled, "slug": p.Slug, "reference_only": p.ReferenceOnly, "sources": sources})
 		}

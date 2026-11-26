@@ -246,7 +246,9 @@ flowchart LR
   datas dos arquivos que a VM já tem (runner.Keeper.Stamps). VMs à espera por imagem
   (Keeper.Warm, chamado a cada Tick) e devolução quando a demanda para (Keeper.Release).
 - **Fontes de consulta:** chegam em C:\w\fontes\<slug>, fora do workspace, empacotadas como
-  ele e uma vez por VM mantida (detalhes em "Fontes de consulta", Entrega na VM Windows).
+  ele e uma vez por VM mantida (detalhes em "Fontes de consulta", Entrega na VM Windows). As
+  de compilação chegam em C:\w\<pasta>, onde `..\<pasta>` do workspace leva, também nos gates
+  (uma vez por VM de rodada de gates e por VM mantida).
 - **Recuperação:** os containers das VMs levam o rótulo da instalação e são removidos
   com os demais; data/vms, data/pool e as pastas de controle (runs/*/vm, runs/*/vm-*) são
   apagados em seguida, com as partes de fontes que estivessem nelas.
@@ -714,7 +716,7 @@ flowchart LR
   conteúdo é responsabilidade de quem envia. O painel avisa para não incluir senhas nem
   dados pessoais desnecessários. Qualquer acesso que lê a demanda baixa o zip.
 
-## Fontes de consulta (decisão 31, fases 1 a 3)
+## Fontes de consulta (decisão 31, fases 1 a 4)
 
 - **Modelo:** core.Product ganha `slug` (único, `^[a-z0-9]+(-[a-z0-9]+)*$`, até 40),
   `reference_only` e `sources` ([]core.Source: product_id, branch, purpose, paths, mode). A
@@ -782,8 +784,9 @@ flowchart LR
   (repoconfig.ReadGuide: `.praxis/fonte.md` do commit congelado, pelo Git, arquivo comum,
   UTF-8, até 256 KB; link ou binário viram aviso). runner.Request.Sources leva a lista;
   runner.Docker monta cada uma em `/fontes/<slug>` com `readonly` (stageMounts), passando
-  pelo mesmo Docker.host das outras montagens. Gates (Docker.Check) não recebem fontes.
-  Nada vai ao workspace: a fonte não entra no patch nem no commit.
+  pelo mesmo Docker.host das outras montagens. Gates (Docker.Check) não recebem fontes de
+  consulta; as de compilação, sim (veja "Compilação"). Nada vai ao workspace: a fonte não
+  entra no patch nem no commit.
 - **Entrega na VM Windows (fase 3, internal/runner/vmsources.go e fontes.ps1):** a VM não
   monta a cópia: o compartilhamento é uma pasta em que o convidado grava, e o agente é
   administrador. Cada fonte vai como o workspace: runner.writeSources lê a cópia
@@ -799,9 +802,9 @@ flowchart LR
   `fonte.<slug>.ready` por fonte e `fontes.ready` no fim. Falha: o slug em `fontes.falha`,
   código 94 antes de qualquer trabalho (runner.sourceFailure põe o slug no erro, só se for
   uma fonte do trabalho). Vale para as quatro etapas, nos dois canais e com ou sem VM
-  mantida; a sessão de gates (gates.go) e o gate avulso não recebem os arquivos (fase 4 usa
-  writeSources para as fontes de compilação). C:\w\fontes fica fora de C:\w\workspace: nada
-  dela entra na lista, na entrega parcial ou no tar de volta do workspace.
+  mantida; a sessão de gates (gates.go) e o gate avulso recebem só as de compilação (fase 4).
+  C:\w\fontes fica fora de C:\w\workspace: nada dela entra na lista, na entrega parcial ou
+  no tar de volta do workspace.
 - **Uma vez por VM:** a VM mantida guarda em poolVM.sources o slug e a gitops.SourceKey de
   cada fonte que tem intacta. runner.WinVM.takeSources esvazia o registro antes do trabalho;
   fonte com a mesma chave vai como `K`, com chave nova (atualizar fontes) ou nova (incluir
@@ -809,8 +812,8 @@ flowchart LR
   mantida (`fontes.verify`), `fontes.ps1 check` compara cada fonte com o inventário e grava
   `fontes.check`; runner.WinVM.holdSources só registra as `ok`. Fonte alterada pelo trabalho
   (agente ou gate) é enviada de novo no seguinte; trabalho sem resposta (estouro, falha)
-  deixa o registro vazio. Gate numa VM mantida mantém e confere as fontes da etapa anterior,
-  sem enviar nada. Código 94 numa VM reaproveitada (pasta em uso, fonte mantida que sumiu)
+  deixa o registro vazio. Gate numa VM mantida mantém e confere as fontes de consulta da
+  etapa anterior, sem enviá-las, e recebe as de compilação que a VM não tiver. Código 94 numa VM reaproveitada (pasta em uso, fonte mantida que sumiu)
   é tratado como o 90 do workspace (runner.syncFailed): a VM é descartada (não entregou o
   workspace) e o trabalho recomeça uma vez numa VM nova, que recebe tudo; numa VM nova o
   código 94 é o erro da etapa. VM nova, VM descartada, PRAXIS_VM_REUSE=off e canal ssh
@@ -854,10 +857,60 @@ flowchart LR
   o evento `sources` com o autor (engine.saveSources). Sem mudança: ErrSourcesUnchanged
   (409) e nada gravado. A rota não fica presa à requisição (context.WithoutCancel).
 - **Painel:** a lista resumida de produtos (sem products.manage) traz em `sources` só
-  product_id, slug, nome e modo de cada fonte, para o autocompletar de `@` nos campos do
+  product_id, slug, nome, modo e uso de cada fonte, para o autocompletar de `@` nos campos do
   pedido (nova demanda e edição no Backlog; só teclado ou mouse, sem biblioteca) e a prévia
   do que a demanda vai receber; nunca URL, branch, pastas ou finalidade.
-- **PR/MR:** forge.sourcesSection lista slug, nome, URL, branch e commit completo.
+- **PR/MR:** forge.sourcesSection lista slug, nome, URL, branch, commit completo e uso
+  (`uso: consulta` ou `uso: compilação, em ../x a partir da raiz do repositório, também nas
+  verificações automáticas`).
+- **Compilação (fase 4):** core.Source ganha `use` (`consult`, padrão, ou `build`) e `path`;
+  core.DemandSource os congela (engine.resolveSources copia do produto congelado). Cadastro
+  (core.validateSources): fonte de compilação exige modo `always` ("quando pedida" deixaria um
+  gate sem ela) e caminho; fonte de consulta não aceita caminho. core.BuildPath normaliza
+  (`\` vira `/`, sem barra final) e confere pelo texto, sem seguir link: começa com `../` e
+  sobe só um nível (nenhum `..` depois), cada pasta `[A-Za-z0-9_][A-Za-z0-9._-]*` sem ponto
+  final nem nome de dispositivo do Windows, até 120 caracteres, e a primeira pasta não é
+  reservada (sem diferenciar maiúsculas): as da plataforma no container (`/workspace`,
+  `/input`, `/out`, `/auth`, `/progress`, `/fontes`, `/opt`, `/tmp`, `/home`) e na VM
+  (C:\w\workspace, input, out, auth, fontes, fontes.estado, robo, claude, alive.cmd,
+  workspace.out.zip), as de rascunho que os prompts sugerem (rascunho, prototipo, atual,
+  homologacao) e as do sistema de um container e do Windows (bin, lib, usr, etc, var,
+  windows, users...). core.CheckBuildPaths recusa duas fontes de compilação no mesmo caminho
+  ou uma dentro da outra. Um nível só porque o workspace fica em `/workspace` (container) e
+  C:\w\workspace (VM): `../x` cai na raiz do container e em C:\w, `../../x` cairia em C:\x.
+  As duas conferências se repetem na entrega (runner.checkBuildPaths no container,
+  runner.writeSources na VM): caminho recusado falha a etapa ou o gate antes de qualquer
+  container ou VM.
+- **Compilação no container:** runner.sourceMounts monta a de compilação em
+  path.Join("/workspace", path) (`../lib-comum` vira `/lib-comum`), `readonly`, no lugar de
+  `/fontes/<slug>`; a raiz do container é somente leitura e o Docker cria o ponto de
+  montagem. Os gates a recebem pelo contexto, como o ambiente de teste:
+  engine.Step faz `runner.WithBuildSources(ctx, sources)` (só as de compilação), e
+  Docker.Check, WinVM.Check, WinVM.OpenGates e o gate da VM mantida leem
+  runner.BuildSourcesFrom. O contrato do Executor não mudou. Gate condicional que não se
+  aplica e gate pulado não mudam (não executam, não recebem nada).
+- **Compilação na VM:** mesma entrega da fase 3, com o destino C:\w\<pasta> (runner.buildGuest)
+  em vez de C:\w\fontes\<slug>: `fontes.list` ganha um terceiro campo (a pasta relativa a
+  C:\w) e a chave da VM mantida vira `SourceKey<tab>caminho` (fonte que mudou de caminho é
+  outra coisa a guardar). No convidado, fontes.ps1 confere a pasta de novo (expressão
+  regular), remove link ou arquivo no caminho de C:\w até a pasta (Clear-Way: `rd` sem `/s`
+  num link, nunca o segue), apaga a pasta inteira e extrai; grava onde ela está em
+  C:\w\fontes.estado\<slug>.dest e, quando a fonte some da lista, muda de caminho ou é
+  reenviada, remove a pasta antiga. `check` dá `changed` também quando há link no caminho ou
+  a pasta não é a registrada. Uma vez por VM: a etapa envia como na fase 3; o gate avulso
+  (VM nova) envia; a sessão de gates de uma rodada envia uma vez, antes do primeiro gate (o
+  fontes.ps1 roda uma vez no job da sessão), e falha de envio vira o erro da sessão
+  (runner.sourceFailure), que o motor trata como sessão perdida; o gate da VM mantida
+  (runner.gateSources) envia a de compilação só se a VM não a tiver com a mesma chave e
+  mantém as de consulta. O tempo de envio aparece como nas outras: run.log da etapa e saída
+  do gate (`lib enviada para C:\w\lib-comum (...)`; a sessão de gates só no log do
+  controlador), "Fases da VM" com `fonte_<slug>`.
+- **Somente leitura e fora do patch:** no container, montagem `readonly`; na VM, como a de
+  consulta (cópia descartável, conferida e recolocada, nada volta). Fica fora do workspace
+  nas duas plataformas, então não entra na lista, no patch nem no commit. O prompt
+  (runner.SourcesSection) dá o caminho absoluto (`/lib-comum`, `C:\w\lib-comum`), o
+  caminho relativo do projeto e diz que os gates a recebem; no Windows, a regra de não gravar
+  cita todas as pastas de fontes.
 - **Limpeza:** gitops.Git.CleanSources apaga cópias e `.tmp-*` que não estão em uso; "em uso"
   é calculado sob a trava de escrita das cópias (nenhuma extração em andamento) por
   engine.cleanSources: fontes de toda demanda não encerrada e de toda demanda com etapa em

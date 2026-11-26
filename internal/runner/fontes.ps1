@@ -8,6 +8,10 @@
 #          outside it, for the check.
 #   check: compares each source of the list with that record and writes fontes.check in the
 #          share: the slug, a tab and "ok" or "changed".
+# A source of compilation has a third field: its folder under C:\w (where the project expects it,
+# ..\<folder> from the workspace) instead of C:\w\fontes\<slug>. The folders down to it must be
+# real folders: a link a job left on the way is removed, never followed. Where each one is stays
+# recorded, so the folder of a source the VM no longer has (or that moved) is removed.
 # A failure writes the slug of the source in fontes.falha and ends with a code other than 0.
 param([string]$mode = 'in', [string]$base = 'C:\w')
 $ErrorActionPreference = 'Stop'
@@ -50,10 +54,53 @@ function Remove-Folder([string]$dir) {
     if ([IO.Directory]::Exists($dir)) { throw ('pasta em uso ou protegida: ' + $dir) }
 }
 
+# The folder of a source of compilation, relative to C:\w: the controller checked it (core.BuildPath).
+$folderPattern = '^[A-Za-z0-9_][A-Za-z0-9._-]*(\\[A-Za-z0-9_][A-Za-z0-9._-]*)*$'
+
+# Where the guest puts the source of a line of the list.
+function Get-Folder($f) {
+    if ($f.Count -lt 3) { return (Join-Path $root $f[1]) }
+    if ($f[2] -notmatch $folderPattern) { throw ('pasta invalida para a fonte: ' + $f[2]) }
+    return (Join-Path $base $f[2])
+}
+
+# The attributes of a path without following it; $null when nothing is there.
+function Get-Attributes([string]$path) {
+    try { return [IO.File]::GetAttributes($path) } catch { return $null }
+}
+
+# Whether every folder from C:\w down to dir is a real folder (no link on the way).
+function Test-Real([string]$dir) {
+    $current = $base
+    foreach ($part in $dir.Substring($base.Length + 1).Split('\')) {
+        $current = Join-Path $current $part
+        $attributes = Get-Attributes $current
+        if ($attributes -eq $null -or ($attributes -band [IO.FileAttributes]::ReparsePoint) -or -not ($attributes -band [IO.FileAttributes]::Directory)) { return $false }
+    }
+    return $true
+}
+
+# Clears the way from C:\w down to dir, dir included: a link (to a folder or a file) is removed,
+# not followed, and so is a file where a folder must be.
+function Clear-Way([string]$dir) {
+    $current = $base
+    foreach ($part in $dir.Substring($base.Length + 1).Split('\')) {
+        $current = Join-Path $current $part
+        $attributes = Get-Attributes $current
+        if ($attributes -eq $null) { continue }
+        if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
+            if ($attributes -band [IO.FileAttributes]::Directory) { & cmd.exe /d /c ('rd "' + $current + '" >nul 2>&1') } else { [IO.File]::Delete($current) }
+            if ((Get-Attributes $current) -ne $null) { throw ('link no caminho da fonte nao removido: ' + $current) }
+        } elseif (-not ($attributes -band [IO.FileAttributes]::Directory)) {
+            [IO.File]::Delete($current)
+        }
+    }
+}
+
 $list = New-Object System.Collections.Generic.List[string[]]
 foreach ($line in [IO.File]::ReadAllLines((Join-Path $share 'fontes.list'), $utf8)) {
     $f = $line.Split($tab)
-    if ($f.Count -eq 2 -and $f[1] -ne '') { $list.Add($f) }
+    if (($f.Count -eq 2 -or $f.Count -eq 3) -and $f[1] -ne '') { $list.Add($f) }
 }
 
 if ($mode -eq 'check') {
@@ -65,9 +112,12 @@ if ($mode -eq 'check') {
             $slug = $f[1]
             $result = 'changed'
             try {
-                $dir = Join-Path $root $slug
+                $dir = Get-Folder $f
                 $record = Join-Path $state ($slug + '.txt')
-                if ([IO.Directory]::Exists($dir) -and [IO.File]::Exists($record)) {
+                $where = Join-Path $state ($slug + '.dest')
+                $moved = $false
+                if ($f.Count -eq 3) { $moved = -not ((Test-Real $dir) -and [IO.File]::Exists($where) -and [IO.File]::ReadAllText($where, $utf8) -eq $dir) }
+                if (-not $moved -and [IO.Directory]::Exists($dir) -and [IO.File]::Exists($record)) {
                     $now = Get-Inventory $dir
                     if ($now -ne '') { $entries += $now.Split("`n").Count }
                     if ($now -ceq [IO.File]::ReadAllText($record, $utf8)) { $result = 'ok' }
@@ -90,11 +140,30 @@ if ($mode -eq 'check') {
 $slug = ''
 try {
     $wanted = @{}
-    foreach ($f in $list) { $wanted[$f[1]] = $true }
+    $consult = @{}
+    $kept = @{}
+    foreach ($f in $list) {
+        $wanted[$f[1]] = $true
+        if ($f.Count -eq 2) { $consult[$f[1]] = $true }
+        if ($f[0] -eq 'K') { $kept[$f[1]] = Get-Folder $f }
+    }
     foreach ($dir in @($root, $state)) { [void][IO.Directory]::CreateDirectory($dir) }
-    # What the VM must not hold: a source the demand no longer has, or anything else in the folder.
+    # A source of compilation the VM must not hold where it is: one the demand no longer has, one
+    # sent again (its folder is replaced) or one that moved. Only a folder under C:\w is removed.
+    foreach ($entry in @(Get-ChildItem -LiteralPath $state -Filter '*.dest' -Force)) {
+        $slug = [IO.Path]::GetFileNameWithoutExtension($entry.Name)
+        $old = [IO.File]::ReadAllText($entry.FullName, $utf8)
+        if ($kept.ContainsKey($slug) -and $kept[$slug] -eq $old) { continue }
+        if ($old.StartsWith($base + '\') -and $old.Substring($base.Length + 1) -match $folderPattern) { Clear-Way $old; Remove-Folder $old }
+        $entry.Delete()
+        $record = Join-Path $state ($slug + '.txt')
+        if ([IO.File]::Exists($record)) { [IO.File]::Delete($record) }
+    }
+    $slug = ''
+    # What the VM must not hold: a source the demand no longer has (or no longer consults here), or
+    # anything else in the folder.
     foreach ($entry in @(Get-ChildItem -LiteralPath $root -Force)) {
-        if (-not $wanted.ContainsKey($entry.Name)) {
+        if (-not $consult.ContainsKey($entry.Name)) {
             if ($entry -is [IO.DirectoryInfo]) { Remove-Folder $entry.FullName } else { $entry.Delete() }
         }
     }
@@ -103,16 +172,19 @@ try {
     }
     foreach ($f in $list) {
         $slug = $f[1]
-        $dir = Join-Path $root $slug
+        $dir = Get-Folder $f
         $record = Join-Path $state ($slug + '.txt')
+        $where = Join-Path $state ($slug + '.dest')
         if ($f[0] -eq 'K') {
             if (-not ([IO.Directory]::Exists($dir) -and [IO.File]::Exists($record))) { throw 'a VM nao tem mais esta fonte' }
+            if ($f.Count -eq 3 -and -not ((Test-Real $dir) -and [IO.File]::Exists($where))) { throw 'a fonte de compilacao nao esta mais no lugar' }
             continue
         }
         if ($f[0] -ne 'S') { throw ('linha invalida na lista de fontes: ' + $f[0]) }
         $watch = [Diagnostics.Stopwatch]::StartNew()
         # The folder is replaced whole: no file of another commit stays.
-        if ([IO.File]::Exists($record)) { [IO.File]::Delete($record) }
+        foreach ($file in @($record, $where)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+        if ($f.Count -eq 3) { Clear-Way $dir }
         Remove-Folder $dir
         [void][IO.Directory]::CreateDirectory($dir)
         $pattern = '^fonte\.' + [regex]::Escape($slug) + '\.\d+\.tar$'
@@ -146,6 +218,7 @@ try {
         if ($failed -gt 0) { throw 'a extracao falhou' }
         $inventory = Get-Inventory $dir
         [IO.File]::WriteAllText($record, $inventory, $utf8)
+        if ($f.Count -eq 3) { [IO.File]::WriteAllText($where, $dir, $utf8) }
         # The copy in the share has served.
         foreach ($part in $parts) { try { $part.Delete() } catch { } }
         $files = 0

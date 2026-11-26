@@ -587,3 +587,47 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     pequeno); corrigido do mesmo jeito (TestWindowsVMWorkspaceExtraction). Não validado numa
     VM real: falha de envio (94) e troca por VM nova, agente de verdade alterando a fonte,
     fontes grandes em várias VMs ao mesmo tempo e o caminho pelo motor e pelo painel.
+    Fase 4 implementada em 2026-11-26: core.Source.Use (`consult`, padrão e valor dos cadastros
+    anteriores, ou `build`) e core.Source.Path, congelados em core.DemandSource (Use, Path;
+    engine.resolveSources copia do produto congelado). core.validateSources: compilação exige
+    modo always (on_demand recusado) e caminho; consulta não aceita caminho. Decidido pelo mais
+    seguro: core.BuildPath aceita só `../pasta[/sub]` (barra invertida vira `/`), um nível
+    acima do workspace e nenhum `..` depois, resolvido pelo texto, nunca seguindo link; cada
+    pasta `[A-Za-z0-9_][A-Za-z0-9._-]*` sem ponto final nem nome de dispositivo do Windows, até
+    120 caracteres; a primeira pasta, sem diferenciar maiúsculas, não é da plataforma
+    (workspace, input, out, output, auth, progress, fontes, fontes.estado, robo, navegador,
+    claude, alive.cmd, workspace.out.zip), de rascunho sugerida nos prompts (rascunho,
+    prototipo, atual, homologacao) nem do sistema (raiz de um Linux, windows, users,
+    programdata). Um nível só porque `../x` cai na raiz do container (workspace em /workspace)
+    e em C:\w da VM; `../../x` cairia em C:\x. core.CheckBuildPaths recusa duas de compilação
+    no mesmo caminho ou uma dentro da outra. As duas conferências se repetem na entrega
+    (runner.checkBuildPaths no container, runner.writeSources na VM), antes de container ou VM.
+    A de compilação fica só no caminho do projeto, não também em /fontes/<slug>. Container:
+    runner.sourceMounts monta em path.Join("/workspace", path) com readonly. Gates: o contrato
+    do Executor não mudou; engine.Step põe as cópias no contexto (runner.WithBuildSources, que
+    guarda só as de compilação) e Docker.Check, WinVM.Check, WinVM.OpenGates e o gate da VM
+    mantida leem runner.BuildSourcesFrom; gate condicional e pulado não mudam. VM: o mesmo
+    envio da fase 3, `fontes.list` com terceiro campo (a pasta sob C:\w, runner.buildGuest),
+    chave da VM mantida `SourceKey<tab>caminho`; fontes.ps1 remove link ou arquivo no caminho
+    de C:\w até a pasta sem segui-lo (Clear-Way), grava o destino em
+    C:\w\fontes.estado\<slug>.dest e remove a pasta antiga quando a fonte sai, muda de caminho
+    ou é reenviada; `check` dá changed com link no caminho. Uma vez por VM: gate avulso (VM
+    nova) envia; sessão de gates de uma rodada envia uma vez antes do primeiro gate, e falha
+    vira erro da sessão (runner.sourceFailure, sessão perdida para o motor); gate da VM mantida
+    (runner.gateSources) envia a de compilação só se a VM não a tiver e mantém as de consulta.
+    Tempo visível como na fase 3 (run.log da etapa, saída do gate "lib enviada para
+    C:\w\lib-comum (...)", "Fases da VM"). Prompt (runner.SourcesSection): caminho absoluto,
+    "Uso: compilação. Fica em ../x a partir do workspace" e que os gates a recebem; no Windows a
+    regra de não gravar cita todas as pastas de fontes. PR (forge.sourcesSection): `uso:
+    consulta` ou `uso: compilação, em ../x ...`. Eventos: "para compilação em ../x". API: a
+    lista resumida de produtos ganha `use` (nunca o caminho). Painel: campos Uso e "Caminho
+    que o projeto espera" no editor de fontes (caminho só na compilação, que força Sempre), card
+    do produto "(compilação em ../x)", prévia "sempre (compilação)" e página/card da demanda
+    "Compilação em ../x: também nas verificações automáticas"; nenhuma rota nova. Validado de
+    verdade (docs/VALIDACAO.md): Docker (TestDockerPipelineInputs, root e uid 1000), navegador
+    (test/fontes-web.sh) e VM real (TestWindowsVMBuildSource). Limites conhecidos: no container
+    a montagem cobre uma pasta de mesmo nome que a imagem do produto tenha na raiz (só os nomes
+    reservados são recusados); saída de compilação gravada dentro da fonte falha no container
+    (EROFS) e, na VM, faz a fonte ser reenviada no trabalho seguinte. Não validado: compilação de
+    verdade (Delphi) usando a fonte, o caminho completo pelo motor e pelo painel com VM, falha
+    de envio (94) numa VM real, várias VMs ao mesmo tempo com fonte grande de compilação.

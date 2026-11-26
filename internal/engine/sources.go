@@ -94,16 +94,21 @@ func (e *Engine) resolveSources(ctx context.Context, list []core.Source) ([]core
 		if err != nil {
 			return nil, fmt.Errorf("fonte de consulta %s (%s, branch %s): %s", slug, p.Name, branch, security.Redact(err.Error(), token))
 		}
-		out = append(out, core.DemandSource{ProductID: p.ID, Slug: slug, Name: p.Name, RepoURL: p.RepoURL, Branch: branch, Commit: sha, Purpose: s.Purpose, Paths: s.Paths, ResolvedAt: core.Now()})
+		out = append(out, core.DemandSource{ProductID: p.ID, Slug: slug, Name: p.Name, RepoURL: p.RepoURL, Branch: branch, Commit: sha, Purpose: s.Purpose, Paths: s.Paths, Use: s.Use, Path: s.Path, ResolvedAt: core.Now()})
 	}
 	return out, nil
 }
 
-// sourcesList describes frozen sources for events: slug and short commit.
+// sourcesList describes frozen sources for events: slug, short commit and, for a source of
+// compilation, where the project finds it.
 func sourcesList(sources []core.DemandSource) string {
 	parts := []string{}
 	for _, s := range sources {
-		parts = append(parts, s.Slug+" @ "+short(s.Commit)+" ("+s.Branch+")")
+		part := s.Slug + " @ " + short(s.Commit) + " (" + s.Branch + ")"
+		if s.Build() {
+			part += " para compilação em " + s.Path
+		}
+		parts = append(parts, part)
 	}
 	return strings.Join(parts, "; ")
 }

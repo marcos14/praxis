@@ -83,6 +83,40 @@ func TestProductSlugReferenceOnlyAndSources(t *testing.T) {
 	}
 }
 
+// Phase 4: the use and the path of a source go in and out of the registration, normalized; a
+// source of compilation "on demand", without a path, at a folder of the platform or at the folder
+// of another one is refused with the reason; the summary list says the use, never the path.
+func TestBuildSourcesInTheRegistration(t *testing.T) {
+	ts, _ := apiFixture(t)
+	code, out := req(t, ts, "POST", "/products", "admin", productWith(t, map[string]any{"name": "Componentes", "slug": "lib", "reference_only": true, "checks": []any{}}), nil)
+	var lib core.Product
+	if json.Unmarshal([]byte(out), &lib); code != 200 {
+		t.Fatal(code, out)
+	}
+	code, out = req(t, ts, "POST", "/products", "admin", productWith(t, map[string]any{"name": "Gestão", "platform": "windows", "vm_image": "win11", "sources": []any{map[string]any{"product_id": lib.ID, "purpose": "Componentes", "use": "build", "path": `..\Componentes\`}}}), nil)
+	var p core.Product
+	if json.Unmarshal([]byte(out), &p); code != 200 || len(p.Sources) != 1 || !p.Sources[0].Build() || p.Sources[0].Path != "../Componentes" || p.Sources[0].Mode != core.SourceAlways {
+		t.Fatal(code, out)
+	}
+	for why, src := range map[string]map[string]any{
+		"sempre entregue":                      {"product_id": lib.ID, "purpose": "x", "use": "build", "path": "../comum", "mode": "on_demand"},
+		"informe o caminho":                    {"product_id": lib.ID, "purpose": "x", "use": "build"},
+		"da plataforma":                        {"product_id": lib.ID, "purpose": "x", "use": "build", "path": "../fontes"},
+		"só um nível":                          {"product_id": lib.ID, "purpose": "x", "use": "build", "path": "../../comum"},
+		"só vale para uma fonte de compilação": {"product_id": lib.ID, "purpose": "x", "path": "../comum"},
+		"uso inválido":                         {"product_id": lib.ID, "purpose": "x", "use": "talvez"},
+	} {
+		code, out := req(t, ts, "POST", "/products", "admin", productWith(t, map[string]any{"name": "Y", "sources": []any{src}}), nil)
+		if code != 400 || !strings.Contains(out, why) {
+			t.Fatal(why, code, out)
+		}
+	}
+	code, out = req(t, ts, "GET", "/products", "requester", "", nil)
+	if code != 200 || !strings.Contains(out, `"use":"build"`) || strings.Contains(out, "../Componentes") {
+		t.Fatal(code, out)
+	}
+}
+
 // Phase 2: the mode of each source goes in and out of the registration and reaches the summary
 // list with slug and name (never the repository); the request mentions sources with @slug in the
 // text or in the structured field; a mention outside the list of the product is refused with the
@@ -113,7 +147,7 @@ func TestMentionsAndModes(t *testing.T) {
 		t.Fatal(web.Sources)
 	}
 	code, out := req(t, ts, "GET", "/products", "requester", "", nil)
-	if code != 200 || !strings.Contains(out, `{"mode":"on_demand","name":"Backend","product_id":"`+api.ID+`","slug":"api"}`) || !strings.Contains(out, `"mode":"always","name":"ERP Desktop"`) || strings.Contains(out, "repo_url") || strings.Contains(out, "purpose") || strings.Contains(out, "example.com") {
+	if code != 200 || !strings.Contains(out, `{"mode":"on_demand","name":"Backend","product_id":"`+api.ID+`","slug":"api","use":"consult"}`) || !strings.Contains(out, `"mode":"always","name":"ERP Desktop"`) || strings.Contains(out, "repo_url") || strings.Contains(out, "purpose") || strings.Contains(out, "example.com") {
 		t.Fatal(code, out)
 	}
 

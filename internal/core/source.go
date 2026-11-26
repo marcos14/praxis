@@ -13,7 +13,8 @@ import (
 // sources: the stages of its demands read them, read-only and outside the workspace, at the
 // commit frozen when the demand leaves the backlog, on both platforms (a container mounts them,
 // a Windows VM receives a copy: runner/vmsources.go). The registration is the allow list: a
-// product only sees the products declared as its sources.
+// product only sees the products declared as its sources. A source of compilation (phase 4) is
+// always delivered, also to the gates, at the path the project expects beside the workspace.
 
 // Limits of the registration of sources.
 const (
@@ -39,6 +40,12 @@ type Source struct {
 	// registrations made before the field) or SourceOnDemand, only when the request mentions it
 	// (@slug) or a human includes it later.
 	Mode string `json:"mode,omitempty"`
+	// Use says what the source is for: SourceConsult (empty means it too) or SourceBuild, a
+	// source the project needs to compile, delivered also to the gates at Path.
+	Use string `json:"use,omitempty"`
+	// Path is where the project expects a source of compilation, relative to the workspace and
+	// outside it (BuildPath: "../lib-comum"). Empty for a source of consultation.
+	Path string `json:"path,omitempty"`
 }
 
 // Modes of a source (decision 31, phase 2).
@@ -47,8 +54,17 @@ const (
 	SourceOnDemand = "on_demand"
 )
 
+// Uses of a source (decision 31, phase 4).
+const (
+	SourceConsult = "consult"
+	SourceBuild   = "build"
+)
+
 // OnDemand reports whether the source reaches a demand only when asked for.
 func (s Source) OnDemand() bool { return s.Mode == SourceOnDemand }
+
+// Build reports whether the project compiles with the source: it goes also to the gates, at Path.
+func (s Source) Build() bool { return s.Use == SourceBuild }
 
 // UndeliveredSources are the "on demand" sources of the product frozen in the demand that are
 // not among its frozen sources: the ones the prompt names only and a human may include.
@@ -87,15 +103,95 @@ type SourceInclusion struct {
 // registration of the source product then (URL, branch) and the commit resolved from it. The
 // stages use only this; a later edit of the registration does not change the demand.
 type DemandSource struct {
-	ProductID  string   `json:"product_id"`
-	Slug       string   `json:"slug"`
-	Name       string   `json:"name"`
-	RepoURL    string   `json:"repo_url"`
-	Branch     string   `json:"branch"`
-	Commit     string   `json:"commit"`
-	Purpose    string   `json:"purpose"`
-	Paths      []string `json:"paths,omitempty"`
-	ResolvedAt string   `json:"resolved_at"`
+	ProductID string   `json:"product_id"`
+	Slug      string   `json:"slug"`
+	Name      string   `json:"name"`
+	RepoURL   string   `json:"repo_url"`
+	Branch    string   `json:"branch"`
+	Commit    string   `json:"commit"`
+	Purpose   string   `json:"purpose"`
+	Paths     []string `json:"paths,omitempty"`
+	// Use and Path as in the registration of the product frozen in the demand (Source).
+	Use        string `json:"use,omitempty"`
+	Path       string `json:"path,omitempty"`
+	ResolvedAt string `json:"resolved_at"`
+}
+
+// Build reports whether the frozen source is one of compilation.
+func (s DemandSource) Build() bool { return s.Use == SourceBuild }
+
+// MaxBuildPath bounds the path of a source of compilation.
+const MaxBuildPath = 120
+
+// buildSegment is one folder of the path of a source of compilation: letters, digits, dot,
+// hyphen and underscore, not starting with a dot or a hyphen. A name both a container and
+// Windows create the same way, which neither the shell nor cmd reads as something else.
+var buildSegment = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+
+// reservedBuild are the folders beside the workspace that a source of compilation can neither be
+// nor be inside: the ones of the platform in a container (/<name>) and in a Windows VM
+// (C:\w\<name>), the system folders of a container and the scratch folders the prompts suggest.
+// Compared without case: Windows does not tell them apart.
+var reservedBuild = map[string]bool{
+	"workspace": true, "workspace.out.zip": true, "input": true, "out": true, "output": true, "auth": true,
+	"progress": true, "fontes": true, "fontes.estado": true, "robo": true, "navegador": true, "claude": true,
+	"alive.cmd": true, "rascunho": true, "prototipo": true, "atual": true, "homologacao": true,
+	"bin": true, "boot": true, "dev": true, "etc": true, "home": true, "lib": true, "lib32": true, "lib64": true,
+	"libx32": true, "media": true, "mnt": true, "opt": true, "proc": true, "root": true, "run": true, "sbin": true,
+	"srv": true, "sys": true, "tmp": true, "usr": true, "var": true,
+	"windows": true, "users": true, "programdata": true,
+}
+
+// windowsDevice matches the names Windows reserves for devices, with or without an extension.
+var windowsDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$`)
+
+// BuildPath normalizes and checks where the project expects a source of compilation: a path
+// relative to the workspace that leaves it by one level ("../lib-comum", "../libs/comum"; a
+// backslash is read as a slash), resolved by its text, never by following a link. It is beside
+// the workspace (in the folder that holds it: the root of a container, C:\w of a VM), never
+// above it, and never one of the folders of the platform or inside one (reservedBuild).
+func BuildPath(raw string) (string, error) {
+	p := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/"), "/")
+	invalid := func(why string) (string, error) {
+		return "", fmt.Errorf("caminho inválido numa fonte de compilação (%s): %s", raw, why)
+	}
+	if p == "" {
+		return invalid("informe o caminho relativo ao workspace, como ../lib-comum")
+	}
+	if len(p) > MaxBuildPath {
+		return invalid(fmt.Sprintf("até %d caracteres", MaxBuildPath))
+	}
+	rest, ok := strings.CutPrefix(p, "../")
+	if !ok {
+		return invalid("deve começar com ../: a fonte fica fora do workspace, ao lado dele")
+	}
+	for i, part := range strings.Split(rest, "/") {
+		switch {
+		case part == "..":
+			return invalid("só um nível acima do workspace: ../pasta")
+		case !buildSegment.MatchString(part) || strings.HasSuffix(part, "."):
+			return invalid("use letras, números, ponto, hífen e sublinhado em cada pasta, sem espaço e sem começar com ponto")
+		case windowsDevice.MatchString(part):
+			return invalid("nome reservado do Windows: " + part)
+		case i == 0 && reservedBuild[strings.ToLower(part)]:
+			return invalid("pasta da plataforma ou do sistema: " + part)
+		}
+	}
+	return p, nil
+}
+
+// CheckBuildPaths checks that no two sources of compilation are at the same folder or one inside
+// the other (without case, as Windows compares). The paths are already normalized (BuildPath).
+func CheckBuildPaths(paths []string) error {
+	for i, a := range paths {
+		for _, b := range paths[i+1:] {
+			x, y := strings.ToLower(a), strings.ToLower(b)
+			if x == y || strings.HasPrefix(x, y+"/") || strings.HasPrefix(y, x+"/") {
+				return fmt.Errorf("duas fontes de compilação no mesmo caminho ou uma dentro da outra: %s e %s", a, b)
+			}
+		}
+	}
+	return nil
 }
 
 // accents maps the accented letters of Portuguese (and the other Latin-1 ones) to ASCII.
@@ -179,6 +275,7 @@ func validateSources(p *Product) error {
 		return fmt.Errorf("cadastre até %d fontes de consulta", MaxSources)
 	}
 	seen := map[string]bool{}
+	var builds []string
 	for i := range p.Sources {
 		s := &p.Sources[i]
 		s.ProductID = strings.TrimSpace(s.ProductID)
@@ -190,6 +287,29 @@ func validateSources(p *Product) error {
 		case SourceAlways, SourceOnDemand:
 		default:
 			return errors.New("modo inválido numa fonte de consulta: use always (sempre) ou on_demand (quando pedida)")
+		}
+		switch s.Use = strings.TrimSpace(s.Use); s.Use {
+		case "":
+			s.Use = SourceConsult
+			fallthrough
+		case SourceConsult:
+			if strings.TrimSpace(s.Path) != "" {
+				return errors.New("o caminho no projeto só vale para uma fonte de compilação; uma fonte de consulta fica na pasta das fontes")
+			}
+			s.Path = ""
+		case SourceBuild:
+			// The gates need it in every demand: "on demand" would leave a build without it.
+			if s.OnDemand() {
+				return errors.New("uma fonte de compilação é sempre entregue: use o modo always (sempre)")
+			}
+			path, err := BuildPath(s.Path)
+			if err != nil {
+				return err
+			}
+			s.Path = path
+			builds = append(builds, path)
+		default:
+			return errors.New("uso inválido numa fonte: use consult (consulta) ou build (compilação)")
 		}
 		if s.ProductID == "" {
 			return errors.New("escolha o produto de cada fonte de consulta")
@@ -225,7 +345,7 @@ func validateSources(p *Product) error {
 			s.Paths = nil
 		}
 	}
-	return nil
+	return CheckBuildPaths(builds)
 }
 
 // CheckSources checks a product against the registration (all the products, the product

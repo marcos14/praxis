@@ -94,6 +94,91 @@ func TestValidateSources(t *testing.T) {
 	}
 }
 
+// Phase 4: a source of compilation is always delivered and sits where the project expects it,
+// one level above the workspace, never at a folder of the platform, of the system or of another
+// source of compilation; a source of consultation has no path.
+func TestValidateBuildSources(t *testing.T) {
+	p := sourceProduct()
+	p.Sources = []Source{{ProductID: "lib", Purpose: "componentes", Use: " build ", Path: ` ..\Libs\Comum\ `}, {ProductID: "erp", Purpose: "consulta"}}
+	if err := ValidateProduct(&p); err != nil {
+		t.Fatal(err)
+	}
+	if s := p.Sources[0]; !s.Build() || s.Path != "../Libs/Comum" || s.Mode != SourceAlways {
+		t.Fatalf("%+v", s)
+	}
+	if s := p.Sources[1]; s.Build() || s.Use != SourceConsult || s.Path != "" {
+		t.Fatalf("%+v", s)
+	}
+	for _, good := range []string{"../lib-comum", "../lib_comum/v1.2", "../workspace2", "../Componentes/Terceiros/x"} {
+		if got, err := BuildPath(good); err != nil || got != good {
+			t.Fatal(good, got, err)
+		}
+	}
+	for bad, why := range map[string]string{
+		"":                 "informe o caminho",
+		"lib-comum":        "deve começar com ../",
+		"./lib":            "deve começar com ../",
+		"/lib-comum":       "deve começar com ../",
+		"C:/w/lib":         "deve começar com ../",
+		"..":               "deve começar com ../",
+		"../":              "deve começar com ../",
+		"../../lib":        "só um nível",
+		"../libs/../x":     "só um nível",
+		"../libs/./x":      "letras, números",
+		"../lib comum":     "letras, números",
+		"../.oculta":       "letras, números",
+		"../-x":            "letras, números",
+		"../lib.":          "letras, números",
+		"../libs//x":       "letras, números",
+		"../lib:x":         "letras, números",
+		"../NUL":           "reservado do Windows",
+		"../libs/com1.txt": "reservado do Windows",
+		"../workspace":     "da plataforma",
+		"../Workspace/x":   "da plataforma",
+		"../fontes":        "da plataforma",
+		"../Fontes/erp":    "da plataforma",
+		"../input":         "da plataforma",
+		"../out":           "da plataforma",
+		"../auth":          "da plataforma",
+		"../progress":      "da plataforma",
+		"../robo":          "da plataforma",
+		"../fontes.estado": "da plataforma",
+		"../usr":           "do sistema",
+		"../lib":           "do sistema",
+		"../tmp/x":         "do sistema",
+		"../Windows":       "do sistema",
+		"../" + strings.Repeat("a", MaxBuildPath): "caracteres",
+	} {
+		if _, err := BuildPath(bad); err == nil || !strings.Contains(err.Error(), why) {
+			t.Fatalf("%q: %v (want %q)", bad, err, why)
+		}
+	}
+	if err := CheckBuildPaths([]string{"../libs/a", "../libs/b", "../libsx"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][]string{{"../comum", "../comum"}, {"../comum", "../COMUM"}, {"../libs", "../libs/comum"}, {"../Libs/Comum/x", "../libs/comum"}} {
+		if CheckBuildPaths(pair) == nil {
+			t.Fatal("overlap accepted:", pair)
+		}
+	}
+	cases := map[string][]Source{
+		"quando pedida":       {{ProductID: "lib", Purpose: "x", Use: SourceBuild, Mode: SourceOnDemand, Path: "../comum"}},
+		"sem caminho":         {{ProductID: "lib", Purpose: "x", Use: SourceBuild}},
+		"caminho inválido":    {{ProductID: "lib", Purpose: "x", Use: SourceBuild, Path: "../../comum"}},
+		"caminho na consulta": {{ProductID: "lib", Purpose: "x", Path: "../comum"}},
+		"uso":                 {{ProductID: "lib", Purpose: "x", Use: "compilar", Path: "../comum"}},
+		"mesmo caminho":       {{ProductID: "lib", Purpose: "x", Use: SourceBuild, Path: "../comum"}, {ProductID: "erp", Purpose: "y", Use: SourceBuild, Path: `..\COMUM`}},
+		"uma dentro da outra": {{ProductID: "lib", Purpose: "x", Use: SourceBuild, Path: "../libs"}, {ProductID: "erp", Purpose: "y", Use: SourceBuild, Path: "../libs/erp"}},
+	}
+	for name, sources := range cases {
+		p := sourceProduct()
+		p.Sources = sources
+		if err := ValidateProduct(&p); err == nil {
+			t.Fatal("accepted:", name)
+		}
+	}
+}
+
 // A reference-only product needs no checks; the rest of the registration stays required,
 // because the controller clones it.
 func TestReferenceOnlyProduct(t *testing.T) {

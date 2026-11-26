@@ -741,6 +741,36 @@ a troca por uma VM nova; o caminho completo pelo motor e pelo painel ("Atualizar
 "Incluir") com VM (os testes chamam o executor com as cópias das fontes); os demais testes
 reais de VM (TestWindowsVMReal, Desktop, Heartbeat, Robo) não foram repetidos.
 
+## Fontes de compilação com Docker, navegador e VM Windows reais (2026-11-26)
+
+Decisão 31, fase 4. Mesmo servidor e mesmo arranjo das duas seções anteriores: Go e Node
+dentro da `praxis-runner:local` com o socket Docker e a pasta de trabalho no mesmo caminho do
+host; `praxis-runner:test` reconstruída (test/fake-cli.mjs passou a ler e tentar gravar cada
+fonte de compilação que o prompt indica); controlador de teste de uma imagem própria do código
+atual, removida depois. A instalação da máquina, a pasta de dados e as imagens não foram
+tocadas; nenhum container ou VM de teste ficou.
+
+| Verificação | Resultado |
+|---|---|
+| TestDockerPipelineInputs ampliado (`PRAXIS_DOCKER_TEST=1 go test ./internal/engine -run TestDockerPipeline -count=1 -v`), controlador root: fonte de consulta erp e fonte de compilação lib em `../lib-comum`; gate novo `Compilar` (`test ! -e /fontes && id -u && cat ../lib-comum/src/comum.pas` e tentativa de `touch` na fonte) | Aprovado (8,6 s; TestDockerPipeline 6,3 s). Nas quatro etapas o harness falso lê `/workspace/../lib-comum` como uid 1000 e a escrita é recusada (EROFS); o prompt traz `- lib (Componentes): /lib-comum` e "Fica em ../lib-comum a partir do workspace"; o gate imprime "1000 unit Comum; escrita recusada no gate" e continua sem `/fontes`; as duas cópias intactas antes da publicação; nada das fontes em `ls-files` nem no diff; cópias removidas depois do PR |
+| O mesmo como uid 1000 | Aprovado (8,4 s), mesma saída do gate |
+| test/fontes-web.sh ampliado (Chromium, controlador em container, porta 18097, `PRAXIS_QA_IMAGE` do código atual) | Aprovado. Além do roteiro das fases 1 e 2: no editor do produto, o caminho só aparece com uso Compilação, que força "Sempre" e desabilita "Quando pedida"; `../fontes` recusado ("pasta da plataforma ou do sistema: fontes"); `..\outro-comum` salvo como `../outro-comum`, modo always; card do produto "outro (compilação em ../outro-comum)"; prévia da nova demanda "sempre (compilação)"; a demanda sai do Backlog, passa pelas quatro etapas e pelo gate `node --test` com a fonte montada e para na publicação (sem credencial Git, esperado) com a fonte congelada `use=build`, `path=../outro-comum`; página da demanda "Compilação em ../outro-comum: também nas verificações automáticas"; nenhum erro de script |
+| TestWindowsVMBuildSource (`PRAXIS_WINVM_TEST=1 PRAXIS_VM_TEST_IMAGE=win11-leve-v2 go test -v ./internal/runner -run '^TestWindowsVMBuildSource$' -count=1 -timeout 60m`), canal session, VM mantida, fonte lib de 52 arquivos (nome com acento) em `../lib-comum` e fonte de consulta erp | Aprovado (13 min 16 s). Etapa 1: "lib enviada para C:\w\lib-comum (52 arquivos", 2,2 s de extração, `..\lib-comum\src\Comum.pas` lido do workspace, erp em C:\w\fontes e lib não, partes fora do compartilhamento, `fonte_lib=2s` nas "Fases da VM mantida". Gate 1 na mesma VM: "lib já estava na VM, no mesmo commit", lê pelo caminho relativo, nada enviado. Gate 2 troca C:\w\lib-comum por uma junção para C:\w\alvo: a conferência do fim diz "lib alterada nesta VM"; etapa 2 reenvia lib (erp mantida), remove a junção sem segui-la (C:\w\alvo\alvo.txt intacto) e a pasta volta real com 52 arquivos. Etapa 3 com o caminho `../libs/comum`: enviada para C:\w\libs\comum, C:\w\lib-comum removida. VM nova (Release) cujo primeiro trabalho é um gate: recebe só lib (nenhuma fonte de consulta). Sessão de gates de uma rodada (VM não mantida): um único envio de lib ("Fontes de consulta para a VM" uma vez, `fonte_lib=12s` nas "Fases da VM"), os dois gates leem `..\lib-comum`, partes fora do compartilhamento, C:\w\fontes.estado só com lib.txt e lib.dest. Em nenhum trabalho a fonte voltou com o workspace. A conferência do fim custou de 0,4 a 1,3 s |
+| `go build ./...`, `go vet ./...`, `go test ./... -count=1 -timeout 15m` e `node --check web/app.js` | Aprovados |
+
+O agente das etapas na VM foi o Claude Code com chave inválida (401, sem consumo); o que o
+convidado tinha foi lido pelo comando de preparo, logo depois do fontes.ps1, e pelos comandos
+dos gates.
+
+Não verificado: uma compilação de verdade (Delphi na imagem `delphi12-v3`) que dependa da
+fonte; uma fonte de compilação grande (a medição de 50 mil arquivos é da fase 3: de 260 a 390 s
+por VM nova, de 5 a 7 s de conferência por trabalho; com a fase 4 esse custo vale também para
+a VM da rodada de gates e para o primeiro trabalho de cada VM mantida); a falha de envio (94)
+numa VM real, inclusive na sessão de gates; o caminho completo pelo motor e pelo painel com
+VM; várias VMs ao mesmo tempo; o canal ssh com fonte de compilação (o envio é o mesmo da
+fase 3, validada nos dois canais); imagem de produto Linux que tenha na raiz uma pasta com o
+nome escolhido (a montagem a cobriria).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

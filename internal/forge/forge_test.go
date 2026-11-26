@@ -160,15 +160,16 @@ func TestPullRequestTextFitsTheProvider(t *testing.T) {
 	}
 }
 
-// The PR/MR records the sources of consultation the stages read, with the full commit of each
-// one; a demand without sources keeps the text it had.
+// The PR/MR records the sources the stages read, with the full commit and the use of each one (a
+// source of compilation with its path); a demand without sources keeps the text it had.
 func TestPullRequestListsSources(t *testing.T) {
 	d := core.Demand{Description: "pedido", CandidateSHA: "abc", Sources: []core.DemandSource{
 		{Slug: "erp", Name: "ERP Desktop", RepoURL: "https://example.com/erp.git", Branch: "main", Commit: "0123456789abcdef0123456789abcdef01234567"},
 		{Slug: "api", Name: "Backend", RepoURL: "https://example.com/api.git", Branch: "release", Commit: "fedcba9876543210fedcba9876543210fedcba98"},
+		{Slug: "lib", Name: "Componentes", RepoURL: "https://example.com/lib.git", Branch: "main", Commit: "1111111111111111111111111111111111111111", Use: core.SourceBuild, Path: "../lib-comum"},
 	}}
 	b := body(d, nil, 0)
-	for _, want := range []string{"Fontes de consulta (somente leitura)", "- erp (ERP Desktop): https://example.com/erp.git, branch main, commit 0123456789abcdef0123456789abcdef01234567", "- api (Backend): https://example.com/api.git, branch release, commit fedcba9876543210fedcba9876543210fedcba98"} {
+	for _, want := range []string{"Fontes de consulta (somente leitura)", "- erp (ERP Desktop): https://example.com/erp.git, branch main, commit 0123456789abcdef0123456789abcdef01234567; uso: consulta", "- api (Backend): https://example.com/api.git, branch release, commit fedcba9876543210fedcba9876543210fedcba98; uso: consulta", "- lib (Componentes): https://example.com/lib.git, branch main, commit 1111111111111111111111111111111111111111; uso: compilação, em ../lib-comum a partir da raiz do repositório, também nas verificações automáticas"} {
 		if !strings.Contains(b, want) {
 			t.Fatalf("missing %q:\n%s", want, b)
 		}

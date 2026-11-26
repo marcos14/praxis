@@ -39,8 +39,8 @@ type Request struct {
 	// Progress is the folder of the working notes of this stage (ProgressDir), which outlives
 	// the run; empty for none.
 	Progress string
-	// Sources are the sources of consultation of the demand (sources.go), mounted read-only
-	// outside the workspace; never handed to the gates.
+	// Sources are the sources of the demand (sources.go), mounted read-only outside the
+	// workspace; the gates receive only the ones of compilation (WithBuildSources).
 	Sources []SourceCopy
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv TestEnv
@@ -208,6 +208,9 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 			return Result{}, err
 		}
 	}
+	if err = checkBuildPaths(r.Sources); err != nil {
+		return Result{}, err
+	}
 	stream, err := newRunStream(root, r.secrets())
 	if err != nil {
 		return Result{}, err
@@ -217,7 +220,7 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 }
 
 // stageMounts are the mounts of the container of a stage: the workspace, the run's folders,
-// the web navigation tool, the progress notes and, read-only, the sources of consultation.
+// the web navigation tool, the progress notes and, read-only, the sources.
 func stageMounts(r Request, in, out, auth, kit string) map[string]string {
 	mounts := map[string]string{"/workspace": r.Workspace, "/input:ro": in, "/out": out, "/auth": auth, navegadorMount + ":ro": kit}
 	if r.Progress != "" {
@@ -256,9 +259,17 @@ func (d *Docker) Check(parent context.Context, demand core.Demand, workspace str
 		vars = append(vars, "PRAXIS_TELA=1")
 		defer d.browserScreen(name, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
 	}
-	err := writeNavegador(kit)
+	// The sources of compilation of the demand, read-only where the project expects them; the
+	// ones of consultation never reach a gate.
+	build := BuildSourcesFrom(ctx)
+	mounts := sourceMounts(build)
+	mounts["/workspace"], mounts[navegadorMount+":ro"] = workspace, kit
+	err := checkBuildPaths(build)
 	if err == nil {
-		err = d.container(ctx, name, demand.Product.RunnerImage, UseLabels(demand.ID, "gate", c.Name, demand.Product.RunnerImage), map[string]string{"/workspace": workspace, navegadorMount + ":ro": kit}, vars, env, []string{"/bin/sh", "-lc", c.Command}, "", stream)
+		err = writeNavegador(kit)
+	}
+	if err == nil {
+		err = d.container(ctx, name, demand.Product.RunnerImage, UseLabels(demand.ID, "gate", c.Name, demand.Product.RunnerImage), mounts, vars, env, []string{"/bin/sh", "-lc", c.Command}, "", stream)
 	}
 	if err != nil && ctx.Err() != nil {
 		err = limitError(parent, ctx, limit, err)

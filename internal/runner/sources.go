@@ -1,14 +1,19 @@
 package runner
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/repoconfig"
+	"path"
 	"strings"
 )
 
 // Sources of consultation (decision 31): other registered products the stages of a demand
-// read, read-only and outside the workspace, at the commit frozen in the demand.
+// read, read-only and outside the workspace, at the commit frozen in the demand. A source of
+// compilation (phase 4) is beside the workspace, where the project expects it, and goes also to
+// the gates.
 
 // SourcesMount is where a Linux container finds the sources: SourcesMount/<slug>.
 const SourcesMount = "/fontes"
@@ -26,22 +31,82 @@ type SourceCopy struct {
 	Guide string
 }
 
-// sourceMounts are the read-only mounts of the sources in a Linux container.
+// sourceMounts are the read-only mounts of the sources in a Linux container: a source of
+// consultation in /fontes/<slug>, one of compilation where its path leads from /workspace.
 func sourceMounts(sources []SourceCopy) map[string]string {
 	mounts := map[string]string{}
 	for _, s := range sources {
-		mounts[SourcesMount+"/"+s.Slug+":ro"] = s.Dir
+		target := SourcesMount + "/" + s.Slug
+		if s.Build() {
+			target = buildMount(s.Path)
+		}
+		mounts[target+":ro"] = s.Dir
 	}
 	return mounts
 }
 
-// sourcePath is the folder of a source as the stage sees it.
-func sourcePath(d core.Demand, slug string) string {
-	if d.Product.Windows() {
-		// A copy the VM receives once (vmsources.go).
-		return sourcesGuest + `\` + slug
+// buildMount is the folder of a container where a source of compilation is: its path (always
+// "../<folder>", core.BuildPath) taken from /workspace, by its text.
+func buildMount(p string) string { return path.Join("/workspace", p) }
+
+// buildGuest is the folder of a Windows VM where a source of compilation is: its path taken from
+// C:\w\workspace, under C:\w.
+func buildGuest(p string) string {
+	return `C:\w\` + strings.ReplaceAll(strings.TrimPrefix(p, "../"), "/", `\`)
+}
+
+// checkBuildPaths checks again, at the delivery, the paths of the sources of compilation: each
+// one as the registration accepts it (core.BuildPath) and none at or inside another.
+func checkBuildPaths(sources []SourceCopy) error {
+	var paths []string
+	for _, s := range sources {
+		if !s.Build() {
+			continue
+		}
+		if p, err := core.BuildPath(s.Path); err != nil || p != s.Path {
+			return fmt.Errorf("fonte de compilação %s: caminho recusado na entrega: %q", s.Slug, s.Path)
+		}
+		paths = append(paths, s.Path)
 	}
-	return SourcesMount + "/" + slug
+	if err := core.CheckBuildPaths(paths); err != nil {
+		return errors.New("fontes de compilação recusadas na entrega: " + err.Error())
+	}
+	return nil
+}
+
+type buildSourcesKey struct{}
+
+// WithBuildSources attaches to the context of a stage its sources of compilation, which the gates
+// of the round receive (Check and OpenGates of the executors read them there, like the test
+// environment). The sources of consultation are left out: a gate never sees them.
+func WithBuildSources(ctx context.Context, sources []SourceCopy) context.Context {
+	var build []SourceCopy
+	for _, s := range sources {
+		if s.Build() {
+			build = append(build, s)
+		}
+	}
+	return context.WithValue(ctx, buildSourcesKey{}, build)
+}
+
+// BuildSourcesFrom returns the sources of compilation attached by WithBuildSources, or nil.
+func BuildSourcesFrom(ctx context.Context) []SourceCopy {
+	sources, _ := ctx.Value(buildSourcesKey{}).([]SourceCopy)
+	return sources
+}
+
+// sourcePath is the folder of a source as the stage sees it.
+func sourcePath(d core.Demand, s core.DemandSource) string {
+	switch {
+	case s.Build() && d.Product.Windows():
+		return buildGuest(s.Path)
+	case s.Build():
+		return buildMount(s.Path)
+	case d.Product.Windows():
+		// A copy the VM receives once (vmsources.go).
+		return sourcesGuest + `\` + s.Slug
+	}
+	return SourcesMount + "/" + s.Slug
 }
 
 // OptionalSource is an "on demand" source of the product the demand did not receive: the
@@ -79,7 +144,10 @@ func SourcesSection(d core.Demand, stage core.Stage, sources []SourceCopy, optio
 		if len(short) > 12 {
 			short = short[:12]
 		}
-		fmt.Fprintf(&b, "\n- %s (%s): %s, branch %s, commit %s.\n  Finalidade: %s\n", s.Slug, s.Name, sourcePath(d, s.Slug), s.Branch, short, s.Purpose)
+		fmt.Fprintf(&b, "\n- %s (%s): %s, branch %s, commit %s.\n  Finalidade: %s\n", s.Slug, s.Name, sourcePath(d, s.DemandSource), s.Branch, short, s.Purpose)
+		if s.Build() {
+			fmt.Fprintf(&b, "  Uso: compilação. Fica em %s a partir do workspace, o caminho que o projeto espera, e as verificações automáticas (gates) a recebem no mesmo caminho e no mesmo commit. Continua somente leitura e fora da entrega.\n", s.Path)
+		}
 		if slug, ok := mentioned[s.ProductID]; ok {
 			if slug != s.Slug {
 				fmt.Fprintf(&b, "  Indicada pelo solicitante no pedido (como @%s).\n", slug)
@@ -110,7 +178,18 @@ func SourcesSection(d core.Demand, stage core.Stage, sources []SourceCopy, optio
 		sourceRules(&b, stage)
 		if d.Product.Windows() {
 			// A VM cannot mount the copy read-only: the rule is the same, the protection is not.
-			fmt.Fprintf(&b, "- Na VM Windows a pasta %s não é protegida contra escrita, mas vale a mesma regra: não grave nela (nem arquivos de compilação ou rascunho; use uma pasta sua fora dela, como C:\\w\\rascunho). Nada do que for gravado ali volta para a demanda, e uma fonte alterada é recolocada como no commit congelado na etapa seguinte.\n", sourcesGuest)
+			folders, consult := []string{}, false
+			for _, s := range sources {
+				if s.Build() {
+					folders = append(folders, buildGuest(s.Path))
+				} else {
+					consult = true
+				}
+			}
+			if consult {
+				folders = append([]string{sourcesGuest}, folders...)
+			}
+			fmt.Fprintf(&b, "- Na VM Windows as pastas das fontes (%s) não são protegidas contra escrita, mas vale a mesma regra: não grave nelas (nem arquivos de compilação ou rascunho; use uma pasta sua fora delas, como C:\\w\\rascunho). Nada do que for gravado ali volta para a demanda, e uma fonte alterada é recolocada como no commit congelado no trabalho seguinte.\n", strings.Join(folders, ", "))
 		}
 	}
 	if len(optional) > 0 {

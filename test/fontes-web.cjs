@@ -203,9 +203,70 @@ let page;
   await wraps('#card-dialog');
   await shot('fontes-card');
 
+  // Phase 4: a source of compilation in the product form. The use shows the path, forces
+  // "always", and a path of the platform is refused with the reason; the card of the product, the
+  // preview of a new demand and the page of a demand that left the Backlog say the use.
+  for(let i=0;i<3&&await page.locator('dialog[open]').count();i++)await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').waitFor({state:'detached'});
+  await page.getByRole('link',{name:'Produtos',exact:true}).click();
+  await page.locator(`[data-edit-product="${id('erp-web')}"]`).click();
+  await page.getByRole('button',{name:'Adicionar fonte'}).click();
+  const row=dialog.locator('.source-row').last();
+  await row.locator('[name=source_product]').selectOption(id('outro'));
+  assert.ok(await row.locator('.source-path').isHidden(),'path shown for a source of consultation');
+  await row.locator('[name=source_mode]').selectOption('on_demand');
+  await row.getByLabel('Uso',{exact:true}).selectOption('build');
+  assert.ok(await row.locator('.source-path').isVisible(),'path hidden for a source of compilation');
+  assert.equal(await row.locator('[name=source_mode]').inputValue(),'always');
+  assert.ok(await row.locator('[name=source_mode] option[value=on_demand]').isDisabled());
+  await row.locator('[name=source_purpose]').fill('Componentes que o build usa');
+  await row.locator('[name=source_path]').fill('../fontes');
+  await shot('fontes-compilacao-cadastro');
+  await page.getByRole('button',{name:'Salvar',exact:true}).click();
+  await page.locator('#form-error').getByText('pasta da plataforma ou do sistema: fontes').waitFor();
+  await row.locator('[name=source_path]').fill('..\\outro-comum');
+  await page.getByRole('button',{name:'Salvar',exact:true}).click();
+  await page.locator('#toast').getByText('Produto salvo.').waitFor();
+  const saved=(await api('/products')).find(p=>p.slug==='erp-web');
+  const build=saved.sources.find(s=>s.product_id===id('outro'));
+  assert.deepEqual([build.use,build.path,build.mode],['build','../outro-comum','always']);
+  await page.locator('.resource-card',{hasText:'ERP Web'}).getByText('outro (compilação em ../outro-comum)').waitFor();
+  // Editing again shows the saved path.
+  await page.locator(`[data-edit-product="${id('erp-web')}"]`).click();
+  assert.equal(await dialog.locator('.source-row').last().locator('[name=source_path]').inputValue(),'../outro-comum');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+
+  await page.getByRole('link',{name:'Demandas',exact:true}).click();
+  await page.getByRole('button',{name:'Nova demanda',exact:true}).first().click();
+  await page.getByLabel('Tipo da demanda',{exact:true}).selectOption('bug');
+  assert.match(await previewRow('outro').innerText(),/sempre \(compilação\)/);
+  await title.fill('Multiplicar valores');
+  await description.fill('Multiplicar dois valores.');
+  await page.getByRole('button',{name:'Enviar para o time'}).click();
+  await dialog.waitFor({state:'hidden'});
+  await page.getByRole('heading',{name:'Multiplicar valores'}).waitFor();
+  const compiled=page.url().split('/').at(-1);
+  for(let i=0;i<120;i++){
+    d=(await api('/demands/'+compiled)).demand;
+    if(d.stage==='publish'&&d.status==='failed')break;
+    await page.waitForTimeout(1000);
+  }
+  assert.equal(d.stage,'publish',d.status+' '+(d.error||''));
+  const frozenBuild=d.sources.find(s=>s.slug==='outro');
+  assert.deepEqual([frozenBuild.use,frozenBuild.path],['build','../outro-comum']);
+  const testing=(await api('/demands/'+compiled)).runs.find(r=>r.stage==='testing');
+  assert.ok(testing.checks.every(c=>c.passed),'gates of the demand with a source of compilation');
+  await page.reload();
+  const buildPanel=page.locator('#sources-panel');
+  await buildPanel.locator('li',{hasText:'Outro sistema'}).getByText('Compilação em ../outro-comum: também nas verificações automáticas').waitFor();
+  await buildPanel.getByText('as de compilação ficam no caminho que o projeto espera').waitFor();
+  await wraps('#sources-panel');
+  await shot('fontes-compilacao-demanda');
+
   assert.deepEqual(errors,[]);
   await browser.close();
-  console.log('PASS: autocompletar do @ (setas, Enter, Tab, Esc, mouse), prévia, menção recusada na criação e na edição, edição no Backlog, inclusão de fonte na página da demanda e no card.');
+  console.log('PASS: autocompletar do @ (setas, Enter, Tab, Esc, mouse), prévia, menção recusada na criação e na edição, edição no Backlog, inclusão de fonte na página da demanda e no card, fonte de compilação no cadastro, no card do produto, na prévia e na página da demanda.');
 })().catch(async e=>{
   console.error(e.stack);
   if(page&&process.env.TELAS)await page.screenshot({path:process.env.TELAS+'/falha.png',fullPage:true}).catch(()=>{});

@@ -43,6 +43,7 @@ type keptTest struct {
 	// sources received (sorted, "-" for a job without the script). failSource makes the
 	// extraction of a source fail.
 	fontes     map[string]string
+	where      map[string]map[string]string // per VM: the folder of each source of compilation
 	extracted  map[string]map[string]string
 	sourceJobs map[string][]string
 	failSource func(vm, slug string) bool
@@ -51,7 +52,7 @@ type keptTest struct {
 func keptVM(t *testing.T) *keptTest {
 	t.Helper()
 	k := &keptTest{WinVM: &WinVM{Root: t.TempDir(), Instance: "test", Channel: ChannelSession, Reuse: true, Boot: time.Minute}, t: t, dropped: map[string]bool{}, disks: map[string]string{}, jobs: map[string][]string{}, gone: map[string][]string{},
-		fontes: map[string]string{}, extracted: map[string]map[string]string{}, sourceJobs: map[string][]string{}}
+		fontes: map[string]string{}, where: map[string]map[string]string{}, extracted: map[string]map[string]string{}, sourceJobs: map[string][]string{}}
 	k.act = func(string, string, string) int { return 0 }
 	k.Launch = func(ctx context.Context, name, image string, share Share) (Guest, func(), error) {
 		if job, _ := os.ReadFile(filepath.Join(share.Root, "session.cmd")); !strings.Contains(string(job), `if exist %R%\job.%N%.go goto run`) {
@@ -62,7 +63,10 @@ func keptVM(t *testing.T) *keptTest {
 		k.mu.Lock()
 		k.boots = append(k.boots, name)
 		k.disks[name] = disk
-		k.fontes[name] = t.TempDir()
+		// The folder that plays C:\w holds C:\w\fontes and the sources of compilation.
+		k.fontes[name] = filepath.Join(t.TempDir(), "fontes")
+		os.MkdirAll(k.fontes[name], 0755)
+		k.where[name] = map[string]string{}
 		k.extracted[name] = map[string]string{}
 		k.mu.Unlock()
 		go k.serve(name, share.Root, disk, stop)

@@ -1310,13 +1310,14 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		return err
 	}
-	// The sources of consultation go to the four stages, never to the gates.
+	// The sources go to the four stages; the gates receive only the ones of compilation.
 	sources, err := e.sourceCopies(ctx, d)
 	if err != nil {
 		return err
 	}
-	// The stage and, in testing, the gates receive the test environment through the context.
-	ctx = runner.WithTestEnv(ctx, env)
+	// The stage and, in testing, the gates receive the test environment and the sources of
+	// compilation through the context.
+	ctx = runner.WithBuildSources(runner.WithTestEnv(ctx, env), sources)
 	// The working notes of this stage outlive the run: an interrupted stage continues from them.
 	progress := runner.ProgressDir(e.Root, *d)
 	if err = os.MkdirAll(progress, 0700); err != nil {

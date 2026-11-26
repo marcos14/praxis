@@ -157,15 +157,20 @@ func body(d core.Demand, runs []core.Run, max int) string {
 	return b + footer
 }
 
-// sourcesSection records the sources of consultation the stages read, with the commit of each
-// one (decision 31): whoever merges knows which version of the other products was consulted.
+// sourcesSection records the sources the stages read, with the commit and the use of each one
+// (decision 31): whoever merges knows which version of the other products was consulted, and
+// which one the build of the gates needed, at which path.
 func sourcesSection(d core.Demand) string {
 	if len(d.Sources) == 0 {
 		return ""
 	}
 	b := "\n\nFontes de consulta (somente leitura)\n"
 	for _, s := range d.Sources {
-		b += fmt.Sprintf("\n- %s (%s): %s, branch %s, commit %s", s.Slug, s.Name, s.RepoURL, s.Branch, s.Commit)
+		use := "consulta"
+		if s.Build() {
+			use = "compilação, em " + s.Path + " a partir da raiz do repositório, também nas verificações automáticas"
+		}
+		b += fmt.Sprintf("\n- %s (%s): %s, branch %s, commit %s; uso: %s", s.Slug, s.Name, s.RepoURL, s.Branch, s.Commit, use)
 	}
 	return b
 }

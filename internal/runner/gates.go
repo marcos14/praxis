@@ -119,6 +119,16 @@ func (w *WinVM) OpenGates(ctx context.Context, demand core.Demand, workspace str
 	if err == nil {
 		err = sendWorkspace(ctx, s.control, workspace)
 	}
+	// The sources of compilation go once to the VM of the round, before the first gate, where the
+	// project expects them; the sources of consultation never reach a gate.
+	build := stageSources(BuildSourcesFrom(ctx))
+	if err == nil {
+		var sent []sourceSent
+		if sent, err = writeSources(ctx, s.control, build, nil, false); err == nil {
+			// In the log of the controller: the preparation is not the output of any gate.
+			reportSources(io.Discard, s.name, sent)
+		}
+	}
 	if err != nil {
 		os.RemoveAll(s.control)
 		return nil, err
@@ -128,7 +138,7 @@ func (w *WinVM) OpenGates(ctx context.Context, demand core.Demand, workspace str
 	share := Share{Root: s.control, Mounts: map[string]string{"workspace": workspace}, Labels: UseLabels(demand.ID, "gate", "verificações", demand.Product.VMImage)}
 	go func() {
 		// What the job prints outside the gates (the preparation) is not of any gate.
-		s.err = w.run(job, s.name, demand.Product.VMImage, share, 0, io.Discard)
+		s.err = sourceFailure(s.control, build, w.run(job, s.name, demand.Product.VMImage, share, 0, io.Discard))
 		close(s.done)
 	}()
 	return s, nil

@@ -993,3 +993,135 @@ func TestWindowsVMWorkspaceExtraction(t *testing.T) {
 		t.Fatalf("%d gates of the kept VM failed to take a small workspace", failed)
 	}
 }
+
+// lookBuild is the setup command of the stages of the test of sources of compilation: it runs in
+// the job right after fontes.ps1, in C:\w\workspace, and tells where the source is, what the
+// project reads from its path, whether the folder is a link and whether a part is left in the share.
+const lookBuild = `echo == compilacao na VM
+if exist C:\w\lib-comum (echo LIB PRESENTE) else (echo LIB AUSENTE)
+if exist C:\w\libs\comum\src\Comum.pas echo LIBS PRESENTE
+if exist ..\lib-comum\src\Comum.pas for /f "usebackq delims=" %%L in ("..\lib-comum\src\Comum.pas") do echo COMUM=%%L
+if exist C:\w\fontes\lib echo LIB EM FONTES
+if exist C:\w\fontes\erp echo ERP EM FONTES
+for /f %%N in ('dir /s /b /a-d C:\w\lib-comum 2^>nul ^| find /c /v ""') do echo LIB: %%N arquivos
+fsutil reparsepoint query C:\w\lib-comum >nul 2>&1 && echo LIB E LINK
+if exist C:\w\alvo\alvo.txt echo ALVO INTACTO
+if exist %S%\fonte.*.tar (echo PARTES NO COMPARTILHAMENTO) else (echo SEM PARTES NO COMPARTILHAMENTO)`
+
+// buildGate runs one gate of the test of sources of compilation in w, with the sources of
+// compilation of the demand in the context, and returns its output. Nothing of a source may come
+// back with the workspace of the gate.
+func buildGate(t *testing.T, w *WinVM, root string, demand core.Demand, id, command string, sources ...SourceCopy) string {
+	t.Helper()
+	gates := filepath.Join(root, "runs", id, "gates")
+	gitInit(t, gates)
+	start := time.Now()
+	res, err := w.Check(WithBuildSources(context.Background(), sources), demand, gates, core.Check{Name: id, Kind: "build", TimeoutSeconds: 900, Command: command}, nil)
+	t.Logf("%s (%s): %v\n%s", id, time.Since(start).Round(time.Second), err, res.Output)
+	if err != nil || !res.Passed {
+		t.Fatal(id + ": gate failed")
+	}
+	noBuildSource(t, id, gates)
+	return res.Output
+}
+
+// noBuildSource fails when a file of the source of compilation came back with a workspace.
+func noBuildSource(t *testing.T, id, workspace string) {
+	t.Helper()
+	filepath.WalkDir(workspace, func(p string, d os.DirEntry, err error) error {
+		if err == nil && (d.Name() == "Comum.pas" || d.Name() == "lib-comum" || d.Name() == "módulo único.pas") {
+			t.Fatal(id + ": the source of compilation came back with the workspace: " + p)
+		}
+		return nil
+	})
+}
+
+// Sources of compilation in real VMs (decision 31, phase 4). A kept VM: the stage receives the
+// source at C:\w\lib-comum, where ..\lib-comum of the workspace leads, and not in C:\w\fontes; a
+// gate of the same VM keeps it; a gate that turns the folder into a junction makes the next stage
+// receive it again, without following the junction; a new path moves it; a new VM receives it in
+// its first gate, without the sources of consultation. The gates of a round in one VM receive it
+// once. Nothing of it comes back with a workspace.
+//
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=D:/Windows_vm PRAXIS_VM_TEST_IMAGE=<imagem com agente de sessão>
+//	go test -v ./internal/runner -run '^TestWindowsVMBuildSource$' -count=1 -timeout 60m
+func TestWindowsVMBuildSource(t *testing.T) {
+	if os.Getenv("PRAXIS_WINVM_TEST") != "1" {
+		t.Skip("explicit Windows VM integration test; needs an image with the session agent")
+	}
+	w, root := realVM(t)
+	w.Channel, w.Reuse = ChannelSession, true
+	removeTestVMs(t, w)
+	files := map[string]string{"src/Comum.pas": "unit Comum;\r\n", "src/módulo único.pas": "unit Unico;\r\n"}
+	for i := 0; i < 50; i++ {
+		files[fmt.Sprintf("src/comp/c%02d.pas", i)] = strings.Repeat("y", i*41)
+	}
+	lib := buildCopy(t, "lib", "l1", "../lib-comum", files)
+	moved := lib
+	moved.Path = "../libs/comum"
+	erp := sourceCopy(t, "erp", "c1", map[string]string{"leia me.txt": "original"})
+	demand := core.Demand{ID: "compilacao-" + core.ID()[:8], Product: core.Product{Platform: "windows", VMImage: os.Getenv("PRAXIS_VM_TEST_IMAGE")}}
+	defer w.Release(demand.ID)
+	readLib := `type ..\lib-comum\src\Comum.pas` + "\n" + `if exist C:\w\fontes\lib exit /b 5` + "\n" + `echo gravado>..\lib-comum\gravado-pelo-gate.txt` + "\n" + `del ..\lib-comum\gravado-pelo-gate.txt`
+
+	// The stage: the source of compilation where the project expects it, the one of consultation
+	// in C:\w\fontes, the parts gone from the share.
+	log := sourceStage(t, w, root, demand, "r1", lookBuild, erp, lib)
+	mustContain(t, "r1", log, `lib enviada para C:\w\lib-comum (52 arquivos`, `Fonte de consulta lib: 52 arquivos em C:\w\lib-comum`, "LIB PRESENTE", "COMUM=unit Comum;", "ERP EM FONTES", "LIB: 52 arquivos", "SEM PARTES NO COMPARTILHAMENTO", "Conferencia das fontes de consulta: 2 fonte(s)")
+	mustNotContain(t, "r1", log, "LIB EM FONTES", "LIB E LINK")
+	noBuildSource(t, "r1", filepath.Join(root, "runs", "r1", "workspace"))
+
+	// A gate of the kept VM keeps it, reads it through ..\lib-comum, and the write it makes and
+	// undoes leaves the folder as extracted.
+	out := buildGate(t, w, root, demand, "g1", readLib, erp, lib)
+	mustContain(t, "g1", out, "lib já estava na VM, no mesmo commit", "unit Comum;")
+	mustNotContain(t, "g1", out, "lib enviada")
+
+	// A gate that turns the folder into a junction to another folder: the next stage removes the
+	// junction (the target stays) and receives the source again, as a real folder.
+	buildGate(t, w, root, demand, "g2", `mkdir C:\w\alvo 2>nul`+"\n"+`echo alvo>C:\w\alvo\alvo.txt`+"\n"+`rd /s /q C:\w\lib-comum`+"\n"+`mklink /J C:\w\lib-comum C:\w\alvo`, erp, lib)
+	log = sourceStage(t, w, root, demand, "r2", lookBuild, erp, lib)
+	mustContain(t, "r2", log, `lib enviada para C:\w\lib-comum (52 arquivos`, "erp já estava na VM", "COMUM=unit Comum;", "LIB: 52 arquivos", "ALVO INTACTO")
+	mustNotContain(t, "r2", log, "LIB E LINK")
+
+	// A new path: the source moves, the old folder goes.
+	log = sourceStage(t, w, root, demand, "r3", lookBuild, erp, moved)
+	mustContain(t, "r3", log, `lib enviada para C:\w\libs\comum (52 arquivos`, "LIB AUSENTE", "LIBS PRESENTE", "erp já estava na VM")
+
+	// A new VM: its first job is a gate, which receives the source of compilation and nothing else.
+	w.Release(demand.ID)
+	out = buildGate(t, w, root, demand, "g3", `type ..\libs\comum\src\Comum.pas`+"\n"+`if exist C:\w\fontes\erp exit /b 6`, erp, moved)
+	mustContain(t, "g3", out, `lib enviada para C:\w\libs\comum (52 arquivos`, "unit Comum;")
+	mustNotContain(t, "g3", out, "erp")
+
+	// The gates of a round in one VM (no kept VM): the source goes once, before the first gate.
+	round, roundRoot := realVM(t)
+	round.Channel = ChannelSession
+	removeTestVMs(t, round)
+	gates := filepath.Join(roundRoot, "runs", "s1", "gates")
+	gitInit(t, gates)
+	d := demand
+	d.Product.Checks = []core.Check{
+		{Name: "primeira", Kind: "build", TimeoutSeconds: 900, Command: readLib + "\n" + `if exist %S%\fonte.*.tar exit /b 8`},
+		{Name: "segunda", Kind: "unit", TimeoutSeconds: 900, Command: readLib + "\n" + `dir /b C:\w\fontes.estado`},
+	}
+	ctx := WithBuildSources(context.Background(), []SourceCopy{erp, lib})
+	start := time.Now()
+	session, err := round.OpenGates(ctx, d, gates)
+	if err != nil || session == nil {
+		t.Fatal(session, err)
+	}
+	defer session.Close()
+	for _, c := range d.Product.Checks {
+		res, err := session.Check(ctx, c, nil)
+		t.Logf("sessão %s (%s desde a abertura): %v\n%s", c.Name, time.Since(start).Round(time.Second), err, res.Output)
+		if err != nil || !res.Passed || !strings.Contains(res.Output, "unit Comum;") {
+			t.Fatal(c.Name + ": gate of the round without the source of compilation")
+		}
+		if c.Name == "segunda" {
+			mustContain(t, "segunda", res.Output, "lib.dest", "lib.txt")
+			mustNotContain(t, "segunda", res.Output, "erp")
+		}
+	}
+	noBuildSource(t, "s1", gates)
+}

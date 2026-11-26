@@ -876,9 +876,18 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 		}
 	}
 	stream := NewStream(TestEnvFrom(ctx).Values(), live)
+	// The sources of compilation of the demand, where the project expects them; the VM of this
+	// gate is new, so it receives them whole.
+	build := stageSources(BuildSourcesFrom(ctx))
+	if err == nil {
+		var sent []sourceSent
+		if sent, err = writeSources(ctx, control, build, nil, false); err == nil {
+			reportSources(stream, "praxis-"+w.Instance+"-vm-check-"+id, sent)
+		}
+	}
 	if err == nil {
 		defer w.watchScreen("praxis-"+w.Instance+"-vm-check-"+id, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
-		err = w.run(ctx, "praxis-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}, Labels: UseLabels(demand.ID, "gate", c.Name, demand.Product.VMImage)}, time.Duration(c.TimeoutSeconds)*time.Second, stream)
+		err = sourceFailure(control, build, w.run(ctx, "praxis-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}, Labels: UseLabels(demand.ID, "gate", c.Name, demand.Product.VMImage)}, time.Duration(c.TimeoutSeconds)*time.Second, stream))
 		if back := returnWorkspace(control, workspace); back != nil && err == nil {
 			err = back
 		}

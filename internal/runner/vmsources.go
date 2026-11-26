@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -35,11 +36,17 @@ import (
 // of each job of a kept VM the guest compares every source with what it had right after the
 // extraction (names, sizes and times); a source the job changed is forgotten by the controller,
 // and the next job sends it again. The record only grows after the guest confirmed it.
+//
+// A source of compilation (phase 4) travels the same way to the folder its path leads to from
+// C:\w\workspace (C:\w\<folder>), and goes also to the gates: once to the VM of a round of
+// gates, and to a kept VM only when it does not hold it. Its key carries the path, so a source
+// that moved is sent again; the guest records where each one is and removes the folder of the
+// one the VM no longer has.
 
 const (
 	sourcesGuest   = `C:\w\fontes`      // where the guest finds each source: sourcesGuest\<slug>
 	sourcePart     = "fonte.%s.%%d.tar" // parts of one source in the share (slug, then part)
-	sourcesList    = "fontes.list"      // the sources the VM must hold: S (send) or K (keep), and the slug
+	sourcesList    = "fontes.list"      // the sources the VM must hold: S (send) or K (keep), the slug and, for one of compilation, its folder under C:\w
 	sourcesScript  = "fontes.ps1"       // puts the sources in place and checks them
 	sourcesReady   = "fontes.ready"     // written by the guest once every source is in place
 	sourceReady    = "fonte.%s.ready"   // written by the guest once that source is in place
@@ -58,26 +65,61 @@ type vmSource struct {
 	// dir is the shared extracted copy on the controller, read to build the parts; empty for a
 	// source the VM keeps from an earlier job and that this job cannot send (a gate's).
 	dir string
+	// path is where the project expects a source of compilation ("../lib-comum"); empty for one
+	// of consultation, which goes to C:\w\fontes\<slug>.
+	path string
 }
 
-// stageSources are the sources of a stage, as a VM job needs them.
+// stageSources are the sources of a stage, as a VM job needs them. The key of a source of
+// compilation carries its path after a tab: the same copy elsewhere is another thing to hold.
 func stageSources(sources []SourceCopy) []vmSource {
 	out := make([]vmSource, 0, len(sources))
 	for _, s := range sources {
-		out = append(out, vmSource{slug: s.Slug, key: gitops.SourceKey(s.DemandSource), dir: s.Dir})
+		v := vmSource{slug: s.Slug, key: gitops.SourceKey(s.DemandSource), dir: s.Dir}
+		if s.Build() {
+			v.path = s.Path
+			v.key += "\t" + s.Path
+		}
+		out = append(out, v)
 	}
 	return out
 }
 
-// keptSources are the sources a kept VM already has, for a job that does not receive sources (a
-// gate, until phase 4): the VM keeps them and checks them at the end.
+// keptSources are the sources a kept VM already has, for a job that does not send them (the
+// sources of consultation, to a gate): the VM keeps them and checks them at the end.
 func keptSources(had map[string]string) []vmSource {
 	out := make([]vmSource, 0, len(had))
 	for slug, key := range had {
-		out = append(out, vmSource{slug: slug, key: key})
+		_, path, _ := strings.Cut(key, "\t")
+		out = append(out, vmSource{slug: slug, key: key, path: path})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].slug < out[j].slug })
 	return out
+}
+
+// gateSources are the sources of a gate of a kept VM: its sources of compilation, sent when the
+// VM does not hold them, and the other sources the VM already has, kept.
+func gateSources(build []SourceCopy, had map[string]string) []vmSource {
+	want := stageSources(build)
+	sent := map[string]bool{}
+	for _, s := range want {
+		sent[s.slug] = true
+	}
+	for _, s := range keptSources(had) {
+		if !sent[s.slug] {
+			want = append(want, s)
+		}
+	}
+	return want
+}
+
+// guestFolder is where the guest puts a source: C:\w\fontes\<slug>, or for one of compilation
+// the folder of its path (buildGuest).
+func (s vmSource) guestFolder() string {
+	if s.path != "" {
+		return buildGuest(s.path)
+	}
+	return sourcesGuest + `\` + s.slug
 }
 
 // sourceSent is what one job did with one source, for the log.
@@ -87,6 +129,7 @@ type sourceSent struct {
 	removed bool // the VM had it and the job does not: the guest removes it
 	sent    packed
 	took    time.Duration // to build the parts on the controller
+	to      string        // the folder of a source of compilation; empty: C:\w\fontes\<slug>
 }
 
 // writeSources puts in the share of a job what makes C:\w\fontes of the VM hold exactly want:
@@ -102,14 +145,27 @@ func writeSources(ctx context.Context, share string, want []vmSource, had map[st
 	var list bytes.Buffer
 	var done []sourceSent
 	seen := map[string]bool{}
+	var paths []string
 	for _, s := range want {
 		// The slug names a folder of the guest and files of the share.
 		if err := core.ValidateSlug(s.slug); err != nil || seen[s.slug] {
 			return nil, fmt.Errorf("fonte de consulta com identificador inválido ou repetido para a VM: %q", s.slug)
 		}
 		seen[s.slug] = true
+		// The folder of a source of compilation, checked again at the delivery (core.BuildPath).
+		line := "\t" + s.slug
+		if s.path != "" {
+			if p, err := core.BuildPath(s.path); err != nil || p != s.path {
+				return nil, fmt.Errorf("fonte de compilação %s: caminho recusado na entrega: %q", s.slug, s.path)
+			}
+			paths = append(paths, s.path)
+			line += "\t" + strings.TrimPrefix(s.guestFolder(), `C:\w\`)
+		}
+		if err := core.CheckBuildPaths(paths); err != nil {
+			return nil, errors.New("fontes de compilação recusadas na entrega: " + err.Error())
+		}
 		if had[s.slug] == s.key {
-			fmt.Fprintf(&list, "K\t%s\r\n", s.slug)
+			fmt.Fprintf(&list, "K%s\r\n", line)
 			done = append(done, sourceSent{slug: s.slug, kept: true})
 			continue
 		}
@@ -121,8 +177,12 @@ func writeSources(ctx context.Context, share string, want []vmSource, had map[st
 		if err != nil {
 			return nil, fmt.Errorf("empacotar a fonte de consulta %s para a VM: %w", s.slug, err)
 		}
-		fmt.Fprintf(&list, "S\t%s\r\n", s.slug)
-		done = append(done, sourceSent{slug: s.slug, sent: sent, took: time.Since(started)})
+		fmt.Fprintf(&list, "S%s\r\n", line)
+		sentSource := sourceSent{slug: s.slug, sent: sent, took: time.Since(started)}
+		if s.path != "" {
+			sentSource.to = s.guestFolder()
+		}
+		done = append(done, sentSource)
 	}
 	for _, s := range keptSources(had) {
 		if !seen[s.slug] {
@@ -159,7 +219,11 @@ func reportSources(out io.Writer, vm string, done []sourceSent) {
 			fields = append(fields, s.slug, "mantida")
 		default:
 			took := s.took.Round(100 * time.Millisecond)
-			parts = append(parts, fmt.Sprintf("%s enviada (%d arquivos, %.1f MB, empacotada em %s)", s.slug, s.sent.files, float64(s.sent.bytes)/(1<<20), took))
+			where := ""
+			if s.to != "" {
+				where = " para " + s.to
+			}
+			parts = append(parts, fmt.Sprintf("%s enviada%s (%d arquivos, %.1f MB, empacotada em %s)", s.slug, where, s.sent.files, float64(s.sent.bytes)/(1<<20), took))
 			fields = append(fields, s.slug, fmt.Sprintf("enviada: %d arquivos, %d bytes, empacotada em %s", s.sent.files, s.sent.bytes, took))
 		}
 	}

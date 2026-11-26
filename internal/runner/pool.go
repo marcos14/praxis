@@ -144,8 +144,8 @@ type poolVM struct {
 	guest             Guest
 	cancel            context.CancelFunc
 	files             map[string]fileState
-	// sources are the sources of consultation the VM holds intact in C:\w\fontes, by slug, with
-	// the gitops.SourceKey of each (vmsources.go).
+	// sources are the sources the VM holds intact (in C:\w\fontes, or where the project expects
+	// one of compilation), by slug, with the key of each (stageSources, vmsources.go).
 	sources map[string]string
 }
 
@@ -831,15 +831,20 @@ func (w *WinVM) checkOnce(ctx context.Context, d core.Demand, workspace string, 
 	if err == nil {
 		err = w.syncIn(ctx, v, job, d, workspace, false)
 	}
-	// A gate receives no source (decision 31, phase 4 delivers the ones of compilation): the VM
-	// keeps the ones of the stage before, and they are checked at the end like after a stage.
-	had := w.takeSources(v)
-	sources := keptSources(had)
+	// A gate receives the sources of compilation, sent only when the VM does not hold them; it
+	// keeps the sources of consultation of the stage before, without receiving them. All are
+	// checked at the end like after a stage.
+	had, build := w.takeSources(v), BuildSourcesFrom(ctx)
+	sources := gateSources(build, had)
+	var sent []sourceSent
 	if err == nil {
-		_, err = writeSources(ctx, job, sources, had, true)
+		sent, err = writeSources(ctx, job, sources, had, true)
 	}
 	if err != nil {
 		return reused, err
+	}
+	if len(build) > 0 {
+		reportSources(stream, v.name, sent)
 	}
 	defer w.watchScreen(v.name, ScreenInfo{DemandID: d.ID, Kind: "gate", Gate: c.Name})()
 	began := time.Now()

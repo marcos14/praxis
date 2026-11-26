@@ -241,7 +241,7 @@ function demandsView(){
 }
 function productsView(){
   $('#content').innerHTML=head('Produtos','O contexto e as regras de trabalho de cada produto.',`<button class="btn primary" id="new-product">${icon('plus')}Cadastrar produto</button>`)+
-  (state.products.length?`<div class="cards">${state.products.map(p=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('box')}</span><div><h3>${esc(p.name)}</h3><span class="small muted">${p.enabled?'Ativo':'Inativo'} · ${esc(p.provider)} · <span class="mono">${esc(p.slug||'')}</span>${p.reference_only?' · Só referência':''}</span></div><button class="btn small" data-edit-product="${p.id}">Editar</button></div><p>${esc(p.description||'Nenhuma descrição adicionada.')}</p><div class="resource-data"><div><span>Branch de origem</span><strong class="mono">${esc(p.base_branch)}</strong></div><div><span>Destino do PR / MR</span><strong class="mono">${esc(p.target_branch)}</strong></div>${p.reference_only?'<div><span>Demandas</span><strong>Não recebe: serve de fonte de consulta</strong></div>':`<div><span>Demandas simultâneas</span><strong>${p.max_concurrent}</strong></div><div><span>Verificações obrigatórias</span><strong>${(p.checks||[]).length}</strong></div>`}<div><span>Fontes de consulta</span><strong>${p.sources?.length?esc(p.sources.map(s=>(state.products.find(x=>x.id===s.product_id)?.slug||'produto removido')+(s.mode==='on_demand'?' (quando pedida)':'')).join(', ')):'Nenhuma'}</strong></div><div><span>Avisos no Google Chat</span><strong>${p.notify_webhook_id?'Webhook do produto':'Webhook da instalação, se houver'}</strong></div></div></article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('box')}</div><h3>Qual produto vamos evoluir?</h3><p>Cadastre o repositório, as branches e os comandos que confirmam a qualidade de uma entrega.</p></div></section>`);
+  (state.products.length?`<div class="cards">${state.products.map(p=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('box')}</span><div><h3>${esc(p.name)}</h3><span class="small muted">${p.enabled?'Ativo':'Inativo'} · ${esc(p.provider)} · <span class="mono">${esc(p.slug||'')}</span>${p.reference_only?' · Só referência':''}</span></div><button class="btn small" data-edit-product="${p.id}">Editar</button></div><p>${esc(p.description||'Nenhuma descrição adicionada.')}</p><div class="resource-data"><div><span>Branch de origem</span><strong class="mono">${esc(p.base_branch)}</strong></div><div><span>Destino do PR / MR</span><strong class="mono">${esc(p.target_branch)}</strong></div>${p.reference_only?'<div><span>Demandas</span><strong>Não recebe: serve de fonte de consulta</strong></div>':`<div><span>Demandas simultâneas</span><strong>${p.max_concurrent}</strong></div><div><span>Verificações obrigatórias</span><strong>${(p.checks||[]).length}</strong></div>`}<div><span>Fontes de consulta</span><strong>${p.sources?.length?esc(p.sources.map(s=>(state.products.find(x=>x.id===s.product_id)?.slug||'produto removido')+(s.use==='build'?` (compilação em ${s.path})`:s.mode==='on_demand'?' (quando pedida)':'')).join(', ')):'Nenhuma'}</strong></div><div><span>Avisos no Google Chat</span><strong>${p.notify_webhook_id?'Webhook do produto':'Webhook da instalação, se houver'}</strong></div></div></article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('box')}</div><h3>Qual produto vamos evoluir?</h3><p>Cadastre o repositório, as branches e os comandos que confirmam a qualidade de uma entrega.</p></div></section>`);
   $('#new-product').onclick=()=>productForm();$$('[data-edit-product]').forEach(b=>b.onclick=()=>productForm(state.products.find(p=>p.id===b.dataset.editProduct)));
 }
 function agentsView(){
@@ -579,10 +579,20 @@ function envRow(name=''){
 }
 // Source of consultation (decision 31): another registered product the stages read, read-only.
 // The branch is optional (empty: the target branch of the source); the folders limit the copy.
+// A source of compilation (phase 4) is always delivered, also to the gates, at the path the project
+// expects (relative to the workspace, outside it): the path field shows only for it.
 function sourceRow(s={},selfID=''){
   const others=state.products.filter(x=>x.id!==selfID).map(x=>[x.id,`${x.name}${x.slug?' ('+x.slug+')':''}${x.reference_only?' · só referência':''}`]);
   if(s.product_id&&!others.some(([id])=>id===s.product_id))others.push([s.product_id,'Produto removido do cadastro']);
-  return `<div class="source-row check-row"><div class="form-grid">${select('Produto fonte','source_product',[['','Escolha um produto'],...others],s.product_id||'')}${field('Branch (vazio: destino da fonte)','source_branch',s.branch||'','Ex.: main')}</div>${select('Quando a demanda recebe','source_mode',[['always','Sempre'],['on_demand','Quando pedida (@slug no pedido ou incluída por um humano)']],s.mode||'always')}${field('Finalidade (vai para o prompt)','source_purpose',s.purpose||'','Ex.: regras de cálculo de impostos que o ERP Web reescreve')}${field('Pastas (opcional)','source_paths',(s.paths||[]).join(', '),'Padrões separados por vírgula, ex.: src/fiscal/**, docs/**. Vazio: o repositório inteiro')}<div class="check-row-footer"><span></span><button type="button" class="btn text small" data-remove-source>Remover</button></div></div>`;
+  const build=s.use==='build';
+  return `<div class="source-row check-row"><div class="form-grid">${select('Produto fonte','source_product',[['','Escolha um produto'],...others],s.product_id||'')}${field('Branch (vazio: destino da fonte)','source_branch',s.branch||'','Ex.: main')}</div><div class="form-grid">${select('Uso','source_use',[['consult','Consulta (só as etapas leem)'],['build','Compilação (também as verificações)']],build?'build':'consult')}${select('Quando a demanda recebe','source_mode',[['always','Sempre'],['on_demand','Quando pedida (@slug no pedido ou incluída por um humano)']],build?'always':s.mode||'always')}</div><div class="source-path"${build?'':' hidden'}>${field('Caminho que o projeto espera','source_path',s.path||'','Relativo ao workspace e fora dele, ex.: ../lib-comum')}<div class="form-hint">A fonte de compilação fica nesse caminho a partir do workspace (<code>../lib-comum</code> é <code>/lib-comum</code> no container e <code>C:\\w\\lib-comum</code> na VM), somente leitura, nas etapas e nas verificações, sempre no commit congelado na demanda. Um nível acima do workspace; não pode ser pasta da plataforma nem de outra fonte de compilação.</div></div>${field('Finalidade (vai para o prompt)','source_purpose',s.purpose||'','Ex.: regras de cálculo de impostos que o ERP Web reescreve')}${field('Pastas (opcional)','source_paths',(s.paths||[]).join(', '),'Padrões separados por vírgula, ex.: src/fiscal/**, docs/**. Vazio: o repositório inteiro')}<div class="check-row-footer"><span></span><button type="button" class="btn text small" data-remove-source>Remover</button></div></div>`;
+}
+// The use decides the rest of the row: compilation shows the path and is always delivered.
+function syncSourceRow(row){
+  const build=$('[name=source_use]',row).value==='build',mode=$('[name=source_mode]',row);
+  $('.source-path',row).hidden=!build;
+  if(build)mode.value='always';
+  mode.querySelector('option[value=on_demand]').disabled=build;
 }
 function productForm(p={}){
   const body=field('Nome do produto','name',p.name)+area('Descrição para o time de negócio','description',p.description)+
@@ -594,7 +604,7 @@ function productForm(p={}){
     '<div class="form-grid">'+select('Provedor','provider',[['github','GitHub'],['gitlab','GitLab'],['azure','Azure DevOps']],p.provider||'github')+field('Identificador no provedor','repository',p.repository,'organização/repositório ou projeto/repositório')+'</div>'+
     field('URL da API / instância (opcional para GitHub e GitLab públicos)','forge_url',p.forge_url,'Azure: https://dev.azure.com/sua-organizacao')+
     field(p.credential_id?'Nova credencial Git/PR (deixe vazio para manter)':'Credencial Git e criação de PR/MR','credential','','Token com acesso ao repositório','password')+
-    '<div class="form-section"><h3>Fontes de consulta</h3></div><div class="form-hint">Outros produtos cadastrados que as etapas deste produto podem ler, somente leitura e fora do workspace. Uma fonte "sempre" vai para toda demanda; uma "quando pedida" só para a demanda cujo pedido a menciona com <code>@slug</code> ou em que um humano a inclui depois (nas outras demandas, as etapas só sabem que ela existe). O commit de cada fonte é resolvido, com o cadastro e a credencial dela, quando a demanda sai do Backlog, e fica congelado na demanda. O guia <code>.praxis/fonte.md</code> do repositório da fonte, se existir, vai para o prompt. No container a fonte fica em <code>/fontes/&lt;slug&gt;</code>; na VM Windows, em <code>C:\\w\\fontes\\&lt;slug&gt;</code>, enviada uma vez para a VM da demanda.</div>'+
+    '<div class="form-section"><h3>Fontes de consulta</h3></div><div class="form-hint">Outros produtos cadastrados que as etapas deste produto podem ler, somente leitura e fora do workspace. Uma fonte "sempre" vai para toda demanda; uma "quando pedida" só para a demanda cujo pedido a menciona com <code>@slug</code> ou em que um humano a inclui depois (nas outras demandas, as etapas só sabem que ela existe). O commit de cada fonte é resolvido, com o cadastro e a credencial dela, quando a demanda sai do Backlog, e fica congelado na demanda. O guia <code>.praxis/fonte.md</code> do repositório da fonte, se existir, vai para o prompt. No container a fonte de consulta fica em <code>/fontes/&lt;slug&gt;</code>; na VM Windows, em <code>C:\\w\\fontes\\&lt;slug&gt;</code>, enviada uma vez para a VM da demanda. Uma fonte de compilação é sempre entregue, também às verificações automáticas, no caminho que o projeto espera.</div>'+
     `<div id="sources">${(p.sources||[]).map(s=>sourceRow(s,p.id)).join('')}</div><button type="button" id="add-source" class="btn small">${icon('plus')}Adicionar fonte</button>`+
     '<div class="form-section"><h3>Ambiente e verificações obrigatórias</h3></div>'+'<div class="form-grid">'+select('Plataforma de execução','platform',[['linux','Linux (container)'],['windows','Windows (VM descartável)']],p.platform||'linux')+field('Imagem de VM Windows','vm_image',p.vm_image,'Nome da imagem pronta, ex.: windows11_delphi_12.3')+'</div>'+
     field('Imagem Docker de execução (Linux)','runner_image',p.runner_image||'praxis-runner:local')+
@@ -623,7 +633,7 @@ function productForm(p={}){
     data.reference_only=fd.has('reference_only');
     // A reference-only product needs no checks: the empty suggested row is not sent.
     if(data.reference_only)data.checks=data.checks.filter(c=>c.command.trim());
-    data.sources=$$('.source-row',form).map(row=>({product_id:$('[name=source_product]',row).value,mode:$('[name=source_mode]',row).value,branch:$('[name=source_branch]',row).value.trim(),purpose:$('[name=source_purpose]',row).value.trim(),paths:$('[name=source_paths]',row).value.split(',').map(x=>x.trim()).filter(Boolean)})).filter(s=>s.product_id||s.purpose);
+    data.sources=$$('.source-row',form).map(row=>{const use=$('[name=source_use]',row).value;return {product_id:$('[name=source_product]',row).value,use,mode:$('[name=source_mode]',row).value,path:use==='build'?$('[name=source_path]',row).value.trim():'',branch:$('[name=source_branch]',row).value.trim(),purpose:$('[name=source_purpose]',row).value.trim(),paths:$('[name=source_paths]',row).value.split(',').map(x=>x.trim()).filter(Boolean)}}).filter(s=>s.product_id||s.purpose);
     for(const k of Object.keys(data))if(k.startsWith('route_')||k.startsWith('check_')||k.startsWith('env_')||k.startsWith('source_'))delete data[k];
     // The complete list of names goes every time; values only when typed (write-only).
     data.test_env=[];data.test_env_values={};
@@ -640,7 +650,7 @@ function productForm(p={}){
   $('#add-check').onclick=()=>{$('#checks').insertAdjacentHTML('beforeend',checkRow());bind()};bind();
   const bindEnv=()=>$$('[data-remove-env]',modal).forEach(b=>b.onclick=()=>b.closest('.env-row').remove());
   $('#add-env').onclick=()=>{$('#env-rows').insertAdjacentHTML('beforeend',envRow());bindEnv()};bindEnv();
-  const bindSources=()=>$$('[data-remove-source]',modal).forEach(b=>b.onclick=()=>b.closest('.source-row').remove());
+  const bindSources=()=>{$$('[data-remove-source]',modal).forEach(b=>b.onclick=()=>b.closest('.source-row').remove());$$('.source-row',modal).forEach(row=>{$('[name=source_use]',row).onchange=()=>syncSourceRow(row);syncSourceRow(row)})};
   $('#add-source').onclick=()=>{$('#sources').insertAdjacentHTML('beforeend',sourceRow({},p.id));bindSources()};bindSources();
   if(p.id)$('[name=repo_url]',modal).readOnly=true;
   const test=$('#notify-test');
@@ -976,8 +986,11 @@ function sourceInfo(id){
   }
   return {slug:'',name:'Produto não cadastrado'};
 }
-// The sources of a product (registration or the one frozen in a demand) with slug, name and mode.
-const productSources=p=>(p?.sources||[]).map(s=>({...(s.slug?{slug:s.slug,name:s.name}:sourceInfo(s.product_id)),product_id:s.product_id,mode:s.mode||'always',purpose:s.purpose||''}));
+// The sources of a product (registration or the one frozen in a demand) with slug, name, mode and
+// use (the path only where the registration brings it).
+const productSources=p=>(p?.sources||[]).map(s=>({...(s.slug?{slug:s.slug,name:s.name}:sourceInfo(s.product_id)),product_id:s.product_id,mode:s.mode||'always',use:s.use||'consult',path:s.path||'',purpose:s.purpose||''}));
+// What a source of compilation adds to its line: where the project finds it, and that the gates get it.
+const buildNote=s=>s.use==='build'?`<br><span class="small">Compilação${s.path?` em <span class="mono">${esc(s.path)}</span>`:''}: também nas verificações automáticas</span>`:'';
 const undelivered=d=>productSources(d.product).filter(s=>s.mode==='on_demand'&&!(d.sources||[]).some(x=>x.product_id===s.product_id));
 const sourcesPill=d=>d.workspace?'CONGELADAS':'NO CADASTRO';
 function sourcesBlock(d,may){
@@ -986,14 +999,14 @@ function sourcesBlock(d,may){
   if(!d.workspace){
     if(!list.length)return '';
     const gets=list.filter(s=>s.mode!=='on_demand'||mentioned.has(s.product_id)),rest=list.filter(s=>!gets.includes(s));
-    return (gets.length?`<ul class="att-files" aria-label="Fontes que a demanda vai receber">${gets.map(s=>`<li><span><strong>${esc(s.slug)}</strong> · ${esc(s.name)}${how(s.product_id)}</span><span class="small muted">${s.mode==='on_demand'?'quando pedida':'sempre'}</span></li>`).join('')}</ul>`:'<p class="muted small">Nenhuma fonte será entregue: as do produto são só quando pedidas.</p>')+
+    return (gets.length?`<ul class="att-files" aria-label="Fontes que a demanda vai receber">${gets.map(s=>`<li><span><strong>${esc(s.slug)}</strong> · ${esc(s.name)}${buildNote(s)}${how(s.product_id)}</span><span class="small muted">${s.mode==='on_demand'?'quando pedida':'sempre'}</span></li>`).join('')}</ul>`:'<p class="muted small">Nenhuma fonte será entregue: as do produto são só quando pedidas.</p>')+
       (rest.length?`<p class="muted small">Quando pedidas e não mencionadas: ${rest.map(s=>'@'+esc(s.slug)).join(', ')}. Mencione no pedido (editável no Backlog) para a demanda recebê-las.</p>`:'')+
       '<p class="muted small">O commit de cada fonte é resolvido e congelado quando um agente assumir a demanda.</p>';
   }
   const missing=undelivered(d);let html='';
-  if(d.sources?.length)html+=`<ul class="att-files" aria-label="Fontes de consulta">${d.sources.map(s=>`<li><span><strong>${esc(s.slug)}</strong> · ${esc(s.name)}<br><span class="mono small">${esc(s.branch)} @ ${esc((s.commit||'').slice(0,12))}</span>${s.paths?.length?` <span class="small muted">· pastas: ${esc(s.paths.join(', '))}</span>`:''}<br><span class="small muted">${esc(s.purpose)}</span>${how(s.product_id)}</span><span class="small muted">${esc(date(s.resolved_at))}</span></li>`).join('')}</ul>`+
+  if(d.sources?.length)html+=`<ul class="att-files" aria-label="Fontes de consulta">${d.sources.map(s=>`<li><span><strong>${esc(s.slug)}</strong> · ${esc(s.name)}<br><span class="mono small">${esc(s.branch)} @ ${esc((s.commit||'').slice(0,12))}</span>${s.paths?.length?` <span class="small muted">· pastas: ${esc(s.paths.join(', '))}</span>`:''}<br><span class="small muted">${esc(s.purpose)}</span>${buildNote(s)}${how(s.product_id)}</span><span class="small muted">${esc(date(s.resolved_at))}</span></li>`).join('')}</ul>`+
     (may?`<div class="actions att-actions"><button type="button" class="btn small" data-sources-refresh>Atualizar fontes</button></div>`:'')+
-    `<p class="muted small">As etapas leem as fontes nestes commits, somente leitura, em <span class="mono">/fontes/&lt;slug&gt;</span>. Atualizar resolve de novo o commit de cada fonte pelo cadastro atual e, se algum mudar, invalida os aceites de teste e homologação.</p>`;
+    `<p class="muted small">As etapas leem as fontes nestes commits, somente leitura, em <span class="mono">/fontes/&lt;slug&gt;</span>${d.sources.some(s=>s.use==='build')?'; as de compilação ficam no caminho que o projeto espera e vão também às verificações':''}. Atualizar resolve de novo o commit de cada fonte pelo cadastro atual e, se algum mudar, invalida os aceites de teste e homologação.</p>`;
   if(missing.length)html+=`<div class="detail-label">Quando pedidas, não entregues</div><ul class="att-files" aria-label="Fontes não entregues">${missing.map(s=>`<li><span><strong>${esc(s.slug)}</strong> · ${esc(s.name)}<br><span class="small muted">${esc(s.purpose)}</span></span>${may?`<button type="button" class="btn small" data-source-include="${esc(s.product_id)}" data-slug="${esc(s.slug)}">Incluir</button>`:''}</li>`).join('')}</ul><p class="muted small">As etapas sabem que estas fontes existem, mas não as recebem. ${includeHint}</p>`;
   return html;
 }
@@ -1057,7 +1070,7 @@ function mentionPreview(p,list,inText,kept){
   const mine=new Set(list.map(s=>s.slug)),bad=inText.filter(s=>known.has(s)&&!mine.has(s)&&s!==p?.slug);
   const rows=list.map(s=>{
     const onDemand=s.mode==='on_demand',text=inText.includes(s.slug),field=kept.includes(s.slug);
-    const how=!onDemand?'sempre':text?'mencionada no pedido':field?`mencionada <button type="button" class="btn text small" data-unmention="${esc(s.slug)}">Retirar</button>`:'quando pedida: não recebe';
+    const how=!onDemand?(s.use==='build'?'sempre (compilação)':'sempre'):text?'mencionada no pedido':field?`mencionada <button type="button" class="btn text small" data-unmention="${esc(s.slug)}">Retirar</button>`:'quando pedida: não recebe';
     return `<li><span><strong>@${esc(s.slug)}</strong> · ${esc(s.name)}</span><span>${how}</span></li>`;
   }).join('');
   return `<div class="detail-label">Fontes de consulta desta demanda</div><ul class="att-files" aria-label="Fontes de consulta desta demanda">${rows}</ul>`+
