@@ -47,8 +47,79 @@ const kindTag = kind => demandKinds[kind] ? `<span class="tag kind-${esc(kind)}"
 const date = v => v ? new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
 const safeURL = v => {try{const u=new URL(v);return ['https:','http:'].includes(u.protocol)?u.href:'#'}catch{return '#'}};
 let state = {user:null,products:[],agents:[],demands:[],users:[],roles:null,tokens:[],page:'overview',detail:null,search:'',status:'',product:'',board:null,boardSearch:'',boardProduct:'',boardCancelled:false};
-let refreshBusy = false;
+let refreshBusy = false, refreshAgain = false;
 const modal = $('#modal');
+// Page of a demand: no periodic redraw. A stream (GET /demands/{id}/stream, Server-Sent Events)
+// says when the demand changed; only then the page reads it again and redraws, keeping the
+// scroll and what was open. Without the stream the page stays still and offers "Atualizar agora".
+const watch = {id:null,es:null,key:'',live:false,off:false,busy:false,again:false,stale:false,timer:0};
+// The hash points to the demand that is loaded: the stream, not the timer, keeps it current.
+const watching = () => {const p=location.hash.replace(/^#\/?/,'').split('/');return p[0]==='demands'&&!!p[1]&&state.detail?.demand.id===p[1];};
+function watchStop(){watch.es?.close();watch.es=null;clearTimeout(watch.timer);watch.timer=0;watch.live=false;}
+function watchNote(){
+  const el=$('#detail-live');if(!el)return;
+  if(watch.live){el.innerHTML='<i class="live-dot"></i>Atualiza sozinha quando algo muda';return;}
+  if(!watch.off){el.textContent='';return;}
+  el.innerHTML='Atualização automática indisponível <button type="button" class="btn text small" id="detail-reload">Atualizar agora</button>';
+  $('#detail-reload').onclick=()=>refresh();
+}
+function watchDetail(){
+  const id=state.user&&!state.user.must_change&&watching()?state.detail.demand.id:null;
+  if(id!==watch.id){watchStop();watch.id=id;watch.off=false;}
+  // A tab in the background gives its connection back (browsers allow few per server over HTTP).
+  if(!id||document.hidden){watchStop();return;}
+  if(watch.es)return;
+  if(!window.EventSource){watch.off=true;watchNote();return;}
+  const es=watch.es=new EventSource('/api/v1/demands/'+encodeURIComponent(id)+'/stream');
+  const down=()=>{if(watch.es!==es&&watch.es)return;watch.timer=0;watch.live=false;watch.off=true;watchNote();};
+  // Every connection reads the demand once: what changed while there was none is not lost.
+  es.onopen=()=>{if(watch.es!==es)return;clearTimeout(watch.timer);watch.timer=0;watch.live=true;watch.off=false;watchNote();syncDetail();};
+  es.addEventListener('change',()=>{if(watch.es===es)syncDetail();});
+  es.onerror=()=>{
+    if(watch.es!==es)return;
+    // The server ends each stream after some minutes and the browser reconnects by itself: only a
+    // reconnection that takes long is shown, counted from the first failure (each attempt that
+    // fails comes here again).
+    if(es.readyState!==EventSource.CLOSED){if(!watch.timer)watch.timer=setTimeout(down,8000);return;}
+    // A refused stream (expired access, proxy error) is closed for good: the demand is read once
+    // (an expired access goes to the login) and the stream is tried again.
+    clearTimeout(watch.timer);watch.es=null;down();
+    watch.timer=setTimeout(async()=>{watch.timer=0;await syncDetail();watchDetail();},15000);
+  };
+}
+async function syncDetail(){
+  const id=watch.id;if(!id||!state.user)return;
+  if(watch.busy){watch.again=true;return;}
+  watch.busy=true;
+  try{
+    do{
+      watch.again=false;
+      const data=await request('/demands/'+encodeURIComponent(id)),key=JSON.stringify(data);
+      if(watch.id!==id||state.detail?.demand.id!==id)return;
+      if(key!==watch.key){state.detail=data;watch.key=key;watch.stale=true;}
+    }while(watch.again);
+    redrawDetail();
+  }catch{}finally{watch.busy=false}
+}
+// An open detail (evidence of a run, output of an activity) is found again by run and title.
+function detailsKey(el){
+  const act=el.closest('li[data-key]');
+  return act?`a|${el.closest('[data-live]')?.dataset.live}|${act.dataset.key}`:`r|${el.closest('[data-run-id]')?.dataset.runId||''}|${($('summary',el)?.textContent||'').replace(/\s*[(:].*$/,'')}`;
+}
+// Redraws the page of the demand with what changed, leaving the reader where they were. With a
+// dialog open the redraw waits for it to close.
+function redrawDetail(){
+  if(watch.stale&&!modal.open&&state.user&&!state.user.must_change&&watching()&&$('#content'))renderKeeping();
+}
+function renderKeeping(){
+  watch.stale=false;
+  const x=scrollX,y=scrollY,open=new Set($$('#content details[open]').map(detailsKey));
+  render();
+  $$('#content details').forEach(el=>{if(open.has(detailsKey(el)))el.open=true});
+  scrollTo(x,y);
+}
+modal.addEventListener('close',()=>setTimeout(redrawDetail,0));
+document.addEventListener('visibilitychange',()=>{if(state.user)watchDetail();});
 async function request(path, options = {}) {
   const res = await fetch('/api/v1'+path, {credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...options.headers}});
   const data = await res.json();
@@ -78,6 +149,7 @@ const loginStory=()=>`<section class="login-story">${brand()}<h1>Uma demanda.<br
 // People enter with e-mail and password; access keys (integrations, first use) are the other way in.
 let loginMode='password';
 function loginView(mode=loginMode){
+  watchStop();
   loginMode=mode;const key=mode==='key';
   $('#app').innerHTML=`<main class="login">${loginStory()}<section class="login-form-wrap"><form class="login-form" id="login-form"><div class="eyebrow">Seu espaço de trabalho</div><h2>Bem-vindo ao Praxis 2</h2><p>Entre para acompanhar entregas e transformar necessidades do produto em soluções.</p>${key?'<label class="field"><span>Chave de acesso</span><input name="token" type="password" autocomplete="current-password" required placeholder="Sua chave de acesso"></label>':'<label class="field"><span>E-mail</span><input name="email" type="email" autocomplete="username" required placeholder="voce@empresa.com"></label><label class="field"><span>Senha</span><input name="password" type="password" autocomplete="current-password" required placeholder="Sua senha"></label>'}<p class="form-error" id="login-error" role="alert"></p><button class="btn primary" type="submit">Entrar no espaço de trabalho</button><button class="btn text login-switch" type="button" id="login-mode">${key?'Entrar com e-mail e senha':'Entrar com chave de acesso'}</button><p class="login-help">${key?'A chave de acesso serve às integrações pela API e ao primeiro uso.':'Solicite seu acesso ao administrador.'} No primeiro uso, entre com a chave inicial do arquivo local data/bootstrap-token.txt e cadastre o primeiro usuário em Usuários.</p></form></section></main>`;
   $('#login-mode').onclick=()=>{loginView(key?'password':'key');$('#login-form input').focus();};
@@ -116,8 +188,10 @@ function route(){
   return parts;
 }
 async function refresh(){
-  if(refreshBusy||!state.user)return;
-  if(state.user.must_change){if(!$('#password-form'))passwordView();return;}
+  if(!state.user)return;
+  // A navigation that arrives during a refresh is not dropped: it runs right after.
+  if(refreshBusy){refreshAgain=true;return;}
+  if(state.user.must_change){watchStop();if(!$('#password-form'))passwordView();return;}
   refreshBusy=true;
   try{
     const parts=route(),onBoard=state.page==='board',onUsers=state.page==='users',onKeys=state.page==='integrations';
@@ -126,9 +200,13 @@ async function refresh(){
     state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];if(onBoard)state.board=values['/board'];
     state.users=values['/users']||[];state.roles=values['/roles']||null;state.tokens=values['/tokens']||[];
     state.detail=parts[0]==='demands'&&parts[1]?await request('/demands/'+encodeURIComponent(parts[1])):null;
-    // The board is patched in place (scroll and focus survive); other pages re-render.
-    if(onBoard&&$('#board-cols'))drawBoard();else if(!modal.open)render();
-  }catch(err){toast(err.message)}finally{refreshBusy=false}
+    watch.key=state.detail?JSON.stringify(state.detail):'';watch.stale=!!state.detail&&modal.open;
+    // The board is patched in place (scroll and focus survive); the page of the demand already on
+    // screen keeps the scroll and what was open (after an action on it); other pages re-render.
+    if(onBoard&&$('#board-cols'))drawBoard();
+    else if(!modal.open){if(state.detail&&watch.id===state.detail.demand.id&&$('#content'))renderKeeping();else render();}
+    watchDetail();
+  }catch(err){toast(err.message)}finally{refreshBusy=false;if(refreshAgain){refreshAgain=false;refresh();}}
 }
 function render(){
   const pageTitle=state.detail?'Detalhes da demanda':({overview:'Visão geral',board:'Quadro',demands:'Demandas',team:'Time',resources:'Recursos',products:'Produtos',agents:'Agentes',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Visão geral');
@@ -183,10 +261,10 @@ function detailView(){
   const {demand:d,runs,events}=state.detail;
   const controls=d.status==='pr_open'?`<a class="btn primary" href="${esc(safeURL(d.pr_url))}" target="_blank" rel="noopener noreferrer">${icon('branch')}Analisar pull request</a>`:can('demands.operate')?`<div class="actions">${['failed','paused','waiting_agent'].includes(d.status)?'<button class="btn" data-control="retry">Retomar</button>':''}${['running','queued','waiting_agent'].includes(d.status)?'<button class="btn" data-control="pause">Pausar</button>':''}${!['cancelled','pr_open'].includes(d.status)?'<button class="btn danger" data-control="cancel">Cancelar demanda</button>':''}</div>`:'';
   const stages=Object.keys(stageNames),idx=stages.indexOf(d.stage);
-  $('#content').innerHTML=`<div class="eyebrow"><a href="#/demands">Demandas</a> / ${esc(d.product.name)}</div>`+head(esc(d.title),`${badge(d.status)} ${kindTag(d.kind)} <span class="small muted">Ciclo ${d.iteration} · Recebida em ${date(d.created_at)}</span>`,controls)+
+  $('#content').innerHTML=`<div class="eyebrow"><a href="#/demands">Demandas</a> / ${esc(d.product.name)}</div>`+head(esc(d.title),`${badge(d.status)} ${kindTag(d.kind)} <span class="small muted">Ciclo ${d.iteration} · Recebida em ${date(d.created_at)}</span> <span class="detail-live" id="detail-live"></span>`,controls)+
   (d.error?`<div class="banner ${d.status==='failed'?'error':''}">${esc(d.error)}</div>`:'')+
   (d.pr_url?`<div class="banner success">Entrega validada e pull request criado. A aprovação e o merge continuam no seu repositório.</div>`:'')+
-  `<section class="panel"><div class="workflow">${stages.map((s,i)=>`<div class="workflow-step ${i<idx||d.status==='pr_open'?'done':i===idx?'current':''}"><span class="flow-icon">${icon(i<idx||d.status==='pr_open'?'check':['search','code','shield','eye','branch'][i])}</span><span>${stageNames[s]}</span></div>`).join('')}</div></section><div class="detail-grid"><div><section class="panel"><div class="panel-head"><h2>Pedido original</h2><span class="pill">PRESERVADO</span></div><div class="panel-body"><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div>${requestKind(d)}</div></section><section class="panel"><div class="panel-head"><h2>Execuções e evidências<span class="count">${runs.length}</span></h2></div>${runs.length?runs.map(r=>`<article class="run"><div class="run-head"><h3>${stageNames[r.stage]}</h3>${badge(r.status)}</div><div class="run-meta">${esc(r.harness)} · Agente ${esc(state.agents.find(a=>a.id===r.agent_id)?.name||r.agent_id.slice(0,8))} · Ciclo ${r.iteration} · ${date(r.started_at)}</div>${r.status==='running'?`${state.detail.screen?.kind==='stage'?screenButton(state.detail.screen,`${stageNames[r.stage]} · ${d.title}`):''}${liveGateFor(d.id)}<div class="detail-label">Atividade ao vivo</div><div class="activity-box inline" data-live="${esc(r.id)}"></div>`:''}${r.report?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:''}${r.report?.findings?.length?`<details><summary>Pontos encontrados</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${ruleDetails(r)}${r.checks?.length?`<details><summary>Verificações automáticas (${r.checks.length})</summary>${r.checks.map(c=>`<p><strong>${esc(c.name)}</strong> · ${c.skipped?'Não se aplica':c.passed?'Passou':'Falhou'} · ${(c.duration_ms/1000).toFixed(1)}s${c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</p><pre>${esc(c.command)}\n\n${esc(c.output)}</pre>`).join('')}</details>`:''}${r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:''}${guidanceLine(r.guidance)}</article>`).join(''):'<div class="empty"><p>As execuções aparecerão aqui assim que um agente assumir a demanda.</p></div>'}</section></div><aside><section class="panel"><div class="panel-head"><h2>Informações da entrega</h2></div><div class="panel-body"><div class="detail-label">Produto</div><p class="small">${esc(d.product.name)}</p><div class="detail-label">Branch da demanda</div><p class="mono">${esc(d.branch||'Criada ao iniciar')}</p><div class="detail-label">Destino</div><p class="mono">${esc(d.product.target_branch)}</p><div class="detail-label">Commit em validação</div><p class="mono">${esc(d.candidate_sha?.slice(0,12)||'—')}</p><div class="detail-label">Equipe por etapa</div>${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<p class="small">${stageNames[s]}: <strong>${esc(d.stage_harness?.[s]&&d.stage_harness[s]!=='random'?d.stage_harness[s]:'Sorteio automático')}</strong></p>`).join('')}</div></section><section class="panel"><div class="panel-head"><h2>Linha do tempo</h2></div><div class="panel-body"><ol class="timeline">${events.slice().reverse().slice(0,25).map(e=>`<li><p>${esc(e.message)}</p><time>${date(e.created_at)}</time></li>`).join('')}</ol></div></section></aside></div>`;
+  `<section class="panel"><div class="workflow">${stages.map((s,i)=>`<div class="workflow-step ${i<idx||d.status==='pr_open'?'done':i===idx?'current':''}"><span class="flow-icon">${icon(i<idx||d.status==='pr_open'?'check':['search','code','shield','eye','branch'][i])}</span><span>${stageNames[s]}</span></div>`).join('')}</div></section><div class="detail-grid"><div><section class="panel"><div class="panel-head"><h2>Pedido original</h2><span class="pill">PRESERVADO</span></div><div class="panel-body"><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div>${requestKind(d)}</div></section><section class="panel"><div class="panel-head"><h2>Execuções e evidências<span class="count">${runs.length}</span></h2></div>${runs.length?runs.map(r=>`<article class="run" data-run-id="${esc(r.id)}"><div class="run-head"><h3>${stageNames[r.stage]}</h3>${badge(r.status)}</div><div class="run-meta">${esc(r.harness)} · Agente ${esc(state.agents.find(a=>a.id===r.agent_id)?.name||r.agent_id.slice(0,8))} · Ciclo ${r.iteration} · ${date(r.started_at)}</div>${r.status==='running'?`${state.detail.screen?.kind==='stage'?screenButton(state.detail.screen,`${stageNames[r.stage]} · ${d.title}`):''}<div data-live-gate>${live.gateHTML=liveGateFor(d.id)}</div><div class="detail-label">Atividade ao vivo</div><div class="activity-box inline" data-live="${esc(r.id)}"></div>`:''}${r.report?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:''}${r.report?.findings?.length?`<details><summary>Pontos encontrados</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${ruleDetails(r)}${r.checks?.length?`<details><summary>Verificações automáticas (${r.checks.length})</summary>${r.checks.map(c=>`<p><strong>${esc(c.name)}</strong> · ${c.skipped?'Não se aplica':c.passed?'Passou':'Falhou'} · ${(c.duration_ms/1000).toFixed(1)}s${c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</p><pre>${esc(c.command)}\n\n${esc(c.output)}</pre>`).join('')}</details>`:''}${r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:''}${guidanceLine(r.guidance)}</article>`).join(''):'<div class="empty"><p>As execuções aparecerão aqui assim que um agente assumir a demanda.</p></div>'}</section></div><aside><section class="panel"><div class="panel-head"><h2>Informações da entrega</h2></div><div class="panel-body"><div class="detail-label">Produto</div><p class="small">${esc(d.product.name)}</p><div class="detail-label">Branch da demanda</div><p class="mono">${esc(d.branch||'Criada ao iniciar')}</p><div class="detail-label">Destino</div><p class="mono">${esc(d.product.target_branch)}</p><div class="detail-label">Commit em validação</div><p class="mono">${esc(d.candidate_sha?.slice(0,12)||'—')}</p><div class="detail-label">Equipe por etapa</div>${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<p class="small">${stageNames[s]}: <strong>${esc(d.stage_harness?.[s]&&d.stage_harness[s]!=='random'?d.stage_harness[s]:'Sorteio automático')}</strong></p>`).join('')}</div></section><section class="panel"><div class="panel-head"><h2>Linha do tempo</h2></div><div class="panel-body"><ol class="timeline">${events.slice().reverse().slice(0,25).map(e=>`<li><p>${esc(e.message)}</p><time>${date(e.created_at)}</time></li>`).join('')}</ol></div></section></aside></div>`;
   $$('[data-control]').forEach(b=>b.onclick=async()=>{if(b.dataset.control==='cancel'&&!confirm('Cancelar a execução desta demanda? Os artefatos serão preservados.'))return;try{await send('/demands/'+d.id+'/'+b.dataset.control,{});await refresh()}catch(err){toast(err.message)}});
   mountActivity();
   $$('.run').forEach((article,index)=>{
@@ -207,6 +285,7 @@ function detailView(){
   attachmentPanel(d,state.detail.column==='backlog');
   rulePanel(d);
   proposalPanel(d);
+  watchNote();
 }
 // Gallery of the screenshots of one run: thumbnails grouped by folder (one per gate) and,
 // on click, the image enlarged with previous/next. Images come from the artifacts route (or the
@@ -799,7 +878,8 @@ function cyclesForm(d){
   const n=$('[name=additional]',modal);n.min=1;n.max=10;n.required=true;if(d.impasse)$('[name=text]',modal).required=true;
 }
 // Attachment: support zip of the request (logs, screenshots, examples, prototypes).
-// Like the request, it changes only in the Backlog; the server checks role and state.
+// Like the request, it is included or swapped only in the Backlog. Removing it is possible later
+// too (material sent by mistake), while no stage executes with it. The server checks permission and state.
 let attachmentLimits=null;
 async function loadLimits(){if(!attachmentLimits){try{attachmentLimits=(await request('/limits')).attachment}catch{}}return attachmentLimits;}
 const fileSize=n=>{const f=v=>v.toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});return n>=1048576?f(n/1048576)+' MB':n>=1024?f(n/1024)+' KB':n+' bytes';};
@@ -808,33 +888,37 @@ function checkZip(file){
   if(!/\.zip$/i.test(file.name))throw new Error('Envie o material de apoio como um arquivo .zip.');
   if(attachmentLimits&&file.size>attachmentLimits.max_zip)throw new Error('O anexo excede o limite ('+attachmentLimits.text+').');
 }
-function attachmentBlock(d,canChange){
-  const a=d.attachment;
-  const acts=canChange?`<button type="button" class="btn small" data-att="replace">${icon('clip')}${a?'Trocar anexo':'Anexar material'}</button>${a?'<button type="button" class="btn small danger" data-att="remove">Remover anexo</button>':''}`:'';
-  if(!a)return `<p class="muted small">Nenhum anexo. Logs, prints, exemplos e protótipos ajudam o time a entender o problema.</p>${acts?`<div class="actions att-actions">${acts}</div>`:''}`;
+function attachmentBlock(d,backlog){
+  const a=d.attachment,gone=d.attachment_removed,may=can('demands.create'),running=!backlog&&d.status==='running';
+  const acts=(may&&backlog?`<button type="button" class="btn small" data-att="replace">${icon('clip')}${a?'Trocar anexo':'Anexar material'}</button>`:'')+
+    (may&&a&&!running?`<button type="button" class="btn small danger" data-att="${backlog?'remove':'remove-late'}">Remover anexo</button>`:'');
+  if(!a)return (gone?`<p class="small">O anexo <strong>${esc(gone.name)}</strong> foi removido por ${esc(gone.by)} em ${esc(date(gone.at))}, depois do início da demanda. As etapas seguintes não o recebem.</p>`:'<p class="muted small">Nenhum anexo. Logs, prints, exemplos e protótipos ajudam o time a entender o problema.</p>')+(acts?`<div class="actions att-actions">${acts}</div>`:'');
+  const late=may&&!backlog?`<p class="muted small att-late">${running?'Uma etapa está em execução com este anexo. Para removê-lo, pause a demanda ou aguarde a etapa terminar.':'Depois que um agente assume a demanda, o anexo não pode ser trocado. Se foi enviado por engano, pode ser removido.'}</p>`:'';
   const shown=a.entries.slice(0,300);
   return `<div class="att-head">${icon('clip')}<div><strong>${esc(a.name)}</strong><span>${esc(fileSize(a.size))} · ${esc(a.files)} arquivo(s) · ${esc(fileSize(a.uncompressed))} descompactados · enviado por ${esc(a.by)} em ${esc(date(a.at))}</span></div></div>`+
     `<ul class="att-files" aria-label="Arquivos do anexo">${shown.map(f=>`<li><span>${esc(f.name)}</span><span>${esc(fileSize(f.size))}</span></li>`).join('')}</ul>${a.entries.length>shown.length?`<p class="muted small">E mais ${esc(a.entries.length-shown.length)} arquivo(s); baixe o zip para ver todos.</p>`:''}`+
-    `<div class="actions att-actions"><a class="btn small" href="/api/v1/demands/${encodeURIComponent(d.id)}/attachment" download>Baixar zip</a>${acts}</div>`;
+    `<div class="actions att-actions"><a class="btn small" href="/api/v1/demands/${encodeURIComponent(d.id)}/attachment" download>Baixar zip</a>${acts}</div>`+late;
 }
 // backlog: no agent took the demand yet; only who may open demands changes the attachment.
+// The block is shown when there is an attachment, a removed one, or one may be included.
+const attachmentShown=(d,backlog)=>!!(d.attachment||d.attachment_removed||(can('demands.create')&&backlog));
+const attachmentPill=(d,backlog)=>backlog?'EDITÁVEL NO BACKLOG':d.attachment?'PRESERVADO':'REMOVIDO';
 function attachmentSection(d,backlog){
-  const canChange=can('demands.create')&&backlog;
-  if(!d.attachment&&!canChange)return '';
-  return `<h3 class="card-section">Anexo <span class="pill">${backlog?'EDITÁVEL NO BACKLOG':'PRESERVADO'}</span></h3><div class="att">${attachmentBlock(d,canChange)}</div>`;
+  if(!attachmentShown(d,backlog))return '';
+  return `<h3 class="card-section">Anexo <span class="pill">${attachmentPill(d,backlog)}</span></h3><div class="att">${attachmentBlock(d,backlog)}</div>`;
 }
 function attachmentPanel(d,backlog){
-  const anchor=$('.detail-grid > div > section'),canChange=can('demands.create')&&backlog;
-  if(!anchor||(!d.attachment&&!canChange))return;
-  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="attachment-panel"><div class="panel-head"><h2>Anexo</h2><span class="pill">${backlog?'EDITÁVEL NO BACKLOG':'PRESERVADO'}</span></div><div class="panel-body att">${attachmentBlock(d,canChange)}</div></section>`);
+  const anchor=$('.detail-grid > div > section');
+  if(!anchor||!attachmentShown(d,backlog))return;
+  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="attachment-panel"><div class="panel-head"><h2>Anexo</h2><span class="pill">${attachmentPill(d,backlog)}</span></div><div class="panel-body att">${attachmentBlock(d,backlog)}</div></section>`);
   bindAttachment($('#attachment-panel'),d,refresh);
 }
 function bindAttachment(root,d,done){
   if(!root)return;
   const path='/demands/'+encodeURIComponent(d.id)+'/attachment';
   $$('[data-att]',root).forEach(b=>b.onclick=async()=>{
-    if(b.dataset.att==='remove'){
-      if(!confirm('Remover o anexo desta demanda? O zip será apagado do controlador.'))return;
+    if(b.dataset.att!=='replace'){
+      if(!confirm(b.dataset.att==='remove-late'?'Remover o anexo desta demanda?\n\nO zip será apagado do controlador e as próximas etapas não o receberão. As etapas já concluídas trabalharam com ele, e não é possível enviar outro anexo depois que um agente assumiu a demanda.':'Remover o anexo desta demanda? O zip será apagado do controlador.'))return;
       b.disabled=true;try{await request(path,{method:'DELETE'});toast('Anexo removido.');await done()}catch(err){toast(err.message)}finally{b.disabled=false}
       return;
     }
@@ -846,7 +930,7 @@ function bindAttachment(root,d,done){
   });
 }
 // Live view: read-only polling of /team and /runs/{id}/activity. Nothing here controls an execution.
-const live={resources:null,resourcesHTML:'',resourcesAt:0,team:null,teamHTML:'',runs:{},viewing:null,card:null,cardHTML:'',skew:0,busy:false};
+const live={resources:null,resourcesHTML:'',resourcesAt:0,team:null,teamHTML:'',gateHTML:'',runs:{},viewing:null,card:null,cardHTML:'',skew:0,busy:false};
 const harnessNames={claude:'Claude Code',codex:'Codex'};
 const kindNames={unit:'Testes unitários',api:'API',browser:'Navegação',build:'Build',integration:'Integração'};
 const kindIcons={text:'message',command:'terminal',file:'file',tool:'search',result:'check',error:'alert',info:'info',gate:'shield'};
@@ -1075,7 +1159,9 @@ async function livePoll(){
     if(state.page==='resources'&&!detail&&Date.now()-live.resourcesAt>=5000){live.resourcesAt=Date.now();live.resources=await request('/resources');drawResources();}
     if(detail){
       for(const id of new Set($$('[data-live]').map(b=>b.dataset.live)))await refreshActivity(id);
-      $$('.live-gate').forEach(el=>{const g=live.team?.gates.find(x=>x.demand_id===detail.demand.id);if(g){el.innerHTML=gateCard(g);$$('.gate-lines',el).forEach(p=>p.scrollTop=p.scrollHeight)}});
+      // The gate of the running stage comes and goes here, without redrawing the page.
+      const gate=liveGateFor(detail.demand.id);
+      if(gate!==live.gateHTML){live.gateHTML=gate;$$('[data-live-gate]').forEach(el=>{el.innerHTML=gate;$$('.gate-lines',el).forEach(p=>p.scrollTop=p.scrollHeight)});}
     }
   }catch{}finally{live.busy=false;tick();}
 }
@@ -1146,5 +1232,6 @@ function tick(){
 setInterval(livePoll,2000);
 setInterval(tick,1000);
 window.addEventListener('hashchange',()=>refresh());
-setInterval(()=>{if(!modal.open&&state.user&&!state.user.must_change&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refresh()},5000);
+// The page of a demand is not refreshed on a timer (see watch): it would redraw under the reader.
+setInterval(()=>{if(!modal.open&&!refreshBusy&&!watching()&&state.user&&!state.user.must_change&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refresh()},5000);
 (async()=>{try{state.user=await request('/me');await refresh()}catch{loginView()}})();

@@ -20,7 +20,8 @@ import (
 // The attachment of a demand is a zip kept in data/attachments/<demand>/<id>.zip.
 // It arrives as multipart/form-data: on creation with the fields "demand" (the same
 // JSON as POST /demands) and "attachment" (the file); on replacement with the
-// field "attachment" only. Like the request, it changes only in the backlog.
+// field "attachment" only. Like the request, it is included or swapped only in the
+// backlog; removing it is possible later too, while no stage is executing.
 
 // upload is a received and validated zip, still in the temporary folder.
 type upload struct {
@@ -181,7 +182,7 @@ func (s *Server) attach(d *core.Demand, up *upload, by string) error {
 	return nil
 }
 
-var errNoAttachment = errors.New("a demanda não tem anexo")
+var errNoAttachment = engine.ErrNoAttachment
 
 // replaceAttachment includes or swaps the attachment while the demand is in the backlog.
 func (s *Server) replaceAttachment(w http.ResponseWriter, r *http.Request) {
@@ -218,19 +219,11 @@ func (s *Server) replaceAttachment(w http.ResponseWriter, r *http.Request) {
 	s.attachmentResult(w, d, err)
 }
 
-// removeAttachment drops the attachment while the demand is in the backlog.
+// removeAttachment drops the attachment, in the backlog or after it (material sent by
+// mistake), unless a stage is executing with it. Including and swapping stay in the backlog.
 func (s *Server) removeAttachment(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	var old core.Demand
-	d, err := s.Engine.EditBacklog(id, who(r).Name, func(d *core.Demand) ([]string, error) {
-		old = *d
-		if d.Attachment == nil {
-			return nil, errNoAttachment
-		}
-		name := d.Attachment.Name
-		d.Attachment = nil
-		return []string{"anexo removido (" + name + ")"}, nil
-	})
+	old, d, err := s.Engine.RemoveAttachment(id, who(r).Name)
 	s.settle(id, core.AttachmentPath(s.Engine.Root, old), "")
 	s.attachmentResult(w, d, err)
 }
@@ -259,7 +252,7 @@ func (s *Server) attachmentResult(w http.ResponseWriter, d core.Demand, err erro
 		problem(w, 404, errors.New("demanda não encontrada"))
 	case errors.Is(err, errNoAttachment):
 		problem(w, 404, err)
-	case errors.Is(err, engine.ErrNotBacklog):
+	case errors.Is(err, engine.ErrNotBacklog), errors.Is(err, engine.ErrAttachmentInUse):
 		problem(w, 409, err)
 	default:
 		problem(w, 500, err)

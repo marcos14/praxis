@@ -191,14 +191,38 @@ func TestAttachmentLifecycleFollowsBacklogAndRoles(t *testing.T) {
 	if code, _ = send(t, ts, "PUT", "/demands/"+d.ID+"/attachment", "admin", "", second, "tarde.zip", nil); code != 409 {
 		t.Fatal("replaced after an agent took the demand", code)
 	}
-	if code, _ = req(t, ts, "DELETE", "/demands/"+d.ID+"/attachment", "admin", "", nil); code != 409 {
-		t.Fatal("removed after an agent took the demand", code)
-	}
 	if resp, b = download(t, ts, d.ID, "viewer"); resp.StatusCode != 200 || !bytes.Equal(b, first) {
 		t.Fatal("preserved attachment not downloadable")
 	}
 	if got := zips(t, data, d.ID); len(got) != 1 {
 		t.Fatal(got)
+	}
+	// Sent by mistake: it can still be removed (never swapped), and the removal is recorded.
+	if code, _ = req(t, ts, "DELETE", "/demands/"+d.ID+"/attachment", "viewer", "", nil); code != 403 {
+		t.Fatal("viewer removed after the start", code)
+	}
+	code, body = req(t, ts, "DELETE", "/demands/"+d.ID+"/attachment", "requester", "", nil)
+	removed := demandOf(t, body)
+	if code != 200 || removed.Attachment != nil || removed.AttachmentRemoved == nil || removed.AttachmentRemoved.Name != "de-novo.zip" || removed.AttachmentRemoved.By != "requester" || removed.StartedAt == "" || removed.Status != "running" {
+		t.Fatal(code, body)
+	}
+	if got := zips(t, data, d.ID); len(got) != 0 {
+		t.Fatal("zip kept after the removal", got)
+	}
+	if resp, _ = download(t, ts, d.ID, "viewer"); resp.StatusCode != 404 {
+		t.Fatal("removed attachment still downloadable", resp.StatusCode)
+	}
+	if c := card(getBoard(t, ts, "viewer"), d.ID); c.Attachment != nil {
+		t.Fatalf("%+v", c.Attachment)
+	}
+	if _, body = req(t, ts, "GET", "/demands/"+d.ID, "viewer", "", nil); !strings.Contains(body, "Anexo removido por requester depois do início da demanda (de-novo.zip): as próximas etapas não o recebem.") {
+		t.Fatal("missing event", body)
+	}
+	if code, _ = req(t, ts, "DELETE", "/demands/"+d.ID+"/attachment", "admin", "", nil); code != 404 {
+		t.Fatal("removed twice", code)
+	}
+	if code, _ = send(t, ts, "PUT", "/demands/"+d.ID+"/attachment", "admin", "", second, "tarde.zip", nil); code != 409 {
+		t.Fatal("included after an agent took the demand", code)
 	}
 	if code, _ = req(t, ts, "GET", "/demands/nao-existe/attachment", "viewer", "", nil); code != 404 {
 		t.Fatal(code)

@@ -728,6 +728,46 @@ func (e *Engine) EditBacklog(id, by string, edit func(*core.Demand) ([]string, e
 	return d, e.Store.Event(id, "edited", "Pedido editado por "+by+": "+strings.Join(changed, ", ")+".")
 }
 
+var (
+	ErrNoAttachment = errors.New("a demanda não tem anexo")
+	// ErrAttachmentInUse refuses the removal while a stage executes: it received the
+	// attachment, or is about to, and saves its own copy of the demand when it ends.
+	ErrAttachmentInUse = errors.New("uma etapa está em execução com este anexo: pause a demanda ou aguarde a etapa terminar para removê-lo")
+)
+
+// RemoveAttachment drops the attachment of a demand, in the backlog or after it. In the
+// backlog it is an edit of the request like any other. After an agent took the demand it
+// is the only change the request accepts (material sent by mistake): the removal is
+// recorded in the demand with its author, and the next stages do not receive the
+// attachment. It answers the demand as it was before and as it was saved; the caller
+// deletes the zip.
+func (e *Engine) RemoveAttachment(id, by string) (old, d core.Demand, err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err = e.Store.Get("demand", id, &d); err != nil {
+		return d, d, err
+	}
+	old = d
+	if d.Attachment == nil {
+		return old, d, ErrNoAttachment
+	}
+	if _, ok := e.active[id]; ok {
+		return old, d, ErrAttachmentInUse
+	}
+	name := d.Attachment.Name
+	message := "Pedido editado por " + by + ": anexo removido (" + name + ")."
+	d.Attachment = nil
+	d.UpdatedAt = core.Now()
+	if !core.InBacklog(old) {
+		d.AttachmentRemoved = &core.AttachmentRemoval{Name: name, By: by, At: d.UpdatedAt}
+		message = "Anexo removido por " + by + " depois do início da demanda (" + name + "): as próximas etapas não o recebem."
+	}
+	if err = e.Store.Put("demand", id, d); err != nil {
+		return old, old, err
+	}
+	return old, d, e.Store.Event(id, "edited", message)
+}
+
 // MoreCycles lets a demand stopped by the cycle limit rework its pending findings
 // for n more cycles. Only this demand's snapshot of the product changes.
 func (e *Engine) MoreCycles(id string, n int, text, by string) (core.Demand, error) {

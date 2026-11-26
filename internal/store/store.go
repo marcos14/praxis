@@ -8,9 +8,20 @@ import (
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 )
 
-type Store struct{ DB *sql.DB }
+type Store struct {
+	DB *sql.DB
+	// changes counts the writes of documents and events in this process (Changes).
+	changes atomic.Uint64
+}
+
+// Changes grows whenever a document or an event is written. Whoever shows stored data (the
+// stream of a demand's page) reads it again only when this number moved, instead of
+// querying the database on a timer. One controller owns the data directory, so every
+// write passes here.
+func (s *Store) Changes() uint64 { return s.changes.Load() }
 
 func Open(file string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
@@ -21,7 +32,7 @@ func Open(file string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db}
+	s := &Store{DB: db}
 	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS documents(kind TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(kind,id));
 CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY,cipher BLOB NOT NULL);
@@ -50,6 +61,7 @@ func (s *Store) Put(kind, id string, v any) error {
 		return err
 	}
 	_, err = s.DB.Exec("INSERT INTO documents(kind,id,body,created) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body", kind, id, string(b), core.Now())
+	s.changes.Add(1)
 	return err
 }
 func (s *Store) Get(kind, id string, v any) error {
@@ -81,6 +93,7 @@ func List[T any](s *Store, kind string) ([]T, error) {
 }
 func (s *Store) Event(id, kind, message string) error {
 	_, err := s.DB.Exec("INSERT INTO events(demand_id,kind,message,created) VALUES(?,?,?,?)", id, kind, message, core.Now())
+	s.changes.Add(1)
 	return err
 }
 func (s *Store) Events(id string, after int64) ([]core.Event, error) {
@@ -136,7 +149,9 @@ func (s *Store) CreateDemand(d core.Demand, key, hash string) (core.Demand, bool
 			return d, false, err
 		}
 	}
-	return d, false, tx.Commit()
+	err = tx.Commit()
+	s.changes.Add(1)
+	return d, false, err
 }
 func (s *Store) Runs(id string) ([]core.Run, error) {
 	all, err := List[core.Run](s, "run")

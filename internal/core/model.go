@@ -162,6 +162,8 @@ type Demand struct {
 	CycleLimit bool `json:"cycle_limit,omitempty"`
 	// Attachment is the optional support zip of the request (see attachment.go).
 	Attachment *Attachment `json:"attachment,omitempty"`
+	// AttachmentRemoved is set when a human removed the attachment after the backlog.
+	AttachmentRemoved *AttachmentRemoval `json:"attachment_removed,omitempty"`
 	// Kind is the kind of demand (Bug or Improvement), required at creation. Demands created
 	// before the field have it empty and keep the flow they had.
 	Kind string `json:"kind"`

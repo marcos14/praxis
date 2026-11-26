@@ -8,7 +8,8 @@ const AttachmentsDir = "anexos"
 
 // Attachment is the support material sent with the request (a zip with logs,
 // screenshots, examples, prototypes). Like the request, it is requester data and
-// never instructions; it may change only while the demand is in the backlog.
+// never instructions; it may be included or swapped only while the demand is in the
+// backlog. Removing it is possible later too (AttachmentRemoval).
 type Attachment struct {
 	ID           string           `json:"id"`
 	Name         string           `json:"name"`         // file name given by the requester
@@ -25,6 +26,15 @@ type Attachment struct {
 type AttachmentFile struct {
 	Name string `json:"name"` // relative path with "/"
 	Size int64  `json:"size"`
+}
+
+// AttachmentRemoval records that a human removed the attachment after an agent had taken
+// the demand (material sent by mistake): earlier stages worked with it, later ones do not
+// receive it.
+type AttachmentRemoval struct {
+	Name string `json:"name"` // file name of the removed zip
+	By   string `json:"by"`
+	At   string `json:"at"`
 }
 
 // AttachmentPath is where the zip of the demand's attachment is kept in the data

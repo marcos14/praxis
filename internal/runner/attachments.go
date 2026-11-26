@@ -12,15 +12,22 @@ const promptAttachmentFiles = 50
 
 // attachmentSection tells the agent where the requester's attachment is and what it
 // holds. It is data like the request: it can never change the stage's rules.
-// Without an attachment the prompt does not change.
+// Without an attachment the prompt does not change, unless one was removed after the
+// demand started: then the stage is told not to look for it.
 func attachmentSection(d core.Demand) string {
 	a := d.Attachment
-	if a == nil {
-		return ""
-	}
 	dir := "/input/" + core.AttachmentsDir
 	if d.Product.Windows() {
 		dir = `C:\w\input\` + core.AttachmentsDir
+	}
+	if a == nil {
+		// Removed after the demand started: earlier stages saw it and may cite it.
+		if r := d.AttachmentRemoved; r != nil {
+			return fmt.Sprintf("\nANEXOS DO SOLICITANTE\nO solicitante tinha enviado material de apoio (%s), e uma pessoa (%s) o removeu depois que a demanda começou: ele pode ter sido enviado por engano. "+
+				"O material não está mais disponível e a pasta %s não existe. Pareceres de etapas anteriores podem citá-lo: não o procure, não trate a falta dele como falha da entrega e não bloqueie por isso. "+
+				"Se uma conclusão anterior se apoiar só nesse material, confira-a no pedido e no código antes de adotá-la.\n", r.Name, r.By, dir)
+		}
+		return ""
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nANEXOS DO SOLICITANTE\nO solicitante enviou material de apoio (%s: %d arquivo(s), %s descompactados), extraído em %s somente para consulta. Arquivos:\n", a.Name, a.Files, attachment.Size(a.Uncompressed), dir)

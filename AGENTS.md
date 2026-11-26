@@ -41,7 +41,8 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
 ## Invariantes
 - Pedido original é imutável depois que um agente assume a demanda; antes disso (Backlog),
   humanos podem editá-lo, sob a mesma trava do agendamento. Depois, o tipo só muda quando um
-  humano converte uma correção bloqueada por regra de negócio em melhoria. Produto é congelado na criação
+  humano converte uma correção bloqueada por regra de negócio em melhoria, e o anexo só pode
+  ser removido (nunca trocado ou incluído; decisão 30). Produto é congelado na criação
   (só os limites de tempo podem ser trazidos do cadastro depois, por ação humana).
 - Testador recebe pedido original + snapshot (numa melhoria, também a proposta aprovada por um
   humano, com as telas da proposta visual; numa correção, também a mudança de regra que um
@@ -96,7 +97,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     O controlador grava run.log e activity.jsonl por linha completa e mascarada (nunca
     por bloco de leitura) e repete o mascaramento no fim com a credencial renovada.
     O painel consulta por polling curto; as rotas são somente leitura e abertas a qualquer autenticado.
-    Claude roda com --output-format stream-json --verbose.
+    Claude roda com --output-format stream-json --verbose. A página da demanda é a exceção
+    ao polling (decisão 30).
 14. 2026-11-21: canal de sessão nas VMs Windows (PRAXIS_VM_CHANNEL=session|ssh). Etapas e
     gates rodam na área de trabalho do usuário logado no boot, por arquivos no
     compartilhamento. A imagem guarda só um bootstrap versionado (session-agent.cmd,
@@ -130,8 +132,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     skills, kit de testes; feita na decisão 19) e o kit específico do ERP.
 17. 2026-11-21: anexo da demanda. Um zip opcional de material de apoio (logs, prints,
     exemplos, protótipos) faz parte do pedido: mesma regra de edição (só no Backlog, sob a
-    trava do motor, evento com o autor) e entregue às quatro etapas de agente, nunca aos
-    gates. Fica em data/attachments, fora do banco; na criação é gravado antes da demanda,
+    trava do motor, evento com o autor; a remoção também depois, decisão 30) e entregue às
+    quatro etapas de agente, nunca aos gates. Fica em data/attachments, fora do banco; na criação é gravado antes da demanda,
     para nenhum agente começar sem ele. Validação no envio contra zip slip, zip bomb, links
     e nomes que o Windows não cria; o conteúdo não é mascarado nem inspecionado (é
     responsabilidade de quem envia) e fica visível a quem lê a demanda. Os agentes o
@@ -434,3 +436,27 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       demanda espera na fila com o evento waiting_resources; se a VM for recusada depois
       (corrida entre duas demandas), runner.ErrNoResources devolve a demanda à fila. VM que
       só ficaria à espera não é ligada.
+30. 2026-11-26: remoção do anexo depois do Backlog e página da demanda sem redesenho
+    periódico, pedidos pelo usuário (anexo enviado errado num card que já tinha saído do
+    Backlog; a página redesenhava a cada 5 s e atrapalhava a leitura).
+    - Anexo: depois que um agente assume, o anexo só pode ser removido, nunca trocado nem
+      incluído (engine.RemoveAttachment, mesma rota DELETE e mesma permissão
+      demands.create). A remoção grava Demand.AttachmentRemoved (nome, autor, data) e um
+      evento; o zip sai do controlador e as etapas seguintes não o recebem. O prompt delas
+      diz que o material foi retirado, para ninguém procurá-lo nem bloquear pela falta
+      (regra de prompt). Recusada enquanto uma etapa executa (ErrAttachmentInUse): a etapa
+      já recebeu o anexo, ou vai extraí-lo, e grava a própria cópia da demanda ao terminar.
+      Trocar ou incluir depois do início continua recusado: seria material novo no pedido
+      que as etapas anteriores não viram.
+    - Página da demanda: GET /api/v1/demands/{id}/stream (Server-Sent Events) só avisa
+      "mudou"; a página lê GET /demands/{id} de novo e redesenha só se o conteúdo for outro,
+      mantendo a rolagem e o que estava aberto. O fluxo não leva dado da demanda, é somente
+      leitura e aberto a qualquer autenticado, como as outras visões ao vivo. É a única
+      rota que fica aberta: tira o prazo de leitura da conexão, dá prazo a cada escrita,
+      manda um comentário a cada 15 s e termina sozinha em 10 min (o navegador reconecta e
+      passa de novo pela autenticação); ao parar, o servidor encerra os fluxos
+      (api.Server.Close). O servidor não consulta o banco a cada segundo: store.Changes
+      conta as escritas do processo e a demanda só é relida quando o contador anda (ou a
+      tela da VM muda). Aba em segundo plano fecha o fluxo (o navegador permite poucas
+      conexões por servidor em HTTP). Sem fluxo, a página fica parada e oferece "Atualizar
+      agora". As outras páginas, o card do quadro e a atividade ao vivo continuam em polling.

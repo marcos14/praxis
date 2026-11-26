@@ -96,7 +96,7 @@ dois têm um **papel**, e o papel é um conjunto de **permissões**:
 | `integrations.manage` | Emitir e revogar chaves de acesso |
 | `products.manage` | Cadastrar e alterar produtos, testar o aviso e ver o cadastro completo |
 | `agents.manage` | Ver, cadastrar e alterar as contas de agente |
-| `demands.create` | Abrir demandas, editar o pedido no Backlog, trocar ou remover o anexo |
+| `demands.create` | Abrir demandas, editar o pedido no Backlog, trocar o anexo no Backlog e removê-lo (também depois do Backlog) |
 | `demands.operate` | Pausar, retomar, cancelar e priorizar demandas, conceder ciclos e aplicar limites |
 | `demands.decide` | Aprovar ou devolver propostas; aceitar ou converter mudança de regra de negócio |
 | `screen.view` | Assistir à tela das VMs e do navegador dos testes |
@@ -434,7 +434,7 @@ v1, v2..., situação, quem aprovou e o histórico das devoluções com os print
 botões **Aprovar proposta** e **Devolver**), regra de negócio de uma
 correção (a declaração que bloqueou, a bandeira do desenvolvimento e as decisões humanas,
 com os botões **Aceitar proposta** e **Converter em melhoria**), anexo (nome, tamanho,
-arquivos e download; trocar ou remover enquanto estiver no Backlog), ações e a linha do tempo completa (criação, cada etapa com quem,
+arquivos e download; trocar enquanto estiver no Backlog e remover também depois, se foi enviado por engano), ações e a linha do tempo completa (criação, cada etapa com quem,
 quando, duração, veredito e resumo, gates, devoluções com o motivo, ações humanas com o
 nome de quem agiu e erros). De cada etapa é possível abrir a atividade da execução.
 Ações (cada uma pede a permissão correspondente: abrir, conduzir ou decidir demandas; sem
@@ -452,7 +452,10 @@ demanda e etapa, há quanto tempo e a ação atual ("executou dcc32 …", "edito
 src/Livros.Model.pas"). Contas disponíveis, em pausa e inativas aparecem separadas, assim
 como as verificações automáticas em execução, com as últimas linhas da saída. Abrir um
 cartão mostra a linha do tempo daquela execução, atualizada a cada 2 segundos; a execução
-em andamento também aparece ao vivo no detalhe da demanda. É só observação: nada nessas
+em andamento também aparece ao vivo no detalhe da demanda. A página da demanda não se
+redesenha por tempo: ela é avisada quando a demanda muda (etapa nova, parecer, evento) e
+só então se atualiza, mantendo a rolagem e os blocos abertos; se o aviso não estiver
+disponível, mostra o botão **Atualizar agora**. É só observação: nada nessas
 telas altera a execução. Qualquer usuário ou chave enxerga essas telas.
 Quando o desenvolvedor delega fases a subagentes, o cartão indica quantos estão em execução
 e de qual fase é a ação atual ("Fase 1 - Dados · editou …"); na linha do tempo, as ações
@@ -1195,9 +1198,14 @@ curl -X POST https://praxis.exemplo/api/v1/demands \
 
 Enquanto a demanda está no Backlog, o anexo pode ser incluído ou trocado
 (PUT /api/v1/demands/{id}/attachment, multipart com o campo `attachment`) e removido
-(DELETE na mesma rota); depois que um agente assume, essas rotas respondem 409 e o anexo
-fica preservado como o pedido. Cada inclusão, troca ou remoção entra na linha do tempo com
-o nome de quem agiu. GET na mesma rota baixa o zip; GET /api/v1/limits informa os limites.
+(DELETE na mesma rota). Depois que um agente assume, o PUT responde 409: o anexo não pode
+mais ser trocado nem incluído. O DELETE continua valendo, para tirar um anexo enviado por
+engano: o zip é apagado do controlador, a demanda guarda quem removeu e quando
+(`attachment_removed`), as etapas seguintes não recebem o material e são avisadas de que
+ele foi retirado (as etapas já concluídas trabalharam com ele). Enquanto uma etapa está em
+execução o DELETE responde 409: pause a demanda ou aguarde a etapa terminar. Cada inclusão,
+troca ou remoção entra na linha do tempo com o nome de quem agiu. GET na mesma rota baixa
+o zip; GET /api/v1/limits informa os limites.
 
 Validação no envio: zip legível e sem senha; até PRAXIS_ATTACHMENT_MAX_MB (padrão 50 MB)
 compactado, cinco vezes esse valor descompactado e 500 arquivos. São recusados caminhos
@@ -1240,7 +1248,8 @@ aparece enquanto houver diferença.
 | GET | /api/v1/demands/{id} | Pedido, coluna do quadro, execuções, gates e eventos |
 | PUT | /api/v1/demands/{id} | Editar o pedido enquanto está no Backlog (demands.create) |
 | GET | /api/v1/demands/{id}/attachment | Baixar o zip anexado (qualquer autenticado) |
-| PUT / DELETE | /api/v1/demands/{id}/attachment | Incluir ou trocar / remover o anexo enquanto está no Backlog (demands.create) |
+| GET | /api/v1/demands/{id}/stream | Fluxo (text/event-stream) que avisa quando a demanda mudou: evento `change` a cada mudança do que GET /demands/{id} devolve, sem dados da demanda. Termina sozinho em 10 minutos; o cliente reconecta |
+| PUT / DELETE | /api/v1/demands/{id}/attachment | Incluir ou trocar o anexo enquanto está no Backlog / remover o anexo, no Backlog ou depois, salvo com etapa em execução (demands.create) |
 | GET | /api/v1/limits | Limites do anexo e das imagens de uma devolução |
 | GET | /api/v1/board | Quadro: colunas, cards (dono atual, etapas anteriores, tags, motivo de atenção, ações permitidas) e nomes dos agentes |
 | GET | /api/v1/runs/{id}/artifacts | Lista de evidências para download |

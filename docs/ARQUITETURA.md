@@ -402,8 +402,24 @@ flowchart LR
   é o do controlador no recebimento (o relógio da VM pode divergir).
 - **Gates:** a saída de cada verificação passa pelo mesmo mascaramento; o motor guarda em
   memória o gate em execução e suas últimas 30 linhas, mostrados em GET /api/v1/team.
-- **Consulta:** polling curto, compatível com o WriteTimeout de 30 s do servidor; sem
-  conexões longas. As rotas são somente leitura.
+- **Consulta:** polling curto, compatível com o WriteTimeout de 30 s do servidor. As rotas
+  são somente leitura. A única conexão longa é o fluxo da página da demanda, abaixo.
+- **Página da demanda (internal/api/stream.go):** a página não é redesenhada por tempo.
+  GET /api/v1/demands/{id}/stream é um fluxo Server-Sent Events que só manda o evento
+  `change` quando o que GET /demands/{id} devolve ficou diferente (a versão é o hash dessa
+  resposta); a página então lê a demanda de novo e redesenha só se o conteúdo mudou,
+  mantendo a rolagem e os blocos abertos. O fluxo não carrega dado da demanda. O servidor
+  olha a cada segundo um contador em memória das escritas do processo (store.Changes) e a
+  tela da VM da demanda, e só relê o banco quando um dos dois mudou. A rota tira o prazo
+  de leitura da conexão (o ReadTimeout encerraria a requisição), dá 10 s a cada escrita,
+  manda um comentário a cada 15 s sem mudança e termina sozinha em 10 minutos: o
+  navegador reconecta e passa de novo pela autenticação. Ao parar, o servidor encerra os
+  fluxos abertos (Server.Close, registrado em RegisterOnShutdown). No painel, cada conexão
+  aberta relê a demanda uma vez (o que mudou sem fluxo não se perde), a aba em segundo
+  plano fecha o fluxo (o navegador permite cerca de seis conexões por servidor em HTTP/1.1)
+  e, sem fluxo, a página fica parada com o botão "Atualizar agora". A verificação
+  automática em andamento e a atividade ao vivo da etapa continuam no polling de 2 s, só
+  nos seus blocos.
 
 ## Tela da VM (somente visualização)
 
@@ -618,7 +634,8 @@ flowchart LR
   (GET proposal/returns/{rid}/{nome}) só serve imagens listadas na devolução, inline, com o
   tipo da extensão (que é a do tipo real). Essas imagens e as imagens inline de execuções
   encerradas saem com Cache-Control private, max-age=3600, no lugar do no-store das demais
-  rotas: a página da demanda é redesenhada a cada 5 s e não baixa as telas de novo.
+  rotas: a página da demanda é redesenhada a cada mudança da demanda e não baixa as telas
+  de novo.
 - **Correção e regra de negócio:** a análise ou a homologação aprovadas de uma correção
   com business_rule.changes diferente de "no" deixam a demanda na própria etapa com status
   rule_blocked e a declaração em rule_block (engine.blockRule, por waitHuman). Na
@@ -648,10 +665,18 @@ flowchart LR
   e `attachment`, o zip) e PUT /api/v1/demands/{id}/attachment; DELETE remove. O servidor
   grava o upload em data/attachments/.upload, valida (internal/attachment) e só então o
   move para data/attachments/ID-DA-DEMANDA/ID-DO-ANEXO.zip. Na criação o arquivo está no
-  lugar antes de a demanda existir no banco: o Tick nunca a encontra sem o zip. Troca e
-  remoção passam por engine.EditBacklog (mesma trava e mesma regra core.InBacklog da
-  edição do pedido) e registram evento edited com o nome do acesso; o zip anterior é
-  apagado depois de gravada a demanda, e o novo, se a gravação falhar.
+  lugar antes de a demanda existir no banco: o Tick nunca a encontra sem o zip. A troca
+  passa por engine.EditBacklog (mesma trava e mesma regra core.InBacklog da edição do
+  pedido) e registra evento edited com o nome do acesso; o zip anterior é apagado depois
+  de gravada a demanda, e o novo, se a gravação falhar.
+- **Remoção depois do Backlog:** engine.RemoveAttachment, sob a mesma trava, remove o
+  anexo em qualquer ponto do fluxo (inclusive com PR aberto ou demanda cancelada), para o
+  caso de material enviado por engano. No Backlog é uma edição do pedido como as outras.
+  Depois, grava Demand.AttachmentRemoved (nome, autor, data) e o evento edited; a demanda
+  não muda de etapa nem de situação. É recusada enquanto uma etapa executa
+  (ErrAttachmentInUse, 409): a etapa já extraiu o zip, ou vai extrair, e grava a própria
+  cópia da demanda ao terminar. Trocar ou incluir depois do início continua recusado
+  (ErrNotBacklog): seria material novo no pedido que as etapas anteriores não viram.
 - **Validação:** zip legível, sem senha, deflate ou store; PRAXIS_ATTACHMENT_MAX_MB (padrão
   50) para o arquivo, cinco vezes isso descompactado (tamanhos declarados conferidos antes
   e bytes reais durante a leitura de cada entrada, com CRC) e até 500 arquivos. Recusa
@@ -675,7 +700,9 @@ flowchart LR
 - **Prompt:** com anexo, a seção ANEXOS DO SOLICITANTE diz onde ele está, lista até 50
   arquivos com tamanho e orienta a consultá-lo; afirma que o conteúdo é dado do
   solicitante e, como o pedido, não redefine permissões nem instruções. Sem anexo o prompt
-  é idêntico ao anterior.
+  é idêntico ao anterior. Com o anexo removido depois do início, a seção diz que o
+  material foi retirado e não está disponível: a etapa não deve procurá-lo nem bloquear
+  pela falta, e confere no pedido e no código o que um parecer anterior apoiou só nele.
 - **Conteúdo:** o controlador não mascara nem inspeciona o que há dentro dos arquivos; o
   conteúdo é responsabilidade de quem envia. O painel avisa para não incluir senhas nem
   dados pessoais desnecessários. Qualquer acesso que lê a demanda baixa o zip.
@@ -768,7 +795,9 @@ para qualquer usuário ou chave, de qualquer produto.
   caminhos, mensagens e trechos de saída, com segredos mascarados), o quadro de todos os
   produtos e os anexos, os prints das devoluções e as telas da proposta visual. O conteúdo
   de um anexo não é mascarado: um log com dados pessoais ou segredo enviado por engano fica
-  exposto a todos e aos agentes.
+  exposto a todos e aos agentes até alguém com `demands.create` removê-lo. A remoção apaga
+  o zip do controlador, mas não o que as etapas já concluídas copiaram dele para pareceres
+  e evidências.
 - **Tela ao vivo.** Só assiste quem tem `screen.view`, mas a permissão vale para qualquer
   execução de qualquer produto. A imagem não é mascarada: mostra o que estiver na área de
   trabalho do ambiente de teste. Não há registro de quem assistiu.

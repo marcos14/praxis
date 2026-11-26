@@ -41,6 +41,9 @@ type Server struct {
 	settingsMu sync.Mutex
 	loginMu   sync.Mutex
 	attempts  map[string][]time.Time
+	// closing ends the open streams of demand pages (stream.go) when the server stops.
+	closing   chan struct{}
+	closeOnce sync.Once
 }
 type authKey struct{}
 
@@ -69,6 +72,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 func who(r *http.Request) store.Actor { return r.Context().Value(authKey{}).(store.Actor) }
 func (s *Server) Handler() http.Handler {
 	s.attempts = map[string][]time.Time{}
+	s.closing = make(chan struct{})
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "ok"}) })
 	m.HandleFunc("POST /api/v1/session", s.login)
@@ -93,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/demands", s.auth("", http.HandlerFunc(s.demands)))
 	m.Handle("POST /api/v1/demands", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.createDemand)))
 	m.Handle("GET /api/v1/demands/{id}", s.auth("", http.HandlerFunc(s.demand)))
+	m.Handle("GET /api/v1/demands/{id}/stream", s.auth("", http.HandlerFunc(s.demandStream)))
 	m.Handle("PUT /api/v1/demands/{id}", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.editDemand)))
 	m.Handle("POST /api/v1/demands/{id}/cycles", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.moreCycles)))
 	m.Handle("POST /api/v1/demands/{id}/limits", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.applyLimits)))
@@ -641,23 +646,16 @@ func (s *Server) applyLimits(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, d)
 }
 func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
-	var d core.Demand
-	if err := s.Store.Get("demand", r.PathValue("id"), &d); err != nil {
-		problem(w, 404, errors.New("demanda não encontrada"))
-		return
-	}
-	runs, err := s.Store.Runs(d.ID)
-	if err != nil {
-		problem(w, 500, err)
-		return
-	}
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-	events, err := s.Store.Events(d.ID, after)
-	if err != nil {
+	view, err := s.demandView(r.PathValue("id"), after)
+	switch {
+	case errors.Is(err, errNoDemand):
+		problem(w, 404, err)
+	case err != nil:
 		problem(w, 500, err)
-		return
+	default:
+		respond(w, 200, view)
 	}
-	respond(w, 200, map[string]any{"demand": d, "column": core.Column(d), "runs": runs, "events": events, "screen": s.Screens.ForDemand(d.ID)})
 }
 func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if err := s.Engine.Control(r.PathValue("id"), r.PathValue("action"), who(r).Name); err != nil {

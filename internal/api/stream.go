@@ -1,0 +1,144 @@
+package api
+
+import (
+	"errors"
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/security"
+	"io"
+	"net/http"
+	"time"
+)
+
+// The page of a demand does not redraw on a timer: it holds a stream (Server-Sent Events)
+// that only says "the demand changed", and reads GET /demands/{id} again when told. The
+// stream carries no data of the demand, is read-only and open to any authenticated access,
+// like the other live views. It is the one route that stays open: it lifts the
+// connection's read deadline and gives each write its own.
+
+var (
+	// streamPoll is how often an open stream looks for a change. The look is a counter kept
+	// in memory (store.Changes) and the VM screen of the demand; the database is read only
+	// when something was written.
+	streamPoll = time.Second
+	// streamBeat is the silence after which a comment is sent: proxies drop quiet connections,
+	// and a write is how a client that went away is noticed.
+	streamBeat = 15 * time.Second
+	// streamLife ends the stream: the browser opens another one, which passes through the
+	// authentication again (a revoked access stops receiving within this time).
+	streamLife = 10 * time.Minute
+	// streamWrite is how long one write may take to reach the client.
+	streamWrite = 10 * time.Second
+)
+
+// demandView is what the page of a demand shows: GET /demands/{id}.
+func (s *Server) demandView(id string, after int64) (map[string]any, error) {
+	var d core.Demand
+	if err := s.Store.Get("demand", id, &d); err != nil {
+		return nil, errNoDemand
+	}
+	runs, err := s.Store.Runs(d.ID)
+	if err != nil {
+		return nil, err
+	}
+	events, err := s.Store.Events(d.ID, after)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"demand": d, "column": core.Column(d), "runs": runs, "events": events, "screen": s.Screens.ForDemand(d.ID)}, nil
+}
+
+var errNoDemand = errors.New("demanda não encontrada")
+
+// demandVersion identifies the content of demandView: equal while the page would be the same.
+func (s *Server) demandVersion(id string) (string, error) {
+	view, err := s.demandView(id, 0)
+	if err != nil {
+		return "", err
+	}
+	return security.Hash(core.JSON(view)), nil
+}
+
+// screenOf is the VM screen the page of the demand offers now ("" without one). It lives in
+// memory, so it changes without a write in the store.
+func (s *Server) screenOf(id string) string {
+	if info := s.Screens.ForDemand(id); info != nil {
+		return info.ID
+	}
+	return ""
+}
+
+// demandStream answers GET /demands/{id}/stream with text/event-stream: an event "change"
+// each time what GET /demands/{id} returns became different, and comments in between.
+func (s *Server) demandStream(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	changes, screen := s.Store.Changes(), s.screenOf(id)
+	version, err := s.demandVersion(id)
+	if err != nil {
+		status := 500
+		if errors.Is(err, errNoDemand) {
+			status = 404
+		}
+		problem(w, status, err)
+		return
+	}
+	rc := http.NewResponseController(w)
+	// Nothing else is read from a GET; without this the server's ReadTimeout would end the
+	// request in the middle of the stream.
+	rc.SetReadDeadline(time.Time{})
+	last := time.Now()
+	send := func(text string) bool {
+		rc.SetWriteDeadline(time.Now().Add(streamWrite))
+		if _, err := io.WriteString(w, text); err != nil {
+			return false
+		}
+		last = time.Now()
+		return rc.Flush() == nil
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("X-Accel-Buffering", "no") // a proxy must not hold the events
+	// The browser waits this long before opening the stream again.
+	if !send("retry: 3000\n\n") {
+		return
+	}
+	tick := time.NewTicker(streamPoll)
+	defer tick.Stop()
+	end := time.NewTimer(streamLife)
+	defer end.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-s.closing:
+			return
+		case <-end.C:
+			return
+		case <-tick.C:
+		}
+		if c, sc := s.Store.Changes(), s.screenOf(id); c != changes || sc != screen {
+			changes, screen = c, sc
+			next, err := s.demandVersion(id)
+			if err != nil {
+				return
+			}
+			if next != version {
+				version = next
+				if !send("event: change\ndata: " + version + "\n\n") {
+					return
+				}
+				continue
+			}
+		}
+		if time.Since(last) >= streamBeat && !send(": ok\n\n") {
+			return
+		}
+	}
+}
+
+// Close ends the open streams, so that stopping the server does not wait for them.
+func (s *Server) Close() {
+	s.closeOnce.Do(func() {
+		if s.closing != nil {
+			close(s.closing)
+		}
+	})
+}

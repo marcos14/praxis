@@ -152,6 +152,20 @@ func TestPromptListsAttachmentAsDataNotInstructions(t *testing.T) {
 			t.Fatal(stage, "attachment changed the rest of the prompt")
 		}
 	}
+	// Removed by a human after the demand started: the stages are told not to look for it.
+	gone := plain
+	gone.AttachmentRemoved = &core.AttachmentRemoval{Name: "material.zip", By: "Ana", At: core.Now()}
+	for _, stage := range core.AgentStages {
+		p := Prompt(gone, stage, nil)
+		for _, want := range []string{"ANEXOS DO SOLICITANTE", "material.zip", "o removeu depois que a demanda começou", "a pasta /input/anexos não existe", "não bloqueie por isso"} {
+			if !strings.Contains(p, want) {
+				t.Fatal(stage, "missing", want)
+			}
+		}
+		if strings.Contains(p, "Arquivos:") || strings.Replace(p, attachmentSection(gone), "", 1) != Prompt(plain, stage, nil) {
+			t.Fatal(stage, "removed attachment changed the rest of the prompt")
+		}
+	}
 	// The section sits before the stage instructions, after the request and checks.
 	p := Prompt(d, core.Review, nil)
 	if strings.Index(p, "ANEXOS DO SOLICITANTE") < strings.Index(p, "VERIFICAÇÕES OBRIGATÓRIAS") || strings.Index(p, "ANEXOS DO SOLICITANTE") > strings.Index(p, "Faça a revisão final") {

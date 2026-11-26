@@ -198,6 +198,8 @@ func run() error {
 	go usage.Run(ctx)
 	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler(), Screens: screens, Monitor: usage, Defaults: first, Apply: apply}
 	server := &http.Server{Addr: address, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
+	// The streams of open demand pages end at once, instead of holding the shutdown.
+	server.RegisterOnShutdown(a.Close)
 	errs := make(chan error, 1)
 	go func() { slog.Info("Interface disponível", "url", public); errs <- server.ListenAndServe() }()
 	select {

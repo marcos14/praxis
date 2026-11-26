@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"os"
@@ -185,5 +186,61 @@ func TestControllerStopDoesNotFailTheDemand(t *testing.T) {
 	}
 	if d = load(t, e, "d1"); d.Status != "queued" || d.Stage != core.Analysis {
 		t.Fatalf("not queued again: %+v", d)
+	}
+}
+
+// An attachment sent by mistake leaves the demand at any point, except while a stage executes
+// with it: in the backlog as an edit of the request, later with the removal recorded.
+func TestRemoveAttachmentInTheBacklogAndAfterIt(t *testing.T) {
+	e, d, _, _, _ := fixture(t)
+	if _, _, err := e.RemoveAttachment(d.ID, "Ana"); !errors.Is(err, ErrNoAttachment) {
+		t.Fatal(err)
+	}
+	if _, _, err := e.RemoveAttachment("nao-existe", "Ana"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	attach := func(status, started string) {
+		t.Helper()
+		var current core.Demand
+		e.Store.Get("demand", d.ID, &current)
+		current.Attachment, current.AttachmentRemoved, current.Status, current.StartedAt = &core.Attachment{ID: "z1", Name: "material.zip"}, nil, status, started
+		if err := e.Store.Put("demand", d.ID, current); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lastEvent := func() string {
+		t.Helper()
+		events, _ := e.Store.Events(d.ID, 0)
+		return events[len(events)-1].Kind + ": " + events[len(events)-1].Message
+	}
+	attach("queued", "")
+	old, got, err := e.RemoveAttachment(d.ID, "Ana")
+	if err != nil || old.Attachment == nil || got.Attachment != nil || got.AttachmentRemoved != nil {
+		t.Fatalf("backlog: %v %+v", err, got)
+	}
+	if lastEvent() != "edited: Pedido editado por Ana: anexo removido (material.zip)." {
+		t.Fatal(lastEvent())
+	}
+	attach("running", core.Now())
+	e.active[d.ID] = active{cancel: func() {}}
+	old, got, err = e.RemoveAttachment(d.ID, "Ana")
+	if !errors.Is(err, ErrAttachmentInUse) || old.Attachment == nil || got.Attachment == nil {
+		t.Fatal("removed while a stage executes with it:", err)
+	}
+	delete(e.active, d.ID)
+	old, got, err = e.RemoveAttachment(d.ID, "Ana")
+	if err != nil || old.Attachment == nil || got.Attachment != nil {
+		t.Fatalf("after the backlog: %v %+v", err, got)
+	}
+	if r := got.AttachmentRemoved; r == nil || r.Name != "material.zip" || r.By != "Ana" || r.At == "" {
+		t.Fatalf("%+v", r)
+	}
+	var saved core.Demand
+	e.Store.Get("demand", d.ID, &saved)
+	if saved.Attachment != nil || saved.AttachmentRemoved == nil || saved.Status != got.Status || saved.Stage != got.Stage {
+		t.Fatalf("%+v", saved)
+	}
+	if lastEvent() != "edited: Anexo removido por Ana depois do início da demanda (material.zip): as próximas etapas não o recebem." {
+		t.Fatal(lastEvent())
 	}
 }
