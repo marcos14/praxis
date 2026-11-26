@@ -52,8 +52,19 @@ let prompt='';
 for await (const chunk of process.stdin) prompt+=chunk;
 // Inputs of the later phases, when the stage has them: listed in the activity, where the
 // Docker tests look for them (attachment, repository guidance, Claude skills, test environment).
-const inputs=['/input/anexos','/input/configuracao',(process.env.CLAUDE_CONFIG_DIR||'/nonexistent')+'/skills'].filter(p=>fs.existsSync(p));
+const inputs=['/input/anexos','/input/configuracao',(process.env.CLAUDE_CONFIG_DIR||'/nonexistent')+'/skills','/fontes'].filter(p=>fs.existsSync(p));
 if(inputs.length)action('ls -R '+inputs.join(' '),execFileSync('ls',['-R',...inputs]).toString());
+// Sources of consultation (/fontes/<slug>): the stage reads them as uid 1000 and cannot write
+// in them (read-only mount). A source that accepts a write fails the stage.
+if(fs.existsSync('/fontes'))for(const slug of fs.readdirSync('/fontes').sort()){
+  const dir='/fontes/'+slug;
+  const files=fs.readdirSync(dir,{recursive:true}).map(f=>dir+'/'+f).filter(f=>fs.statSync(f).isFile()).sort();
+  action('id -u && cat '+files.join(' '),execFileSync('id',['-u']).toString()+files.map(f=>fs.readFileSync(f,'utf8')).join(''));
+  for(const target of [dir+'/escrita-do-agente.txt',...files.slice(0,1)]){
+    try{fs.appendFileSync(target,'gravado pelo agente\n');}catch(e){action('echo x >> '+target,'escrita recusada: '+e.code);continue;}
+    throw new Error('fonte de consulta aceitou escrita: '+target);
+  }
+}
 for(const name of Object.keys(process.env).filter(k=>k.startsWith('FIXTURE_')).sort())action('echo $'+name,process.env[name]);
 const report={verdict:'passed',summary:'Fixture verificou o comportamento solicitado.',plan:[],assumptions:[],findings:[],evidence:[],tests:[],proposal:null,business_rule:null};
 // A bug: the analysis and the review declare that the fix keeps the business rule.

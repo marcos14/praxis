@@ -1602,7 +1602,16 @@ Git próprios, e percorre as quatro etapas pela API e fila reais. Não cadastra 
 de PR, portanto verifica o bloqueio esperado na publicação. Requer as imagens controller
 e runner:test construídas. Remove seu container ao terminar e mantém evidências em data/qa-*.
 test/controller.sh é o mesmo teste para um host Linux (requer docker, curl e jq; apaga a
-pasta do teste ao terminar).
+pasta do teste ao terminar); ele também cadastra um produto só referência como fonte de
+consulta e confere que as quatro etapas a leem em /fontes/<slug> como uid 1000 sem poder
+gravar, que o gate não a vê e que nada dela entra no commit. PRAXIS_QA_IMAGE troca a imagem
+do controlador (para não reconstruir a `praxis-controller:local` de uma instalação na mesma
+máquina).
+test/fontes-web.sh sobe um controlador de teste do mesmo jeito (porta padrão 18097),
+cadastra um produto com fontes "sempre" e "quando pedida" e roda test/fontes-web.cjs
+(Playwright e Chromium da imagem `praxis-runner:local`): autocompletar do `@` por teclado e
+mouse, prévia, menção recusada na criação e na edição, edição no Backlog e inclusão de fonte
+na página da demanda e no card. PRAXIS_QA_SCREENS guarda as capturas.
 
 ## Escopo e limites
 

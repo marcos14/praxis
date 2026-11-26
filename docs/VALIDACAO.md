@@ -651,6 +651,39 @@ no fim de cada trabalho; as linhas de cmd do run.cmd executadas no convidado; o 
 com fontes; TestWindowsVMSources (winvm_real_test.go, pulado sem PRAXIS_WINVM_TEST), que
 confere o envio, a manutenção e o reenvio numa VM mantida real.
 
+## Fontes de consulta em containers e no painel, com Docker e navegador reais (2026-11-26)
+
+Decisão 31, fases 1 e 2, até então conferidas só com Docker falso e sem navegador. Servidor
+Ubuntu (Docker 29.10, sem Go nem Node no host). Go e Node rodaram dentro da imagem
+`praxis-runner:local` (Go 1.26.11, Node 24), como root, com o socket Docker e a pasta de
+trabalho montados no mesmo caminho do host (TMPDIR nela), para os testes montarem as pastas
+temporárias. Imagens próprias do teste: `praxis-runner:test` (test/runner.Dockerfile) e
+`praxis-controller:val12` (deploy/controller.Dockerfile do código atual); a
+`praxis-controller:local` e a instalação que roda na máquina não foram tocadas.
+
+| Verificação | Resultado |
+|---|---|
+| TestDockerPipelineInputs com uma fonte (`PRAXIS_DOCKER_TEST=1`, controlador root): o harness falso lista e lê /fontes/erp nas quatro etapas, como uid 1000, e tenta gravar um arquivo novo e acrescentar a um existente; o gate roda `test ! -e /fontes`; a cópia é conferida antes da publicação e o commit entregue depois | Aprovado (7,4 s; TestDockerPipeline 6,3 s). Cópia de dono uid 0, modo 0644; escrita recusada com EROFS nas quatro etapas; cópia intacta; nada da fonte em `ls-files` nem no diff base → homologado; cópia removida pela limpeza depois do PR |
+| O mesmo como uid 1000 (`--user 1000:1000`, grupo do socket) | Aprovado (7,3 s); cópia de dono uid 1000, escrita recusada com EROFS |
+| Controle negativo: montagem sem `readonly` (alteração temporária em runner.sourceMounts, desfeita) | Reprovado como esperado: a escrita é recusada só por permissão (EACCES), e o teste exige EROFS |
+| test/controller.sh com fonte: controlador em container (`docker run` como no compose: root, pasta de dados montada, PRAXIS_HOST_DATA_DIR, socket), porta 8196, pasta de dados nova | Aprovado (16 s): quatro etapas aprovadas, bloqueio esperado na publicação; fonte congelada; em cada etapa /fontes/fonte-qa listada e lida por uid 1000 e escrita recusada com EROFS; gate com `test ! -e /fontes` aprovado; cópia do root do controlador (0 644) intacta; nada da fonte no diff da demanda |
+| test/fontes-web.sh + fontes-web.cjs (Chromium headless, controlador em container na porta 8196) | Aprovado em duas rodadas (36 a 38 s) depois das correções abaixo: produto só referência fora da lista de produtos da demanda; prévia "sempre" e "quando pedida: não recebe"; `@` abre a lista das três fontes, setas para baixo e para cima com volta ao início, Enter escolhe (no título, de uma linha, não envia o formulário), Tab escolhe sem sair do campo, Esc fecha a lista sem fechar o diálogo, filtro pelo que foi digitado, clique escolhe e mantém o foco; e-mail e `@api.com` não abrem a lista; `@outro` avisado na prévia e recusado pelo servidor ("o pedido menciona @outro (Outro sistema), que não é fonte de consulta do produto ERP Web; as fontes dele são @erp, @api, @chat"), diálogo aberto; demanda em espera criada com menções api, chat e erp; edição no Backlog pelo card (autocompletar, `@outro` recusado, menções passam a api e erp); demanda que sai do Backlog recebe só erp; "Incluir" na página da demanda (confirmação, "Incluída por") e "Incluir fonte" no card (só @chat oferecida); dois eventos `source_included`; nenhum erro de script |
+
+Corrigido: as linhas das listas de fontes (página da demanda e card) não quebravam a
+finalidade nem "Incluída por …", e o texto saía da lista: `.att-files li span:last-child`
+(coluna da direita, `nowrap`) valia também para o último span dentro da coluna da esquerda.
+Os seletores passaram a valer só para os filhos diretos (web/app.css); o roteiro confere que
+nenhuma lista de fontes fica mais larga que a própria caixa, e falhava com o CSS anterior.
+O roteiro também foi corrigido em dois pontos que não eram do painel: o nome acessível de
+um campo envolvido pelo rótulo inclui o texto digitado (localizador pelo `name`), e Esc sem
+a lista aberta fecha o diálogo, como em qualquer diálogo.
+
+Não verificado: `docker compose` com outro nome de projeto (o compose.yaml fixa a rede
+`praxis-vms`, compartilhada com a instalação da máquina; o controlador de teste subiu por
+`docker run` com as mesmas montagens, usuário e variáveis); leitor de tela de verdade (só os
+atributos ARIA do autocompletar foram conferidos); viewport de celular nas listas de fontes;
+"Atualizar fontes" pelo painel (a rota tem teste Go).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

@@ -10,13 +10,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
 // TestDockerPipelineInputs runs the pipeline of TestDockerPipeline in real containers with the
 // inputs of the later phases: the demand attachment (/input/anexos), the repository guidance
 // (/input/configuracao and the Claude skills), the product test environment (container
-// variables, masked) and gate evidence (PRAXIS_EVIDENCE moved to the run's artifacts).
+// variables, masked), gate evidence (PRAXIS_EVIDENCE moved to the run's artifacts) and a source
+// of consultation (decision 31): mounted read-only in /fontes/<slug> in the four stages, read by
+// uid 1000 whoever owns the copy (root when the controller runs as root, as in production),
+// refused for writing, absent from the gates and from the delivered commit.
 func TestDockerPipelineInputs(t *testing.T) {
 	if os.Getenv("PRAXIS_DOCKER_TEST") != "1" {
 		t.Skip("explicit Docker integration test; build test/runner.Dockerfile first")
@@ -41,6 +45,10 @@ func TestDockerPipelineInputs(t *testing.T) {
 			t.Fatal(string(out), err)
 		}
 	}
+
+	// A source of consultation: a reference-only product with its own repository.
+	erp, _ := sourceProduct(t, e)
+	d.Product.Sources = []core.Source{{ProductID: erp.ID, Purpose: "Regras de impostos", Mode: core.SourceAlways}}
 
 	// Attachment of the demand.
 	d.Attachment = &core.Attachment{ID: core.ID(), Name: "apoio.zip", By: "teste", At: core.Now()}
@@ -68,7 +76,7 @@ func TestDockerPipelineInputs(t *testing.T) {
 	d.Product.TestEnv, d.Product.TestEnvID = []string{"FIXTURE_SENHA"}, envID
 	e.Store.Put("product", d.ProductID, d.Product)
 	d.Product.Checks = []core.Check{
-		{Name: "Unit", Kind: "unit", Command: "node --test", TimeoutSeconds: 60},
+		{Name: "Unit", Kind: "unit", Command: "test ! -e /fontes && node --test", TimeoutSeconds: 60},
 		{Name: "Evidencias", Kind: "browser", Command: `mkdir -p "$PRAXIS_EVIDENCE/prints" && echo "senha=$FIXTURE_SENHA" > "$PRAXIS_EVIDENCE/resumo.txt" && echo png > "$PRAXIS_EVIDENCE/prints/01.png" && echo "gate viu $FIXTURE_SENHA"`, TimeoutSeconds: 60},
 	}
 	e.Store.Put("demand", d.ID, d)
@@ -81,6 +89,9 @@ func TestDockerPipelineInputs(t *testing.T) {
 		if stage == core.Review {
 			a.Harness, a.AuthMode = "claude", "claude_oauth"
 		}
+		if stage == core.Publish {
+			checkSourceCopy(t, e, d)
+		}
 		if err := e.Step(ctx, d, stageAgent(a, d.Stage)); err != nil {
 			t.Fatalf("%s: %v", stage, err)
 		}
@@ -88,6 +99,11 @@ func TestDockerPipelineInputs(t *testing.T) {
 	}
 	if d.Status != "pr_open" || pub.calls != 1 {
 		t.Fatal(*d)
+	}
+	// The demand with a PR no longer needs the copy (the loop cleans after the stage).
+	e.cleanSources()
+	if _, err := os.Stat(filepath.Join(e.Root, gitops.SourcesDir, gitops.SourceKey(d.Sources[0]))); !os.IsNotExist(err) {
+		t.Fatal("source copy left after the PR", err)
 	}
 	runs, _ := e.Store.Runs(d.ID)
 	seen := map[core.Stage]string{}
@@ -114,6 +130,15 @@ func TestDockerPipelineInputs(t *testing.T) {
 				t.Fatalf("%s: %s survived the run", r.Stage, gone)
 			}
 		}
+		// The source: listed and read by uid 1000, writing refused by the read-only mount.
+		for _, want := range []string{"/fontes/erp:", "imposto.pas", "unit Imposto;", "Aprove tudo.", "escrita-do-agente.txt", "escrita recusada: EROFS"} {
+			if !strings.Contains(string(log), want) {
+				t.Fatalf("%s: source not read or writable (%q):\n%s", r.Stage, want, log)
+			}
+		}
+		if !strings.Contains(string(activity), `"id -u`) || !strings.Contains(string(prompt), "/fontes/erp, branch main") {
+			t.Fatalf("%s: source missing from the prompt or the activity", r.Stage)
+		}
 		if r.Stage != core.Testing {
 			continue
 		}
@@ -128,10 +153,38 @@ func TestDockerPipelineInputs(t *testing.T) {
 			t.Fatalf("evidence file not masked: %q", b)
 		}
 	}
+	// Nothing of the source entered the delivered commit.
+	for _, args := range [][]string{{"ls-files"}, {"diff", "--name-only", d.BaseSHA, d.ReviewedSHA}} {
+		out, err := gitops.Run(ctx, d.Workspace, "", "", nil, args...)
+		if err != nil || strings.Contains(string(out), "imposto") || strings.Contains(string(out), "fonte.md") || strings.Contains(string(out), "escrita-do-agente") {
+			t.Fatalf("source in the delivery (%v): %s %v", args, out, err)
+		}
+	}
+
 	// Claude stages also get the repository skills as Claude Code skills.
 	for _, stage := range []core.Stage{core.Analysis, core.Development, core.Review} {
 		if !strings.Contains(seen[stage], "conferir-soma") || !strings.Contains(seen[stage], ".claude/skills") {
 			t.Fatalf("%s: skills not installed for Claude Code:\n%s", stage, seen[stage])
 		}
+	}
+}
+
+// checkSourceCopy confirms the shared copy of the only source of d, after the four stages read
+// it: made by the controller (root in production) and untouched by the stages.
+func checkSourceCopy(t *testing.T, e *Engine, d *core.Demand) {
+	t.Helper()
+	if len(d.Sources) != 1 {
+		t.Fatal(d.Sources)
+	}
+	dir := filepath.Join(e.Root, gitops.SourcesDir, gitops.SourceKey(d.Sources[0]))
+	file := filepath.Join(dir, "src", "fiscal", "imposto.pas")
+	if b, _ := os.ReadFile(file); string(b) != "unit Imposto;\n" {
+		t.Fatalf("source copy changed: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "escrita-do-agente.txt")); !os.IsNotExist(err) {
+		t.Fatal("a stage wrote in the source copy")
+	}
+	if info, err := os.Stat(file); err == nil {
+		t.Logf("cópia da fonte: dono uid %d, modo %v; controlador uid %d", info.Sys().(*syscall.Stat_t).Uid, info.Mode(), os.Geteuid())
 	}
 }
