@@ -133,7 +133,11 @@ Gates e teste independente precisam desafiar as hipóteses da implementação.
 - Gates rodam no commit final, com testes independentes incluídos.
 - candidate_sha = tested_sha = reviewed_sha é obrigatório para publicação.
 - Avanço do destino invalida aceites e reinicia a validação após integração sem conflito.
-- Push apenas para codex/demand-ID, sem force. Nenhuma API de merge é chamada.
+- Push apenas para a branch da demanda, sem force: o nome publicado é `hotfix/T_<ref>`
+  (correção) ou `T_<ref>` (melhoria) (core.BranchName), ou codex/demand-ID nas demandas sem
+  ref; a worktree fica sempre na branch local codex/demand-ID (core.LocalBranch), e o push é
+  `<commit>:refs/heads/<nome publicado>`. Uma demanda movida por um humano (core.Manual) nunca
+  abre PR: gitops.PushBranch publica a branch sem exigir aceites. Nenhuma API de merge é chamada.
 - O texto do PR/MR de uma correção (forge.ruleSection) traz as declarações de regra de
   negócio da análise e da homologação do commit publicado, a bandeira do desenvolvimento e
   as decisões humanas, para quem faz o merge ver a justificativa sem abrir o painel.
@@ -655,7 +659,7 @@ flowchart LR
   etapa não tira o bloqueio da espera. ConvertRule muda kind para improvement, volta a
   analysis/queued e limpa rule_block, rule_flag, proposta, achados e os aceites de commit.
   Do zero (keep false, só depois do desenvolvimento), gitops.Restart volta a branch da
-  demanda ao base_sha: confere que a branch é codex/demand-ID, que a worktree está nela e
+  demanda ao base_sha: confere que a worktree está na branch local codex/demand-ID e
   no candidate_sha, faz reset --hard só nessa worktree e, se a branch já tinha integrado o
   destino (MergeTarget), integra o mesmo target_sha de novo; se essa integração falhar,
   volta ao commit anterior e a demanda não muda. Nada é enviado ao remoto. O ciclo volta a 1.

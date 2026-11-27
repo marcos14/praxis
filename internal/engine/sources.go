@@ -168,7 +168,7 @@ func (e *Engine) cleanSources() {
 		}
 		keep := map[string]bool{}
 		for _, d := range demands {
-			if _, running := e.active[d.ID]; running || (d.Status != "pr_open" && d.Status != "cancelled") {
+			if _, running := e.active[d.ID]; running || !core.Finished(d) {
 				for _, s := range d.Sources {
 					keep[gitops.SourceKey(s)] = true
 				}
@@ -196,7 +196,7 @@ func (e *Engine) changeable(d core.Demand) error {
 	if _, ok := e.active[d.ID]; ok {
 		return errors.New("uma etapa está em execução: pause a demanda ou aguarde a etapa terminar para mudar as fontes")
 	}
-	if d.Status == "pr_open" || d.Status == "cancelled" {
+	if core.Finished(d) {
 		return errors.New("demanda encerrada")
 	}
 	if core.InBacklog(d) || d.Workspace == "" {

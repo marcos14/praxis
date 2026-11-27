@@ -72,8 +72,8 @@ api POST /agents '{"name":"Synthetic developer","harness":"claude","auth_mode":"
 api POST /agents '{"name":"Synthetic tester","harness":"codex","auth_mode":"api_key","roles":["testing"],"enabled":true,"credential":"fake-local-test-credential"}' >/dev/null
 api POST /agents '{"name":"Synthetic reviewer","harness":"claude","auth_mode":"claude_oauth","roles":["review"],"enabled":true,"credential":"fake-local-test-credential"}' >/dev/null
 
-demanda() { # título, descrição
-  api POST /demands '{"product_id":"'"$CHAT"'","kind":"bug","title":"'"$1"'","description":"'"$2"'","acceptance":"O chat mostra a informação"}' | jq -r .id
+demanda() { # título, descrição; o ID interno é único no produto (a chamada roda num subshell)
+  api POST /demands '{"product_id":"'"$CHAT"'","kind":"bug","ref":"L-'"$RANDOM$RANDOM"'","title":"'"$1"'","description":"'"$2"'","acceptance":"O chat mostra a informação"}' | jq -r .id
 }
 CRIAR=$(demanda "Status do pedido no chat" "O chat mostra o status do pedido. [ligada:api]")
 REFERENCIA=$(demanda "Imposto no chat" "O chat mostra o imposto do pedido. [ligada:regras]")

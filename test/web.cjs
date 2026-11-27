@@ -36,6 +36,7 @@ const assert=require('node:assert/strict');
   await page.getByRole('link',{name:'Demandas',exact:true}).click();
   await page.getByRole('button',{name:'Nova demanda',exact:true}).first().click();
   await page.getByLabel('Tipo da demanda',{exact:true}).selectOption('improvement');
+  await page.getByLabel('ID interno',{exact:true}).fill('W-1');
   await page.getByLabel('Dê um título para a demanda').fill('Exportar as vendas do período');
   await page.getByLabel('O que precisa mudar?',{exact:true}).fill('O financeiro precisa exportar as vendas em CSV, respeitando os filtros selecionados.');
   await page.getByLabel('Como saberemos que está pronto?',{exact:true}).fill('O arquivo contém somente as vendas do período e seus totais conferem com a tela.');

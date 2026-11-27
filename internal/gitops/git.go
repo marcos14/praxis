@@ -150,13 +150,18 @@ func (g *Git) Prepare(ctx context.Context, d *core.Demand, token string) error {
 	d.BaseSHA = strings.TrimSpace(string(base))
 	d.TargetSHA = strings.TrimSpace(string(target))
 	d.Workspace = filepath.Join(g.Root, "worktrees", d.ID)
-	d.Branch = "codex/demand-" + d.ID
+	// The worktree is always on the controller's own branch (core.LocalBranch); d.Branch is the
+	// name it is published under, set at creation from the ref (core.BranchName), or the local
+	// name for a demand without one.
+	if d.Branch == "" {
+		d.Branch = core.LocalBranch(d.ID)
+	}
 	if err = os.MkdirAll(filepath.Dir(d.Workspace), 0700); err != nil {
 		return err
 	}
 	// A crash after worktree creation can resume the same owned directory and branch.
 	if _, err = os.Stat(filepath.Join(d.Workspace, ".git")); errors.Is(err, os.ErrNotExist) {
-		if _, err = Run(ctx, dir, "", "", nil, "worktree", "add", "-b", d.Branch, d.Workspace, d.BaseSHA); err != nil {
+		if _, err = Run(ctx, dir, "", "", nil, "worktree", "add", "-b", core.LocalBranch(d.ID), d.Workspace, d.BaseSHA); err != nil {
 			return err
 		}
 	}
@@ -522,7 +527,7 @@ func (g *Git) Apply(ctx context.Context, d *core.Demand, patch []byte, message s
 // again, so that TargetSHA keeps describing the branch; if that merge fails, the branch
 // returns to where it was and the demand does not change.
 func (g *Git) Restart(ctx context.Context, d *core.Demand) error {
-	if d.Branch != "codex/demand-"+d.ID || d.Workspace == "" || d.BaseSHA == "" {
+	if d.Workspace == "" || d.BaseSHA == "" {
 		return errors.New("branch fora do escopo da demanda")
 	}
 	g.mu.Lock()
@@ -535,7 +540,7 @@ func (g *Git) Restart(ctx context.Context, d *core.Demand) error {
 		return errors.New("worktree mudou fora do controlador")
 	}
 	branch, err := Run(ctx, d.Workspace, "", "", nil, "symbolic-ref", "--short", "HEAD")
-	if err != nil || strings.TrimSpace(string(branch)) != d.Branch {
+	if err != nil || strings.TrimSpace(string(branch)) != core.LocalBranch(d.ID) {
 		return errors.New("worktree fora da branch da demanda")
 	}
 	contains := func(commit, sha string) bool {
@@ -560,16 +565,52 @@ func (g *Git) Restart(ctx context.Context, d *core.Demand) error {
 }
 
 func (g *Git) Push(ctx context.Context, d core.Demand, token string) error {
-	if d.Branch != "codex/demand-"+d.ID {
-		return errors.New("branch fora do escopo da demanda")
-	}
-	sha, err := Head(ctx, d.Workspace)
+	sha, err := g.pushable(ctx, d)
 	if err != nil {
 		return err
 	}
-	if sha != d.CandidateSHA || sha != d.TestedSHA || sha != d.ReviewedSHA {
+	if sha != d.TestedSHA || sha != d.ReviewedSHA {
 		return errors.New("commit atual não possui testes e revisão aprovados")
 	}
-	_, err = Run(ctx, d.Workspace, token, d.Product.RepoURL, nil, "push", "origin", sha+":refs/heads/"+d.Branch)
+	return push(ctx, d, sha, token)
+}
+
+// PushBranch publishes the branch of a demand a human closed without a PR/MR (decision 33),
+// so the work can go on outside the platform. No approval is required: the human decided,
+// and nothing is opened for merge.
+func (g *Git) PushBranch(ctx context.Context, d core.Demand, token string) error {
+	sha, err := g.pushable(ctx, d)
+	if err != nil {
+		return err
+	}
+	return push(ctx, d, sha, token)
+}
+
+// pushable checks that the published name is the demand's own (the local branch, or the name
+// its kind and ref give) and that the worktree is at the commit the controller recorded.
+func (g *Git) pushable(ctx context.Context, d core.Demand) (string, error) {
+	if d.Branch != core.LocalBranch(d.ID) && (d.Branch == "" || d.Branch != core.BranchName(d.Kind, d.Ref)) {
+		return "", errors.New("branch fora do escopo da demanda")
+	}
+	if err := ValidateBranch(d.Branch); err != nil {
+		return "", err
+	}
+	sha, err := Head(ctx, d.Workspace)
+	if err != nil {
+		return "", err
+	}
+	if sha != d.CandidateSHA {
+		return "", errors.New("worktree mudou fora do controlador")
+	}
+	return sha, nil
+}
+
+// push never forces: a branch of the same name that already exists in the repository with
+// other commits (created by hand, or by an earlier demand) refuses the push.
+func push(ctx context.Context, d core.Demand, sha, token string) error {
+	_, err := Run(ctx, d.Workspace, token, d.Product.RepoURL, nil, "push", "origin", sha+":refs/heads/"+d.Branch)
+	if err != nil && (strings.Contains(err.Error(), "non-fast-forward") || strings.Contains(err.Error(), "rejected")) {
+		return fmt.Errorf("a branch %s já existe no repositório com outro histórico; a plataforma não sobrescreve branch: renomeie ou remova a branch remota e retome a demanda (%w)", d.Branch, err)
+	}
 	return err
 }

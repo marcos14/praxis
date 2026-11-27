@@ -12,7 +12,7 @@ import (
 // target, waiting for a human.
 func linkPending(t *testing.T, ts testServer, s *store.Store, originID string, target core.Product) core.Demand {
 	t.Helper()
-	d := createDemand(t, ts, map[string]any{"product_id": originID, "title": "Status no chat", "description": "Mostrar o status do pedido no chat", "kind": "improvement"})
+	d := createDemand(t, ts, map[string]any{"product_id": originID, "title": "Status no chat", "description": "Mostrar o status do pedido no chat", "kind": "improvement", "ref": core.ID()})
 	d.StartedAt, d.Workspace, d.Status, d.Stage = core.Now(), "ws", core.LinkPending, core.Analysis
 	d.Proposal = &core.DemandProposal{Proposal: core.Proposal{Understanding: "u", Proposed: "p", Impacts: []string{"i"}, AffectedRoutines: []string{"r"}, AcceptanceCriteria: []string{"c"}}, RunID: "r1", AgentID: "a1", CreatedAt: core.Now()}
 	d.Link = &core.DemandLink{LinkRequest: core.LinkRequest{Source: target.Slug, Title: "Expor o status", Contract: "GET /status", AcceptanceCriteria: []string{"devolve 200"}}, ProductID: target.ID, ProductName: target.Name, RunID: "r1", AgentID: "a1", DeclaredAt: core.Now(), Then: core.AwaitingApproval}
@@ -41,7 +41,7 @@ func TestLinkRoutesCardAndPages(t *testing.T) {
 	d := linkPending(t, ts, s, origin.ID, target)
 
 	c := card(getBoard(t, ts, "viewer"), d.ID)
-	if c.Column != "analysis" || c.Attention == nil || c.Attention.Kind != core.LinkPending || !strings.Contains(c.Attention.Reason, "API de Webhooks (@api-de-webhooks)") || strings.Join(c.Actions, ",") != "prioritize,create_link,skip_link,cancel" {
+	if c.Column != "analysis" || c.Attention == nil || c.Attention.Kind != core.LinkPending || !strings.Contains(c.Attention.Reason, "API de Webhooks (@api-de-webhooks)") || strings.Join(c.Actions, ",") != "prioritize,create_link,skip_link,move,cancel" {
 		t.Fatalf("%+v", c)
 	}
 	for route, in := range map[string]string{"create": `{"kind":"bug"}`, "skip": `{"text":"segue"}`} {
@@ -97,7 +97,7 @@ func TestLinkRoutesCardAndPages(t *testing.T) {
 	// A reference-only product: only going on without it.
 	r := linkPending(t, ts, s, origin.ID, reference)
 	c = card(getBoard(t, ts, "viewer"), r.ID)
-	if strings.Join(c.Actions, ",") != "prioritize,skip_link,cancel" || !strings.Contains(c.Attention.Reason, "só de referência") {
+	if strings.Join(c.Actions, ",") != "prioritize,skip_link,move,cancel" || !strings.Contains(c.Attention.Reason, "só de referência") {
 		t.Fatalf("%+v", c)
 	}
 	if code, body := req(t, ts, "POST", "/demands/"+r.ID+"/link/create", "requester", `{"kind":"bug"}`, nil); code != 409 || !strings.Contains(body, "só de referência") {

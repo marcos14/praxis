@@ -29,8 +29,8 @@ func TestDemandKindIsRequiredAtCreation(t *testing.T) {
 		want   string
 	}{
 		"missing":       {map[string]any{"product_id": p.ID, "title": "T", "description": "D"}, "informe o tipo da demanda"},
-		"invalid":       {map[string]any{"product_id": p.ID, "title": "T", "description": "D", "kind": "feature"}, "informe o tipo da demanda"},
-		"visual on bug": {map[string]any{"product_id": p.ID, "title": "T", "description": "D", "kind": "bug", "visual_proposal": true}, "proposta visual só pode ser pedida numa melhoria"},
+		"invalid":       {map[string]any{"product_id": p.ID, "title": "T", "description": "D", "kind": "feature", "ref": core.ID()}, "informe o tipo da demanda"},
+		"visual on bug": {map[string]any{"product_id": p.ID, "title": "T", "description": "D", "kind": "bug", "ref": core.ID(), "visual_proposal": true}, "proposta visual só pode ser pedida numa melhoria"},
 	} {
 		code, body := req(t, ts, "POST", "/demands", "requester", core.JSON(c.fields), nil)
 		if code != 400 || !strings.Contains(body, c.want) {
@@ -40,8 +40,8 @@ func TestDemandKindIsRequiredAtCreation(t *testing.T) {
 	if ds, _ := store.List[core.Demand](s, "demand"); len(ds) != 0 {
 		t.Fatal("invalid demand created", ds)
 	}
-	d := createDemand(t, ts, map[string]any{"product_id": p.ID, "title": "Exportar", "description": "CSV", "kind": "improvement", "visual_proposal": true})
-	bug := createDemand(t, ts, map[string]any{"product_id": p.ID, "title": "Total errado", "description": "Soma", "kind": "bug"})
+	d := createDemand(t, ts, map[string]any{"product_id": p.ID, "title": "Exportar", "description": "CSV", "kind": "improvement", "ref": core.ID(), "visual_proposal": true})
+	bug := createDemand(t, ts, map[string]any{"product_id": p.ID, "title": "Total errado", "description": "Soma", "kind": "bug", "ref": core.ID()})
 	if d.Kind != core.Improvement || !d.VisualProposal || bug.Kind != core.Bug || bug.VisualProposal || d.Status != "queued" || d.Stage != core.Analysis {
 		t.Fatalf("%+v %+v", d, bug)
 	}
@@ -58,7 +58,7 @@ func TestDemandKindIsRequiredAtCreation(t *testing.T) {
 func TestKindIsEditableOnlyInBacklog(t *testing.T) {
 	ts, s := apiFixture(t)
 	p := createProduct(t, ts)
-	d := createDemand(t, ts, map[string]any{"product_id": p.ID, "title": "T", "description": "D", "kind": "bug", "paused": true})
+	d := createDemand(t, ts, map[string]any{"product_id": p.ID, "title": "T", "description": "D", "kind": "bug", "ref": core.ID(), "paused": true})
 	edit := func(fields map[string]any) (int, string) {
 		base := map[string]any{"title": "T", "description": "D"}
 		for k, v := range fields {
@@ -99,7 +99,7 @@ func TestKindIsEditableOnlyInBacklog(t *testing.T) {
 
 func awaitingApproval(t *testing.T, ts testServer, s *store.Store, productID string) core.Demand {
 	t.Helper()
-	d := createDemand(t, ts, map[string]any{"product_id": productID, "title": "Exportar vendas", "description": "CSV", "kind": "improvement"})
+	d := createDemand(t, ts, map[string]any{"product_id": productID, "title": "Exportar vendas", "description": "CSV", "kind": "improvement", "ref": core.ID()})
 	d.StartedAt, d.Workspace, d.Status = core.Now(), "ws", core.AwaitingApproval
 	d.Proposal = &core.DemandProposal{Proposal: core.Proposal{Understanding: "Entendi", Proposed: "Botão exportar", Impacts: []string{"novo botão"}, AffectedRoutines: []string{"Vendas (web/vendas.js)"}, AcceptanceCriteria: []string{"CSV respeita filtros"}}, RunID: "r1", AgentID: "a1", CreatedAt: core.Now()}
 	s.Put("demand", d.ID, d)
@@ -116,7 +116,7 @@ func TestProposalRoutesCardAndRoles(t *testing.T) {
 	if c.Column != "analysis" || c.Status != core.AwaitingApproval || c.Attention == nil || c.Attention.Kind != "awaiting_approval" || c.Note != "" {
 		t.Fatalf("%+v", c)
 	}
-	if strings.Join(c.Actions, ",") != "prioritize,approve_proposal,return_proposal,cancel" {
+	if strings.Join(c.Actions, ",") != "prioritize,approve_proposal,return_proposal,move,cancel" {
 		t.Fatal(c.Actions)
 	}
 	for _, route := range []string{"approve", "return"} {

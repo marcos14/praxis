@@ -196,8 +196,9 @@ type Demand struct {
 	// demand, that its request repeats one already tried and refused or opposes another
 	// stage. It waits for a human like the cycle limit, with Feedback as the pending findings.
 	Impasse bool `json:"impasse,omitempty"`
-	// HumanNotes are the guidance humans wrote when they sent the demand back to development
-	// (more cycles, impasse), oldest first. Every later stage receives them.
+	// HumanNotes are the guidance humans wrote when they decided on the demand (more cycles,
+	// impasse, guide and resume, move to another column, go on without a linked demand),
+	// oldest first. Every later stage receives them, and the PR/MR lists them.
 	HumanNotes []HumanNote `json:"human_notes,omitempty"`
 	// Sources are the sources of consultation frozen when the demand left the backlog, with
 	// the commit of each one (source.go). Only a human action changes them (engine.RefreshSources).
@@ -215,6 +216,13 @@ type Demand struct {
 	LinkedFrom *LinkOrigin `json:"linked_from,omitempty"`
 	// External is the card of an external board the demand was imported from (card.go).
 	External *ExternalCard `json:"external,omitempty"`
+	// Ref is the number of the board card (imported) or the internal ID a human gave at
+	// creation: unique among the demands of the product that are not cancelled, and the name
+	// of the branch (route.go, BranchName). Empty in demands created before the field.
+	Ref string `json:"ref,omitempty"`
+	// Moves are the human decisions that moved the card to another column (route.go), oldest
+	// first. A demand with one ends without a PR/MR.
+	Moves []ManualMove `json:"moves,omitempty"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.

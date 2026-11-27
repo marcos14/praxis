@@ -483,7 +483,8 @@ prints.
   Azure DevOps com usuário vazio, os demais com `oauth2`). URL SSH (`git@...`) não recebe
   credencial (internal/gitops/git.go, Run).
 - O token precisa clonar e buscar as branches de origem e destino, fazer push da branch da
-  demanda (`codex/demand-<id>`) e abrir PR/MR. A plataforma nunca faz merge.
+  demanda (`hotfix/T_<ID>` numa correção, `T_<ID>` numa melhoria) e abrir PR/MR. A plataforma
+  nunca faz merge nem sobrescreve uma branch remota de mesmo nome.
 - Repositório local (caminho no disco do controlador) funciona sem credencial, mas não
   publica PR: a demanda para na publicação. Provedor e identificador continuam
   obrigatórios no cadastro mesmo assim (internal/core/model.go, ValidateProduct).

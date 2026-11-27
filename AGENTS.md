@@ -51,7 +51,8 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
 - Desenvolvedor, testador e revisor final têm identidades distintas por demanda.
 - Sorteio ocorre entre harnesses elegíveis e depois entre contas disponíveis.
 - Apenas o controlador cria commits na worktree canônica, faz push e abre PR/MR.
-- Nenhum merge automático. Publicação exige gates e pareceres sobre o mesmo commit.
+- Nenhum merge automático. Publicação exige gates e pareceres sobre o mesmo commit. Demanda
+  movida por um humano para outra coluna nunca abre PR/MR (decisão 33).
 - Segredos são AES-GCM em repouso, nunca retornados pela API, nem enviados no prompt. A URL
   do webhook de avisos é segredo: também nunca vai para log, evento, mensagem ou erro.
 - Falta de agente, credencial, teste ou evidência não equivale a aprovação.
@@ -700,3 +701,45 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       (estado, link do PR), sincronizar mudanças do card depois da importação, GitHub e GitLab.
     - Validado com Azure simulado (docs/VALIDACAO.md, test/cards-web.sh); não validado contra
       o Azure DevOps de verdade.
+33. 2026-11-27: direção humana das demandas e nome da branch, pedidos pelo usuário depois de a
+    homologação da correção "Impressão MDFe" parar três vezes pelo mesmo motivo (a VM não tem
+    impressora física) sem jeito de dizer ao agente o que aceitar.
+    - Conversar com o agente durante a execução (mensagem injetada no meio da etapa, por hook
+      do Claude Code) foi proposto e adiado pelo usuário: para corrigir o rumo, o humano pausa
+      e orienta. Vale para os dois harnesses sem canal novo.
+    - Orientar e retomar (engine.Guide, POST /demands/{id}/guide, demands.decide): demanda
+      parada (falha, `blocked`, pausada, aguardando conta; limite de ciclos e impasse seguem
+      em MoreCycles) ganha uma HumanNote com texto obrigatório e volta à fila na mesma etapa.
+      As notas já iam a todas as etapas (decisão 27, inclusive ao testador); o prompt passou a
+      dizer que a mais recente responde ao que parou a demanda e que uma orientação que aceita
+      outra prova ou dispensa uma verificação é decisão humana, registrada em evidence. O PR
+      lista as orientações inteiras (forge.notesSection): quem faz o merge vê a dispensa.
+    - Mover card (engine.Move, POST /demands/{id}/move, demands.decide, texto obrigatório):
+      Testes (testa e homologa sem desenvolvimento), Homologação (só homologa) ou Concluída. A
+      demanda guarda Demand.Moves (core.ManualMove) e o texto também vira HumanNote. Decidido
+      pelo usuário: demanda movida nunca abre PR; aprovada na homologação, ou movida para
+      Concluída, fica com status `closed` (core.Closed, coluna Pronto, core.Finished junto de
+      pr_open e cancelled) e a branch é publicada sem PR quando há alterações
+      (gitops.PushBranch, sem exigir aceites e sem force), para o trabalho continuar fora;
+      sem alterações, encerra na hora. Teste ou homologação reprovados numa demanda movida
+      param à espera de um humano (engine.rework), nunca voltam sozinhos ao desenvolvimento, e
+      o impasse não se aplica. A homologação de uma demanda movida não exige tested_sha.
+      Desenvolvimento não é destino (pular a análise com PR no fim ficou fora).
+    - Nome da branch (core.BranchName), pedido pelo usuário: `hotfix/T_<ref>` na correção (N3)
+      e `T_<ref>` na melhoria (customização). Demand.Ref é o número do card importado ou o ID
+      interno que um humano informa na criação, obrigatório no painel e na API (decidido pelo
+      usuário: "solicitar ao humano um ID interno", único como uma chave), até 40 caracteres
+      `[A-Za-z0-9][A-Za-z0-9_-]*`, único entre as demandas não canceladas do produto sem
+      diferenciar maiúsculas (api.refInUse, sob Server.importMu junto com a importação; a
+      repetição idempotente não conta). Editável no Backlog, menos numa demanda de card. O
+      nome muda com o tipo (edição no Backlog, conversão em melhoria) e é fixado só no push.
+      A worktree fica sempre na branch local codex/demand-ID (core.LocalBranch): o nome
+      publicado não colide com a branch local de uma demanda cancelada do mesmo ref. A
+      demanda ligada herda o ref da origem, se o produto dela não o usa. Demandas sem ref
+      (anteriores) continuam publicando em codex/demand-ID. Push sem force: uma branch remota
+      de mesmo nome com outro histórico (criada à mão, por exemplo) faz a publicação falhar
+      com a explicação, nunca é sobrescrita.
+    - Validado (docs/VALIDACAO.md): testes de motor e API, test/rota-web.sh (novo) e os testes
+      de navegador de fontes e ligadas com o campo novo. Não validado: push num provedor real
+      com o nome novo (Azure DevOps aceita `hotfix/T_1674`; conferir a política de branches do
+      repositório) e o caminho numa VM Windows.

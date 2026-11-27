@@ -282,6 +282,8 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/rule/convert", `{"text":"vira melhoria"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/link/create", `{"kind":"bug"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/link/skip", `{"text":"segue sem ela"}`},
+	{core.PermDemandsDecide, "POST", "/demands/nao-existe/guide", `{"text":"valide pelo PDF"}`},
+	{core.PermDemandsDecide, "POST", "/demands/nao-existe/move", `{"to":"done","text":"feita fora"}`},
 	{core.PermScreen, "GET", "/screens/nao-existe/frame", ""},
 }
 

@@ -118,6 +118,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/rule/convert", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.convertRule)))
 	m.Handle("POST /api/v1/demands/{id}/link/create", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.createLinked)))
 	m.Handle("POST /api/v1/demands/{id}/link/skip", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.skipLinked)))
+	m.Handle("POST /api/v1/demands/{id}/guide", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.guide)))
+	m.Handle("POST /api/v1/demands/{id}/move", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.move)))
 	m.Handle("GET /api/v1/demands/{id}/attachment", s.auth("", http.HandlerFunc(s.downloadAttachment)))
 	m.Handle("PUT /api/v1/demands/{id}/attachment", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.replaceAttachment)))
 	m.Handle("DELETE /api/v1/demands/{id}/attachment", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.removeAttachment)))
@@ -435,6 +437,9 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		// Mentions are slugs of sources of the product the request asks for, besides the
 		// @slug found in the text (core.ResolveMentions).
 		Mentions []string `json:"mentions"`
+		// Ref is the internal ID of the demand, required: the number of the board card or
+		// another unique identifier. It names the branch (core.BranchName).
+		Ref string `json:"ref"`
 	}
 	// With an attachment the request is multipart: the same JSON in "demand", the zip in "attachment".
 	var up *upload
@@ -458,6 +463,12 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
+	ref, err := core.CleanRef(in.Ref)
+	if err != nil {
+		problem(w, 400, err)
+		return
+	}
+	in.Ref = ref
 	var p core.Product
 	if err := s.Store.Get("product", in.ProductID, &p); err != nil || !p.Enabled {
 		problem(w, 400, errors.New("produto não encontrado ou inativo"))
@@ -473,6 +484,8 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := newDemand(p, in.Title, in.Description, in.Acceptance, in.Kind, in.VisualProposal, routing(p, in.StageHarness), mentions, who(r).Name, in.Paused, in.Priority)
+	d.Ref = in.Ref
+	d.NameBranch()
 	key := r.Header.Get("Idempotency-Key")
 	if len(key) > 200 {
 		problem(w, 400, errors.New("Idempotency-Key excede 200 caracteres"))
@@ -491,7 +504,30 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	dir := filepath.Dir(core.AttachmentPath(s.Engine.Root, d))
+	// The ref is unique among the demands of the product: the check and the creation are one
+	// step (importMu, shared with the import of cards). An idempotent repetition is not a conflict.
+	s.importMu.Lock()
+	if other, err := s.refInUse(p.ID, d.Ref, ""); err != nil || other != nil {
+		if err == nil && key != "" {
+			if id, _ := s.Store.IdempotentDemand(key); id == other.ID {
+				other = nil
+			}
+		}
+		if err != nil || other != nil {
+			s.importMu.Unlock()
+			if up != nil {
+				os.RemoveAll(dir)
+			}
+			if err != nil {
+				problem(w, 500, err)
+			} else {
+				problem(w, 409, refConflict(d.Ref, *other))
+			}
+			return
+		}
+	}
 	d, reused, err := s.Store.CreateDemand(d, key, hash)
+	s.importMu.Unlock()
 	if up != nil && (err != nil || reused) {
 		os.RemoveAll(dir) // not created, or an idempotent repetition of an existing demand
 	}
@@ -596,10 +632,24 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 		VisualProposal bool   `json:"visual_proposal"`
 		// Mentions replace the structured mentions; the @slug of the texts are added to them.
 		Mentions []string `json:"mentions"`
+		// Ref, when sent, replaces the internal ID (not of a demand imported from a card, whose
+		// ref is the card number); unique in the product like at creation.
+		Ref *string `json:"ref"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
+	if in.Ref != nil {
+		ref, err := core.CleanRef(*in.Ref)
+		if err != nil {
+			problem(w, 400, err)
+			return
+		}
+		in.Ref = &ref
+	}
+	// The uniqueness of the ref is checked and saved in one step with the creations (importMu).
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
 	if err := cleanRequest(&in.Title, &in.Description, in.StageHarness); err != nil {
 		problem(w, 400, err)
 		return
@@ -635,7 +685,23 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 		d.Mentions = mentions
 		if d.Kind != in.Kind {
 			d.Kind = in.Kind
+			d.NameBranch()
 			changed = append(changed, "tipo ("+kindNames[in.Kind]+")")
+		}
+		if in.Ref != nil && *in.Ref != d.Ref {
+			if d.External != nil {
+				return nil, errRefFromCard
+			}
+			other, err := s.refInUse(d.ProductID, *in.Ref, d.ID)
+			if err != nil {
+				return nil, err
+			}
+			if other != nil {
+				return nil, refConflict(*in.Ref, *other)
+			}
+			d.Ref = *in.Ref
+			d.NameBranch()
+			changed = append(changed, "ID interno ("+d.Ref+", branch "+d.Branch+")")
 		}
 		if d.VisualProposal != in.VisualProposal {
 			d.VisualProposal = in.VisualProposal
@@ -674,7 +740,7 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			problem(w, 404, errors.New("demanda não encontrada"))
-		case errors.Is(err, engine.ErrNotBacklog):
+		case errors.Is(err, engine.ErrNotBacklog), errors.As(err, new(refError)):
 			problem(w, 409, err)
 		default:
 			problem(w, mentionStatus(err), err)

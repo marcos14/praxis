@@ -30,7 +30,7 @@ var BoardColumns = []BoardColumn{
 // InBacklog reports whether no agent has taken the demand yet. Demands created
 // before StartedAt existed count as started once a worktree was prepared.
 func InBacklog(d Demand) bool {
-	return d.StartedAt == "" && d.Workspace == "" && d.Stage == Analysis && d.Status != "running" && d.Status != "cancelled" && d.Status != "pr_open"
+	return d.StartedAt == "" && d.Workspace == "" && d.Stage == Analysis && d.Status != "running" && !Finished(d)
 }
 
 // CycleLimitReached reports a demand whose rework waits for a human: stopped by the rework
@@ -85,7 +85,7 @@ func Column(d Demand) string {
 	switch {
 	case d.Status == "cancelled":
 		return "cancelled"
-	case d.Status == "pr_open":
+	case d.Status == "pr_open" || d.Status == Closed:
 		return "done"
 	case d.Status == AwaitingApproval:
 		return "analysis"

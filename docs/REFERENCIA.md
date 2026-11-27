@@ -82,7 +82,11 @@ controladores sobre a mesma pasta: existe uma trava do sistema operacional.
 Use credencial de leitura/escrita e criação de PR/MR, restrita aos repositórios necessários.
 A credencial Git fica no controlador; o harness não a recebe. Repositório local funciona
 no controlador nativo; em Docker, precisa de bind mount explícito no controlador.
-Branches de origem e destino podem diferir. Branch da demanda: codex/demand-ID.
+Branches de origem e destino podem diferir. Branch da demanda (decisão 33): `hotfix/T_<ID>`
+numa correção (N3) e `T_<ID>` numa melhoria (customização), onde ID é o número do card do
+board (importada) ou o ID interno informado na criação. Demandas criadas antes do campo usam
+codex/demand-ID. A plataforma nunca sobrescreve uma branch remota de mesmo nome com outro
+histórico: a publicação falha e diz por quê.
 
 ## Usuários, papéis e permissões
 
@@ -447,8 +451,30 @@ elas a pessoa só acompanha): priorizar ou remover prioridade, pausar,
 liberar/retomar, editar o pedido (inclusive tipo e proposta visual) enquanto estiver no
 Backlog, aprovar ou devolver a proposta de uma melhoria, aceitar a mudança de regra de uma
 correção bloqueada ou convertê-la em melhoria, permitir mais ciclos quando
-a demanda parou pelo limite (só para aquela demanda) e cancelar. Para passar uma demanda
-a um desenvolvedor humano, cancele-a: a branch e os artefatos ficam preservados.
+a demanda parou pelo limite (só para aquela demanda), orientar e retomar, mover o card e
+cancelar. Para passar uma demanda a um desenvolvedor humano, mova-a para Concluída: a branch
+é publicada sem PR.
+
+**Orientar e retomar** (permissão decidir demandas), na página e no card de uma demanda
+parada (falha, bloqueio da etapa, pausada ou aguardando conta; o limite de ciclos e o
+impasse continuam em "Permitir mais ciclos"): um texto obrigatório vira orientação humana,
+que chega a esta etapa e às seguintes (inclusive ao testador) e vai no texto do PR, e a
+demanda volta à fila na etapa em que parou. Para corrigir o rumo de uma etapa em execução,
+pause a demanda e oriente quando ela parar. Exemplo: a homologação parou porque não há
+impressora física na VM; a orientação "aceite o PDF do Microsoft Print to PDF como evidência;
+a impressão física fica com o time" é uma decisão registrada com o nome de quem a deu.
+
+**Mover card** (permissão decidir demandas), em qualquer demanda que não está em execução nem
+encerrada, com um texto obrigatório (o motivo, ou o cenário a testar):
+- **Testes:** testa e homologa sem desenvolvimento (por exemplo, só um cenário descrito no
+  pedido ou no texto);
+- **Homologação:** só homologa;
+- **Concluída:** encerra.
+Uma demanda movida nunca abre PR. Aprovada na homologação, ou movida para Concluída, ela fica
+**Concluída sem PR** na coluna Pronto, e a branch é publicada (sem PR, sem force) quando há
+alterações, para o trabalho continuar fora da plataforma. Se o teste ou a homologação
+reprovar, a demanda para à espera de um humano, sem voltar sozinha ao desenvolvimento:
+orientar e retomar, mover para Concluída ou cancelar.
 
 ## Acompanhamento ao vivo
 
@@ -1380,6 +1406,7 @@ Content-Type: application/json
 {
   "product_id": "ID_DO_PRODUTO",
   "kind": "improvement",
+  "ref": "1674",
   "visual_proposal": false,
   "title": "Exportar as vendas em CSV",
   "description": "O financeiro precisa baixar as vendas do período selecionado.",
@@ -1399,7 +1426,12 @@ Resposta 201; repetição idempotente responde 200 com o mesmo ID.
 Mesma chave com outro conteúdo responde 409. Chaves são isoladas por acesso de integração.
 kind é obrigatório e não tem padrão: "bug" (correção) ou "improvement" (melhoria); ausente
 ou inválido responde 400. visual_proposal (padrão false) só é aceito numa melhoria; true
-numa correção responde 400. paused e priority são opcionais (padrão false). Com "paused": true a demanda nasce em
+numa correção responde 400. ref (o ID interno) é obrigatório: o número do card do board ou
+outro identificador, até 40 letras sem acento, números, hífen ou sublinhado. Ele dá o nome da
+branch (`hotfix/T_<ref>` numa correção, `T_<ref>` numa melhoria) e é único entre as demandas
+não canceladas do produto, sem diferenciar maiúsculas: repetido responde 409 (a repetição
+idempotente com a mesma Idempotency-Key não conta). Na importação de cards, ref é o número do
+card. paused e priority são opcionais (padrão false). Com "paused": true a demanda nasce em
 espera e nenhum agente a assume até alguém chamar retry. Com "priority": true ela passa
 à frente das demandas sem prioridade.
 
@@ -1414,6 +1446,8 @@ Content-Type: application/json
 ~~~
 
 O PUT substitui o pedido inteiro: kind também é obrigatório nele, com as mesmas regras.
+ref é opcional no PUT (ausente mantém o atual) e segue as regras da criação; não muda numa
+demanda importada de um card. Trocar o tipo ou o ref troca o nome da branch.
 
 ### Proposta da melhoria
 
@@ -1573,6 +1607,13 @@ ao desenvolvimento com os achados pendentes; o novo limite vale só para ela. `t
 orientação para as etapas seguintes: opcional no limite de ciclos, obrigatória no impasse.
 Nesse estado, retry é recusado.
 
+POST /api/v1/demands/{id}/guide com {"text": "..."} orienta e retoma uma demanda parada, na
+mesma etapa; POST /api/v1/demands/{id}/move com {"to": "testing" | "review" | "done", "text":
+"..."} move o card (veja "Quadro"). As duas exigem demands.decide e o texto; respondem 400
+sem ele ou com coluna inválida e 409 quando o estado não permite. A demanda concluída sem PR
+tem `status` `closed` e o movimento em `moves` (from, to, stage, by, at, text); as
+orientações ficam em `human_notes`.
+
 O produto fica congelado na demanda quando ela é criada. Para uma demanda existente usar
 os limites de tempo atuais do cadastro (da etapa e de cada verificação de mesmo nome),
 POST /api/v1/demands/{id}/limits: só esses limites mudam, a ação fica na linha do tempo e
@@ -1641,6 +1682,8 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET | /api/v1/demands/{id}/proposal/returns/{rid}/{nome} | Imagem de uma devolução, exibida no lugar |
 | POST | /api/v1/demands/{id}/rule/accept | Aceitar a mudança de regra de uma correção bloqueada ({"text": "opcional"}) |
 | POST | /api/v1/demands/{id}/rule/convert | Converter uma correção bloqueada em melhoria ({"keep": true/false, "text": "…"}) |
+| POST | /api/v1/demands/{id}/guide | Orientar e retomar uma demanda parada, na mesma etapa ({"text": "orientação"}; demands.decide) |
+| POST | /api/v1/demands/{id}/move | Mover o card ({"to": "testing", "review" ou "done", "text": "motivo"}): termina sem PR (demands.decide) |
 | POST | /api/v1/demands/{id}/cancel | Cancelar sem apagar entregas |
 | GET / POST | /api/v1/tokens | Listar / emitir chave de acesso ({"name","role"}, com o id de um papel); segredo mostrado uma vez (integrations.manage) |
 | DELETE | /api/v1/tokens/{id} | Revogar token e suas sessões |
@@ -1816,6 +1859,9 @@ cadastra um produto com fontes "sempre" e "quando pedida" e roda test/fontes-web
 (Playwright e Chromium da imagem `praxis-runner:local`): autocompletar do `@` por teclado e
 mouse, prévia, menção recusada na criação e na edição, edição no Backlog e inclusão de fonte
 na página da demanda e no card. PRAXIS_QA_SCREENS guarda as capturas.
+test/rota-web.sh (porta padrão 18100) faz o mesmo com test/rota-web.cjs para a direção
+humana: mover para Concluída pelo card e pela página, orientar e retomar pela página e mover
+para Testes sem desenvolvimento, e confere a branch `hotfix/T_<ID>` publicada sem PR.
 
 ## Escopo e limites
 

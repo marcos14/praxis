@@ -10,7 +10,7 @@ import (
 // ruleBlocked creates a bug blocked by a business rule declaration in the given stage.
 func ruleBlocked(t *testing.T, ts testServer, s *store.Store, productID string, stage core.Stage) core.Demand {
 	t.Helper()
-	d := createDemand(t, ts, map[string]any{"product_id": productID, "title": "Desconto errado", "description": "O desconto do atacado sai errado", "kind": "bug"})
+	d := createDemand(t, ts, map[string]any{"product_id": productID, "title": "Desconto errado", "description": "O desconto do atacado sai errado", "kind": "bug", "ref": core.ID()})
 	d.StartedAt, d.Workspace, d.Status, d.Stage = core.Now(), "ws", core.RuleBlocked, stage
 	d.CandidateSHA, d.TestedSHA, d.ReviewedSHA = "abc", "abc", "abc"
 	d.RuleBlock = &core.RuleDeclaration{BusinessRule: core.BusinessRule{Changes: core.RuleYes, CurrentRule: "Desconto máximo de 10%", Source: "manual de vendas", Change: "atacado passa a 15%"}, Stage: stage, RunID: "r1", AgentID: "a1", CreatedAt: core.Now()}
@@ -31,7 +31,7 @@ func TestRuleRoutesCardAndRoles(t *testing.T) {
 		if c.Column != column || c.Status != core.RuleBlocked || c.Attention == nil || c.Attention.Kind != "rule_blocked" || c.Note != "" {
 			t.Fatalf("%+v", c)
 		}
-		if strings.Join(c.Actions, ",") != "prioritize,accept_rule,convert_rule,cancel" {
+		if strings.Join(c.Actions, ",") != "prioritize,accept_rule,convert_rule,move,cancel" {
 			t.Fatal(c.Actions)
 		}
 	}

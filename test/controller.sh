@@ -66,7 +66,7 @@ PRODUTO=$(api POST /products '{"name":"Docker controller QA","repo_url":"/data/r
 api POST /agents '{"name":"Synthetic developer","harness":"claude","auth_mode":"claude_oauth","roles":["analysis","development"],"enabled":true,"credential":"fake-local-test-credential"}' >/dev/null
 api POST /agents '{"name":"Synthetic tester","harness":"codex","auth_mode":"api_key","roles":["testing"],"enabled":true,"credential":"fake-local-test-credential"}' >/dev/null
 api POST /agents '{"name":"Synthetic reviewer","harness":"claude","auth_mode":"claude_oauth","roles":["review"],"enabled":true,"credential":"fake-local-test-credential"}' >/dev/null
-DEMANDA=$(api POST /demands "{\"product_id\":\"$PRODUTO\",\"kind\":\"bug\",\"title\":\"Addition\",\"description\":\"Provide an addition function\",\"acceptance\":\"Positive, negative and zero cases pass\"}" | jq -r .id)
+DEMANDA=$(api POST /demands "{\"product_id\":\"$PRODUTO\",\"kind\":\"bug\",\"ref\":\"C-1\",\"title\":\"Addition\",\"description\":\"Provide an addition function\",\"acceptance\":\"Positive, negative and zero cases pass\"}" | jq -r .id)
 [ -n "$DEMANDA" ] && [ "$DEMANDA" != null ] || falha "demanda não foi criada"
 
 DETALHE=

@@ -174,6 +174,10 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		if c.Attention == nil && d.Status != "running" && d.Status != "pr_open" {
 			c.Note = d.Error
 		}
+		if n := len(d.Moves); d.Status == core.Closed && n > 0 {
+			m := d.Moves[n-1]
+			c.Note = "Concluída sem PR. " + m.By + " moveu o card para " + core.MoveNames[m.To] + ": " + m.Text
+		}
 		c.Link = linkOf(d, byID)
 		if c.WaitingLink = core.WaitsLinkedPR(d) && d.Status == "queued"; c.WaitingLink && c.Link != nil {
 			c.Note = "Esperando a demanda ligada: o desenvolvimento só começa quando “" + c.Link.Title + "” (" + c.Link.Product + ") tiver PR aberto."
@@ -185,11 +189,11 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			if p, ok := registered[d.Link.ProductID]; ok && !p.ReferenceOnly && p.Enabled {
 				decide = []string{"create_link", "skip_link"}
 			}
-			c.Actions = append(c.Actions[:len(c.Actions)-1], append(decide, "cancel")...)
+			c.Actions = beforeLast(c.Actions, decide...)
 		}
 		if p, ok := registered[d.ProductID]; ok && !active && core.Contains(c.Actions, "cancel") {
 			if c.LimitChanges = core.LimitChanges(d.Product, p); len(c.LimitChanges) > 0 {
-				c.Actions = append(c.Actions[:len(c.Actions)-1], "limits", "cancel")
+				c.Actions = beforeLast(c.Actions, "limits")
 			}
 		}
 		if a := d.Attachment; a != nil {
@@ -226,10 +230,23 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 	return nil
 }
 
+// beforeLast puts actions before the ones that close the list (move the card, cancel), which
+// stay last.
+func beforeLast(acts []string, extra ...string) []string {
+	tail := 0
+	for _, last := range []string{"cancel", "move"} {
+		if n := len(acts) - tail; n > 0 && acts[n-1] == last {
+			tail++
+		}
+	}
+	head := append([]string{}, acts[:len(acts)-tail]...)
+	return append(append(head, extra...), acts[len(acts)-tail:]...)
+}
+
 // actions lists the human actions the demand state allows.
 func actions(d core.Demand, active bool) []string {
 	out := []string{}
-	if d.Status == "cancelled" || d.Status == "pr_open" {
+	if core.Finished(d) {
 		return out
 	}
 	if d.Priority {
@@ -243,6 +260,11 @@ func actions(d core.Demand, active bool) []string {
 	if !active && core.Contains([]string{"failed", "paused", "waiting_agent"}, d.Status) && !core.CycleLimitReached(d) {
 		out = append(out, "retry")
 	}
+	// Guide and resume (engine.Guide) and move the card (engine.Move): human decisions.
+	if !active && engine.Guidable(d) {
+		out = append(out, "guide")
+	}
+
 	if !active && core.InBacklog(d) {
 		out = append(out, "edit")
 	}
@@ -264,6 +286,10 @@ func actions(d core.Demand, active bool) []string {
 	// moment as the refresh.
 	if !active && d.Workspace != "" && !core.InBacklog(d) && len(core.UndeliveredSources(d)) > 0 {
 		out = append(out, "include_source")
+	}
+	// Move the card (engine.Move), a human decision on the route: last, before cancelling.
+	if !active && engine.Movable(d) {
+		out = append(out, "move")
 	}
 	return append(out, "cancel")
 }

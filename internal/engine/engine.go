@@ -579,7 +579,7 @@ func (e *Engine) Tick(ctx context.Context) {
 				k.Release(d.ID)
 			}
 			delete(e.active, d.ID)
-			finished = len(d.Sources) > 0 && (d.Status == "pr_open" || d.Status == "cancelled")
+			finished = len(d.Sources) > 0 && core.Finished(d)
 		}(d, agent)
 	}
 }
@@ -664,6 +664,9 @@ func (e *Engine) Control(id, action, by string) error {
 	}
 	if d.Status == "pr_open" {
 		return errors.New("PR já criado; gerencie o aceite no provedor")
+	}
+	if d.Status == core.Closed {
+		return errors.New("demanda concluída sem PR")
 	}
 	if d.Status == "cancelled" {
 		return errors.New("demanda cancelada")
@@ -855,7 +858,7 @@ func (e *Engine) ApplyLimits(id, by string) (core.Demand, error) {
 	if _, ok := e.active[id]; ok {
 		return d, errors.New("aguarde o encerramento da execução atual")
 	}
-	if d.Status == "pr_open" || d.Status == "cancelled" {
+	if core.Finished(d) {
 		return d, errors.New("demanda encerrada")
 	}
 	var p core.Product
@@ -1078,6 +1081,8 @@ func (e *Engine) ConvertRule(id string, keep *bool, text, by string) (core.Deman
 	}
 	d.RuleDecisions = append(d.RuleDecisions, decision)
 	d.Kind, d.Stage, d.Status, d.Error = core.Improvement, core.Analysis, "queued", ""
+	// Nothing was pushed yet: the branch takes the improvement's name (core.BranchName).
+	d.NameBranch()
 	d.RuleBlock, d.RuleFlag = nil, nil
 	d.Proposal, d.ProposalReturns = nil, nil
 	d.Feedback = []string{}
@@ -1142,6 +1147,14 @@ func (e *Engine) rework(d *core.Demand, feedback []string) {
 	d.Feedback = feedback
 	d.TestedSHA = ""
 	d.ReviewedSHA = ""
+	if core.Manual(*d) {
+		// A human chose this route (Move): a failed test or review does not start development
+		// on its own. The human guides and resumes, closes or cancels.
+		d.Status = "failed"
+		d.Error = fmt.Sprintf("Reprovada na etapa de %s (rota escolhida por um humano, sem desenvolvimento automático). %s", stageLabels[d.Stage], strings.Join(feedback, "; "))
+		e.waitHuman(*d, "error", d.Error)
+		return
+	}
 	if d.Iteration >= d.Product.MaxIterations {
 		d.Status = "failed"
 		d.CycleLimit = true
@@ -1247,6 +1260,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if err != nil {
 			return err
 		}
+	}
+	if d.Stage == core.Publish && core.Manual(*d) {
+		return e.close(ctx, d, token)
 	}
 	if d.Stage == core.Publish {
 		target, err := e.Git.Target(ctx, *d, token)
@@ -1460,7 +1476,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return errors.New("a análise de uma correção não pede correções: entregue o parecer com a declaração de regra de negócio (passed) ou explique o impedimento (blocked)")
 		}
 		findings := append([]string{res.Report.Summary}, res.Report.Findings...)
-		if conflict := strings.TrimSpace(res.Report.Impasse); conflict != "" && (d.Stage == core.Testing || d.Stage == core.Review) {
+		if conflict := strings.TrimSpace(res.Report.Impasse); conflict != "" && (d.Stage == core.Testing || d.Stage == core.Review) && !core.Manual(*d) {
 			e.impasse(d, conflict, findings)
 			return nil
 		}
@@ -1613,7 +1629,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		d.TestedSHA = d.CandidateSHA
 		d.Stage = core.Review
 	case core.Review:
-		if d.TestedSHA != d.CandidateSHA {
+		// A demand a human moved straight to review has no test of its own: it never opens a PR.
+		if d.TestedSHA != d.CandidateSHA && !core.Manual(*d) {
 			return errors.New("testes não correspondem ao commit revisado")
 		}
 		d.ReviewedSHA = d.CandidateSHA

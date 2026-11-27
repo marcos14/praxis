@@ -141,6 +141,12 @@ func (e *Engine) CreateLinked(id, kind, by string) (core.Demand, core.Demand, er
 	l := d.Link.LinkRequest
 	linked := core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: strings.TrimSpace(l.Title), Description: core.LinkedDescription(d, l), Acceptance: core.LinkedAcceptance(l), StageHarness: harness, Status: "queued", Stage: core.Analysis, Iteration: 1, CreatedAt: now, UpdatedAt: now, RequestedBy: by, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}, Priority: d.Priority, Kind: kind,
 		LinkedFrom: &core.LinkOrigin{DemandID: d.ID, ProductID: d.ProductID, ProductName: d.Product.Name, Title: d.Title, Source: l.Source}}
+	// The linked demand serves the same board item: it takes the ref of the origin (its branch has
+	// the same name, in the other repository), unless a demand of that product already uses it.
+	if d.Ref != "" && !e.refUsed(p.ID, d.Ref) {
+		linked.Ref = d.Ref
+		linked.NameBranch()
+	}
 	d.Link.Decision = &core.LinkDecision{Action: core.LinkCreated, DemandID: linked.ID, Kind: kind, By: by, At: now}
 	notice, reason := resumeLink(&d)
 	d.UpdatedAt = now
@@ -191,7 +197,7 @@ func (e *Engine) unlinkCancelled(linked core.Demand, by string) {
 	if linked.LinkedFrom == nil || e.Store.Get("demand", linked.LinkedFrom.DemandID, &d) != nil {
 		return
 	}
-	if d.Link == nil || d.Link.Decision == nil || d.Link.Decision.DemandID != linked.ID || d.Link.Commit != "" || d.Status == "cancelled" || d.Status == "pr_open" {
+	if d.Link == nil || d.Link.Decision == nil || d.Link.Decision.DemandID != linked.ID || d.Link.Commit != "" || core.Finished(d) {
 		return
 	}
 	undone := *d.Link.Decision

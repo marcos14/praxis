@@ -202,3 +202,15 @@ func TestPullRequestsOfLinkedDemandsCiteEachOther(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+// The guidance humans gave to the stages goes in the PR, whole, for whoever merges.
+func TestBodyListsHumanNotes(t *testing.T) {
+	d := core.Demand{ID: "d1", Description: "Pedido", HumanNotes: []core.HumanNote{{By: "Ana", At: "2026-11-27", Text: "Valide pelo PDF.\nA impressão física fica com o time."}}}
+	b := Body(d, nil)
+	if !strings.Contains(b, "Orientações humanas às etapas") || !strings.Contains(b, "- Ana, 2026-11-27: Valide pelo PDF. A impressão física fica com o time.") {
+		t.Fatal(b)
+	}
+	if strings.Contains(Body(core.Demand{ID: "d2"}, nil), "Orientações humanas") {
+		t.Fatal("empty section")
+	}
+}

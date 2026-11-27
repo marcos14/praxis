@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -250,6 +251,16 @@ func (s *Server) importCards(w http.ResponseWriter, r *http.Request) {
 			}
 			d := newDemand(p, title, description, acceptance, chosen.Kind, chosen.VisualProposal, routing(p, nil), mentions, who(r).Name, in.Paused, in.Priority)
 			d.External = &external
+			// The card number is the ref of the demand and names its branch (core.BranchName).
+			d.Ref = strconv.Itoa(card.ID)
+			d.NameBranch()
+			if other, err := s.refInUse(p.ID, d.Ref, ""); err != nil || other != nil {
+				if err == nil {
+					err = refConflict(d.Ref, *other)
+				}
+				res.Error = security.Redact(err.Error())
+				break
+			}
 			if d, _, err = s.Store.CreateDemand(d, "", ""); err != nil {
 				res.Error = security.Redact(err.Error())
 				break

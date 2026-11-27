@@ -106,7 +106,7 @@ func TestAttachmentLifecycleFollowsBacklogAndRoles(t *testing.T) {
 	data := dataRoot(t, s)
 	p := createProduct(t, ts)
 	first := zipOf(t, "logs/app.log", "erro 500\n", "prints/tela.png", "png")
-	demand := core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "Erro ao salvar", "description": "Veja o log anexo", "paused": true})
+	demand := core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "Erro ao salvar", "description": "Veja o log anexo", "paused": true})
 	if code, _ := send(t, ts, "POST", "/demands", "viewer", demand, first, "material.zip", nil); code != 403 {
 		t.Fatal("viewer created", code)
 	}
@@ -244,7 +244,7 @@ func TestAttachmentUploadIsValidated(t *testing.T) {
 	ts, s := apiFixture(t)
 	data := dataRoot(t, s)
 	p := createProduct(t, ts)
-	demand := core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "T", "description": "D"})
+	demand := core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "T", "description": "D"})
 	var slip bytes.Buffer
 	w := zip.NewWriter(&slip)
 	f, _ := w.Create("../../fora.txt")
@@ -267,7 +267,7 @@ func TestAttachmentUploadIsValidated(t *testing.T) {
 		{"no file", demand, nil, "", 400, "campo attachment"},
 		{"no demand", "", zipOf(t, "a", "b"), "material.zip", 400, "campo demand"},
 		{"invalid demand", `{"campo":"x"}`, zipOf(t, "a", "b"), "material.zip", 400, "JSON inválido"},
-		{"empty title", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "", "description": "D"}), zipOf(t, "a", "b"), "material.zip", 400, "informe título"},
+		{"empty title", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "", "description": "D"}), zipOf(t, "a", "b"), "material.zip", 400, "informe título"},
 	} {
 		code, body := send(t, ts, "POST", "/demands", "requester", c.demand, c.file, c.filename, nil)
 		if code != c.code || !strings.Contains(body, c.want) {
@@ -297,7 +297,7 @@ func TestAttachmentIdempotency(t *testing.T) {
 	ts, s := apiFixture(t)
 	data := dataRoot(t, s)
 	p := createProduct(t, ts)
-	demand := core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "T", "description": "D"})
+	demand := core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "T", "description": "D"})
 	key := map[string]string{"Idempotency-Key": "com-anexo"}
 	file := zipOf(t, "a.txt", "a")
 	code, body := send(t, ts, "POST", "/demands", "requester", demand, file, "a.zip", key)
@@ -334,6 +334,9 @@ type seenRunner struct {
 	seen map[string][]string // demand -> attachment IDs handed to the agent ("" without)
 	errs []string
 	done chan string
+	// ran keeps the demands whose stage ended before waitRun asked for them (read only by the
+	// test goroutine): the stages run in parallel and end in any order.
+	ran map[string]bool
 }
 
 func (f *seenRunner) Recover(context.Context) error { return nil }
@@ -404,12 +407,13 @@ func schedulerFixture(t *testing.T) (*httptest.Server, *store.Store, *engine.Eng
 func waitRun(t *testing.T, f *seenRunner, id string) {
 	t.Helper()
 	timeout := time.After(60 * time.Second)
-	for {
+	if f.ran == nil {
+		f.ran = map[string]bool{}
+	}
+	for !f.ran[id] {
 		select {
 		case got := <-f.done:
-			if got == id {
-				return
-			}
+			f.ran[got] = true
 		case <-timeout:
 			t.Fatal("stage did not run for", id)
 		}
@@ -445,7 +449,7 @@ func TestCreationWithAttachmentIsAtomicWithTheScheduler(t *testing.T) {
 	ids := []string{}
 	for i := range 4 {
 		file := zipOf(t, "log.txt", strings.Repeat("linha\n", i+1))
-		code, body := send(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "Nasce liberada", "description": "D"}), file, "log.zip", nil)
+		code, body := send(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "Nasce liberada", "description": "D"}), file, "log.zip", nil)
 		if code != 201 {
 			t.Fatal(code, body)
 		}
@@ -485,7 +489,7 @@ func TestAttachmentReplacementIsAtomicWithTheScheduler(t *testing.T) {
 	for i := range 6 {
 		ts, s, e, f, p := schedulerFixture(t)
 		data := e.Root
-		code, body := send(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "Corrida", "description": "D", "paused": true}), zipOf(t, "antes.txt", "a"), "antes.zip", nil)
+		code, body := send(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "Corrida", "description": "D", "paused": true}), zipOf(t, "antes.txt", "a"), "antes.zip", nil)
 		if code != 201 {
 			t.Fatal(code, body)
 		}
@@ -571,7 +575,7 @@ func TestSlowUploadOutlivesTheServerReadTimeout(t *testing.T) {
 	ts.Config.ReadTimeout, ts.Config.WriteTimeout = 400*time.Millisecond, 400*time.Millisecond
 	ts.Start()
 	defer ts.Close()
-	demand := core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "Lento", "description": "D"})
+	demand := core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "Lento", "description": "D"})
 	body, ctype := form(t, demand, zipOf(t, "log.txt", strings.Repeat("linha de log\n", 2000)), "log.zip")
 	if code, err := trickle(t, ts.URL+"/api/v1/demands", ctype, body, 150*time.Millisecond); err != nil || code != 201 {
 		t.Fatal("slow upload cut by the server timeout", code, err)

@@ -67,11 +67,11 @@ func TestProductSlugReferenceOnlyAndSources(t *testing.T) {
 		t.Fatal(code, out)
 	}
 	// A reference-only product receives no demand.
-	payload := core.JSON(map[string]string{"product_id": erp.ID, "kind": "bug", "title": "T", "description": "D"})
+	payload := core.JSON(map[string]string{"product_id": erp.ID, "kind": "bug", "ref": core.ID(), "title": "T", "description": "D"})
 	if code, out := req(t, ts, "POST", "/demands", "requester", payload, nil); code != 400 || !strings.Contains(out, "só de referência") {
 		t.Fatal(code, out)
 	}
-	payload = core.JSON(map[string]string{"product_id": web.ID, "kind": "bug", "title": "T", "description": "D"})
+	payload = core.JSON(map[string]string{"product_id": web.ID, "kind": "bug", "ref": core.ID(), "title": "T", "description": "D"})
 	var d core.Demand
 	code, out = req(t, ts, "POST", "/demands", "requester", payload, nil)
 	if json.Unmarshal([]byte(out), &d); code != 201 || len(d.Product.Sources) != 1 || len(d.Sources) != 0 {
@@ -153,7 +153,7 @@ func TestMentionsAndModes(t *testing.T) {
 
 	create := func(fields map[string]any) (int, core.Demand, string) {
 		t.Helper()
-		body := map[string]any{"product_id": web.ID, "kind": "bug", "title": "Imposto errado", "description": "D"}
+		body := map[string]any{"product_id": web.ID, "kind": "bug", "ref": core.ID(), "title": "Imposto errado", "description": "D"}
 		for k, v := range fields {
 			body[k] = v
 		}

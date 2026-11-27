@@ -171,6 +171,7 @@ func body(d core.Demand, runs []core.Run, max int) string {
 	b += sourcesSection(d)
 	b += linkSection(d)
 	b += ruleSection(d, runs)
+	b += notesSection(d)
 	if max > 0 {
 		b = cut(b, max-len([]rune(footer)))
 	}
@@ -191,6 +192,24 @@ func sourcesSection(d core.Demand) string {
 			use = "compilação, em " + s.Path + " a partir da raiz do repositório, também nas verificações automáticas"
 		}
 		b += fmt.Sprintf("\n- %s (%s): %s, branch %s, commit %s; uso: %s", s.Slug, s.Name, s.RepoURL, s.Branch, s.Commit, use)
+	}
+	return b
+}
+
+// notesSection lists the guidance humans gave to the stages (decision 33): a guidance that
+// accepted another kind of proof or waived a check is a human decision, and whoever merges
+// sees it without opening the panel.
+func notesSection(d core.Demand) string {
+	if len(d.HumanNotes) == 0 {
+		return ""
+	}
+	b := "\n\nOrientações humanas às etapas\n"
+	for _, n := range d.HumanNotes {
+		text := []rune(strings.Join(strings.Fields(n.Text), " "))
+		if len(text) > 1500 {
+			text = append(text[:1500], '…')
+		}
+		b += fmt.Sprintf("\n- %s, %s: %s", n.By, n.At, string(text))
 	}
 	return b
 }

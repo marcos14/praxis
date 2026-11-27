@@ -118,6 +118,16 @@ func (s *Store) Events(id string, after int64) ([]core.Event, error) {
 
 var ErrIdempotency = errors.New("Idempotency-Key já utilizada com outro conteúdo")
 
+// IdempotentDemand returns the demand an Idempotency-Key already created; empty when none.
+func (s *Store) IdempotentDemand(key string) (string, error) {
+	var id string
+	err := s.DB.QueryRow("SELECT demand_id FROM idempotency WHERE key=?", key).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 func (s *Store) CreateDemand(d core.Demand, key, hash string) (core.Demand, bool, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {

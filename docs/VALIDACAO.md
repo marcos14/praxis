@@ -813,6 +813,18 @@ listagem com o token real de um produto é a validação que falta, em especial 
 backlog de um time com bugs, os campos de texto de cada processo e um token sem a permissão
 de leitura de Work Items.
 
+## Direção humana das demandas e nome da branch (2026-11-27, decisão 33)
+
+| Verificação | Resultado |
+|---|---|
+| Testes novos de motor (internal/engine/route_test.go): nome T_/hotfix/T_ e ID inválido, worktree na branch local e push no nome publicado, branch remota de mesmo nome com outro histórico não sobrescrita, mover para Testes (teste, homologação e encerramento sem PR com os testes publicados na branch, cenário no prompt do testador), reprovação na rota manual parando para um humano e orientação no prompt seguinte, orientar só demanda parada, mover para Concluída do Backlog e depois do desenvolvimento | Aprovados |
+| Testes novos de API (internal/api/route_test.go): ref obrigatório, inválido, único no produto (maiúsculas iguais), livre em outro produto e depois de cancelada, troca de tipo e de ref no Backlog, ref de card imutável, rotas guide e move (permissão, 400, 409) e ações do card; matriz de permissões com as duas rotas; corpo do PR com as orientações | Aprovados |
+| test/rota-web.sh (novo; Chromium, controlador em container, porta 18173, `PRAXIS_QA_IMAGE=praxis-controller:qa-rota`) | Aprovado. A: do Backlog para Concluída pelo card (texto vazio bloqueado), coluna Pronto. B: percorre as quatro etapas e para na publicação (provedor inexistente); "Orientar e retomar" na página registra a orientação e o evento e volta à fila; "Mover card" para Concluída publica `hotfix/T_B-2` no commit da demanda, sem PR, e a página mostra "Concluída sem PR" sem ações. C: para Testes sem desenvolvimento; o teste do harness falso falha (não há soma) e a demanda para em Testando, com "Orientar e retomar", sem outra etapa executada. Nenhum erro de script |
+| test/fontes-web.sh e test/ligadas-web.sh com o campo "ID interno" e o ref na API | Aprovados |
+| `go build ./...`, `go vet ./...`, `go test ./...` e `node --check web/app.js` | Aprovados. TestCreationWithAttachmentIsAtomicWithTheScheduler falhava de forma intermitente também no commit anterior (waitRun descartava o fim de etapas fora de ordem); corrigido no teste |
+
+Não verificado: push com o nome novo num provedor real e o caminho numa VM Windows.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

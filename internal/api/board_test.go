@@ -55,7 +55,7 @@ func card(b boardResponse, id string) boardCard {
 func TestCreateOnHoldEditInBacklogAndRelease(t *testing.T) {
 	ts, s := apiFixture(t)
 	p := createProduct(t, ts)
-	code, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "Em espera", "description": "Pedido", "paused": true, "priority": true}), nil)
+	code, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "Em espera", "description": "Pedido", "paused": true, "priority": true}), nil)
 	if code != 201 {
 		t.Fatal(code, body)
 	}
@@ -64,7 +64,7 @@ func TestCreateOnHoldEditInBacklogAndRelease(t *testing.T) {
 	if d.Status != "paused" || !d.Priority {
 		t.Fatal("not created on hold with priority", d.Status, d.Priority)
 	}
-	code, body = req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "Normal", "description": "Pedido"}), nil)
+	code, body = req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "Normal", "description": "Pedido"}), nil)
 	var normal core.Demand
 	json.Unmarshal([]byte(body), &normal)
 	if code != 201 || normal.Status != "queued" || normal.Priority {
@@ -120,7 +120,7 @@ func TestCreateOnHoldEditInBacklogAndRelease(t *testing.T) {
 func TestPriorityAndMoreCyclesRoutesByRole(t *testing.T) {
 	ts, s := apiFixture(t)
 	p := createProduct(t, ts)
-	_, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "T", "description": "D"}), nil)
+	_, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "T", "description": "D"}), nil)
 	var d core.Demand
 	json.Unmarshal([]byte(body), &d)
 	if code, _ := req(t, ts, "POST", "/demands/"+d.ID+"/prioritize", "viewer", "", nil); code != 403 {
@@ -170,7 +170,7 @@ func TestPriorityAndMoreCyclesRoutesByRole(t *testing.T) {
 func TestApplyLimitsRouteAndCardAction(t *testing.T) {
 	ts, s := apiFixture(t)
 	p := createProduct(t, ts)
-	_, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "title": "T", "description": "D", "paused": true}), nil)
+	_, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "T", "description": "D", "paused": true}), nil)
 	var d core.Demand
 	json.Unmarshal([]byte(body), &d)
 	if c := card(getBoard(t, ts, "viewer"), d.ID); core.Contains(c.Actions, "limits") || len(c.LimitChanges) != 0 {
