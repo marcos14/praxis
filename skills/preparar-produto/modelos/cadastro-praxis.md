@@ -78,7 +78,7 @@ novas e criação de PR/MR {{escopos exatos do provedor, se souber}}. Nunca nest
 
 ## Fontes de consulta
 
-{{Outros produtos já cadastrados que as etapas devem ler (somente leitura, em /fontes/<slug> no container ou C:\w\fontes\<slug> na VM Windows), um por linha: produto, branch (vazio: destino da fonte), quando a demanda recebe (sempre, ou quando pedida com @slug no pedido), finalidade (vai ao prompt) e pastas opcionais. Nenhuma, se o código não depende de outro repositório. Em produto Windows, prefira limitar as pastas de uma fonte grande: a VM recebe uma cópia dela. Se este repositório for fonte de outro, proponha um .praxis/fonte.md dizendo onde ficam regras, contratos e telas.}}
+{{Outros produtos já cadastrados que as etapas devem ler (somente leitura, em /fontes/<slug> no container ou C:\w\fontes\<slug> na VM Windows), um por linha: produto, branch (vazio: destino da fonte), quando a demanda recebe (sempre, ou quando pedida com @slug no pedido), finalidade (vai ao prompt), pastas opcionais e uso: consulta (o padrão) ou compilação, com o caminho que o projeto espera (../pasta). Use compilação só quando as verificações não compilam ou não rodam sem esse repositório ao lado: ela é sempre entregue, também às verificações automáticas. Nenhuma, se o código não depende de outro repositório. Em produto Windows, prefira limitar as pastas de uma fonte grande: a VM recebe uma cópia dela. Se este repositório for fonte de outro, proponha um .praxis/fonte.md dizendo onde ficam regras, contratos e telas.}}
 
 ## Ambiente e verificações obrigatórias
 

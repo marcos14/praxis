@@ -244,6 +244,11 @@ if (product) {
     if (!String(s.product_id || '').trim() || !String(s.purpose || '').trim()) err(`${name}: cada fonte de consulta precisa de product_id (outro produto já cadastrado) e purpose`);
     if (s.mode && !['always', 'on_demand'].includes(String(s.mode).trim())) err(`${name}: mode de uma fonte de consulta deve ser always (sempre) ou on_demand (quando pedida)`);
     for (const pat of s.paths || []) if (pat.includes('..') || pat.startsWith('/') || pat.includes('\\')) err(`${name}: pasta inválida numa fonte de consulta: ${pat}`);
+    const use = String(s.use || 'consult').trim(), way = String(s.path || '').trim().replaceAll('\\', '/');
+    if (!['consult', 'build'].includes(use)) err(`${name}: use de uma fonte deve ser consult (consulta) ou build (compilação)`);
+    if (use === 'consult' && way) err(`${name}: path só vale para uma fonte de compilação (use: build)`);
+    if (use === 'build' && String(s.mode || 'always').trim() !== 'always') err(`${name}: uma fonte de compilação é sempre entregue: mode deve ser always`);
+    if (use === 'build' && !/^\.\.\/[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/.test(way)) err(`${name}: path de uma fonte de compilação deve ser relativo ao workspace e um nível acima dele, como ../lib-comum`);
   }
   const seen = new Set();
   let gateSeconds = 0;
