@@ -735,8 +735,12 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       nome muda com o tipo (edição no Backlog, conversão em melhoria) e é fixado só no push.
       A worktree fica sempre na branch local codex/demand-ID (core.LocalBranch): o nome
       publicado não colide com a branch local de uma demanda cancelada do mesmo ref. A
-      demanda ligada herda o ref da origem, se o produto dela não o usa. Demandas sem ref
-      (anteriores) continuam publicando em codex/demand-ID. Push sem force: uma branch remota
+      demanda ligada herda o ref da origem, se o produto dela não o usa. Migração ao abrir o
+      banco (store.migrateRefs, pedida pelo usuário): demanda anterior importada de um card,
+      ou com título começando por "[Azure #N]", ganha o número como ref e a branch nova, só
+      se nada pode ter sido publicado (não encerrada, fora da publicação, sem PR) e o número
+      não está em uso no produto; um evento `ref` registra. As demais sem ref continuam
+      publicando em codex/demand-ID. Push sem force: uma branch remota
       de mesmo nome com outro histórico (criada à mão, por exemplo) faz a publicação falhar
       com a explicação, nunca é sobrescrita.
     - Validado (docs/VALIDACAO.md): testes de motor e API, test/rota-web.sh (novo) e os testes

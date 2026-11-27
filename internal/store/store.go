@@ -51,6 +51,9 @@ PRAGMA user_version=1;`)
 	if err == nil {
 		err = migrateSlugs(db)
 	}
+	if err == nil {
+		err = migrateRefs(db)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err

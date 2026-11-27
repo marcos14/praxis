@@ -823,6 +823,8 @@ de leitura de Work Items.
 | test/fontes-web.sh e test/ligadas-web.sh com o campo "ID interno" e o ref na API | Aprovados |
 | `go build ./...`, `go vet ./...`, `go test ./...` e `node --check web/app.js` | Aprovados. TestCreationWithAttachmentIsAtomicWithTheScheduler falhava de forma intermitente também no commit anterior (waitRun descartava o fim de etapas fora de ordem); corrigido no teste |
 
+| Migração das demandas anteriores (TestOpenGivesImportedDemandsTheCardRef): card importado e título "[Azure #N]" ganham ref e branch; publicação, PR aberto, número repetido no produto e título sem o prefixo ficam como estavam; campos desconhecidos preservados; repetir a abertura não muda mais nada | Aprovado |
+
 Não verificado: push com o nome novo num provedor real e o caminho numa VM Windows.
 
 ## O que depende do cadastro real
