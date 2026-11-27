@@ -798,6 +798,21 @@ consulta); o aviso no Google Chat de `link_pending` com webhook real; modelos de
 preenchendo `linked_demand` (o schema estrito foi conferido por TestReportSchemaIsStrict, não
 por um CLI real); VM Windows com demanda ligada.
 
+## Importação de cards do Azure DevOps com navegador real e Azure simulado (2026-11-27)
+
+| Verificação | Resultado |
+|---|---|
+| test/cards-web.sh (novo; Chromium, controlador em container, porta 18099, `PRAXIS_QA_IMAGE=praxis-controller:qa-cards`) contra test/cards-azure.cjs, um Azure DevOps de mentira em HTTPS que recusa qualquer token que não seja o do produto | Aprovado (cerca de 20 s). "Importar cards" em Demandas só oferece o produto Azure; importar sem listar diz o que falta; endereço de outra organização é recusado com o motivo; o endereço do quadro de um time com `?System.State=New` lista os dois cards em New e chega ao provedor como uma consulta só (áreas do time, tipos do nível do backlog com Bug, campo); tipo sugerido pelo tipo do work item e trocado em lote; duas demandas criadas em espera, com descrição, passos e critérios em texto simples; a página da demanda mostra a origem com o endereço do card; pelo card do produto, sem filtro, os três cards aparecem e os dois importados não podem ser marcados; números de card como filtro; card de demanda cancelada entra de novo. O token do produto não aparece na lista de produtos nem no registro do controlador |
+| Testes unitários novos: internal/forge/cards_test.go (filtro, quadro, limite de 200, soma de linhas, consulta salva, textos, token recusado com 203 e 401), internal/api/cards_test.go (listar, importar, uma vez só, cancelada, recusas, token fora das respostas), matriz TestEachPermissionOpensOnlyItsRoutes com as duas rotas | Aprovados |
+| `go build ./...`, `go vet ./...`, `go test ./...` e `node --check web/app.js` | Aprovados |
+
+Não verificado: o Azure DevOps de verdade. As rotas usadas (`wit/wiql`, `wit/workitemsbatch`,
+`work/teamsettings/teamfieldvalues`, `work/backlogconfiguration`, versão 7.1) e o formato das
+respostas foram escritos pela documentação do provedor e simulados nos testes; a primeira
+listagem com o token real de um produto é a validação que falta, em especial o nível do
+backlog de um time com bugs, os campos de texto de cada processo e um token sem a permissão
+de leitura de Work Items.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

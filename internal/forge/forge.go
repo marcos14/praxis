@@ -21,7 +21,25 @@ type Publisher interface {
 type Client struct{ HTTP *http.Client }
 
 func New() *Client {
-	return &Client{HTTP: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirecionamento de API recusado") }}}
+	return &Client{HTTP: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errRedirect }}}
+}
+
+// errRedirect refuses to follow a provider that answers with another address (Azure DevOps
+// does it to a sign-in page when it does not accept the token).
+var errRedirect = errors.New("redirecionamento de API recusado")
+
+// apiError is a provider's refusal, with its HTTP status.
+type apiError struct {
+	provider string
+	status   int
+	message  string
+}
+
+func (e *apiError) Error() string {
+	if e.message != "" {
+		return fmt.Sprintf("API %s respondeu HTTP %d: %s", e.provider, e.status, e.message)
+	}
+	return fmt.Sprintf("API %s respondeu HTTP %d", e.provider, e.status)
 }
 func Validate(p core.Product) error {
 	if p.ForgeURL != "" {
@@ -73,16 +91,17 @@ func (c *Client) request(ctx context.Context, method, endpoint, provider, token 
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	// Azure DevOps answers 203 with a sign-in page, not JSON, to a token it does not accept.
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || resp.StatusCode == http.StatusNonAuthoritativeInfo {
 		// The provider's own message says what to fix (text too long, branch policy, permission).
 		var failure struct {
 			Message string `json:"message"`
 		}
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		if json.Unmarshal(raw, &failure); failure.Message != "" {
-			return fmt.Errorf("API %s respondeu HTTP %d: %s", provider, resp.StatusCode, cut(failure.Message, 300))
+			return &apiError{provider, resp.StatusCode, cut(failure.Message, 300)}
 		}
-		return fmt.Errorf("API %s respondeu HTTP %d", provider, resp.StatusCode)
+		return &apiError{provider, resp.StatusCode, ""}
 	}
 	if out == nil {
 		return nil

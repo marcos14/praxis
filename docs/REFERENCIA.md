@@ -931,6 +931,75 @@ conteúdo. As cópias que nenhuma demanda em andamento usa são apagadas quando 
 termina (PR aberto ou cancelada) e na recuperação após reinício. Para uma VM Windows a cópia
 só é lida ao montar as partes que vão para ela; a VM guarda a sua, que some com ela.
 
+## Importar cards do Azure DevOps
+
+Num produto do provedor Azure DevOps com credencial cadastrada, os cards do quadro (work
+items do Azure Boards) podem virar demandas: botão "Importar cards" em Demandas, no Quadro e
+no card do produto, para quem tem a permissão demands.create. A leitura usa a credencial do
+produto, a mesma do push e do PR: o token precisa também da permissão de leitura de Work
+Items. Nada é alterado no Azure DevOps.
+
+**Filtro.** Opcional, um item por linha (até 20); as linhas se somam, sem repetir card:
+
+| Linha | O que lista |
+|---|---|
+| (vazio) | Todos os cards do projeto do repositório do produto |
+| `https://dev.azure.com/org/projeto` | Todos os cards desse projeto |
+| `.../projeto/_boards/board/t/Time/Backlog%20items` | O quadro de um time: as áreas do time e os tipos de work item desse nível do backlog (com os bugs, quando o time os trabalha nesse nível) |
+| `.../projeto/_backlogs/backlog/Time/Backlog%20items` | O mesmo, pelo endereço do backlog |
+| `.../projeto/_queries/query/ID` | Os cards de uma consulta salva |
+| `.../projeto/_workitems/edit/1695` | Um card |
+| `1695, 1696` | Os cards com esses números |
+
+Campos filtram pelos parâmetros do endereço, com o nome de referência do campo no Azure
+DevOps: `?System.State=New`. Vários valores do mesmo campo vão separados por vírgula
+(`System.State=New,Approved`: qualquer um deles); campos diferentes se somam (todos valem).
+Filtro por campo não se combina com o endereço de um card ou de uma consulta salva. O
+endereço precisa ser da organização cadastrada no produto ("URL da API / instância"): o
+token do produto nunca é enviado a outro lugar, e qualquer outro endereço é recusado. A
+listagem traz no máximo 200 cards, os alterados mais recentemente primeiro, e avisa quando
+o filtro encontra mais.
+
+**Importação.** Cada card escolhido vira uma demanda no Backlog do produto, com o tipo
+(correção ou melhoria) que a pessoa escolhe: o painel sugere correção para o tipo Bug e
+melhoria para os outros, e "Tipo para os selecionados" troca vários de uma vez (um quadro de
+N3 guarda correções qualquer que seja o tipo do work item). O servidor lê o card de novo no
+Azure DevOps na hora de importar; o texto do pedido nunca vem do navegador. O título vira o
+título (cortado em 180 caracteres, com o título completo no começo da descrição), a
+descrição, os passos para reproduzir e as informações do sistema viram a descrição, e os
+critérios de aceite do card viram os critérios de aceite, tudo em texto simples: quebras de
+linha e itens de lista ficam, links levam o endereço entre parênteses, imagens viram
+`[imagem]`. Imagens e anexos do card não são importados (inclua o material como anexo da
+demanda, se precisar). Por padrão o painel cria as demandas em espera, para o pedido ser
+conferido antes de um agente assumir; no Backlog ele pode ser editado como qualquer outro.
+
+**Uma vez só.** A demanda guarda de qual card veio (`external`: organização, projeto, número,
+tipo e endereço), mostrado na página e no card como "Origem". Um card que já é demanda não é
+importado de novo, em nenhum produto da instalação: a listagem o mostra como "Já importado",
+com a demanda, e a importação responde `exists`. Só uma demanda cancelada libera o card.
+
+~~~http
+GET /api/v1/products/{id}/cards?filter=https%3A%2F%2Fdev.azure.com%2Forg%2Fprojeto%2F_boards%2Fboard%2Ft%2FTime%2FBacklog%2520items%3FSystem.State%3DNew
+~~~
+
+Responde `cards` (id, title, type, state, project, url, suggested_kind, imported e, quando
+já foi importado, `demand` com id, title, status e product), `truncated` e `limit`.
+
+~~~http
+POST /api/v1/products/{id}/cards/import
+Content-Type: application/json
+
+{"cards": [{"id": 1695, "kind": "bug"}, {"id": 1696, "kind": "improvement", "visual_proposal": false}], "paused": true, "priority": false}
+~~~
+
+Até 50 cards por chamada; `kind` é obrigatório em cada um. Responde 200 com `results`, um
+por card: `status` `created` (com `demand_id`), `exists` (com o `demand_id` da demanda que
+já existe) ou `error` (com o motivo: card não encontrado ou fora do alcance do token, card
+sem título, menção a um produto que não é fonte do produto). As duas rotas respondem 400
+para produto de outro provedor, inativo ou só de referência e para filtro inválido, 409 para
+produto sem credencial e 502 quando o Azure DevOps recusa (token inválido ou sem a permissão
+de leitura de Work Items, time ou projeto inexistente), com o motivo e nunca com o token.
+
 ## Verificações do produto
 
 | Tipo | Exemplo de comando |
@@ -1539,6 +1608,8 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET / POST | /api/v1/products | Listar (resumo; cadastro completo com products.manage) / cadastrar produto (products.manage) |
 | PUT | /api/v1/products/{id} | Atualizar configuração para novas demandas |
 | POST | /api/v1/products/{id}/notify/test | Enviar aviso de teste ao webhook do produto ou da instalação (products.manage): 200 com `destination` (produto ou instalação), 409 sem webhook, 502 com o erro do destino |
+| GET | /api/v1/products/{id}/cards | Listar os cards do Azure DevOps do produto, com o filtro em `filter` (demands.create); veja "Importar cards do Azure DevOps" |
+| POST | /api/v1/products/{id}/cards/import | Importar os cards escolhidos como demandas, cada card uma vez (demands.create) |
 | GET / POST | /api/v1/agents | Listar / cadastrar conta (agents.manage) |
 | PUT | /api/v1/agents/{id} | Atualizar conta ou rotacionar credencial |
 | GET / POST | /api/v1/demands | Listar / abrir demanda (JSON, ou multipart com anexo; kind obrigatório) |

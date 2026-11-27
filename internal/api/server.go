@@ -41,6 +41,10 @@ type Server struct {
 	Apply      func(core.Settings)
 	settingsMu sync.Mutex
 	productMu  sync.Mutex // serializes product saves: unique slug, sources pointing to registered products
+	// Forge reads the cards of external boards (cards.go); nil: the default client. importMu
+	// makes one import at a time, so that a card never becomes two demands.
+	Forge    *forge.Client
+	importMu sync.Mutex
 	loginMu   sync.Mutex
 	attempts  map[string][]time.Time
 	// closing ends the open streams of demand pages (stream.go) when the server stops.
@@ -93,6 +97,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/products", s.auth(core.PermProducts, http.HandlerFunc(s.saveProduct)))
 	m.Handle("PUT /api/v1/products/{id}", s.auth(core.PermProducts, http.HandlerFunc(s.saveProduct)))
 	m.Handle("POST /api/v1/products/{id}/notify/test", s.auth(core.PermProducts, http.HandlerFunc(s.testNotice)))
+	m.Handle("GET /api/v1/products/{id}/cards", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.listCards)))
+	m.Handle("POST /api/v1/products/{id}/cards/import", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.importCards)))
 	m.Handle("GET /api/v1/agents", s.auth(core.PermAgents, http.HandlerFunc(s.agents)))
 	m.Handle("POST /api/v1/agents", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
 	m.Handle("PUT /api/v1/agents/{id}", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
@@ -185,7 +191,8 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 				}
 				sources = append(sources, map[string]string{"product_id": src.ProductID, "slug": byID[src.ProductID].Slug, "name": byID[src.ProductID].Name, "mode": mode, "use": use})
 			}
-			out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "enabled": p.Enabled, "slug": p.Slug, "reference_only": p.ReferenceOnly, "sources": sources})
+			// card_import: the cards of the board of the product can be imported (cards.go).
+			out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "enabled": p.Enabled, "slug": p.Slug, "reference_only": p.ReferenceOnly, "sources": sources, "card_import": p.Provider == "azure" && p.CredentialID != ""})
 		}
 		respond(w, 200, out)
 		return
@@ -465,11 +472,7 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		problem(w, mentionStatus(err), err)
 		return
 	}
-	d := core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: in.Title, Description: in.Description, Acceptance: in.Acceptance, StageHarness: routing(p, in.StageHarness), Status: "queued", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), UpdatedAt: core.Now(), RequestedBy: who(r).Name, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}, Priority: in.Priority, Kind: in.Kind, VisualProposal: in.VisualProposal, Mentions: mentions}
-	if in.Paused {
-		d.Status = "paused"
-		d.Error = "Criada em espera; nenhum agente assume até ser liberada."
-	}
+	d := newDemand(p, in.Title, in.Description, in.Acceptance, in.Kind, in.VisualProposal, routing(p, in.StageHarness), mentions, who(r).Name, in.Paused, in.Priority)
 	key := r.Header.Get("Idempotency-Key")
 	if len(key) > 200 {
 		problem(w, 400, errors.New("Idempotency-Key excede 200 caracteres"))
@@ -523,6 +526,16 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		s.Store.Event(d.ID, "created", message+".")
 	}
 	respond(w, status, d)
+}
+
+// newDemand is a demand as it enters the backlog of product p, on hold when paused.
+func newDemand(p core.Product, title, description, acceptance, kind string, visual bool, harness map[core.Stage]string, mentions []core.SourceMention, by string, paused, priority bool) core.Demand {
+	d := core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: title, Description: description, Acceptance: acceptance, StageHarness: harness, Status: "queued", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), UpdatedAt: core.Now(), RequestedBy: by, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}, Priority: priority, Kind: kind, VisualProposal: visual, Mentions: mentions}
+	if paused {
+		d.Status = "paused"
+		d.Error = "Criada em espera; nenhum agente assume até ser liberada."
+	}
+	return d
 }
 
 // mentions resolves the sources a request mentions (the structured field and the @slug of the

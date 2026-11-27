@@ -220,7 +220,12 @@ function render(){
 }
 function head(title,subtitle,button=''){return `<div class="page-head"><div><h1>${title}</h1><p>${subtitle}</p></div>${button}</div>`;}
 function newDemandButton(){return can('demands.create')?`<button class="btn primary" data-new-demand>${icon('plus')}Nova demanda</button>`:'';}
-function bindNew(){$$('[data-new-demand]').forEach(b=>b.onclick=()=>demandForm());}
+function bindNew(){$$('[data-new-demand]').forEach(b=>b.onclick=()=>demandForm());$$('[data-import-cards]').forEach(b=>b.onclick=()=>cardImportForm(b.dataset.importCards));}
+// Cards of the board of a product can be imported (Azure DevOps with a credential): the summary
+// list says it in card_import; the full registration has the fields.
+const cardSupport=p=>p.enabled&&!p.reference_only&&(p.card_import??(p.provider==='azure'&&!!p.credential_id));
+function importCardsButton(){return can('demands.create')&&state.products.some(cardSupport)?`<button class="btn" data-import-cards="">${icon('layers')}Importar cards</button>`:'';}
+const demandButtons=()=>`<div class="head-actions">${importCardsButton()}${newDemandButton()}</div>`;
 function flow(){
   return `<div class="hero-flow">${[['search','Análise'],['code','Código'],['shield','Testes'],['eye','Homologação']].map(([i,n],idx)=>`${idx?'<span class="flow-line"></span>':''}<div class="flow-node"><span class="flow-icon">${icon(i)}</span>${n}</div>`).join('')}</div>`;
 }
@@ -235,14 +240,14 @@ function table(ds){
   return `<div class="table-wrap"><table><thead><tr><th>Demanda</th><th>Produto</th><th>Situação</th><th>Etapa</th><th>Recebida em</th></tr></thead><tbody>${ds.map(d=>`<tr><td><a class="demand-title" href="#/demands/${d.id}">${esc(d.title)}</a><div class="demand-meta">${d.id.slice(0,8)} · Ciclo ${d.iteration}</div></td><td>${esc(d.product.name)}</td><td>${badge(d.status)}</td><td class="stage-label">${stageNames[d.stage]}</td><td class="muted small">${date(d.created_at)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function demandsView(){
-  $('#content').innerHTML=head('Demandas','Do pedido original ao pull request, com cada etapa registrada.',newDemandButton())+`<section class="panel"><div class="toolbar"><label class="search">${icon('search')}<input id="search" placeholder="Buscar por título ou descrição" aria-label="Buscar demandas" value="${esc(state.search)}"></label><select id="filter-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${p.id}" ${state.product===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><select id="filter-status" aria-label="Filtrar situação"><option value="">Todas as situações</option>${['queued','running','waiting_agent','awaiting_approval','rule_blocked','link_pending','pr_open','failed','paused','cancelled'].map(s=>`<option value="${s}" ${state.status===s?'selected':''}>${statusNames[s]}</option>`).join('')}</select></div><div id="demand-table"></div></section>`;
+  $('#content').innerHTML=head('Demandas','Do pedido original ao pull request, com cada etapa registrada.',demandButtons())+`<section class="panel"><div class="toolbar"><label class="search">${icon('search')}<input id="search" placeholder="Buscar por título ou descrição" aria-label="Buscar demandas" value="${esc(state.search)}"></label><select id="filter-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${p.id}" ${state.product===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><select id="filter-status" aria-label="Filtrar situação"><option value="">Todas as situações</option>${['queued','running','waiting_agent','awaiting_approval','rule_blocked','link_pending','pr_open','failed','paused','cancelled'].map(s=>`<option value="${s}" ${state.status===s?'selected':''}>${statusNames[s]}</option>`).join('')}</select></div><div id="demand-table"></div></section>`;
   const update=()=>{state.search=$('#search').value;state.product=$('#filter-product').value;state.status=$('#filter-status').value;const term=state.search.toLowerCase();const ds=state.demands.filter(d=>(!term||(d.title+' '+d.description).toLowerCase().includes(term))&&(!state.product||d.product_id===state.product)&&(!state.status||d.status===state.status));$('#demand-table').innerHTML=table(ds)+`<div class="panel-foot">${ds.length} demanda(s) · Atualização automática a cada 5 segundos</div>`;bindNew()};
   $('#search').oninput=update;$('#filter-product').onchange=update;$('#filter-status').onchange=update;update();
 }
 function productsView(){
   $('#content').innerHTML=head('Produtos','O contexto e as regras de trabalho de cada produto.',`<button class="btn primary" id="new-product">${icon('plus')}Cadastrar produto</button>`)+
-  (state.products.length?`<div class="cards">${state.products.map(p=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('box')}</span><div><h3>${esc(p.name)}</h3><span class="small muted">${p.enabled?'Ativo':'Inativo'} · ${esc(p.provider)} · <span class="mono">${esc(p.slug||'')}</span>${p.reference_only?' · Só referência':''}</span></div><button class="btn small" data-edit-product="${p.id}">Editar</button></div><p>${esc(p.description||'Nenhuma descrição adicionada.')}</p><div class="resource-data"><div><span>Branch de origem</span><strong class="mono">${esc(p.base_branch)}</strong></div><div><span>Destino do PR / MR</span><strong class="mono">${esc(p.target_branch)}</strong></div>${p.reference_only?'<div><span>Demandas</span><strong>Não recebe: serve de fonte de consulta</strong></div>':`<div><span>Demandas simultâneas</span><strong>${p.max_concurrent}</strong></div><div><span>Verificações obrigatórias</span><strong>${(p.checks||[]).length}</strong></div>`}<div><span>Fontes de consulta</span><strong>${p.sources?.length?esc(p.sources.map(s=>(state.products.find(x=>x.id===s.product_id)?.slug||'produto removido')+(s.use==='build'?` (compilação em ${s.path})`:s.mode==='on_demand'?' (quando pedida)':'')).join(', ')):'Nenhuma'}</strong></div><div><span>Avisos no Google Chat</span><strong>${p.notify_webhook_id?'Webhook do produto':'Webhook da instalação, se houver'}</strong></div></div></article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('box')}</div><h3>Qual produto vamos evoluir?</h3><p>Cadastre o repositório, as branches e os comandos que confirmam a qualidade de uma entrega.</p></div></section>`);
-  $('#new-product').onclick=()=>productForm();$$('[data-edit-product]').forEach(b=>b.onclick=()=>productForm(state.products.find(p=>p.id===b.dataset.editProduct)));
+  (state.products.length?`<div class="cards">${state.products.map(p=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('box')}</span><div><h3>${esc(p.name)}</h3><span class="small muted">${p.enabled?'Ativo':'Inativo'} · ${esc(p.provider)} · <span class="mono">${esc(p.slug||'')}</span>${p.reference_only?' · Só referência':''}</span></div>${cardSupport(p)&&can('demands.create')?`<button class="btn small" data-import-cards="${p.id}">Importar cards</button>`:''}<button class="btn small" data-edit-product="${p.id}">Editar</button></div><p>${esc(p.description||'Nenhuma descrição adicionada.')}</p><div class="resource-data"><div><span>Branch de origem</span><strong class="mono">${esc(p.base_branch)}</strong></div><div><span>Destino do PR / MR</span><strong class="mono">${esc(p.target_branch)}</strong></div>${p.reference_only?'<div><span>Demandas</span><strong>Não recebe: serve de fonte de consulta</strong></div>':`<div><span>Demandas simultâneas</span><strong>${p.max_concurrent}</strong></div><div><span>Verificações obrigatórias</span><strong>${(p.checks||[]).length}</strong></div>`}<div><span>Fontes de consulta</span><strong>${p.sources?.length?esc(p.sources.map(s=>(state.products.find(x=>x.id===s.product_id)?.slug||'produto removido')+(s.use==='build'?` (compilação em ${s.path})`:s.mode==='on_demand'?' (quando pedida)':'')).join(', ')):'Nenhuma'}</strong></div><div><span>Avisos no Google Chat</span><strong>${p.notify_webhook_id?'Webhook do produto':'Webhook da instalação, se houver'}</strong></div></div></article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('box')}</div><h3>Qual produto vamos evoluir?</h3><p>Cadastre o repositório, as branches e os comandos que confirmam a qualidade de uma entrega.</p></div></section>`);
+  $('#new-product').onclick=()=>productForm();bindNew();$$('[data-edit-product]').forEach(b=>b.onclick=()=>productForm(state.products.find(p=>p.id===b.dataset.editProduct)));
 }
 function agentsView(){
   $('#content').innerHTML=head('Agentes','Contas independentes, escolhidas conforme a função e a disponibilidade.',`<button class="btn primary" id="new-agent">${icon('plus')}Cadastrar agente</button>`)+
@@ -345,7 +350,9 @@ function bindKind(){
 }
 // Kind and visual proposal in the request blocks of the detail page and of the card.
 function requestKind(d){
-  return `<div class="detail-label">Tipo da demanda</div><p class="small">${esc(demandKinds[d.kind]||'Não informado (demanda anterior ao campo)')}${d.kind==='improvement'?` · Proposta visual: ${d.visual_proposal?'pedida':'não pedida'}`:''}</p>`;
+  // A demand imported from a card says where it came from; the request is the text copied then.
+  const x=d.external,origin=x?`<div class="detail-label">Origem</div><p class="small">${/^https?:\/\//.test(x.url||'')?`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Card ${esc(x.id)} do Azure DevOps</a>`:`Card ${esc(x.id)} do Azure DevOps`}${x.type?' · '+esc(x.type):''} · importado; o pedido é o texto copiado na importação</p>`:'';
+  return `<div class="detail-label">Tipo da demanda</div><p class="small">${esc(demandKinds[d.kind]||'Não informado (demanda anterior ao campo)')}${d.kind==='improvement'?` · Proposta visual: ${d.visual_proposal?'pedida':'não pedida'}`:''}</p>`+origin;
 }
 // Versions of the proposal: each analysis that delivered one is a version (v1, v2...), with its
 // text and its screens; the demand's proposal is the latest.
@@ -559,6 +566,53 @@ function bindLink(root,d,back){
   if(!root)return;
   $$('[data-link]',root).forEach(b=>b.onclick=()=>b.dataset.link==='create'?createLinkForm(d,back):skipLinkForm(d,back));
   $$('[data-link-open]',root).forEach(a=>a.addEventListener('click',()=>{if(modal.open)modal.close();}));
+}
+// Import of cards of the board of a product (Azure DevOps): the list comes from the provider
+// with the token of the product, and each chosen card becomes one demand in the backlog. The
+// server reads the card again at the import and refuses one that already is a demand.
+function cardRows(cards){
+  if(!cards.length)return '<div class="form-hint">Nenhum card encontrado com esse filtro.</div>';
+  const kinds=k=>['bug','improvement'].map(v=>`<option value="${v}" ${v===k?'selected':''}>${esc(demandKinds[v])}</option>`).join('');
+  const link=c=>/^https?:\/\//.test(c.url||'')?`<a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.id)}</a>`:esc(c.id);
+  return `<div class="card-tools"><label class="checkbox-label"><input type="checkbox" id="cards-all">Selecionar todos os que ainda não são demandas</label><select id="cards-kind" aria-label="Tipo para os selecionados"><option value="">Tipo para os selecionados…</option>${kinds('')}</select></div>`+
+    `<div class="table-wrap card-table"><table><thead><tr><th></th><th>Card</th><th>Título</th><th>Situação no Azure</th><th>Tipo da demanda</th></tr></thead><tbody>${cards.map(c=>`<tr data-card="${esc(c.id)}"><td><input type="checkbox" data-pick aria-label="Importar o card ${esc(c.id)}" ${c.imported?'disabled':''}></td><td class="mono">${link(c)}<div class="demand-meta">${esc(c.type)}</div></td><td>${esc(c.title)}${c.demand?`<div class="demand-meta">${c.imported?'Já é a demanda':'Importação anterior cancelada:'} <a href="#/demands/${esc(c.demand.id)}" target="_blank" rel="noopener">${esc(c.demand.id.slice(0,8))}</a> · ${esc(statusNames[c.demand.status]||c.demand.status)} · ${esc(c.demand.product)}</div>`:''}</td><td>${esc(c.state)}</td><td>${c.imported?'<span class="muted small">Já importado</span>':`<select data-kind aria-label="Tipo da demanda do card ${esc(c.id)}">${kinds(c.suggested_kind)}</select>`}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function cardImportForm(productID){
+  const open=state.products.filter(cardSupport);
+  if(!open.length){toast('Nenhum produto ativo do Azure DevOps com credencial cadastrada.');return}
+  const path=()=>'/products/'+encodeURIComponent($('[name=product_id]',modal).value)+'/cards';
+  const picked=()=>$$('#cards-result tr[data-card]',modal).filter(tr=>$('[data-pick]',tr).checked);
+  const list=async()=>{
+    const box=$('#cards-result',modal),b=$('#cards-list',modal);b.disabled=true;$('#form-error').textContent='';box.innerHTML='<div class="form-hint">Consultando o Azure DevOps…</div>';
+    try{
+      const data=await request(path()+'?filter='+encodeURIComponent($('[name=filter]',modal).value));
+      const free=data.cards.filter(c=>!c.imported).length;
+      box.innerHTML=`<p class="small muted">${data.cards.length} card(s), ${free} ainda sem demanda.${data.truncated?` O filtro encontra mais de ${data.limit}: só os ${data.limit} alterados mais recentemente aparecem; restrinja o filtro para ver os outros.`:''}</p>`+cardRows(data.cards);
+      const all=$('#cards-all',box),kind=$('#cards-kind',box);
+      if(all)all.onchange=()=>$$('[data-pick]:not(:disabled)',box).forEach(x=>x.checked=all.checked);
+      if(kind)kind.onchange=()=>{if(!kind.value)return;const rows=picked();(rows.length?rows:$$('tr[data-card]',box)).forEach(tr=>{const k=$('[data-kind]',tr);if(k)k.value=kind.value});kind.value='';};
+    }catch(err){box.innerHTML='';$('#form-error').textContent=err.message}finally{b.disabled=false}
+  };
+  formDialog('Importar cards do Azure DevOps','Cada card escolhido vira uma demanda no Backlog do produto. Um card que já é demanda não entra de novo.',
+    select('Produto','product_id',open.map(p=>[p.id,p.name]),open.some(p=>p.id===productID)?productID:open[0].id)+
+    '<label class="field"><span>Filtro (opcional)</span><textarea name="filter" class="card-filter" placeholder="https://dev.azure.com/organizacao/projeto/_boards/board/t/Time/Backlog%20items?System.State=New"></textarea><small>Cole o endereço do quadro ou do backlog de um time, de uma consulta salva, de um card, ou só os números dos cards; um por linha. Campos filtram pelo endereço (?System.State=New; vários valores separados por vírgula). Sem filtro, lista os cards do projeto do repositório. A leitura usa o token do produto, que precisa da permissão de leitura de Work Items.</small></label>'+
+    '<button type="button" class="btn" id="cards-list">Listar cards</button><div id="cards-result"></div>'+
+    '<label class="checkbox-label"><input type="checkbox" name="paused" checked>Criar em espera: nenhum agente começa até alguém liberar no quadro</label>'+
+    '<label class="checkbox-label"><input type="checkbox" name="priority">Prioridade: atender antes das demandas sem prioridade</label>'+
+    '<div class="form-hint">O título, a descrição e os critérios de aceite do card viram o pedido da demanda, em texto simples (imagens e anexos do card não são importados). Enquanto a demanda estiver no Backlog, o pedido pode ser editado. Nada é alterado no Azure DevOps.</div>',
+    async fd=>{
+      const cards=picked().map(tr=>({id:Number(tr.dataset.card),kind:$('[data-kind]',tr).value,visual_proposal:false}));
+      if(!cards.length)throw new Error('Liste os cards e selecione ao menos um.');
+      const results=[];
+      // The server takes up to 50 cards per request.
+      for(let i=0;i<cards.length;i+=50)results.push(...(await send(path()+'/import',{cards:cards.slice(i,i+50),paused:fd.has('paused'),priority:fd.has('priority')})).results);
+      const made=results.filter(r=>r.status==='created').length,had=results.filter(r=>r.status==='exists').length,bad=results.filter(r=>r.status==='error');
+      const summary=`${made} demanda(s) criada(s)`+(had?`, ${had} card(s) já eram demanda`:'');
+      if(bad.length){await list();await refresh();throw new Error(summary+'. Não importados: '+bad.map(r=>`card ${r.id}: ${r.error}`).join('; '));}
+      toast(summary+(fd.has('paused')&&made?'. Libere no quadro quando quiser iniciar.':'.'));
+    },'Importar selecionados');
+  $('#cards-list',modal).onclick=list;
+  $('[name=product_id]',modal).onchange=()=>{$('#cards-result',modal).innerHTML='';};
 }
 function createLinkForm(d,back){
   const l=d.link;if(!l)return;
@@ -840,7 +894,7 @@ function boardCard(c){
   return `<article class="kcard${c.attention?' '+attentionTone(c):''}${c.priority?' priority':''}${c.paused?' paused':''}" role="button" tabindex="0" data-card="${esc(c.id)}" aria-label="Abrir ${esc(c.title)}">${c.kind||c.priority||c.paused||c.attention||c.link||c.waiting_link?`<div class="kc-tags">${boardTags(c)}</div>`:''}<h3>${esc(c.title)}</h3><div class="kc-meta">${esc(c.product)} · Ciclo ${esc(c.iteration)}/${esc(c.max_iterations)}${c.attachment?` · <span class="kc-att" title="Anexo: ${esc(c.attachment.name)}">${icon('clip')}anexo</span>`:''}</div>${holderLine(c)}${c.attention?`<p class="kc-reason ${attentionTone(c)}">${esc(c.attention.reason)}</p>`:''}${steps}</article>`;
 }
 function boardView(){
-  $('#content').innerHTML=head('Quadro','Cada demanda na etapa em que está agora. O time move os cards; aqui você acompanha, prioriza, pausa e libera.',newDemandButton())+
+  $('#content').innerHTML=head('Quadro','Cada demanda na etapa em que está agora. O time move os cards; aqui você acompanha, prioriza, pausa e libera.',demandButtons())+
     `<div class="board-tools"><label class="search">${icon('search')}<input id="board-search" placeholder="Buscar por título" aria-label="Buscar no quadro" value="${esc(state.boardSearch)}"></label><select id="board-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${esc(p.id)}" ${state.boardProduct===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><label class="checkbox-label"><input type="checkbox" id="board-cancelled" ${state.boardCancelled?'checked':''}>Mostrar canceladas</label></div>`+
     `<div class="board" id="board-cols"></div><p class="team-foot">Prioridade primeiro; depois, o que está mais perto da entrega. Atualização automática a cada 5 segundos.</p>`;
   for(const k in boardCache)delete boardCache[k];

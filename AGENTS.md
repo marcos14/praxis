@@ -670,3 +670,33 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Demandas existentes não precisam de migração (campos novos opcionais). Validado de verdade
     (docs/VALIDACAO.md): Docker (TestDockerPipelineLinked, root e uid 1000) e navegador
     (test/ligadas-web.sh). Não validado: PR real, ligada com fonte de compilação, VM Windows.
+32. 2026-11-27: importação de cards do Azure DevOps, pedida pelo usuário (os pedidos nascem
+    como cards do quadro e eram copiados à mão para a demanda). Decisões do usuário: a função
+    fica no produto e usa o token que o produto já tem; o filtro é o endereço que a pessoa
+    informa (o de um quadro, com campos nos parâmetros) e sem filtro lista todos; um card já
+    importado não entra de novo.
+    - internal/forge/cards.go só lê (WIQL, leitura em lote, áreas e backlog do time): nenhuma
+      rota escreve no provedor. Client.Cards lista sem os textos (até CardLimit, 200, os
+      alterados mais recentemente); Client.CardDetails lê os escolhidos por inteiro (até
+      CardImportLimit, 50). plainText converte o HTML do card em texto simples.
+    - O filtro é digitado por uma pessoa e o token é do produto: parseCardFilter só aceita
+      endereço da organização cadastrada no produto (mesmo esquema, host e caminho de
+      ForgeURL) ou números de card; qualquer outro é CardFilterError (400). Valores entram no
+      WIQL como literais (wiqlString) e nomes de campo passam por expressão regular.
+    - Rotas GET /api/v1/products/{id}/cards e POST .../cards/import (internal/api/cards.go),
+      as duas com demands.create (decidido pelo agente: quem pode abrir demanda pode trazer
+      uma do quadro; a listagem mostra o que o token do produto alcança na organização, não só
+      o projeto do repositório, porque o quadro pode estar em outro projeto).
+    - O tipo continua obrigatório e escolhido por um humano em cada card (decisão 24); o painel
+      só sugere pelo tipo do work item. A importação lê o card de novo no provedor: o pedido
+      não vem do navegador. A partir daí é um pedido como os outros (edição só no Backlog).
+    - Demand.External (core.ExternalCard) guarda a origem; core.CardKey (provedor, organização,
+      número) identifica o card na instalação inteira. Server.importMu faz uma importação por
+      vez e a conferência olha as demandas existentes: só demanda cancelada libera o card
+      (decidido pelo agente). Sem migração: campo novo opcional.
+    - Painel por padrão cria em espera (decidido pelo agente: vários cards de uma vez
+      consumiriam contas antes de alguém conferir os pedidos); a API mantém `paused` falso.
+    - Fora desta entrega: imagens e anexos do card, comentários, escrever de volta no card
+      (estado, link do PR), sincronizar mudanças do card depois da importação, GitHub e GitLab.
+    - Validado com Azure simulado (docs/VALIDACAO.md, test/cards-web.sh); não validado contra
+      o Azure DevOps de verdade.

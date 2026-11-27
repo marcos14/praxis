@@ -213,6 +213,8 @@ type Demand struct {
 	// decision on it; LinkedFrom, in a linked demand, is the demand that asked for it.
 	Link       *DemandLink `json:"link,omitempty"`
 	LinkedFrom *LinkOrigin `json:"linked_from,omitempty"`
+	// External is the card of an external board the demand was imported from (card.go).
+	External *ExternalCard `json:"external,omitempty"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
