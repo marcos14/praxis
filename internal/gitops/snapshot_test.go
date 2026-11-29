@@ -182,3 +182,58 @@ func TestSnapshotKeepsTheBaseAsParent(t *testing.T) {
 		t.Fatal("snapshot without changes has a parent")
 	}
 }
+
+// A versioned file that a .gitignore rule also covers (added with --force in the product) is
+// part of the commit and must be part of the snapshot's commit too: the stage changes it, the
+// delivery is a modification of it, and the patch applies to the demand's worktree. Rebuilt
+// with a plain "git add -A", the snapshot left it out, the change came back as a new file and
+// git apply refused it ("already exists in index").
+func TestSnapshotKeepsVersionedIgnoredFiles(t *testing.T) {
+	ctx, repo := context.Background(), t.TempDir()
+	if _, err := Run(ctx, repo, "", "", nil, "init", "--initial-branch=main"); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{".gitignore": "*.json\n", "META-INF/termos.json": "{\"A\":\"a\"}\n", "a.txt": "um\n"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, filepath.FromSlash(name)), []byte(content), 0666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Run(ctx, repo, "", "", nil, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, repo, "", "", nil, "add", "--force", "META-INF/termos.json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, repo, "", "", nil, "commit", "-m", "inicial"); err != nil {
+		t.Fatal(err)
+	}
+	sha, err := Head(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "snapshot")
+	head, err := Snapshot(ctx, repo, "", sha, dest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Run(ctx, dest, "", "", nil, "ls-files", "META-INF/termos.json"); err != nil || string(out) != "META-INF/termos.json\n" {
+		t.Fatalf("versioned ignored file missing from the snapshot index: %q (%v)", out, err)
+	}
+	// The stage changes it (and, as an agent may, adds it with --force).
+	if err := os.WriteFile(filepath.Join(dest, "META-INF", "termos.json"), []byte("{\"A\":\"a\",\"B\":\"b\"}\n"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, dest, "", "", nil, "add", "--force", "META-INF/termos.json"); err != nil {
+		t.Fatal(err)
+	}
+	patch, files, err := Changes(ctx, dest, head)
+	if err != nil || len(files) != 1 || files[0] != "META-INF/termos.json" || bytes.Contains(patch, []byte("new file")) {
+		t.Fatalf("delivery is not a modification of the versioned file: %q %v %v", patch, files, err)
+	}
+	if _, err := Run(ctx, repo, "", "", patch, "apply", "--index", "--whitespace=nowarn", "-"); err != nil {
+		t.Fatalf("patch does not apply to the original repository: %v", err)
+	}
+}

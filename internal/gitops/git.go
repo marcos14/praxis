@@ -265,7 +265,11 @@ func Snapshot(ctx context.Context, workspace, base, sha, dest string, known map[
 			return "", err
 		}
 	}
-	if _, err = Run(ctx, dest, "", "", nil, "add", "-A"); err != nil {
+	// --force: the folder holds only what git archive extracted from sha, so every file in it is
+	// versioned, including one a .gitignore rule also covers (added with --force in the product).
+	// Without it that file would be left out of the snapshot commit, its change would come back
+	// as a new file, and git apply would refuse it in the demand's worktree.
+	if _, err = Run(ctx, dest, "", "", nil, "add", "-A", "--force"); err != nil {
 		return "", err
 	}
 	if _, err = Run(ctx, dest, "", "", nil, "commit", "--allow-empty", "-m", "Snapshot do produto"); err != nil {
