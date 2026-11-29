@@ -747,3 +747,11 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       de navegador de fontes e ligadas com o campo novo. Não validado: push num provedor real
       com o nome novo (Azure DevOps aceita `hotfix/T_1674`; conferir a política de branches do
       repositório) e o caminho numa VM Windows.
+34. 2026-11-29: limite de processos dos containers de etapa e de verificação de 256 para 512
+    (internal/runner/docker.go, `--pids-limit`). O limite conta threads. Medido num ERP web
+    em Java: WildFly com PostgreSQL e seed no próprio container, mais o navegar com tela ao vivo
+    (Chromium com janela no Xvnc, Playwright, ffmpeg do vídeo), chegou a exatamente 256 e o
+    navegador travou no primeiro page.goto; sem tela ao vivo o pico foi 218, antes de somar o
+    CLI do agente numa etapa. Servidor, banco e navegador no mesmo container é o caminho das
+    verificações de navegação web (decisão 20), então 256 não comporta o caso para o qual elas
+    existem. 512 continua barrando fork bomb; memória (4 GB) e CPU (2) não mudaram.

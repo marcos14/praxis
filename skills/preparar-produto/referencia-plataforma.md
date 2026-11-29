@@ -168,7 +168,7 @@ Quando e como rodam (internal/engine/engine.go, caso Testing):
   decide.
 - Usuário uid 1000 sem root, sistema de arquivos raiz somente leitura, `/tmp` em memória
   (1 GB, sem execução de binários), `HOME=/home/agent` em memória (512 MB), 4 GB de RAM,
-  2 CPUs, 256 processos. Não dá para instalar pacote do sistema nem pacote npm global no
+  2 CPUs, 512 processos e threads. Não dá para instalar pacote do sistema nem pacote npm global no
   gate: o que o build precisa de sistema tem de estar na imagem. Caches de dependências no
   HOME contam nos 512 MB.
 - Há rede de saída (instalação de dependências funciona). Não há Docker dentro do
@@ -186,7 +186,7 @@ Para rodar um comando como a plataforma roda, fora dela (Docker e a imagem do pr
 # cópia do commit, como o snapshot (sem conversão de fim de linha)
 mkdir /tmp/snap && git -c core.autocrlf=false archive HEAD | tar -x -C /tmp/snap
 docker run --rm --init --user 1000:1000 --cap-drop=ALL --security-opt=no-new-privileges \
-  --pids-limit=256 --memory=4g --cpus=2 --read-only \
+  --pids-limit=512 --memory=4g --cpus=2 --read-only \
   --tmpfs /tmp:rw,nosuid,size=1g \
   --tmpfs /home/agent:rw,nosuid,uid=1000,gid=1000,mode=0700,size=512m \
   --env HOME=/home/agent --env PRAXIS_EVIDENCE=/workspace/.praxis-evidencias \
