@@ -442,6 +442,37 @@ func extract(tr *tar.Reader, dest string, times map[string]time.Time) error {
 // WindowsBuildOutput lists files Delphi, MSBuild and Visual Studio generate while building.
 var WindowsBuildOutput = []string{"__history/", "__recovery/", "*.dcu", "*.dcp", "*.bpl", "*.drc", "*.map", "*.rsm", "*.tds", "*.obj", "*.o", "*.pdb", "*.ilk", "*.exe", "*.dll", "*.local", "*.identcache", "*.tvsconfig", "*.dsk", "*.stat", "*.~*", "Win32/", "Win64/", "bin/", "obj/"}
 
+// Versionable keeps the files that no ignore rule of the product covers. A file can be
+// versioned and still covered by a .gitignore rule (added with --force: build output committed
+// by mistake, or a file the product keeps on purpose despite a broad rule). The gates use it:
+// a gate that rebuilds such a file is not writing versionable code. The stages do not: what an
+// agent changes in a versioned file is delivered, whatever the ignore rules say.
+func Versionable(ctx context.Context, dir string, files []string) ([]string, error) {
+	if len(files) == 0 {
+		return files, nil
+	}
+	// --no-index: the rules apply to versioned files too. Exit 1 with nothing on stderr means
+	// no file matched; any other failure is an error.
+	out, err := Run(ctx, dir, "", "", []byte(strings.Join(files, "\x00")+"\x00"), "check-ignore", "--no-index", "-z", "--stdin")
+	if err != nil {
+		if err.Error() != "git check-ignore: " {
+			return nil, err
+		}
+		return files, nil
+	}
+	ignored := map[string]bool{}
+	for _, f := range strings.Split(string(out), "\x00") {
+		ignored[f] = true
+	}
+	kept := []string{}
+	for _, f := range files {
+		if !ignored[f] {
+			kept = append(kept, f)
+		}
+	}
+	return kept, nil
+}
+
 // Exclude ignores untracked files matching patterns in a stage snapshot.
 // Tracked files are unaffected: a change to a versioned file still enters the patch.
 func Exclude(dir string, patterns []string) error {

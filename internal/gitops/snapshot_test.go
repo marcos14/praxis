@@ -237,3 +237,25 @@ func TestSnapshotKeepsVersionedIgnoredFiles(t *testing.T) {
 		t.Fatalf("patch does not apply to the original repository: %v", err)
 	}
 }
+
+// Versionable drops the files an ignore rule covers, versioned or not, keeps the others, and
+// treats "nothing matched" (check-ignore exits 1) as no file ignored, not as an error.
+func TestVersionableDropsIgnoredFiles(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	if _, err := Run(ctx, dir, "", "", nil, "init", "--initial-branch=main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("target/\n"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Versionable(ctx, dir, []string{"src/A.java", "lib/target/classes/A.class", "target/x.jar"})
+	if err != nil || len(got) != 1 || got[0] != "src/A.java" {
+		t.Fatalf("Versionable = %v (%v)", got, err)
+	}
+	if got, err = Versionable(ctx, dir, []string{"src/A.java"}); err != nil || len(got) != 1 {
+		t.Fatalf("nothing ignored = %v (%v)", got, err)
+	}
+	if got, err = Versionable(ctx, dir, nil); err != nil || len(got) != 0 {
+		t.Fatalf("empty = %v (%v)", got, err)
+	}
+}

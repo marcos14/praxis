@@ -1618,6 +1618,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if err != nil {
 			return err
 		}
+		// A versioned file that the product's ignore rules also cover (build output committed by
+		// mistake) is rebuilt by a gate without that being code the gate wrote.
+		if changed, err = gitops.Versionable(ctx, gateDir, changed); err != nil {
+			return err
+		}
 		if len(changed) > 0 {
 			failures = append(failures, "Verificações alteraram arquivos versionáveis: "+strings.Join(changed, ", "))
 		}
