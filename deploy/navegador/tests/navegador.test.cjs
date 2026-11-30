@@ -130,3 +130,21 @@ test('reporter keeps every failure screenshot and caps the passing ones, also in
   assert.equal(run.cases[2].mensagem, 'Error: expect failed | Expected: 1');
   assert.equal(run.shots.length, 2);
 });
+
+test('reporter prints the webServer output and the suite output, without color codes', () => {
+  const lines = [];
+  const write = process.stdout.write;
+  process.stdout.write = s => { lines.push(String(s)); return true; };
+  try {
+    const r = new Relator({saida: '/ev', tmp: '/tmp/x'});
+    r.onStdErr(Buffer.from('\u001b[31mservidor-api: FIREBIRD_SENHA não definida\u001b[0m\n\n'), undefined);
+    r.onStdOut('linha 1\r\nlinha 2\n', {title: 'caso'});
+  } finally {
+    process.stdout.write = write;
+  }
+  assert.deepEqual(lines, [
+    '[navegar] servidor: servidor-api: FIREBIRD_SENHA não definida\n',
+    '[navegar]    saída: linha 1\n',
+    '[navegar]    saída: linha 2\n',
+  ]);
+});

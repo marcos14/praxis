@@ -136,6 +136,23 @@ class Relator {
     out('ERRO: ' + message(error));
   }
 
+  // printsToStdio() true: Playwright hands all output to this reporter. Without these two the
+  // output of the product's webServer (why the application did not start) and of console.log in
+  // the suite would be lost. Server output has no test; suite output goes under its case.
+  onStdOut(chunk, test) {
+    this.stdio(chunk, test);
+  }
+
+  onStdErr(chunk, test) {
+    this.stdio(chunk, test);
+  }
+
+  stdio(chunk, test) {
+    const text = (Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk)).replace(ANSI, '');
+    const label = test ? '   saída: ' : 'servidor: ';
+    for (const line of text.split(/\r?\n/)) if (line.trim()) out(label + line.trimEnd());
+  }
+
   onEnd(result) {
     const cases = (this.suite ? this.suite.allTests() : []).map(t => {
       const outcome = t.outcome();

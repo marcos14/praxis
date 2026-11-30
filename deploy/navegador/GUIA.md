@@ -41,7 +41,10 @@ não deixa evidência padronizada e o controlador não a reconhece.
 
    O andamento aparece linha a linha (`-> Caso`, cada ação e conferência com `ok` ou
    `FALHOU`, `<- APROVADO/REPROVADO`), seguido do resumo. O código de saída é diferente de zero
-   se algum caso falhou ou se nada foi executado.
+   se algum caso falhou ou se nada foi executado. A saída do `webServer` do produto aparece em
+   linhas `servidor:` (é nela que está o motivo de uma aplicação que não subiu, com
+   `stdout: 'pipe'` na configuração para ver também a saída padrão) e o `console.log` da suíte
+   em linhas `saída:`, dentro do caso.
 4. **Confira as evidências** em `$PRAXIS_EVIDENCE` (nas etapas, `/out/navegar`; nas verificações
    do produto, a pasta que o controlador recolhe): `resumo.txt`, `prints/` (um print no fim
    de cada caso e em toda falha, com `FALHA` no nome), `relatorio/index.html` e `xunit.xml`.
