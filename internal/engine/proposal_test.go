@@ -87,14 +87,14 @@ func TestImprovementWaitsForProposalApprovalAndFollowsIt(t *testing.T) {
 	}
 	e.Store.Put("demand", d.ID, d)
 
-	approved, err := e.ApproveProposal(d.ID, "Bruno")
+	approved, err := e.ApproveProposal(d.ID, "Bruno", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if approved.Stage != core.Development || approved.Status != "queued" || approved.Proposal.ApprovedBy != "Bruno" || !approved.Approved() || approved.Iteration != 1 {
 		t.Fatalf("%+v", approved)
 	}
-	if _, err = e.ApproveProposal(d.ID, "Bruno"); !errors.Is(err, ErrNoProposal) {
+	if _, err = e.ApproveProposal(d.ID, "Bruno", nil); !errors.Is(err, ErrNoProposal) {
 		t.Fatal("approved twice", err)
 	}
 	*d = approved
@@ -194,7 +194,7 @@ func TestProposalActionsAreRefusedOutsideTheirState(t *testing.T) {
 		d.Kind, d.Status, d.StartedAt = core.Improvement, core.AwaitingApproval, core.Now()
 		d.Proposal = &core.DemandProposal{Proposal: core.Proposal{Proposed: "p"}, AgentID: "X"}
 	})
-	if _, err := e.ApproveProposal("queued", "Ana"); !errors.Is(err, ErrNoProposal) {
+	if _, err := e.ApproveProposal("queued", "Ana", nil); !errors.Is(err, ErrNoProposal) {
 		t.Fatal("approved a demand without a waiting proposal", err)
 	}
 	if _, err := e.ReturnProposal("queued", core.ProposalReturn{Text: "faltou", By: "Ana"}, false); !errors.Is(err, ErrNoProposal) {
@@ -205,7 +205,7 @@ func TestProposalActionsAreRefusedOutsideTheirState(t *testing.T) {
 	}
 	e.active["waiting"] = active{cancel: func() {}}
 	for name, act := range map[string]func() error{
-		"approve": func() error { _, err := e.ApproveProposal("waiting", "Ana"); return err },
+		"approve": func() error { _, err := e.ApproveProposal("waiting", "Ana", nil); return err },
 		"return":  func() error { _, err := e.ReturnProposal("waiting", core.ProposalReturn{Text: "faltou", By: "Ana"}, false); return err },
 	} {
 		if !errors.Is(act(), ErrNoProposal) {
@@ -221,7 +221,7 @@ func TestProposalActionsAreRefusedOutsideTheirState(t *testing.T) {
 	if err := e.Control("waiting", "cancel", "Ana"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.ApproveProposal("waiting", "Ana"); !errors.Is(err, ErrNoProposal) {
+	if _, err := e.ApproveProposal("waiting", "Ana", nil); !errors.Is(err, ErrNoProposal) {
 		t.Fatal("approved a cancelled demand", err)
 	}
 }

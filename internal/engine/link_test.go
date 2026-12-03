@@ -125,7 +125,7 @@ func TestLinkedDemandCreatedFollowedAndCited(t *testing.T) {
 	if saved := load(t, e, d.ID); saved.Status != core.LinkPending || len(lr.requests) != 2 {
 		t.Fatal("scheduler took a demand waiting for a decision on a linked demand", saved.Status)
 	}
-	if _, err := e.ApproveProposal(d.ID, "Ana"); !errors.Is(err, ErrNoProposal) {
+	if _, err := e.ApproveProposal(d.ID, "Ana", nil); !errors.Is(err, ErrNoProposal) {
 		t.Fatal("proposal approved before the decision on the linked demand", err)
 	}
 	if _, _, err := e.CreateLinked(d.ID, "", "Ana"); err == nil {
@@ -177,7 +177,7 @@ func TestLinkedDemandCreatedFollowedAndCited(t *testing.T) {
 	}
 	lastEvent(t, e, d.ID, "link_ignored")
 
-	approved, err := e.ApproveProposal(d.ID, "Ana")
+	approved, err := e.ApproveProposal(d.ID, "Ana", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestLinkedDemandCancelledGivesTheDecisionBack(t *testing.T) {
 	if d.Status != core.LinkPending || d.Link.Then != core.RuleBlocked || d.RuleBlock == nil || d.Stage != core.Analysis {
 		t.Fatalf("%+v", d)
 	}
-	if _, err := e.AcceptRule(d.ID, "", "Ana"); !errors.Is(err, ErrNoRuleBlock) {
+	if _, err := e.AcceptRule(d.ID, "", "Ana", nil); !errors.Is(err, ErrNoRuleBlock) {
 		t.Fatal("rule decided before the linked demand", err)
 	}
 	origin, first, err := e.CreateLinked(d.ID, core.Improvement, "Ana")
@@ -307,7 +307,7 @@ func TestLinkedDemandCancelledGivesTheDecisionBack(t *testing.T) {
 		t.Fatal(err, origin.Status)
 	}
 	lastEvent(t, e, d.ID, core.RuleBlocked)
-	if origin, err = e.AcceptRule(d.ID, "", "Ana"); err != nil || !core.WaitsLinkedPR(origin) {
+	if origin, err = e.AcceptRule(d.ID, "", "Ana", nil); err != nil || !core.WaitsLinkedPR(origin) {
 		t.Fatal(err, origin.Status)
 	}
 

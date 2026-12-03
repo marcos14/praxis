@@ -95,6 +95,8 @@ func Column(d Demand) string {
 		return "analysis"
 	case d.Status == LinkPending:
 		return "analysis"
+	case d.Status == PreexistingPending:
+		return "analysis"
 	case InBacklog(d):
 		return "backlog"
 	case CycleLimitReached(d):

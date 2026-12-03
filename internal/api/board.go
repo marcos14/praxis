@@ -32,7 +32,7 @@ type boardStep struct {
 	Status string     `json:"status"` // verdict of the latest finished run of the stage
 }
 type boardAttention struct {
-	Kind   string `json:"kind"` // awaiting_approval, rule_blocked, link_pending, cycle_limit, impasse, publish_failed, failed, no_agent, product_disabled
+	Kind   string `json:"kind"` // awaiting_approval, rule_blocked, link_pending, preexisting_pending, cycle_limit, impasse, publish_failed, failed, no_agent, product_disabled
 	Reason string `json:"reason"`
 }
 type boardCard struct {
@@ -214,6 +214,8 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 		return &boardAttention{"rule_blocked", "A homologação concluiu que as alterações mudam regra de negócio além de uma correção. Um humano aceita a proposta (publica o commit homologado), converte em melhoria ou cancela."}
 	case d.Status == core.RuleBlocked:
 		return &boardAttention{"rule_blocked", "A análise concluiu que a correção muda regra de negócio (ou tem dúvida). Um humano aceita a proposta (segue para o desenvolvimento), converte em melhoria ou cancela."}
+	case d.Status == core.PreexistingPending:
+		return &boardAttention{core.PreexistingPending, "A análise encontrou problema anterior à demanda que impede a entrega (verificação obrigatória que já falha ou uso atrapalhado). Um humano decide, para cada um, ignorar (tratado fora do Praxis, verificação dispensada nesta demanda) ou resolver nesta demanda."}
 	case d.Status == "failed" && d.Impasse:
 		return &boardAttention{"impasse", d.Error}
 	case core.CycleLimitReached(d):
@@ -276,6 +278,9 @@ func actions(d core.Demand, active bool) []string {
 	}
 	if !active && d.Status == core.RuleBlocked && d.RuleBlock != nil {
 		out = append(out, "accept_rule", "convert_rule")
+	}
+	if !active && d.Status == core.PreexistingPending && core.PreexistingUndecided(d) {
+		out = append(out, "decide_preexisting")
 	}
 	// Refresh the sources of consultation (engine.RefreshSources): after the backlog, with no
 	// stage running.

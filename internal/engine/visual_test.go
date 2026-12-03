@@ -91,7 +91,7 @@ func TestVisualProposalVersionsAndDelivery(t *testing.T) {
 	}
 	latest := d.Proposal.RunID
 	e.Store.Put("demand", d.ID, d)
-	approved, err := e.ApproveProposal(d.ID, "Bruno")
+	approved, err := e.ApproveProposal(d.ID, "Bruno", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

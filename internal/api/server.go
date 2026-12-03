@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/proposal/return", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.returnProposal)))
 	m.Handle("GET /api/v1/demands/{id}/proposal/returns/{rid}/{name}", s.auth("", http.HandlerFunc(s.returnImage)))
 	m.Handle("POST /api/v1/demands/{id}/rule/accept", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.acceptRule)))
+	m.Handle("POST /api/v1/demands/{id}/preexisting", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.decidePreexisting)))
 	m.Handle("POST /api/v1/demands/{id}/rule/convert", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.convertRule)))
 	m.Handle("POST /api/v1/demands/{id}/link/create", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.createLinked)))
 	m.Handle("POST /api/v1/demands/{id}/link/skip", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.skipLinked)))
@@ -773,15 +774,26 @@ func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
 }
 
 // approveProposal approves the proposal of an improvement waiting for a human.
+// The body is optional: preexisting carries, in order, the decision on each preexisting problem
+// the analysis declared (ignore or resolve; decision 35).
 func (s *Server) approveProposal(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Engine.ApproveProposal(r.PathValue("id"), who(r).Name)
+	var in struct {
+		Preexisting []string `json:"preexisting"`
+	}
+	// The approval always ignored its body: other fields stay accepted and ignored.
+	if body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20)); err != nil || (len(bytes.TrimSpace(body)) > 0 && json.Unmarshal(body, &in) != nil) {
+		problem(w, 400, errors.New("JSON inválido"))
+		return
+	}
+	d, err := s.Engine.ApproveProposal(r.PathValue("id"), who(r).Name, in.Preexisting)
 	proposalResult(w, d, err)
 }
 
 // acceptRule accepts the business rule change of a blocked bug; the text is optional.
 func (s *Server) acceptRule(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Text string `json:"text"`
+		Text        string   `json:"text"`
+		Preexisting []string `json:"preexisting"`
 	}
 	if r.ContentLength != 0 && !decode(w, r, &in) {
 		return
@@ -791,7 +803,26 @@ func (s *Server) acceptRule(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	d, err := s.Engine.AcceptRule(r.PathValue("id"), text, who(r).Name)
+	d, err := s.Engine.AcceptRule(r.PathValue("id"), text, who(r).Name, in.Preexisting)
+	proposalResult(w, d, err)
+}
+
+// decidePreexisting decides the preexisting problems of a bug held after its analysis
+// (decision 35): preexisting has one choice per undecided problem, in order; text is optional.
+func (s *Server) decidePreexisting(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Text        string   `json:"text"`
+		Preexisting []string `json:"preexisting"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	text, err := core.CleanDecisionText(in.Text, false)
+	if err != nil {
+		problem(w, 400, err)
+		return
+	}
+	d, err := s.Engine.DecidePreexisting(r.PathValue("id"), in.Preexisting, text, who(r).Name)
 	proposalResult(w, d, err)
 }
 

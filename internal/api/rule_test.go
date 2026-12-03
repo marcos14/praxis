@@ -131,3 +131,30 @@ func TestRuleRoutesCardAndRoles(t *testing.T) {
 		t.Fatal("cancel refused", code)
 	}
 }
+
+// A bug waiting for a decision on a preexisting problem: card, roles and the decision.
+func TestPreexistingRoute(t *testing.T) {
+	ts, s := apiFixture(t)
+	p := createProduct(t, ts)
+	d := createDemand(t, ts, map[string]any{"product_id": p.ID, "title": "Origem do cliente", "description": "Campo no orçamento", "kind": "bug", "ref": core.ID()})
+	d.StartedAt, d.Workspace, d.Status, d.Stage = core.Now(), "ws", core.PreexistingPending, core.Analysis
+	d.Preexisting = &core.PreexistingBlock{Items: []core.PreexistingItem{{Preexisting: core.Preexisting{Problem: "ProdutoIT falha", Impact: "reprova a integração"}}}, RunID: "r1", AgentID: "a1", CreatedAt: core.Now()}
+	s.Put("demand", d.ID, d)
+	c := card(getBoard(t, ts, "viewer"), d.ID)
+	if c.Column != "analysis" || c.Attention == nil || c.Attention.Kind != core.PreexistingPending || strings.Join(c.Actions, ",") != "prioritize,decide_preexisting,move,cancel" {
+		t.Fatalf("%+v", c)
+	}
+	path := "/demands/" + d.ID + "/preexisting"
+	if code, _ := req(t, ts, "POST", path, "viewer", `{"preexisting":["ignore"]}`, nil); code != 403 {
+		t.Fatal("viewer decided", code)
+	}
+	if code, _ := req(t, ts, "POST", path, "requester", `{"preexisting":[]}`, nil); code != 409 {
+		t.Fatal("decided without choices", code)
+	}
+	if code, body := req(t, ts, "POST", path, "requester", `{"preexisting":["resolve"],"text":"Entra no escopo."}`, nil); code != 200 || !strings.Contains(body, `"decision":"resolve"`) {
+		t.Fatal(code, body)
+	}
+	if code, _ := req(t, ts, "POST", path, "requester", `{"preexisting":["resolve"]}`, nil); code != 409 {
+		t.Fatal("decided twice", code)
+	}
+}

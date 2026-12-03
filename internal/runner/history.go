@@ -87,6 +87,9 @@ func historyEntry(r core.Run) string {
 		if c.Passed {
 			state = "passou"
 		}
+		if c.Waived {
+			state = "falhou, dispensada por decisão humana (problema preexistente)"
+		}
 		fmt.Fprintf(&b, "Verificação obrigatória %q: %s\n", c.Name, state)
 	}
 	return b.String()

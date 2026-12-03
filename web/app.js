@@ -3,7 +3,7 @@ const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Internal stage identifiers do not change; only the names shown in the panel do.
 const stageNames = {analysis:'Análise de produto',development:'Desenvolvimento',testing:'Testes independentes',review:'Homologação',publish:'Pull request'};
-const statusNames = {queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: regra de negócio',link_pending:'Aguardando decisão: demanda ligada',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR disponível',closed:'Concluída sem PR',passed:'Aprovado',changes_requested:'Correções solicitadas',blocked:'Bloqueado',interrupted:'Interrompido'};
+const statusNames = {queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: regra de negócio',link_pending:'Aguardando decisão: demanda ligada',preexisting_pending:'Aguardando decisão: problema preexistente',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR disponível',closed:'Concluída sem PR',passed:'Aprovado',changes_requested:'Correções solicitadas',blocked:'Bloqueado',interrupted:'Interrompido'};
 const icons = {
  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
  layers:'<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
@@ -240,7 +240,7 @@ function table(ds){
   return `<div class="table-wrap"><table><thead><tr><th>Demanda</th><th>Produto</th><th>Situação</th><th>Etapa</th><th>Recebida em</th></tr></thead><tbody>${ds.map(d=>`<tr><td><a class="demand-title" href="#/demands/${d.id}">${esc(d.title)}</a><div class="demand-meta">${d.id.slice(0,8)} · Ciclo ${d.iteration}</div></td><td>${esc(d.product.name)}</td><td>${badge(d.status)}</td><td class="stage-label">${stageNames[d.stage]}</td><td class="muted small">${date(d.created_at)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function demandsView(){
-  $('#content').innerHTML=head('Demandas','Do pedido original ao pull request, com cada etapa registrada.',demandButtons())+`<section class="panel"><div class="toolbar"><label class="search">${icon('search')}<input id="search" placeholder="Buscar por título ou descrição" aria-label="Buscar demandas" value="${esc(state.search)}"></label><select id="filter-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${p.id}" ${state.product===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><select id="filter-status" aria-label="Filtrar situação"><option value="">Todas as situações</option>${['queued','running','waiting_agent','awaiting_approval','rule_blocked','link_pending','pr_open','closed','failed','paused','cancelled'].map(s=>`<option value="${s}" ${state.status===s?'selected':''}>${statusNames[s]}</option>`).join('')}</select></div><div id="demand-table"></div></section>`;
+  $('#content').innerHTML=head('Demandas','Do pedido original ao pull request, com cada etapa registrada.',demandButtons())+`<section class="panel"><div class="toolbar"><label class="search">${icon('search')}<input id="search" placeholder="Buscar por título ou descrição" aria-label="Buscar demandas" value="${esc(state.search)}"></label><select id="filter-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${p.id}" ${state.product===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><select id="filter-status" aria-label="Filtrar situação"><option value="">Todas as situações</option>${['queued','running','waiting_agent','awaiting_approval','rule_blocked','link_pending','preexisting_pending','pr_open','closed','failed','paused','cancelled'].map(s=>`<option value="${s}" ${state.status===s?'selected':''}>${statusNames[s]}</option>`).join('')}</select></div><div id="demand-table"></div></section>`;
   const update=()=>{state.search=$('#search').value;state.product=$('#filter-product').value;state.status=$('#filter-status').value;const term=state.search.toLowerCase();const ds=state.demands.filter(d=>(!term||(d.title+' '+d.description).toLowerCase().includes(term))&&(!state.product||d.product_id===state.product)&&(!state.status||d.status===state.status));$('#demand-table').innerHTML=table(ds)+`<div class="panel-foot">${ds.length} demanda(s) · Atualização automática a cada 5 segundos</div>`;bindNew()};
   $('#search').oninput=update;$('#filter-product').onchange=update;$('#filter-status').onchange=update;update();
 }
@@ -292,6 +292,7 @@ function detailView(){
   sourcesPanel(d);
   rulePanel(d);
   linkPanel(d);
+  prePanel(d);
   proposalPanel(d);
   watchNote();
 }
@@ -426,6 +427,8 @@ function bindProposal(root,d,done,back,runs){
   const path='/demands/'+encodeURIComponent(d.id)+'/proposal/';
   $$('[data-proposal]',root).forEach(b=>b.onclick=async()=>{
     if(b.dataset.proposal==='return')return returnProposalForm(d,back);
+    if(preUndecided(d).length)return formDialog('Aprovar proposta','A demanda segue para o desenvolvimento e a proposta passa a fazer parte do pedido, também para o teste e a homologação. Antes, decida cada problema anterior à demanda que a análise encontrou.',
+      preChoices(d)+preHint,async fd=>{await send(path+'approve',{preexisting:preRead(d,fd)});toast('Proposta aprovada. A demanda segue para o desenvolvimento.');if(back)setTimeout(back,0);},'Aprovar proposta');
     if(!confirm('Aprovar a proposta? A demanda segue para o desenvolvimento e a proposta passa a fazer parte do pedido, também para o teste e a homologação.'))return;
     b.disabled=true;try{await send(path+'approve',{});toast('Proposta aprovada. A demanda segue para o desenvolvimento.');await done()}catch(err){toast(err.message)}finally{b.disabled=false}
   });
@@ -538,6 +541,45 @@ function bindRule(root,d,back){
   if(!root)return;
   $$('[data-rule]',root).forEach(b=>b.onclick=()=>b.dataset.rule==='accept'?acceptRuleForm(d,back):convertRuleForm(d,back));
 }
+// Preexisting problems (decision 35): what the analysis found that is older than the demand and
+// makes a mandatory check fail or gets in the way of the request, with the human decision on each
+// one: ignore (handled outside the platform; its checks are waived in this demand) or resolve
+// (its fix becomes part of the request). An improvement decides with the approval of the
+// proposal, a blocked bug with the acceptance of the rule, any other bug in a stop of its own.
+const hasPre=d=>!!d.preexisting?.items?.length;
+const preUndecided=d=>(d.preexisting?.items||[]).filter(x=>!x.decision);
+const preNames={ignore:'Ignorar e focar no objetivo (tratado fora do Praxis)',resolve:'Resolver nesta demanda (entra no escopo)'};
+const preHint='<div class="form-hint">Ignorar: a demanda não corrige o problema e as verificações que ele faz falhar ficam dispensadas nesta demanda (outra falha nelas continua barrando). Resolver: a correção passa a fazer parte do pedido, também para o teste e a homologação. A decisão fica no histórico e no texto do PR/MR.</div>';
+const preFields=it=>`<div class="prose">${esc(it.problem)}</div>`+(it.where?`<div class="small"><strong>Onde:</strong> ${esc(it.where)}</div>`:'')+`<div class="small"><strong>O que impede:</strong> ${esc(it.impact)}</div>`+(it.checks?.length?`<div class="small"><strong>Faz falhar:</strong> ${it.checks.map(esc).join(', ')}</div>`:'')+(it.reproduce?`<details><summary>Como reproduzir</summary><div class="prose">${esc(it.reproduce)}</div></details>`:'');
+function preBlock(d,actions){
+  if(!hasPre(d))return '';
+  const items=d.preexisting.items,pending=preUndecided(d).length;
+  const situation=!pending?'':d.status==='preexisting_pending'?'<div class="banner">A análise encontrou problema anterior à demanda que impede a entrega. Decida cada um: ignorar e focar no objetivo (tratado fora do Praxis) ou resolver nesta demanda.</div>':
+    d.status==='awaiting_approval'?'<div class="banner">Cada problema é decidido ao aprovar a proposta.</div>':d.status==='rule_blocked'?'<div class="banner">Cada problema é decidido ao aceitar a mudança de regra.</div>':'';
+  const item=it=>`<li>${preFields(it)}${it.decision?`<div class="small"><strong>${esc(preNames[it.decision]||it.decision)}</strong> · ${esc(it.by)} · ${esc(date(it.at))}</div>${it.text?`<div class="prose">${esc(it.text)}</div>`:''}`:'<div class="small muted">Aguardando decisão.</div>'}</li>`;
+  return situation+`<ol class="proposal-returns">${items.map(item).join('')}</ol>`+
+    (actions?`<div class="actions proposal-actions"><button type="button" class="btn primary" data-pre="decide">${icon('check')}Decidir</button></div>`:'');
+}
+const prePill=d=>preUndecided(d).length?'AGUARDANDO DECISÃO':'DECIDIDOS';
+function prePanel(d){
+  const anchor=$('.detail-grid > div > section');if(!anchor||!hasPre(d))return;
+  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="pre-panel"><div class="panel-head"><h2>Problemas preexistentes</h2><span class="pill">${prePill(d)}</span></div><div class="panel-body">${preBlock(d,can('demands.decide')&&d.status==='preexisting_pending'&&preUndecided(d).length>0)}</div></section>`);
+  bindPre($('#pre-panel'),d,null);
+}
+function bindPre(root,d,back){
+  if(!root)return;
+  $$('[data-pre]',root).forEach(b=>b.onclick=()=>decidePreForm(d,back));
+}
+// One choice per undecided problem, in order (the server receives them in that order).
+const preChoices=d=>preUndecided(d).map((it,k)=>`<fieldset class="pre-choice"><legend>${k+1}. ${esc(it.problem.length>200?it.problem.slice(0,200)+'…':it.problem)}</legend>${it.checks?.length?`<div class="small muted">Faz falhar: ${it.checks.map(esc).join(', ')}</div>`:''}${['ignore','resolve'].map(v=>`<label class="checkbox-label"><input type="radio" name="pre${k}" value="${v}" required>${esc(preNames[v])}</label>`).join('')}</fieldset>`).join('');
+const preRead=(d,fd)=>preUndecided(d).map((_,k)=>fd.get('pre'+k));
+function decidePreForm(d,back){
+  if(!preUndecided(d).length)return;
+  formDialog('Problemas preexistentes','A análise encontrou problemas anteriores à demanda que impedem a entrega. Decida cada um; a demanda segue para o desenvolvimento.',
+    preChoices(d)+preHint+area('Observação (opcional)','text','','Ex.: O ProdutoIT será corrigido no card 1890.'),
+    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/preexisting',{preexisting:preRead(d,fd),text:fd.get('text')});toast('Decisão registrada. A demanda segue para o desenvolvimento.');if(back)setTimeout(back,0);},'Confirmar decisão');
+  $('[name=text]',modal).maxLength=10000;
+}
 // Linked demand (decision 31, phase 5): the change the analysis declared in another product, the
 // human decision on it (create the linked demand, or go on without it with a text) and the other
 // demand of the link, shown in both. other: the summary of the other demand (GET /demands/{id}
@@ -646,9 +688,9 @@ function acceptRuleForm(d,back){
   const b=d.rule_block;if(!b)return;
   const next=b.stage==='review'?'A demanda segue para a publicação do mesmo commit homologado: o PR/MR leva esta declaração e o seu aceite, e o merge continua no provedor.':'A demanda segue para o desenvolvimento como correção, com esta mudança de regra aceita.';
   formDialog('Aceitar a mudança de regra','Você está aceitando que esta correção mude a regra de negócio abaixo, sem convertê-la em melhoria.',
-    `<div class="banner">${esc(next)}</div>${ruleFields(b)}`+area('Observação (opcional)','text','','Ex.: Aceito para o atacado; o varejo continua com 10%.')+
+    `<div class="banner">${esc(next)}</div>${ruleFields(b)}`+(preUndecided(d).length?'<h4 class="rule-title">Problemas anteriores à demanda</h4>'+preChoices(d)+preHint:'')+area('Observação (opcional)','text','','Ex.: Aceito para o atacado; o varejo continua com 10%.')+
     '<div class="form-hint">A observação fica no histórico, vai para as próximas etapas e para o texto do PR/MR. Ela orienta, mas não muda as regras da plataforma.</div>',
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/rule/accept',{text:fd.get('text')});toast('Mudança de regra aceita.');if(back)setTimeout(back,0);},'Aceitar proposta');
+    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/rule/accept',{text:fd.get('text'),preexisting:preRead(d,fd)});toast('Mudança de regra aceita.');if(back)setTimeout(back,0);},'Aceitar proposta');
   $('[name=text]',modal).maxLength=10000;
 }
 function convertRuleForm(d,back){
@@ -697,7 +739,7 @@ function checkRow(c={}){
   return `<div class="check-row"><div class="form-grid">${field('Nome','check_name',c.name||'','','text')}${select('Tipo','check_kind',[['unit','Testes unitários'],['api','API'],['browser','Navegação'],['build','Build'],['integration','Integração']],c.kind||'unit')}</div>${area('Comando no container','check_command',c.command||'','Ex.: npm ci && npm test')}${field('Só quando a demanda alterar (opcional)','check_paths',(c.paths||[]).join(', '),'Padrões separados por vírgula, ex.: source/**, **/*.pas. Vazio: sempre roda','text')}<div class="check-row-footer"><label>Tempo limite (s) <input type="number" name="check_timeout" min="1" max="7200" value="${c.timeout_seconds||600}"></label><button type="button" class="btn text small" data-remove-check>Remover</button></div></div>`;
 }
 // States that send a notice (core.NoticeKinds), in business language.
-const noticeStates=[['awaiting_approval','Proposta aguardando aprovação'],['rule_blocked','Bloqueada: muda regra de negócio'],['link_pending','Aguardando decisão sobre demanda ligada'],['cycle_limit','Limite de ciclos ou impasse entre etapas'],['error','Falha'],['pr_open','PR/MR aberto aguardando merge']];
+const noticeStates=[['awaiting_approval','Proposta aguardando aprovação'],['rule_blocked','Bloqueada: muda regra de negócio'],['link_pending','Aguardando decisão sobre demanda ligada'],['preexisting_pending','Aguardando decisão sobre problema preexistente'],['cycle_limit','Limite de ciclos ou impasse entre etapas'],['error','Falha'],['pr_open','PR/MR aberto aguardando merge']];
 // A registered variable keeps its name; its value is never sent back, only replaced.
 function envRow(name=''){
   return `<div class="env-row"><div class="form-grid"><label class="field"><span>Nome da variável</span><input name="env_name" value="${esc(name)}" placeholder="Ex.: ERP_SENHA_BANCO" ${name?'readonly':''} autocomplete="off"></label><label class="field"><span>${name?'Novo valor (vazio mantém o atual)':'Valor'}</span><input type="password" name="env_value" autocomplete="new-password" placeholder="${name?'••••••••':'Valor secreto'}"></label></div><div class="check-row-footer"><span class="small muted">${name?'Valor guardado no cofre':''}</span><button type="button" class="btn text small" data-remove-env>Remover</button></div></div>`;
@@ -802,7 +844,7 @@ function agentForm(a={}){
 }
 function integrationsView(){
   $('#content').innerHTML=head('Integrações e acessos','Receba demandas dos seus sistemas pela API, com chaves de acesso.')+
-    `<div class="two-col"><section class="panel"><div class="panel-head"><h2>API de demandas</h2><span class="pill">REST · v1</span></div><div class="panel-body"><p class="small muted">Use uma chave de um papel com a permissão “Abrir demandas” (como o Solicitante). A resposta contém o ID para consultar o andamento e o link do PR ao final.</p><pre id="api-example"></pre><p class="small muted">Envie Idempotency-Key para que uma repetição da mesma requisição não crie outra demanda.</p><pre>GET /api/v1/demands/{id}\nPUT /api/v1/demands/{id}  (somente no Backlog)\nGET /api/v1/products\nGET /api/v1/board\nPOST /api/v1/demands/{id}/pause\nPOST /api/v1/demands/{id}/retry\nPOST /api/v1/demands/{id}/prioritize\nPOST /api/v1/demands/{id}/deprioritize\nPOST /api/v1/demands/{id}/cycles\nPOST /api/v1/demands/{id}/proposal/approve\nPOST /api/v1/demands/{id}/proposal/return  {"text": "...", "visual_proposal": false}\n  (ou multipart: text, visual_proposal e images, até 6 prints)\nPOST /api/v1/demands/{id}/cancel\nGET /api/v1/team\nGET /api/v1/runs/{id}/activity?after=N</pre></div></section><section class="panel"><div class="panel-head"><h2>Chaves de acesso</h2><button class="btn small" id="new-token">${icon('plus')}Criar acesso</button></div><div id="tokens-list" class="panel-body"></div></section></div><div class="form-hint">Pessoas entram no painel com e-mail e senha${can('users.manage')?', cadastradas em “Usuários”':''}; as chaves de acesso servem às integrações. Cada chave tem um papel, como os usuários. O login da interface usa uma sessão protegida por cookie. Chaves de acesso e credenciais de harness têm funções diferentes: as contas dos agentes são cadastradas em “Agentes”.</div>`;
+    `<div class="two-col"><section class="panel"><div class="panel-head"><h2>API de demandas</h2><span class="pill">REST · v1</span></div><div class="panel-body"><p class="small muted">Use uma chave de um papel com a permissão “Abrir demandas” (como o Solicitante). A resposta contém o ID para consultar o andamento e o link do PR ao final.</p><pre id="api-example"></pre><p class="small muted">Envie Idempotency-Key para que uma repetição da mesma requisição não crie outra demanda.</p><pre>GET /api/v1/demands/{id}\nPUT /api/v1/demands/{id}  (somente no Backlog)\nGET /api/v1/products\nGET /api/v1/board\nPOST /api/v1/demands/{id}/pause\nPOST /api/v1/demands/{id}/retry\nPOST /api/v1/demands/{id}/prioritize\nPOST /api/v1/demands/{id}/deprioritize\nPOST /api/v1/demands/{id}/cycles\nPOST /api/v1/demands/{id}/proposal/approve  {"preexisting": ["ignore"|"resolve", ...]}\nPOST /api/v1/demands/{id}/preexisting  {"preexisting": [...], "text": "..."}\nPOST /api/v1/demands/{id}/proposal/return  {"text": "...", "visual_proposal": false}\n  (ou multipart: text, visual_proposal e images, até 6 prints)\nPOST /api/v1/demands/{id}/cancel\nGET /api/v1/team\nGET /api/v1/runs/{id}/activity?after=N</pre></div></section><section class="panel"><div class="panel-head"><h2>Chaves de acesso</h2><button class="btn small" id="new-token">${icon('plus')}Criar acesso</button></div><div id="tokens-list" class="panel-body"></div></section></div><div class="form-hint">Pessoas entram no painel com e-mail e senha${can('users.manage')?', cadastradas em “Usuários”':''}; as chaves de acesso servem às integrações. Cada chave tem um papel, como os usuários. O login da interface usa uma sessão protegida por cookie. Chaves de acesso e credenciais de harness têm funções diferentes: as contas dos agentes são cadastradas em “Agentes”.</div>`;
   $('#api-example').textContent='POST /api/v1/demands\nAuthorization: Bearer SUA_CHAVE\nIdempotency-Key: demanda-123\nContent-Type: application/json\n\n'+JSON.stringify({product_id:state.products[0]?.id||'ID_DO_PRODUTO',kind:'improvement',visual_proposal:false,title:'Exportar relatório de vendas',description:'O time financeiro precisa baixar as vendas do período em CSV.',acceptance:'O CSV respeita os filtros e contém as mesmas informações da tela.',stage_harness:{analysis:'random',development:'claude',testing:'codex',review:'random'},paused:false,priority:false},null,2);
   $('#new-token').onclick=()=>{formDialog('Criar acesso','A chave será mostrada uma única vez.',field('Nome da integração ou de quem vai usar','name','','Ex.: Integração do backlog')+roleSelect('requester'),async fd=>{
     const data=await send('/tokens',{name:fd.get('name'),role:fd.get('role')});
@@ -878,18 +920,18 @@ function roleForm(r={}){
 }
 // Board: columns, cards and allowed actions come from GET /board (the backend derives
 // them). Columns are engine states: cards are never dragged between them.
-const attentionNames={awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: muda regra de negócio',link_pending:'Decidir a demanda ligada',cycle_limit:'Limite de ciclos',impasse:'Impasse entre etapas',publish_failed:'Publicação falhou',failed:'Precisa de atenção',no_agent:'Sem conta disponível',product_disabled:'Produto inativo'};
+const attentionNames={awaiting_approval:'Aguardando aprovação',preexisting_pending:'Decidir problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',link_pending:'Decidir a demanda ligada',cycle_limit:'Limite de ciclos',impasse:'Impasse entre etapas',publish_failed:'Publicação falhou',failed:'Precisa de atenção',no_agent:'Sem conta disponível',product_disabled:'Produto inativo'};
 const shortStage={analysis:'Análise',development:'Dev',testing:'Teste',review:'Homolog.',publish:'PR'};
 const boardEmpty={backlog:'Nenhuma demanda esperando início.',done:'Nenhuma demanda concluída ainda.',cancelled:'Nenhuma demanda cancelada.'};
 // Permission of each board action (the routes check the same).
-const actionPerm=a=>a==='edit'?'demands.create':a.endsWith('_proposal')||a.endsWith('_rule')||a.endsWith('_link')||a==='guide'||a==='move'?'demands.decide':'demands.operate';
-const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',limits:'Aplicar limites do cadastro',sources:'Atualizar fontes',include_source:'Incluir fonte',approve_proposal:'Aprovar proposta',return_proposal:'Devolver',accept_rule:'Aceitar proposta',convert_rule:'Converter em melhoria',create_link:'Criar demanda ligada',skip_link:'Seguir sem ela',guide:'Orientar e retomar',move:'Mover card',cancel:'Cancelar demanda'};
+const actionPerm=a=>a==='edit'?'demands.create':a.endsWith('_proposal')||a.endsWith('_rule')||a.endsWith('_link')||a.endsWith('_preexisting')||a==='guide'||a==='move'?'demands.decide':'demands.operate';
+const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',limits:'Aplicar limites do cadastro',sources:'Atualizar fontes',include_source:'Incluir fonte',approve_proposal:'Aprovar proposta',return_proposal:'Devolver',accept_rule:'Aceitar proposta',decide_preexisting:'Decidir problemas preexistentes',convert_rule:'Converter em melhoria',create_link:'Criar demanda ligada',skip_link:'Seguir sem ela',guide:'Orientar e retomar',move:'Mover card',cancel:'Cancelar demanda'};
 // Waiting for a human decision (proposal, business rule) is not a failure: amber instead of red.
-const humanWait=c=>['awaiting_approval','rule_blocked','link_pending'].includes(c.attention?.kind);
+const humanWait=c=>['awaiting_approval','rule_blocked','link_pending','preexisting_pending'].includes(c.attention?.kind);
 const attentionTone=c=>humanWait(c)?'approval':'attention';
 const boardCache={};
 function boardTags(c){
-  return kindTag(c.kind)+(c.priority?`<span class="tag priority">${icon('flag')}Prioridade</span>`:'')+(c.paused?`<span class="tag paused">${icon('pause')}Pausada</span>`:'')+(c.attention?`<span class="tag ${attentionTone(c)}">${icon(c.attention.kind==='awaiting_approval'?'clock':c.attention.kind==='rule_blocked'?'shield':c.attention.kind==='link_pending'?'layers':'alert')}${esc(attentionNames[c.attention.kind]||'Atenção')}</span>`:'')+linkTags(c);
+  return kindTag(c.kind)+(c.priority?`<span class="tag priority">${icon('flag')}Prioridade</span>`:'')+(c.paused?`<span class="tag paused">${icon('pause')}Pausada</span>`:'')+(c.attention?`<span class="tag ${attentionTone(c)}">${icon(c.attention.kind==='awaiting_approval'?'clock':c.attention.kind==='rule_blocked'?'shield':c.attention.kind==='link_pending'?'layers':c.attention.kind==='preexisting_pending'?'shield':'alert')}${esc(attentionNames[c.attention.kind]||'Atenção')}</span>`:'')+linkTags(c);
 }
 function holderLine(c){
   const h=c.holder;
@@ -900,7 +942,7 @@ function holderLine(c){
   }
   if(c.column==='done')return `<div class="kc-wait done">${icon('branch')}PR/MR aberto · aceite no provedor</div>`;
   if(c.column==='cancelled')return `<div class="kc-wait">Fora do fluxo</div>`;
-  return `<div class="kc-wait">${icon(c.paused?'pause':'clock')}${c.paused?'Em espera':c.attention?.kind==='awaiting_approval'?'Aguardando aprovação humana':['rule_blocked','link_pending'].includes(c.attention?.kind)?'Aguardando decisão humana':c.attention?'Parada':c.waiting_link?'Esperando o PR da ligada':'Aguardando agente'} · há <span data-since="${esc(c.waiting_since)}"></span></div>`;
+  return `<div class="kc-wait">${icon(c.paused?'pause':'clock')}${c.paused?'Em espera':c.attention?.kind==='awaiting_approval'?'Aguardando aprovação humana':['rule_blocked','link_pending','preexisting_pending'].includes(c.attention?.kind)?'Aguardando decisão humana':c.attention?'Parada':c.waiting_link?'Esperando o PR da ligada':'Aguardando agente'} · há <span data-since="${esc(c.waiting_since)}"></span></div>`;
 }
 function boardCard(c){
   const steps=c.steps.length?`<ul class="kc-steps">${c.steps.map(s=>`<li><span>${esc(shortStage[s.stage]||s.stage)}</span>${esc(s.agents.join(', ')||'—')}</li>`).join('')}</ul>`:'';
@@ -939,11 +981,11 @@ function drawBoard(){
   if(focused&&!document.activeElement?.closest?.('[data-card]'))$(`[data-card="${CSS.escape(focused)}"]`,root)?.focus({preventScroll:true});
   tick();
 }
-const eventTitles={awaiting_approval:'Proposta aguardando aprovação',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',link_pending:'Aguardando decisão sobre demanda ligada',link_created:'Demanda ligada criada',link_skipped:'Seguiu sem a demanda ligada',link_followed:'Fonte no commit da demanda ligada',link_cancelled:'Demanda ligada cancelada',link_ignored:'Declaração de demanda ligada ignorada',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta',ref:'ID do card preenchido',guided:'Orientação humana e retomada',moved:'Card movido por um humano',closed:'Concluída sem PR'};
-const eventIcons={link_pending:'layers',link_created:'layers',link_skipped:'layers',link_followed:'layers',link_cancelled:'alert',link_ignored:'info',guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message',ref:'branch',guided:'message',moved:'team',closed:'check'};
+const eventTitles={awaiting_approval:'Proposta aguardando aprovação',preexisting_pending:'Aguardando decisão sobre problema preexistente',preexisting_decided:'Problemas preexistentes decididos',preexisting:'Parecer com problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',link_pending:'Aguardando decisão sobre demanda ligada',link_created:'Demanda ligada criada',link_skipped:'Seguiu sem a demanda ligada',link_followed:'Fonte no commit da demanda ligada',link_cancelled:'Demanda ligada cancelada',link_ignored:'Declaração de demanda ligada ignorada',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta',ref:'ID do card preenchido',guided:'Orientação humana e retomada',moved:'Card movido por um humano',closed:'Concluída sem PR'};
+const eventIcons={preexisting_pending:'shield',preexisting_decided:'check',preexisting:'info',link_pending:'layers',link_created:'layers',link_skipped:'layers',link_followed:'layers',link_cancelled:'alert',link_ignored:'info',guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message',ref:'branch',guided:'message',moved:'team',closed:'check'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 function eventItem(e){
-  let text=esc(e.message),tone=['error','cycle_limit','impasse'].includes(e.kind)?'failed':['rework','vm_retry','awaiting_approval','rule_blocked','link_pending','link_cancelled','rule_flag','notice_failed'].includes(e.kind)?'warn':'';
+  let text=esc(e.message),tone=['error','cycle_limit','impasse'].includes(e.kind)?'failed':['rework','vm_retry','awaiting_approval','rule_blocked','link_pending','preexisting_pending','link_cancelled','rule_flag','notice_failed'].includes(e.kind)?'warn':'';
   if(e.kind==='pr_open')text=`<a href="${esc(safeURL(e.message))}" target="_blank" rel="noopener noreferrer">${esc(e.message)}</a>`;
   if(e.kind==='check'){const m=/^(.*): (true|false)$/.exec(e.message);if(m){text=`${esc(m[1])} · ${m[2]==='true'?'passou':'falhou'}`;tone=m[2]==='true'?'ok':'failed';}}
   const human=['guided','moved','control','priority','edited','cycles','limits','sources','source_included','proposal_approved','proposal_returned','rule_accepted','converted','link_created','link_skipped'].includes(e.kind);
@@ -953,7 +995,7 @@ function runItem(r,names){
   const a=names[r.agent_id]||{},start=Date.parse(r.started_at),end=Date.parse(r.finished_at);
   const when=r.finished_at?`duração ${span(end-start)}`:`em andamento há <span data-since="${esc(r.started_at)}"></span>`;
   const tone=r.status==='passed'?'ok':['failed','blocked','interrupted'].includes(r.status)?'failed':r.status==='changes_requested'?'warn':r.status==='running'?'running':'';
-  const checks=r.checks?.length?`<ul class="ctl-checks">${r.checks.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${c.skipped?'não se aplica':c.passed?'passou':'falhou'}${c.skipped?'':' · '+(c.duration_ms/1000).toFixed(1)+' s'}</span></li>`).join('')}</ul>${r.checks.some(c=>!c.passed)?`<details><summary>Saída das verificações que falharam</summary>${r.checks.filter(c=>!c.passed).map(c=>`<pre>${esc(c.output)}</pre>`).join('')}</details>`:''}`:'';
+  const checks=r.checks?.length?`<ul class="ctl-checks">${r.checks.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${c.skipped?'não se aplica':c.passed?'passou':c.waived?'falhou, dispensada por decisão humana':'falhou'}${c.skipped?'':' · '+(c.duration_ms/1000).toFixed(1)+' s'}</span></li>`).join('')}</ul>${r.checks.some(c=>!c.passed)?`<details><summary>Saída das verificações que falharam</summary>${r.checks.filter(c=>!c.passed).map(c=>`<pre>${esc(c.output)}</pre>`).join('')}</details>`:''}`:'';
   return `<li class="ctl run-entry ${tone}"><span class="act-icon">${icon(stageIcons[r.stage]||'info')}</span><div class="ctl-main"><div class="ctl-head"><strong>${esc(stageNames[r.stage]||r.stage)} · ciclo ${esc(r.iteration)}</strong>${badge(r.status)}</div><p class="ctl-meta">${esc(a.name||'Conta removida')}${a.name&&a.name.toLowerCase().includes(r.harness)?'':' · '+esc(harnessNames[r.harness]||r.harness)} · ${esc(date(r.started_at))} · ${when}</p>${r.report?.summary?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.findings?.length?`<details><summary>Achados (${r.report.findings.length})</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${ruleDetails(r)}${checks}<button type="button" class="btn text small" data-activity="${esc(r.id)}">${icon('terminal')}Ver atividade da execução</button></div></li>`;
 }
 // Full path of the demand: events and runs merged in time order. Stage events are
@@ -988,7 +1030,7 @@ async function refreshCard(){
   const col=board.columns.find(x=>x.id===c.column)?.name||c.column;
   // Approving or returning the proposal, accepting or converting a rule block and deciding on a
   // linked demand are offered under what they decide on, after reading it.
-  const acts=c.actions.filter(a=>!a.endsWith('_proposal')&&!a.endsWith('_rule')&&!a.endsWith('_link')&&can(actionPerm(a))).map(a=>`<button type="button" class="btn small ${a==='cancel'?'danger':a==='cycles'||(a==='retry'&&c.paused)?'primary':''}" data-act="${esc(a)}">${esc(a==='retry'?(c.paused?'Liberar':'Retomar'):a==='cycles'&&c.attention?.kind==='impasse'?'Decidir o impasse':actionNames[a]||a)}</button>`).join('');
+  const acts=c.actions.filter(a=>!a.endsWith('_proposal')&&!a.endsWith('_rule')&&!a.endsWith('_link')&&!a.endsWith('_preexisting')&&can(actionPerm(a))).map(a=>`<button type="button" class="btn small ${a==='cancel'?'danger':a==='cycles'||(a==='retry'&&c.paused)?'primary':''}" data-act="${esc(a)}">${esc(a==='retry'?(c.paused?'Liberar':'Retomar'):a==='cycles'&&c.attention?.kind==='impasse'?'Decidir o impasse':actionNames[a]||a)}</button>`).join('');
   const html=(c.attention?`<div class="banner ${attentionTone(c)==='attention'?'error':''}"><strong>${esc(attentionNames[c.attention.kind]||'Atenção')}.</strong> ${esc(c.attention.reason)}</div>`:c.note?`<div class="banner">${esc(c.note)}</div>`:'')+
     (c.pr_url?`<div class="banner success">PR/MR aberto: <a href="${esc(safeURL(c.pr_url))}" target="_blank" rel="noopener noreferrer">${esc(c.pr_url)}</a>. A aprovação e o merge continuam no provedor.</div>`:'')+
     `<div class="card-facts"><div><span>Coluna</span><strong>${esc(col)}</strong></div><div><span>Ciclo</span><strong>${esc(c.iteration)} de ${esc(c.max_iterations)}</strong></div><div><span>Solicitado por</span><strong>${esc(c.requested_by||'—')}</strong></div><div><span>Recebida em</span><strong>${esc(date(c.created_at))}</strong></div></div>`+
@@ -997,6 +1039,7 @@ async function refreshCard(){
     `<h3 class="card-section">Pedido${c.column==='backlog'?' <span class="pill">EDITÁVEL NO BACKLOG</span>':' <span class="pill">PRESERVADO</span>'}</h3><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados.')}</div>${requestKind(d)}`+
     (hasRule(d)?`<h3 class="card-section">Regra de negócio <span class="pill">${rulePill(d)}</span></h3>${ruleBlock(d,can('demands.decide')&&c.actions.includes('accept_rule'))}`:'')+
     (hasLink(d)?`<h3 class="card-section">Demanda ligada <span class="pill">${linkPill(d)}</span></h3>${linkBlock(d,data.link,can('demands.decide')&&c.actions.includes('skip_link'),c.actions.includes('create_link'))}`:'')+
+    (hasPre(d)?`<h3 class="card-section">Problemas preexistentes <span class="pill">${prePill(d)}</span></h3>${preBlock(d,can('demands.decide')&&c.actions.includes('decide_preexisting'))}`:'')+
     (d.proposal?`<h3 class="card-section">Proposta <span class="pill">${proposalPill(d)}</span></h3>${proposalBlock(d,can('demands.decide')&&c.actions.includes('approve_proposal'),data.runs)}`:'')+
     attachmentSection(d,c.actions.includes('edit'))+
     sourcesSection(d,false)+
@@ -1012,6 +1055,7 @@ async function refreshCard(){
   bindAttachment(body,d,()=>{live.cardHTML='';return refreshCard()});
   bindProposal(body,d,()=>{live.cardHTML='';return refreshCard()},()=>openCard(id),data.runs);
   bindRule(body,d,()=>openCard(id));
+  bindPre(body,d,()=>openCard(id));
   bindLink(body,d,()=>openCard(id));
   tick();
 }

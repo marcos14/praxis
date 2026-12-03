@@ -533,8 +533,8 @@ func (e *Engine) Tick(ctx context.Context) {
 			if d.PRURL != "" {
 				d.Status = "pr_open"
 				d.Error = ""
-			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked && d.Status != core.LinkPending)) {
-				// A proposal, a business rule block or a linked demand that reached a human keeps
+			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked && d.Status != core.LinkPending && d.Status != core.PreexistingPending)) {
+				// A proposal, a business rule block, a linked demand or a preexisting problem that reached a human keeps
 				// waiting for one: that already holds the demand, and pausing it would only repeat the stage.
 				d.Status = current.Status
 				d.Error = current.Error
@@ -907,10 +907,15 @@ func (e *Engine) pendingProposal(id string) (core.Demand, error) {
 
 // ApproveProposal records who approved the proposal of an improvement and sends the demand
 // to development. From now on the proposal is part of the request.
-func (e *Engine) ApproveProposal(id, by string) (core.Demand, error) {
+// choices decide, in order, the preexisting problems the analysis declared (decision 35).
+func (e *Engine) ApproveProposal(id, by string, choices []string) (core.Demand, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	d, err := e.pendingProposal(id)
+	if err != nil {
+		return d, err
+	}
+	decided, err := core.DecidePreexisting(&d, choices, "", by)
 	if err != nil {
 		return d, err
 	}
@@ -919,6 +924,9 @@ func (e *Engine) ApproveProposal(id, by string) (core.Demand, error) {
 	d.UpdatedAt = d.Proposal.ApprovedAt
 	if err = e.Store.Put("demand", id, d); err != nil {
 		return d, err
+	}
+	if decided != "" {
+		e.Store.Event(id, "preexisting_decided", decided)
 	}
 	return d, e.Store.Event(id, "proposal_approved", "Proposta aprovada por "+by+".")
 }
@@ -998,7 +1006,8 @@ func ruleMessage(d core.Demand) string {
 // goes on as a bug: from the analysis to development, from the review to the publication of
 // the same reviewed commit (Push and Open still check TestedSHA and ReviewedSHA). text, optional,
 // guides the next stages; it never redefines them.
-func (e *Engine) AcceptRule(id, text, by string) (core.Demand, error) {
+// choices decide, in order, the preexisting problems the analysis declared (decision 35).
+func (e *Engine) AcceptRule(id, text, by string, choices []string) (core.Demand, error) {
 	text, err := core.CleanDecisionText(text, false)
 	if err != nil {
 		return core.Demand{}, err
@@ -1021,12 +1030,19 @@ func (e *Engine) AcceptRule(id, text, by string) (core.Demand, error) {
 	default:
 		return d, ErrNoRuleBlock
 	}
+	decided, err := core.DecidePreexisting(&d, choices, text, by)
+	if err != nil {
+		return d, err
+	}
 	d.RuleDecisions = append(d.RuleDecisions, core.RuleDecision{Action: core.RuleAccepted, Stage: at, Rule: d.RuleBlock.BusinessRule, By: by, At: core.Now(), Text: text})
 	d.RuleBlock = nil
 	d.Status, d.Error = "queued", ""
 	d.UpdatedAt = core.Now()
 	if err = e.Store.Put("demand", id, d); err != nil {
 		return d, err
+	}
+	if decided != "" {
+		e.Store.Event(id, "preexisting_decided", decided)
 	}
 	message := fmt.Sprintf("Mudança de regra de negócio aceita por %s na %s.", by, stageLabels[at])
 	if text != "" {
@@ -1085,6 +1101,8 @@ func (e *Engine) ConvertRule(id string, keep *bool, text, by string) (core.Deman
 	d.NameBranch()
 	d.RuleBlock, d.RuleFlag = nil, nil
 	d.Proposal, d.ProposalReturns = nil, nil
+	// The analysis of the improvement declares the preexisting problems again.
+	d.Preexisting = nil
 	d.Feedback = []string{}
 	d.TestedSHA, d.ReviewedSHA = "", ""
 	d.UpdatedAt = core.Now()
@@ -1092,6 +1110,17 @@ func (e *Engine) ConvertRule(id string, keep *bool, text, by string) (core.Deman
 		return d, err
 	}
 	return d, e.Store.Event(id, "converted", message+" "+text)
+}
+
+// waivable reports whether a failed gate failed by its own command, which a waiver covers: a gate
+// that did not finish (time limit, hung or lost VM, no resources, stopping controller) proved
+// nothing and still fails, waived or not.
+func waivable(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var limit *runner.LimitError
+	return !errors.As(err, &limit) && !errors.Is(err, runner.ErrVMHung) && !errors.Is(err, runner.ErrGateSessionLost) && !errors.Is(err, runner.ErrNoResources)
 }
 
 // discardCopies removes the repository copies of one run (stage and gates). A failure only
@@ -1367,7 +1396,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err = os.MkdirAll(progress, 0700); err != nil {
 		return err
 	}
-	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
+	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.PreexistingSection(*d, d.Stage) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
 	req := runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
 	if d.Proposal != nil && len(d.Proposal.Screens) > 0 {
 		// The screens stay in the artifacts of the analysis that produced them (no copy in the data).
@@ -1390,8 +1419,24 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		return err
 	}
+	if d.Stage == core.Analysis && res.Report.Verdict == "blocked" && len(res.Report.Preexisting) > 0 {
+		// An analysis that stopped only for problems older than the demand, with everything an
+		// approval needs, goes on as approved: the problems wait for a human (decision 35).
+		passed := res.Report
+		passed.Verdict = "passed"
+		if core.ValidateReport(d.Kind, d.Stage, passed) == nil {
+			res.Report.Verdict = "passed"
+			e.Store.Event(d.ID, "preexisting", "A análise parou por problema preexistente, mas entregou o parecer completo: segue como aprovada e o problema vai para decisão humana.")
+		}
+	}
 	if err = core.ValidateReport(d.Kind, d.Stage, res.Report); err != nil {
 		return err
+	}
+	// Preexisting problems are declared only by an approved analysis (decision 35).
+	if d.Stage != core.Analysis || res.Report.Verdict != "passed" {
+		res.Report.Preexisting = nil
+	} else if err = core.ValidatePreexisting(res.Report.Preexisting, d.Product.Checks); err != nil {
+		return errors.New("parecer inválido: " + err.Error())
 	}
 	// A linked demand is declared only by an approved analysis (decision 31, phase 5), once per
 	// demand: a later declaration is recorded and ignored.
@@ -1466,6 +1511,16 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	r.OutputSHA = d.CandidateSHA
 	improvement := d.Stage == core.Analysis && d.Kind == core.Improvement
+	if d.Stage == core.Analysis && res.Report.Verdict == "passed" {
+		// Each approved analysis replaces the declaration: its decisions are taken again.
+		d.Preexisting = nil
+		if len(res.Report.Preexisting) > 0 {
+			d.Preexisting = &core.PreexistingBlock{RunID: r.ID, AgentID: a.ID, CreatedAt: core.Now()}
+			for _, p := range res.Report.Preexisting {
+				d.Preexisting.Items = append(d.Preexisting.Items, core.PreexistingItem{Preexisting: p})
+			}
+		}
+	}
 	if res.Report.Verdict == "changes_requested" {
 		if improvement {
 			// Rework goes to development, which an improvement reaches only with an approved proposal.
@@ -1516,6 +1571,16 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			e.blockRule(d, r, *rule)
 			return nil
 		}
+		if core.PreexistingUndecided(*d) {
+			// Before any development is spent: a human ignores or resolves each one.
+			e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+			if link != nil {
+				e.declareLink(d, link, core.PreexistingPending)
+				return nil
+			}
+			e.holdPreexisting(d)
+			return nil
+		}
 		d.Stage = core.Development
 	case core.Development:
 		if d.CandidateSHA == d.BaseSHA {
@@ -1559,6 +1624,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		gated := *d
 		gated.Product.Checks = applicable
 		failures := []string{}
+		waived := core.WaivedChecks(*d)
 		// The gates of the round share one VM when the executor can (runner.GateOpener): a VM
 		// for each costs a boot and the repository again. A session that is lost (hung VM,
 		// gate over its limit) is dropped and the gates left get a VM each.
@@ -1610,6 +1676,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			redactGate(&cr, filepath.Join(e.Root, "runs", r.ID, "output"), env)
 			r.Checks = append(r.Checks, cr)
 			e.Store.Event(d.ID, "check", check.Name+": "+fmt.Sprint(cr.Passed))
+			if problems := waived[check.Name]; !cr.Passed && len(problems) > 0 && waivable(ctx, checkErr) {
+				// A human ignored a preexisting problem that makes this check fail (decision 35).
+				cr.Waived = true
+				r.Checks[len(r.Checks)-1] = cr
+				e.Store.Event(d.ID, "check", check.Name+": falhou, dispensada por decisão humana (problema preexistente: "+strings.Join(problems, "; ")+")")
+				continue
+			}
 			if checkErr != nil || !cr.Passed {
 				failures = append(failures, check.Name+": "+cr.Output)
 			}

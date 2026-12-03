@@ -214,3 +214,18 @@ func TestBodyListsHumanNotes(t *testing.T) {
 		t.Fatal("empty section")
 	}
 }
+
+// The PR lists the preexisting problems with the human decision, and a waived gate says so.
+func TestBodyListsPreexistingDecisions(t *testing.T) {
+	d := core.Demand{ID: "d1", Description: "Pedido", CandidateSHA: "c1", Preexisting: &core.PreexistingBlock{Items: []core.PreexistingItem{
+		{Preexisting: core.Preexisting{Problem: "ProdutoIT.precoCalculado falha", Impact: "reprova a integração", Checks: []string{"Integração"}}, Decision: core.PreexistingIgnore, By: "Ana", At: "2026-12-03", Text: "card 1890"},
+		{Preexisting: core.Preexisting{Problem: "Tela trava", Impact: "atrapalha o uso"}, Decision: core.PreexistingResolve, By: "Ana", At: "2026-12-03"},
+	}}}
+	runs := []core.Run{{Stage: core.Testing, Status: "passed", OutputSHA: "c1", Checks: []core.CheckResult{{Name: "Integração", Command: "mvn verify", Waived: true}}}}
+	b := Body(d, runs)
+	for _, want := range []string{"Integração: FALHOU, dispensada por decisão humana", "Problemas preexistentes", "ProdutoIT.precoCalculado falha: ignorar e tratar fora do Praxis (verificações dispensadas: Integração), por Ana em 2026-12-03: card 1890", "Tela trava: resolver nesta demanda"} {
+		if !strings.Contains(b, want) {
+			t.Fatal(want, b)
+		}
+	}
+}

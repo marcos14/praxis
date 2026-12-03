@@ -755,3 +755,30 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     CLI do agente numa etapa. Servidor, banco e navegador no mesmo container é o caminho das
     verificações de navegação web (decisão 20), então 256 não comporta o caso para o qual elas
     existem. 512 continua barrando fork bomb; memória (4 GB) e CPU (2) não mudaram.
+35. 2026-12-03: problemas preexistentes, pedido pelo usuário depois de a análise da melhoria
+    "Origem do cliente nas telas de atendimento" (card 1876) falhar com o parecer completo porque
+    a integração reprovava em ProdutoIT.precoCalculado (dado da DESENV50, sem relação com o
+    pedido; o mesmo teste já tinha parado outras quatro demandas, dispensado à mão por orientação).
+    - Causa: o prompt dizia a todas as etapas que aprovação com teste failed é recusada, e o
+      validador já aceitava isso na análise. A regra passou a valer só para desenvolvimento,
+      testes e homologação (runner.testsRule); na análise, falha anterior à demanda nunca
+      justifica blocked.
+    - A análise declara em `preexisting` (core.Preexisting) só o problema anterior que faz
+      falhar uma verificação obrigatória ou atrapalha o uso no fluxo do pedido, com os nomes
+      exatos das verificações (validados contra o cadastro; nome desconhecido recusa o parecer).
+      Os demais seguem como [PREEXISTENTE] nos achados. Análise blocked que traz `preexisting`
+      e tudo o que uma aprovação exige segue como aprovada.
+    - Um humano decide cada um, decidido pelo usuário: ignorar e focar no objetivo (tratado fora
+      do Praxis) ou resolver (a correção entra no escopo, como parte do pedido, também para o
+      testador, por ter sido escolhida por um humano). Melhoria: junto da aprovação da proposta
+      (uma parada só). Correção bloqueada por regra: junto do aceite. Outra correção: parada
+      própria, status preexisting_pending (coluna análise, aviso por webhook, ação
+      decide_preexisting, POST /demands/{id}/preexisting, demands.decide). Cada análise aprovada
+      substitui a declaração; converter em melhoria a apaga.
+    - Ignorar dispensa os gates citados nesta demanda (core.WaivedChecks), decidido pelo usuário
+      entre dispensar, comparar com a base e comando ajustado: a falha do comando do gate fica
+      registrada como dispensada (CheckResult.Waived) e não devolve a demanda; gate que não
+      terminou (tempo, VM travada ou perdida, sem recursos) continua reprovando. Limite aceito:
+      a verificação inteira deixa de barrar nesta demanda. As etapas recebem a decisão
+      (runner.PreexistingSection) e rodam a verificação excluindo só o caso, quando dá. O PR
+      lista os problemas, as decisões e os gates dispensados.

@@ -83,6 +83,9 @@ func resumeLink(d *core.Demand) (kind, message string) {
 	case then == core.RuleBlocked && d.RuleBlock != nil:
 		d.Status = core.RuleBlocked
 		return core.RuleBlocked, ruleMessage(*d)
+	case then == core.PreexistingPending && core.PreexistingUndecided(*d):
+		d.Status = core.PreexistingPending
+		return core.PreexistingPending, preexistingMessage(*d)
 	}
 	d.Status = "queued"
 	return "", ""
@@ -206,10 +209,10 @@ func (e *Engine) unlinkCancelled(linked core.Demand, by string) {
 	d.Link.Decision = nil
 	reason := fmt.Sprintf("A demanda ligada “%s” foi cancelada por %s: a decisão sobre a mudança no produto %s volta a um humano.", linked.Title, by, d.Link.ProductName)
 	_, running := e.active[d.ID]
-	waiting := core.Contains([]string{"queued", "waiting_agent", "paused", "failed", core.AwaitingApproval, core.RuleBlocked}, d.Status) && !core.CycleLimitReached(d)
+	waiting := core.Contains([]string{"queued", "waiting_agent", "paused", "failed", core.AwaitingApproval, core.RuleBlocked, core.PreexistingPending}, d.Status) && !core.CycleLimitReached(d)
 	if !running && waiting {
 		then := "queued"
-		if d.Status == core.AwaitingApproval || d.Status == core.RuleBlocked {
+		if d.Status == core.AwaitingApproval || d.Status == core.RuleBlocked || d.Status == core.PreexistingPending {
 			then = d.Status
 		}
 		e.askLink(&d, then, reason)

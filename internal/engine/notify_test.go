@@ -206,7 +206,7 @@ func TestNoticesFollowTheFlowOncePerTransition(t *testing.T) {
 	if got := c.messages(); len(got) != 1 || !strings.Contains(got[0].text, "*Bloqueada: muda regra de negócio*") || !strings.Contains(got[0].text, "atacado passa a 15%") || !strings.Contains(got[0].text, "Etapa: Análise de produto") {
 		t.Fatal(got)
 	}
-	accepted, err := e.AcceptRule(d.ID, "", "Ana")
+	accepted, err := e.AcceptRule(d.ID, "", "Ana", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -155,6 +155,9 @@ func body(d core.Demand, runs []core.Run, max int) string {
 				if ch.Skipped {
 					result = "não se aplica aos arquivos alterados"
 				}
+				if ch.Waived {
+					result = "FALHOU, dispensada por decisão humana (problema preexistente; veja abaixo)"
+				}
 				b += "\n  - " + ch.Name + ": " + result + " (" + firstLine(ch.Command) + ")"
 			}
 			// What the tester and the reviewer saw that already existed before the demand
@@ -171,6 +174,7 @@ func body(d core.Demand, runs []core.Run, max int) string {
 	b += sourcesSection(d)
 	b += linkSection(d)
 	b += ruleSection(d, runs)
+	b += preexistingSection(d)
 	b += notesSection(d)
 	if max > 0 {
 		b = cut(b, max-len([]rune(footer)))
@@ -210,6 +214,37 @@ func notesSection(d core.Demand) string {
 			text = append(text[:1500], '…')
 		}
 		b += fmt.Sprintf("\n- %s, %s: %s", n.By, n.At, string(text))
+	}
+	return b
+}
+
+// preexistingSection lists the problems older than the demand that the analysis declared and
+// what a human decided on each one (decision 35): an ignored one waived checks in this demand,
+// and whoever merges sees which and why.
+func preexistingSection(d core.Demand) string {
+	if d.Preexisting == nil || len(d.Preexisting.Items) == 0 {
+		return ""
+	}
+	b := "\n\nProblemas preexistentes (anteriores à demanda, decididos por um humano)\n"
+	for _, it := range d.Preexisting.Items {
+		problem := []rune(strings.Join(strings.Fields(it.Problem), " "))
+		if len(problem) > 600 {
+			problem = append(problem[:600], '…')
+		}
+		decision := core.PreexistingNames[it.Decision]
+		if decision == "" {
+			decision = "sem decisão"
+		}
+		b += fmt.Sprintf("\n- %s: %s", string(problem), decision)
+		if it.Decision == core.PreexistingIgnore && len(it.Checks) > 0 {
+			b += " (verificações dispensadas: " + strings.Join(it.Checks, ", ") + ")"
+		}
+		if it.By != "" {
+			b += fmt.Sprintf(", por %s em %s", it.By, it.At)
+		}
+		if it.Text != "" {
+			b += ": " + strings.Join(strings.Fields(it.Text), " ")
+		}
 	}
 	return b
 }

@@ -95,7 +95,7 @@ func TestBugAnalysisThatChangesARuleBlocksBeforeDevelopment(t *testing.T) {
 		if saved := load(t, e, d.ID); saved.Status != core.RuleBlocked || len(rr.patches) != 1 {
 			t.Fatal("scheduler took a blocked bug", saved.Status, len(rr.patches))
 		}
-		accepted, err := e.AcceptRule(d.ID, "  Atacado pode ter 15%.  ", "Ana")
+		accepted, err := e.AcceptRule(d.ID, "  Atacado pode ter 15%.  ", "Ana", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,7 @@ func TestBugAnalysisThatChangesARuleBlocksBeforeDevelopment(t *testing.T) {
 		if dec.Action != core.RuleAccepted || dec.Stage != core.Analysis || dec.By != "Ana" || dec.At == "" || dec.Text != "Atacado pode ter 15%." || dec.Rule.Change != "atacado passa a 15%" {
 			t.Fatalf("%+v", dec)
 		}
-		if _, err = e.AcceptRule(d.ID, "", "Ana"); !errors.Is(err, ErrNoRuleBlock) {
+		if _, err = e.AcceptRule(d.ID, "", "Ana", nil); !errors.Is(err, ErrNoRuleBlock) {
 			t.Fatal("accepted twice", err)
 		}
 		*d = accepted
@@ -236,7 +236,7 @@ func TestBugReviewThatChangesARuleBlocksAndAcceptancePublishesTheReviewedCommit(
 	if !strings.Contains(eventKinds(t, e, d.ID), "rule_blocked") {
 		t.Fatal(eventKinds(t, e, d.ID))
 	}
-	accepted, err := e.AcceptRule(d.ID, "", "Bruno")
+	accepted, err := e.AcceptRule(d.ID, "", "Bruno", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestBugReviewThatChangesARuleBlocksAndAcceptancePublishesTheReviewedCommit(
 	e2, d2, _, _, _ := reviewBlocked(t)
 	d2.ReviewedSHA = ""
 	e2.Store.Put("demand", d2.ID, d2)
-	if _, err = e2.AcceptRule(d2.ID, "", "Bruno"); err == nil || load(t, e2, d2.ID).Status != core.RuleBlocked {
+	if _, err = e2.AcceptRule(d2.ID, "", "Bruno", nil); err == nil || load(t, e2, d2.ID).Status != core.RuleBlocked {
 		t.Fatal("accepted a block without the reviewed commit", err)
 	}
 }
@@ -310,7 +310,7 @@ func TestConvertBugBlockedInTheAnalysis(t *testing.T) {
 	if d.Status != core.AwaitingApproval || d.Proposal == nil {
 		t.Fatalf("%+v", d)
 	}
-	approved, err := e.ApproveProposal(d.ID, "Bruno")
+	approved, err := e.ApproveProposal(d.ID, "Bruno", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestConvertBugBlockedInTheReviewKeepingTheChanges(t *testing.T) {
 			t.Fatal("missing", want, p)
 		}
 	}
-	approved, err := e.ApproveProposal(d.ID, "Bruno")
+	approved, err := e.ApproveProposal(d.ID, "Bruno", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestConvertBugBlockedInTheReviewFromScratch(t *testing.T) {
 	if rr.patches[core.Analysis] != "" || !strings.Contains(rr.fakeRunner.prompts[core.Analysis], "voltou ao commit de origem") {
 		t.Fatal(rr.patches[core.Analysis], rr.fakeRunner.prompts[core.Analysis])
 	}
-	approved, err := e.ApproveProposal(d.ID, "Bruno")
+	approved, err := e.ApproveProposal(d.ID, "Bruno", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,18 +477,18 @@ func TestRuleActionsAreRefusedOutsideTheirState(t *testing.T) {
 		d.RuleBlock = &core.RuleDeclaration{BusinessRule: *changesRule(core.RuleYes, "x"), Stage: core.Analysis}
 	})
 	keep := true
-	if _, err := e.AcceptRule("queued", "", "Ana"); !errors.Is(err, ErrNoRuleBlock) {
+	if _, err := e.AcceptRule("queued", "", "Ana", nil); !errors.Is(err, ErrNoRuleBlock) {
 		t.Fatal(err)
 	}
 	if _, err := e.ConvertRule("queued", &keep, "texto", "Ana"); !errors.Is(err, ErrNoRuleBlock) {
 		t.Fatal(err)
 	}
-	if _, err := e.AcceptRule("blocked", strings.Repeat("é", core.MaxReturnText+1), "Ana"); err == nil {
+	if _, err := e.AcceptRule("blocked", strings.Repeat("é", core.MaxReturnText+1), "Ana", nil); err == nil {
 		t.Fatal("text over the limit accepted")
 	}
 	e.active["blocked"] = active{cancel: func() {}}
 	for name, act := range map[string]func() error{
-		"accept":  func() error { _, err := e.AcceptRule("blocked", "", "Ana"); return err },
+		"accept":  func() error { _, err := e.AcceptRule("blocked", "", "Ana", nil); return err },
 		"convert": func() error { _, err := e.ConvertRule("blocked", nil, "texto", "Ana"); return err },
 	} {
 		if !errors.Is(act(), ErrNoRuleBlock) {
@@ -508,7 +508,7 @@ func TestRuleActionsAreRefusedOutsideTheirState(t *testing.T) {
 	if err := e.Control("blocked", "cancel", "Ana"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.AcceptRule("blocked", "", "Ana"); !errors.Is(err, ErrNoRuleBlock) {
+	if _, err := e.AcceptRule("blocked", "", "Ana", nil); !errors.Is(err, ErrNoRuleBlock) {
 		t.Fatal("accepted a cancelled demand", err)
 	}
 }
