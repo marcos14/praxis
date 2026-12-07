@@ -547,6 +547,11 @@ function bindRule(root,d,back){
 // (its fix becomes part of the request). An improvement decides with the approval of the
 // proposal, a blocked bug with the acceptance of the rule, any other bug in a stop of its own.
 const hasPre=d=>!!d.preexisting?.items?.length;
+// Who declared the problems waiting and where the demand goes once they are decided: a stage
+// after the analysis goes on when all are ignored and back to development when one is resolved.
+const preStageNames={development:'O desenvolvimento',testing:'O teste',review:'A homologação'};
+const preWho=d=>preStageNames[d.preexisting?.stage]||'A análise';
+const preNext=d=>preStageNames[d.preexisting?.stage]?'Ignorados todos, a demanda segue '+(d.stage==='testing'?'para o teste':d.stage==='review'?'para a homologação':'no desenvolvimento')+'; com algum a resolver, volta ao desenvolvimento (novo ciclo).':'A demanda segue para o desenvolvimento.';
 const preUndecided=d=>(d.preexisting?.items||[]).filter(x=>!x.decision);
 const preNames={ignore:'Ignorar e focar no objetivo (tratado fora do Praxis)',resolve:'Resolver nesta demanda (entra no escopo)'};
 const preHint='<div class="form-hint">Ignorar: a demanda não corrige o problema e as verificações que ele faz falhar ficam dispensadas nesta demanda (outra falha nelas continua barrando). Resolver: a correção passa a fazer parte do pedido, também para o teste e a homologação. A decisão fica no histórico e no texto do PR/MR.</div>';
@@ -554,7 +559,7 @@ const preFields=it=>`<div class="prose">${esc(it.problem)}</div>`+(it.where?`<di
 function preBlock(d,actions){
   if(!hasPre(d))return '';
   const items=d.preexisting.items,pending=preUndecided(d).length;
-  const situation=!pending?'':d.status==='preexisting_pending'?'<div class="banner">A análise encontrou problema anterior à demanda que impede a entrega. Decida cada um: ignorar e focar no objetivo (tratado fora do Praxis) ou resolver nesta demanda.</div>':
+  const situation=!pending?'':d.status==='preexisting_pending'?`<div class="banner">${preWho(d)} encontrou problema anterior à demanda que impede a entrega. Decida cada um: ignorar e focar no objetivo (tratado fora do Praxis) ou resolver nesta demanda. ${preNext(d)}</div>`:
     d.status==='awaiting_approval'?'<div class="banner">Cada problema é decidido ao aprovar a proposta.</div>':d.status==='rule_blocked'?'<div class="banner">Cada problema é decidido ao aceitar a mudança de regra.</div>':'';
   const item=it=>`<li>${preFields(it)}${it.decision?`<div class="small"><strong>${esc(preNames[it.decision]||it.decision)}</strong> · ${esc(it.by)} · ${esc(date(it.at))}</div>${it.text?`<div class="prose">${esc(it.text)}</div>`:''}`:'<div class="small muted">Aguardando decisão.</div>'}</li>`;
   return situation+`<ol class="proposal-returns">${items.map(item).join('')}</ol>`+
@@ -575,9 +580,9 @@ const preChoices=d=>preUndecided(d).map((it,k)=>`<fieldset class="pre-choice"><l
 const preRead=(d,fd)=>preUndecided(d).map((_,k)=>fd.get('pre'+k));
 function decidePreForm(d,back){
   if(!preUndecided(d).length)return;
-  formDialog('Problemas preexistentes','A análise encontrou problemas anteriores à demanda que impedem a entrega. Decida cada um; a demanda segue para o desenvolvimento.',
+  formDialog('Problemas preexistentes',preWho(d)+' encontrou problemas anteriores à demanda que impedem a entrega. Decida cada um. '+preNext(d),
     preChoices(d)+preHint+area('Observação (opcional)','text','','Ex.: O ProdutoIT será corrigido no card 1890.'),
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/preexisting',{preexisting:preRead(d,fd),text:fd.get('text')});toast('Decisão registrada. A demanda segue para o desenvolvimento.');if(back)setTimeout(back,0);},'Confirmar decisão');
+    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/preexisting',{preexisting:preRead(d,fd),text:fd.get('text')});toast('Decisão registrada.');if(back)setTimeout(back,0);},'Confirmar decisão');
   $('[name=text]',modal).maxLength=10000;
 }
 // Linked demand (decision 31, phase 5): the change the analysis declared in another product, the

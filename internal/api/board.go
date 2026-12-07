@@ -215,7 +215,11 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 	case d.Status == core.RuleBlocked:
 		return &boardAttention{"rule_blocked", "A análise concluiu que a correção muda regra de negócio (ou tem dúvida). Um humano aceita a proposta (segue para o desenvolvimento), converte em melhoria ou cancela."}
 	case d.Status == core.PreexistingPending:
-		return &boardAttention{core.PreexistingPending, "A análise encontrou problema anterior à demanda que impede a entrega (verificação obrigatória que já falha ou uso atrapalhado). Um humano decide, para cada um, ignorar (tratado fora do Praxis, verificação dispensada nesta demanda) ou resolver nesta demanda."}
+		who := "A análise"
+		if core.PreexistingLater(d) {
+			who = map[core.Stage]string{core.Development: "O desenvolvimento", core.Testing: "O teste", core.Review: "A homologação"}[d.Preexisting.Stage]
+		}
+		return &boardAttention{core.PreexistingPending, who + " encontrou problema anterior à demanda que impede a entrega (verificação obrigatória que já falha ou uso atrapalhado). Um humano decide, para cada um, ignorar (tratado fora do Praxis, verificação dispensada nesta demanda) ou resolver nesta demanda."}
 	case d.Status == "failed" && d.Impasse:
 		return &boardAttention{"impasse", d.Error}
 	case core.CycleLimitReached(d):

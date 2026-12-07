@@ -95,8 +95,11 @@ func Column(d Demand) string {
 		return "analysis"
 	case d.Status == LinkPending:
 		return "analysis"
-	case d.Status == PreexistingPending:
+	case d.Status == PreexistingPending && !PreexistingLater(d):
 		return "analysis"
+	case d.Status == PreexistingPending:
+		// Declared by a later stage: it waits in the column of that stage.
+		return map[Stage]string{Development: "development", Testing: "testing", Review: "review"}[d.Preexisting.Stage]
 	case InBacklog(d):
 		return "backlog"
 	case CycleLimitReached(d):

@@ -15,7 +15,10 @@ import (
 // resolve it (its fix becomes part of the request). In an improvement the choice is made with the
 // approval of the proposal; in a bug blocked by a business rule, with the acceptance; in any
 // other bug, in a stop of its own (PreexistingPending). Other problems older than the demand
-// stay as [PREEXISTENTE] findings and hold nothing.
+// stay as [PREEXISTENTE] findings and hold nothing. Development, testing and review that stop
+// only for such a problem (verdict blocked) declare it the same way and the demand waits for
+// a human in their stage (development keeps its code and the demand waits before testing):
+// ignored, the stage goes on; resolved, the demand goes back to development.
 
 // PreexistingPending is the status of a bug whose analysis declared preexisting problems that
 // wait for a human decision. The scheduler never takes it.
@@ -58,12 +61,22 @@ type PreexistingItem struct {
 	Text     string `json:"text,omitempty"`
 }
 
-// PreexistingBlock is the declaration of the latest approved analysis of the demand.
+// PreexistingBlock is the declaration of the latest approved analysis of the demand, with the
+// problems a later stage declared after it.
 type PreexistingBlock struct {
 	Items     []PreexistingItem `json:"items"`
 	RunID     string            `json:"run_id"`
 	AgentID   string            `json:"agent_id"`
 	CreatedAt string            `json:"created_at"`
+	// Stage is the stage of the latest declaration: empty (or analysis) when only the analysis
+	// declared; development, testing or review when that stage stopped for a problem older
+	// than the demand and the demand waits for a human there.
+	Stage Stage `json:"stage,omitempty"`
+}
+
+// PreexistingLater reports whether the latest declaration came from a stage after the analysis.
+func PreexistingLater(d Demand) bool {
+	return d.Preexisting != nil && d.Preexisting.Stage != "" && d.Preexisting.Stage != Analysis
 }
 
 // ValidatePreexisting checks the declaration of a report against the checks of the product and

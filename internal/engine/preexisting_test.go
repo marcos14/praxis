@@ -10,15 +10,27 @@ import (
 	"github.com/marcos14/praxis/internal/runner"
 )
 
-// preRunner declares preexisting problems in the analysis, with the verdict the test sets.
+// preRunner declares preexisting problems in the analysis, with the verdict the test sets; with
+// later, it declares them instead in that stage, blocked with the failed test, left times.
 type preRunner struct {
 	*ruleRunner
 	problems []core.Preexisting
 	verdict  string
+	later    core.Stage
+	left     int
 }
 
 func (r *preRunner) Execute(ctx context.Context, req runner.Request) (runner.Result, error) {
 	res, err := r.ruleRunner.Execute(ctx, req)
+	if r.later != "" {
+		if req.Run.Stage == r.later && r.left > 0 {
+			r.left--
+			res.Report.Verdict, res.Report.Summary = "blocked", "Entrega pronta; a integração falha só no ProdutoIT."
+			res.Report.Tests = append(res.Report.Tests, core.TestEvidence{Name: "UNIT", Command: "mvn verify", Status: "failed"})
+			res.Report.Preexisting = append([]core.Preexisting{}, r.problems...)
+		}
+		return res, err
+	}
 	if req.Run.Stage == core.Analysis {
 		res.Report.Preexisting = append([]core.Preexisting{}, r.problems...)
 		if r.verdict != "" {
@@ -157,5 +169,77 @@ func TestWaivableOnlyForTheGateOwnFailure(t *testing.T) {
 	cancel()
 	if waivable(cancelled, errors.New("exit status 1")) {
 		t.Fatal("waived after cancellation")
+	}
+}
+
+// Development that stops only for a preexisting problem keeps its code and waits before the
+// testing; ignored, the testing runs with the gate waived and the demand reaches its PR.
+func TestDevelopmentPreexistingIgnoredGoesOnToTesting(t *testing.T) {
+	e, d, a, f, pub := fixture(t)
+	pr := &preRunner{ruleRunner: &ruleRunner{fakeRunner: f}, problems: []core.Preexisting{failingUnit()}, later: core.Development, left: 1}
+	e.Runner = pr
+	d.Kind = core.Improvement
+	step(t, e, d, a)
+	approved, err := e.ApproveProposal(d.ID, "Bruno", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	*d = approved
+	if p := f.prompts[core.Analysis]; strings.Contains(p, "PROBLEMA ANTERIOR À DEMANDA") {
+		t.Fatal("later stage note in the analysis")
+	}
+	step(t, e, d, a)
+	if p := f.prompts[core.Development]; !strings.Contains(p, "PROBLEMA ANTERIOR À DEMANDA") {
+		t.Fatal("development prompt without the note")
+	}
+	if d.Status != core.PreexistingPending || d.Stage != core.Testing || d.CandidateSHA == d.BaseSHA || d.Preexisting.Stage != core.Development || core.Column(*d) != "development" {
+		t.Fatalf("%+v", d)
+	}
+	if !strings.Contains(eventKinds(t, e, d.ID), "preexisting,preexisting_pending") {
+		t.Fatal(eventKinds(t, e, d.ID))
+	}
+	decided, err := e.DecidePreexisting(d.ID, []string{core.PreexistingIgnore}, "", "Ana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decided.Stage != core.Testing || decided.Status != "queued" || decided.Iteration != d.Iteration {
+		t.Fatalf("%+v", decided)
+	}
+	*d = decided
+	f.failCheck = true
+	untilPR(t, e, d, a)
+	if pub.calls != 1 {
+		t.Fatal(pub.calls)
+	}
+}
+
+// The testing that stops only for a preexisting problem a human resolves sends the demand back
+// to development, with the problem as the correction asked for.
+func TestTestingPreexistingResolvedGoesBackToDevelopment(t *testing.T) {
+	e, d, a, f, _ := fixture(t)
+	pr := &preRunner{ruleRunner: &ruleRunner{fakeRunner: f}, problems: []core.Preexisting{failingUnit()}, later: core.Testing, left: 1}
+	e.Runner = pr
+	d.Kind = core.Improvement
+	step(t, e, d, a)
+	approved, err := e.ApproveProposal(d.ID, "Bruno", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	*d = approved
+	step(t, e, d, a)
+	step(t, e, d, a)
+	if d.Status != core.PreexistingPending || d.Stage != core.Testing || core.Column(*d) != "testing" {
+		t.Fatalf("%+v", d)
+	}
+	iteration := d.Iteration
+	decided, err := e.DecidePreexisting(d.ID, []string{core.PreexistingResolve}, "", "Ana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decided.Stage != core.Development || decided.Status != "queued" || decided.Iteration != iteration+1 || len(decided.Feedback) != 1 || !strings.Contains(decided.Feedback[0], "ProdutoIT") {
+		t.Fatalf("%+v", decided)
+	}
+	if !strings.Contains(eventKinds(t, e, d.ID), "preexisting_decided,rework") {
+		t.Fatal(eventKinds(t, e, d.ID))
 	}
 }

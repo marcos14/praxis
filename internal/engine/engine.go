@@ -1432,8 +1432,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err = core.ValidateReport(d.Kind, d.Stage, res.Report); err != nil {
 		return err
 	}
-	// Preexisting problems are declared only by an approved analysis (decision 35).
-	if d.Stage != core.Analysis || res.Report.Verdict != "passed" {
+	// Preexisting problems are declared by an approved analysis, or by a later stage that stops
+	// only for them (decision 35).
+	held := d.Stage != core.Analysis && res.Report.Verdict == "blocked" && len(res.Report.Preexisting) > 0
+	if !held && (d.Stage != core.Analysis || res.Report.Verdict != "passed") {
 		res.Report.Preexisting = nil
 	} else if err = core.ValidatePreexisting(res.Report.Preexisting, d.Product.Checks); err != nil {
 		return errors.New("parecer inválido: " + err.Error())
@@ -1482,6 +1484,18 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 				return fmt.Errorf("testador alterou arquivo fora dos padrões de teste: %s", f)
 			}
 		}
+	}
+	if held {
+		// The stage stopped only for problems older than the demand: a human ignores or resolves
+		// each one. Development keeps its code, and the demand waits before the testing.
+		if d.Stage == core.Development && len(files) > 0 {
+			if err = e.Git.Apply(ctx, d, patch, fmt.Sprintf("%s: %s (ciclo %d)", d.Stage, d.Title, d.Iteration)); err != nil {
+				return err
+			}
+			r.OutputSHA = d.CandidateSHA
+		}
+		e.declarePreexisting(d, r, a, res.Report)
+		return nil
 	}
 	if res.Report.Verdict == "blocked" && d.Stage == core.Analysis && d.Kind == core.Bug {
 		// The analysis of a bug that stops asks for a human decision, not for a retry: the fix

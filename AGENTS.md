@@ -782,3 +782,12 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       a verificação inteira deixa de barrar nesta demanda. As etapas recebem a decisão
       (runner.PreexistingSection) e rodam a verificação excluindo só o caso, quando dá. O PR
       lista os problemas, as decisões e os gates dispensados.
+    - 2026-12-04, depois do primeiro teste em produção: o card 1876 e outras duas melhorias já
+      tinham passado da análise e paravam no desenvolvimento (blocked pelo mesmo ProdutoIT), onde
+      ninguém podia declarar. Desenvolvimento, testes e homologação que param só por problema
+      anterior à demanda agora também declaram em `preexisting` com verdict blocked
+      (runner.laterPreexistingNote; o mesmo campo, validado igual). A demanda espera um humano
+      em preexisting_pending, na coluna da etapa (PreexistingBlock.Stage). O desenvolvimento
+      guarda o código (aplicado como numa aprovação) e a demanda espera antes do teste; testes e
+      homologação são refeitos. Ignorados todos, a demanda segue na etapa; com algum a resolver,
+      volta ao desenvolvimento como retrabalho (novo ciclo, o problema como correção pedida).
