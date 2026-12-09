@@ -101,8 +101,8 @@ dois têm um **papel**, e o papel é um conjunto de **permissões**:
 | `products.manage` | Cadastrar e alterar produtos, testar o aviso e ver o cadastro completo |
 | `agents.manage` | Ver, cadastrar e alterar as contas de agente |
 | `demands.create` | Abrir demandas, editar o pedido no Backlog, trocar o anexo no Backlog e removê-lo (também depois do Backlog) |
-| `demands.operate` | Pausar, retomar, cancelar e priorizar demandas, conceder ciclos e aplicar limites |
-| `demands.decide` | Aprovar ou devolver propostas; aceitar ou converter mudança de regra de negócio; criar a demanda ligada ou seguir sem ela |
+| `demands.operate` | Pausar, retomar, cancelar e priorizar demandas, conceder ciclos e aplicar limites; ler o quadro da triagem agora e pedir nova triagem de um card |
+| `demands.decide` | Aprovar ou devolver propostas; aceitar ou converter mudança de regra de negócio; criar a demanda ligada ou seguir sem ela; aprovar ou rejeitar um card da triagem e alterar as notas |
 | `screen.view` | Assistir à tela das VMs e do navegador dos testes |
 | `settings.manage` | Alterar os limites de execução (demandas e VMs ao mesmo tempo, reserva do servidor) |
 
@@ -207,8 +207,15 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    enriquecer a demanda com pesquisa de mercado, além da leitura do código.
    Numa **melhoria**, a análise também entrega uma **proposta** em linguagem de negócio:
    entendimento do pedido, o que será feito, impactos (usuários, dados, integrações),
-   demais rotinas, telas e relatórios afetados (com onde ficam no código) e critérios de
-   aceite verificáveis. Parecer aprovado sem a proposta completa é recusado. A demanda fica
+   demais rotinas, telas e relatórios afetados (com onde ficam no código), critérios de
+   aceite verificáveis e o **refinamento** que o time de produto fazia fora do Praxis: a
+   **história do usuário** ("Como <quem>, quero <o quê>, para <benefício>", em três partes que
+   a plataforma junta numa frase) e os **requisitos**, um por item, em linguagem de negócio.
+   Parecer aprovado sem a proposta completa, com a história e ao menos um requisito, é
+   recusado. A correção não tem proposta nem refinamento. Quando a demanda nasceu de um card
+   aprovado na triagem, a análise recebe o parecer da triagem (resumo, alternativa já
+   existente, notas com os motivos, produtos impactados apontados, achados) e a observação de
+   quem aprovou, como dado a conferir no código, para não recomeçar do zero. A demanda fica
    em "Aguardando aprovação" na coluna Análise de produto e nenhum agente a pega. Um humano
    **aprova** (segue para o desenvolvimento) ou **devolve** com um texto dizendo o que
    faltou, e prints se ajudarem (veja "Proposta visual"). Devolvida, volta à análise sem
@@ -557,9 +564,12 @@ estados que avisam são as transições gravadas pelo motor:
 | awaiting_approval | Proposta aguardando aprovação |
 | rule_blocked | Bloqueada: muda regra de negócio |
 | link_pending | Aguardando decisão sobre demanda ligada |
+| preexisting_pending | Aguardando decisão sobre problema preexistente |
 | cycle_limit | Limite de ciclos ou impasse entre etapas |
 | error | Falha |
 | pr_open | PR/MR aberto aguardando merge |
+| triage_ready | Triagem: card aguardando decisão (triagem de cards, agrupado) |
+| triage_failed | Triagem de card falhou (triagem de cards, agrupado) |
 
 No cadastro do produto, a seção "Avisos no Google Chat" tem o webhook e os estados. O
 webhook é segredo (a URL leva a chave e o token do espaço): vai para o cofre, só é escrito,
@@ -591,6 +601,32 @@ falha no envio nunca muda a demanda. No encerramento, o controlador espera até 
 avisos pendentes e cancela o resto. Situações calculadas só no quadro (sem conta disponível,
 produto inativo) não são transições gravadas e não geram aviso.
 
+**Avisos da triagem de cards.** Usam o mesmo webhook (o do produto ou o da instalação) e o
+mesmo filtro de estados, `triage_ready` e `triage_failed`. Não há um aviso por card: cada
+triagem que termina deixa o aviso pendente no card, e os de um produto saem numa mensagem só
+quando a rodada de triagens do produto acaba (nenhum card em triagem e nenhum na fila que
+ainda possa ser triado hoje, pelo limite diário) ou, numa rodada longa, uma hora depois do
+aviso pendente mais antigo. A mensagem traz só o número, o título (até 120 caracteres) e o
+score de cada card, os que aguardam decisão primeiro, do maior para o menor score, até 10 por
+grupo ("e mais N"), e o link `PRAXIS_PUBLIC_URL/#/triage`; nunca o parecer, o texto do card ou
+o erro de uma triagem que falhou. Card decidido, ou de volta à fila, antes do envio fica de
+fora. O resultado ("Aviso enviado" ou "não enviado") entra no histórico de cada card do aviso.
+Exemplo:
+
+```
+*Triagem: card aguardando decisão*: 2 cards triados aguardam decisão
+Produto: Loja
+• Card 102 · Filtro por vendedor · score 72,5
+• Card 101 · Exportar vendas · score 70,0
+*Triagem de card falhou*: 1 card
+• Card 103 · Exportar notas
+<https://praxis.exemplo/#/triage|Abrir a triagem>
+```
+
+Um produto que já tinha só alguns estados marcados antes desta função não recebe os avisos da
+triagem até alguém marcá-los no cadastro; produto com todos marcados (ou nenhum listado na API)
+recebe. O aviso pendente fica gravado no card: sobrevive a um reinício e sai na rodada seguinte.
+
 ## Configuração do produto no repositório (.praxis)
 
 A plataforma atende produtos diferentes (Delphi em VM Windows, web em container, futuramente C#).
@@ -604,6 +640,7 @@ por pessoas e agentes durante o desenvolvimento, e o cadastro no painel fica men
 | Instruções do produto (`instrucoes.md`) | Verificações obrigatórias (gates) |
 | Skills: roteiros, referências e scripts (`skills/<nome>/`) | Padrões de arquivos que o testador pode alterar |
 | Descrição do ambiente de teste, só nomes (`ambiente-teste.env`) | Valores do ambiente de teste (cofre) |
+| Orientação da triagem de cards, em texto (`triagem.md`) | Quadro, critérios e pesos da triagem |
 | Kit de testes: suítes e palavras-chave (pasta comum, ex.: `testes/robo/`) | Imagem, VM, branches, credencial Git, limites |
 
 O campo **Instruções do produto** do cadastro continua valendo, como complemento curto.
@@ -614,6 +651,7 @@ Exemplo (o mesmo em internal/repoconfig/testdata/exemplo, usado nos testes):
 .praxis/
 ├── instrucoes.md              instruções para todas as etapas
 ├── ambiente-teste.env         variáveis do ambiente de teste: nomes e descrições, sem valores
+├── triagem.md                 opcional: o que pesa neste produto na triagem de cards
 └── skills/
     ├── teste-de-tela/
     │   ├── SKILL.md           cabeçalho com name e description + roteiro
@@ -963,7 +1001,8 @@ Num produto do provedor Azure DevOps com credencial cadastrada, os cards do quad
 items do Azure Boards) podem virar demandas: botão "Importar cards" em Demandas, no Quadro e
 no card do produto, para quem tem a permissão demands.create. A leitura usa a credencial do
 produto, a mesma do push e do PR: o token precisa também da permissão de leitura de Work
-Items. Nada é alterado no Azure DevOps.
+Items. A importação não altera o card; quando a demanda abrir o PR, ele é vinculado ao card
+(veja "Vínculo do PR com o card", na seção seguinte).
 
 **Filtro.** Opcional, um item por linha (até 20); as linhas se somam, sem repetir card:
 
@@ -1025,6 +1064,339 @@ sem título, menção a um produto que não é fonte do produto). As duas rotas 
 para produto de outro provedor, inativo ou só de referência e para filtro inválido, 409 para
 produto sem credencial e 502 quando o Azure DevOps recusa (token inválido ou sem a permissão
 de leitura de Work Items, time ou projeto inexistente), com o motivo e nunca com o token.
+
+## Triagem de cards do quadro
+
+Com a triagem ligada num produto do Azure DevOps, o controlador lê sozinho o quadro do
+produto, um agente analisa cada card contra o código e propõe notas, e o controlador calcula
+um score de 0 a 100. **O score só ordena: aprovar ou rejeitar é sempre de uma pessoa**, na
+página "Triagem" do painel. O card aprovado vira uma demanda do Backlog; o rejeitado guarda
+a justificativa. Com a opção "Escrever no Azure DevOps" desligada (padrão), nada é escrito no
+quadro: é o modo sombra, para comparar as notas do agente com as da triagem feita à mão. Ligada,
+a decisão e a ordem voltam para o card e, quando a proposta da demanda é aprovada, o refinamento
+(veja "Escrita no Azure DevOps" e "Refinamento no card", abaixo).
+
+A importação manual da seção anterior continua existindo. Um card que já é demanda não entra
+na triagem, e um card em triagem ainda pode ser importado à mão (a triagem dele deixa de
+poder ser aprovada: responde que o card já é uma demanda).
+
+**Cadastro (Produtos, seção "Triagem de cards").**
+
+| Campo | O que é |
+|---|---|
+| Triar os cards do quadro deste produto | Liga a captura e a triagem. Só em produto do Azure DevOps, ativo, que recebe demandas |
+| Endereço do quadro ou da consulta | O mesmo filtro da importação (uma linha). Use o quadro do time ou da área do produto: é o endereço que separa os cards de um produto dos de outro |
+| Triagens por dia | Teto de triagens iniciadas em 24 horas neste produto (padrão 30, de 1 a 500). Cada triagem consome uso de uma conta de agente |
+| Escrever no Azure DevOps | Desligada por padrão (modo sombra). Ligada, a decisão vai para o card, o score ordena o backlog do quadro e a proposta aprovada de uma demanda de card do produto (também importada à mão) vai para o card como refinamento |
+| Campo de ordem do backlog | Opcional. Vazio: o que o processo do time do quadro declara |
+| Critérios | Nome, peso, de onde vem a nota e a régua. Os pesos somam 100 |
+
+Cada card pertence ao primeiro produto que o capturar: dois produtos apontando para o mesmo
+quadro não triam o card duas vezes. Os critérios são do produto, então o score só se compara
+entre cards do mesmo produto.
+
+**Critérios.** Cada critério dá uma nota de 1 a 5 e tem um peso. A nota vem de um de dois
+lugares:
+
+- **Do agente**, lendo o card e o código, com a régua escrita no cadastro (o que é nota 1, 3
+  e 5). Ele justifica cada nota.
+- **De um campo do card**, pelo nome de referência do campo no Azure DevOps (por exemplo
+  `Custom.Alcance`). Em escala percentual (0 a 100), quatro limites dizem até onde vai cada
+  nota de 1 a 4, e acima do último é 5. Em lista de valores, cada valor tem a sua nota, sem
+  diferenciar maiúsculas. Card com o campo vazio, ou com um valor fora da escala, usa o valor
+  padrão do critério, e a nota fica marcada como padrão.
+
+Um critério **invertido** pontua ao contrário (nota 1 dá o máximo): serve para esforço, em
+que menos é melhor. O agente dá a nota pelo tamanho real e o controlador inverte.
+
+O produto nasce com estes critérios, que podem ser alterados, removidos ou somados a outros
+(até 12):
+
+| Critério | Peso | Nota |
+|---|---|---|
+| Impacto (`impact`) | 40% | Do agente |
+| Alcance (`reach`) | 30% | Campo `Custom.Alcance`, percentual da base; limites 20, 40, 60, 80; padrão 50 |
+| Cluster de cliente (`cluster`) | 20% | Campo `Custom.Cluster_de_cliente`: low = 1, medium = 3, high = 5; padrão high |
+| Esforço (`effort`) | 10% | Do agente, invertido |
+
+Os dois campos precisam existir no processo do Azure DevOps: `Alcance` (inteiro, de 0 a 100,
+padrão 50) e `Cluster_de_cliente` (lista com low, medium e high, padrão high). O nome de
+referência de um campo personalizado costuma ser `Custom.` mais o nome sem espaços; confira
+em Configurações da organização, Processo, no campo. Enquanto os campos não existirem, todo
+card pontua com os valores padrão.
+
+**Score.** Cada critério contribui com `peso × (nota − 1) / 4` pontos (num invertido, a nota
+entra como 6 − nota); a soma vai de 0 a 100, com uma casa decimal. Exemplo com os critérios
+de fábrica: impacto 4 (30), alcance 80 = nota 4 (22,5), cluster medium = nota 3 (10) e
+esforço 2, invertido (7,5) somam 70,0. A página mostra também em qual quartil o card está
+entre os cards triados do mesmo produto (a partir de quatro cards), só como informação.
+
+**Mudar os critérios recalcula os cards que aguardam decisão.** As notas do agente e os
+valores dos campos ficam guardados no card da triagem, então, ao salvar o cadastro com outros
+pesos, outra régua de campo (limites, valores, padrão), outra inversão ou um critério a menos,
+o score dos cards ainda não decididos é recalculado na hora, sem rodar o agente. Cada card que
+mudou registra no histórico quem salvou, o que mudou ("Impacto: peso de 40% para 30%",
+"Alcance: régua alterada", "Esforço: critério removido") e o score de antes e de depois. Mudar
+só o nome ou a orientação em texto de um critério não muda score. Card **decidido** (aprovado
+ou rejeitado) guarda o score com que foi decidido, e a demanda criada mantém o dela. Um
+critério **novo de nota do agente**, ou um critério com o identificador trocado, não tem nota
+no parecer: o Praxis não inventa nota. O card que aguardava decisão volta para a fila da
+triagem (respeitando o limite diário), com a marca "Critério novo: nova triagem na fila" e o
+parecer anterior visível, com o score dos critérios antigos, até o novo chegar; card na fila ou
+com a triagem falha espera a próxima triagem como estava. Um critério novo **de campo** recebe
+o valor padrão na hora, e a próxima captura lê de novo os cards para buscar o campo. Card em
+triagem no momento do salvamento recebe os critérios novos quando a triagem termina (e volta
+para a fila se faltar nota de um critério criado no meio). Com a escrita no Azure DevOps
+ligada, o score novo muda o valor do campo de ordem a gravar, pela regra de sempre: só regrava
+se o card ainda tiver o valor que o Praxis gravou.
+
+**Captura.** A cada 5 minutos, e pelo botão "Ler quadro agora" (permissão demands.operate),
+o controlador lista o quadro com a credencial do produto (o token precisa da leitura de Work
+Items) e lê só os cards novos ou com outra revisão. Card novo entra na fila. Se o título, a
+descrição ou os critérios de aceite mudaram, o card volta para a fila e o parecer anterior
+fica visível, marcado, até o novo chegar. Se mudou só um campo que dá nota, o score é
+recalculado na hora, sem nova triagem. Um card já decidido não é lido de novo. O quadro pode
+devolver até 200 cards por leitura (os alterados mais recentemente); a página avisa quando o
+filtro encontra mais.
+
+**Triagem.** Uma por vez em toda a instalação, e só numa vaga do limite de demandas
+simultâneas que nenhuma demanda ocupou: a triagem nunca atrasa uma demanda. Quem tria é uma
+conta de agente com a função de análise, com o harness que o produto dá à análise. Ela roda
+sempre num container Linux, também em produto Windows, porque só lê: recebe o código do
+produto na branch de destino e as fontes de consulta "sempre" do produto, somente leitura em
+`/fontes/<slug>`, sem ambiente de teste, sem verificações e sem rede além da do harness. O
+limite diário conta as triagens iniciadas nas últimas 24 horas, também as de antes de um
+reinício do controlador: na partida, a contagem é refeita pelas execuções de triagem gravadas
+(uma triagem que falhou antes de o agente começar, copiando o código, não gravou execução e não
+conta depois do reinício). O agente responde:
+
+- se já existe uma **alternativa** implementada que atenda o pedido (não, parcial ou sim),
+  com o que é, onde fica, como usar e, na parcial, o que ela não atende;
+- a **nota** de cada critério que é dele, com o motivo;
+- os **produtos impactados** entre as fontes de consulta;
+- um resumo para quem decide e o que não conseguiu verificar.
+
+O texto do card entra no prompt como dado de negócio, e a resposta segue um schema próprio;
+resposta sem a nota de um critério ou com alternativa incompleta é recusada. O limite de
+tempo é o da etapa do produto. Conta no limite de uso: a conta entra em pausa e o card volta
+para a fila. Qualquer outra falha deixa o card em "Triagem falhou", com o motivo. A triagem
+em andamento aparece na página Time, com a atividade ao vivo.
+
+**Orientação do produto (`.praxis/triagem.md`).** Opcional, no repositório do produto, lido
+no commit triado: o que é impacto alto neste produto, o que conta como alternativa
+satisfatória, onde ficam os módulos. Orienta o agente e não muda os pesos nem o formato da
+resposta. Arquivo que não é texto comum ou passa do limite dos arquivos de `.praxis` é
+ignorado, com o aviso no histórico do card.
+
+**Decisão (página Triagem).** Os cards aguardando decisão vêm primeiro, do maior para o
+menor score. Quem tem a permissão demands.decide pode:
+
+- **Aprovar**: escolhe o tipo (correção ou melhoria; o painel sugere pelo tipo do card), se
+  pede proposta visual, se cria em espera e se tem prioridade. O card vira uma demanda do
+  Backlog como na importação: texto capturado do quadro, número do card como ID interno,
+  origem registrada, o score da triagem e o parecer dela com a observação de quem aprovou, que
+  a análise da demanda recebe como ponto de partida.
+- **Rejeitar**, com a justificativa obrigatória. Quando o agente achou uma alternativa, o
+  painel já propõe o texto com ela.
+- **Alterar notas** que o agente deu, com a justificativa; o score é recalculado e a nota
+  guarda quem alterou. Nota de campo muda no card do Azure DevOps.
+
+Aprovar e rejeitar não dependem do parecer: valem também para card na fila ou com a triagem
+falha (a demanda nasce sem score). Quem tem demands.operate pode pedir "Triar de novo", que
+também reabre um card rejeitado.
+
+**Demanda cancelada devolve o card.** Quando a demanda criada pela aprovação de um card é
+cancelada, o card volta para "Aguardando decisão" com o parecer que já tinha, sem nova triagem,
+e pode ser aprovado (vira outra demanda, com o mesmo ID, já que a cancelada libera o ID) ou
+rejeitado de novo. A página do card mostra de qual demanda ele voltou, quem a cancelou e quem
+tinha aprovado, e a lista marca "Voltou: demanda cancelada"; o histórico do card e o da demanda
+registram a volta. Card aprovado sem parecer, ou cujo texto mudou depois do parecer, volta para
+a fila da triagem. Enquanto outra demanda não cancelada carrega o card (a demanda ligada criada
+em outro produto a partir da cancelada), o card continua aprovado, com o motivo no histórico; se
+ela também for cancelada, o card volta. O comentário da aprovação ainda não escrito no Azure
+DevOps é descartado; o já escrito fica no card (comentário não se apaga). O refinamento da
+demanda cancelada que ainda faltava escrever não é mais escrito; o que já foi escrito e a tag
+`Refinado_Praxis` ficam no card. Demanda importada à mão (sem card na triagem) continua como
+antes: cancelada, o card volta à lista da importação.
+
+**Ordem da fila.** A demanda criada pela triagem guarda o score, mostrado no card do Quadro.
+Na fila do Backlog a ordem passa a ser: prioridade, etapa mais adiantada, score maior, mais
+antiga. Demanda sem score (aberta à mão ou importada) conta como zero.
+
+**Escrita no Azure DevOps.** Só com a opção "Escrever no Azure DevOps" ligada no cadastro da
+triagem do produto, e com o token do produto: ele precisa da permissão **Work Items (leitura e
+escrita)**, além do que já usa. O estado do card nunca muda.
+
+| Quando | O que vai para o card |
+|---|---|
+| Rejeitado | A tag `Rejeitado_Praxis`, somada às que o card tem, e um comentário com a justificativa, a alternativa já existente que a triagem achou (o que é, onde fica, como usar e o que não atende), o score e quem decidiu |
+| Aprovado | Um comentário curto: quem aprovou, a demanda criada, o score, a nota de cada critério (com o valor do campo, nas notas de campo) e a observação, se houver |
+| Pontuado (triagem concluída, nota alterada, campo recalculado) | O valor do campo de ordem do backlog que corresponde ao score |
+| Proposta da demanda aprovada (refinamento) | Um bloco no fim da descrição (história do usuário, requisitos e produtos impactados), um bloco no fim dos critérios de aceite e a tag `Refinado_Praxis`. Veja "Refinamento no card", abaixo |
+
+A decisão vale na hora no Praxis, qualquer que seja a resposta do Azure DevOps. O que falta
+escrever fica pendente no card da triagem e é tentado alguns segundos depois e de novo até dar
+certo (espera de 1 minuto, dobrando até 1 hora entre as tentativas). A página do card mostra,
+na seção "Azure DevOps", o que já foi escrito, o que está pendente e o erro da última
+tentativa; o card com erro ganha a marca "Erro ao escrever no card" nas listas, e quem tem a
+permissão demands.operate pode pedir "Tentar escrever no card de novo". Token sem a permissão
+de escrita aparece como "o token do produto não tem permissão de escrita em Work Items"; o
+token nunca aparece em erro, histórico ou resposta. Cada escrita confirmada é registrada na
+hora: depois de uma falha no meio (o comentário entrou, a tag não), só o que falta é repetido.
+Um comentário cuja resposta se perdeu é procurado entre os comentários do card, pela última
+linha (`Praxis 2 · triagem ...`), antes de ser escrito de novo, para nunca sair duplicado. A
+tag é acrescentada lendo as tags do card e gravando com o teste da revisão: se alguém mexeu no
+card entre a leitura e a escrita, o Praxis lê de novo, e nenhuma tag posta por uma pessoa se
+perde. Uma decisão tomada com a opção desligada não é escrita depois; "Triar de novo" num card
+rejeitado descarta o que a rejeição ainda não tinha escrito (o que já foi escrito fica no card).
+
+**Ordem do backlog.** O quadro do Azure DevOps ordena pelo campo de ordem do backlog, o mesmo
+que muda quando alguém arrasta o card. O Praxis descobre o nome dele pelo processo do time do
+quadro (o primeiro time que o endereço do quadro cita; sem time, o time padrão do projeto):
+`Microsoft.VSTS.Common.BacklogPriority` no Scrum, `Microsoft.VSTS.Common.StackRank` no Agile e
+no CMMI. O campo "Campo de ordem do backlog" do cadastro fixa outro. O valor gravado depende só
+do score: `100000 + (1000 − score × 10) × 100`, de 100.000 (score 100) a 200.000 (score 0);
+maior score, valor menor, mais acima no quadro. Assim os cards pontuados que ninguém arrastou
+ficam em ordem de score entre si. O Praxis guarda o valor que gravou e só grava de novo (nota
+alterada, campo recalculado, nova triagem) se o card ainda tiver esse valor. Se tiver outro,
+alguém arrastou o card: o Praxis registra no histórico e não mexe mais na ordem dele. A
+captura do quadro também lê o campo de ordem e percebe o arrasto. A primeira gravação não
+confere o valor anterior: um card arrastado antes de ser pontuado recebe a ordem do score.
+
+As escritas do Praxis criam revisões novas do card, e a captura percebe mudança pela revisão:
+a revisão que a escrita do Praxis cria é guardada como a conhecida, e mesmo quando o card é
+lido de novo só o título, a descrição e os critérios de aceite devolvem o card para a fila, e
+só os campos de critério recalculam o score. Uma escrita do Praxis nunca reabre a triagem nem
+gera outra escrita.
+
+**Refinamento no card.** O refinamento que o time de produto fazia à mão é a análise da
+melhoria (veja "Fluxo de entrega"), e a aprovação da proposta é a aprovação do refinamento: não
+há outro passo. Quando um humano aprova a proposta de uma melhoria que nasceu de um card do
+Azure DevOps (aprovada na triagem ou importada à mão: a pendência é da demanda, não do card da
+triagem), com a opção "Escrever no Azure DevOps" ligada no produto e o card na organização do
+produto, o Praxis escreve no card, que continua no estado em que estava:
+
+- no fim da **descrição** (`System.Description`), um bloco com a história do usuário, os
+  requisitos e os **produtos impactados**: o que a análise declarou como demanda ligada (com a
+  decisão humana: ligada criada ou seguiu sem ela) e os que a triagem apontou, uma vez cada;
+- no fim do campo de **critérios de aceite** (`Microsoft.VSTS.Common.AcceptanceCriteria`), um
+  bloco com os critérios de aceite da proposta;
+- a tag **`Refinado_Praxis`**, somada às que o card tem.
+
+**Regra de não destruir.** O Praxis nunca apaga nem substitui texto que uma pessoa escreveu no
+card. Cada bloco vai depois de tudo o que o campo tem, começa pela linha "Refinamento
+(Praxis)", diz quem aprovou e quando, e termina pela linha "Fim do refinamento (Praxis)"; o
+conteúdo é escapado (os campos são HTML). Numa nova aprovação (proposta refeita), o Praxis
+troca só o próprio bloco, no lugar em que está, e só enquanto ele tiver o texto que o Praxis
+mandou: um bloco que alguém editou fica como está e o novo vai depois dele. O que as pessoas
+escreveram antes ou depois do bloco não muda. A gravação lê o campo e grava com o teste da
+revisão, como a tag: se alguém mexeu no card entre a leitura e a escrita, o Praxis lê de novo.
+
+A aprovação vale na hora no Praxis, qualquer que seja a resposta do Azure DevOps. O que falta
+escrever (descrição, critérios, tag) fica pendente na demanda e é tentado como as escritas da
+triagem (alguns segundos depois e de novo até dar certo, de 1 minuto dobrando até 1 hora). Cada
+parte confirmada é registrada na hora; uma gravação cuja resposta se perdeu deixa o bloco no
+card, e a tentativa seguinte o reconhece em vez de acrescentar outro. O estado aparece no bloco
+Proposta da demanda ("Refinamento escrito no card", pendente, ou o erro com "Tentar de novo",
+permissão demands.operate) e no histórico (refinamento escrito, não escrito, nova tentativa).
+Uma proposta aprovada com a opção desligada não é escrita depois. Uma **demanda ligada** não
+escreve: o card é o da demanda de origem, que escreve o refinamento dela. Uma **correção** não
+tem proposta e não refina o card.
+
+O bloco do Praxis não volta para o pedido: a captura do quadro e a importação leem a descrição
+e os critérios sem os blocos do Praxis. E não reabre a triagem: um card que é demanda, ou que
+foi decidido na triagem, não é lido de novo; se a demanda de um card importado à mão for
+cancelada, o card pode voltar à triagem com o texto das pessoas, sem o bloco.
+
+**Vínculo do PR com o card.** Toda demanda que nasceu de um card do Azure DevOps (importada à
+mão ou aprovada na triagem), inclusive a demanda ligada criada a partir dela em outro produto
+(que leva a origem do card), tem o PR vinculado ao card quando ele abre: o PR aparece na seção
+de desenvolvimento do card. Não depende da opção de escrita nem da triagem. O vínculo é escrito
+depois que o PR abre, nunca antes: o PR não espera por ele nem falha por causa dele. Usa o token
+do produto da demanda (Work Items: leitura e escrita); o card pode estar em outro projeto da
+mesma organização do repositório. Falha fica visível em "Origem", na página e no card da
+demanda, com o motivo e "Tentar de novo" (demands.operate), e é repetida como as escritas da
+triagem. Produto de outro provedor, ou card de outra organização, não tem vínculo. PRs abertos
+antes desta função não são vinculados.
+
+**Limites.** Ligar a escrita depois grava a ordem dos cards já pontuados, de uma vez. O Praxis
+não remove a tag de um card rejeitado que alguém reabre, nem a tag `Refinado_Praxis` de um card
+cuja demanda foi cancelada e que voltou para a triagem (rejeitado depois, o card fica com as
+duas tags). Um reordenamento que o próprio
+Azure DevOps faça nos valores do campo de ordem é tratado como arrasto. O refinamento é escrito
+em HTML: um campo configurado como Markdown no Azure DevOps não foi considerado. Um tipo de card
+sem o campo de critérios de aceite (ou sem a descrição no formulário, como o Bug, que mostra os
+passos para reproduzir) recebe o erro do Azure DevOps na escrita, visível e repetido; não há
+desvio para outro campo. Texto que uma pessoa escreva dentro do bloco do Praxis faz o bloco
+deixar de ser do Praxis: ele fica, e o próximo vai depois; esse texto também fica fora do pedido
+lido pela captura e pela importação.
+
+~~~http
+GET /api/v1/intakes?product=ID_DO_PRODUTO
+~~~
+
+Qualquer acesso autenticado. Responde `intakes` (sem a descrição e os critérios de aceite do
+card, que ficam no detalhe) e `products`, os produtos com a triagem ligada, cada um com
+`daily_limit` e `capture` (a última leitura do quadro: `at`, `listed`, `created`, `updated`,
+`truncated`, `error`) e `write` (a escrita no Azure DevOps está ligada). Cada item tem `status`
+(`new`, `running`, `triaged`, `failed`, `approved`, `rejected`), `card` (id, title, type,
+state, url, rev, fields e `order`, o valor do campo de ordem lido), `triage` (score, summary,
+alternative, grades, impacted, findings, commit, at), `stale` (há um parecer e uma nova
+triagem na fila), `ungraded` (nomes dos critérios do agente sem nota no parecer, quando o card
+voltou para a fila por um critério novo), `returned` (a aprovação desfeita pelo cancelamento da
+demanda: demand_id, cancelled_by, cancelled_at e `approval`), `notice` (aviso da triagem ainda
+não enviado: kind e at), `error`, `decision`, `demand_id` e `write`: o que vai para o card
+(`comment` com text, mark, sent e written_at; `tags` com name e written_at; `order` com field,
+written, written_at, moved, moved_at e found) e o estado das tentativas (`attempts`,
+`last_at`, `next_at`, `error`).
+
+~~~http
+GET  /api/v1/intakes/{id}
+POST /api/v1/intakes/{id}/approve   {"kind": "improvement", "visual_proposal": false, "paused": false, "priority": false, "text": "opcional"}
+POST /api/v1/intakes/{id}/reject    {"text": "justificativa"}
+POST /api/v1/intakes/{id}/grades    {"grades": {"impact": 5}, "text": "justificativa"}
+POST /api/v1/intakes/{id}/retriage
+POST /api/v1/intakes/{id}/write
+POST /api/v1/products/{id}/triage/capture
+POST /api/v1/demands/{id}/card-link
+POST /api/v1/demands/{id}/card-refinement
+~~~
+
+O detalhe responde `intake` inteiro, `events` (o histórico), `runs` (as triagens, cujo id
+serve em `/runs/{id}/activity`) e `writing` (o produto escreve no Azure DevOps). approve,
+reject e grades exigem demands.decide; retriage, write, capture, card-link e card-refinement,
+demands.operate. write pede agora as escritas pendentes do card (409 com a escrita desligada ou
+sem nada pendente); card-link pede agora o vínculo do PR da demanda com o card (409 sem vínculo
+pendente, 404 para demanda desconhecida); card-refinement pede agora o refinamento pendente da
+demanda (409 sem refinamento pendente, com a demanda cancelada ou com a escrita desligada no
+produto, 404 para demanda desconhecida). A demanda (GET /api/v1/demands/{id}) traz `card_link`: card, pr_url, linked_at e
+o estado das tentativas; `card_refinement`: card, demand, run_id, approved_by, approved_at,
+story, requirements, impacted, acceptance, `description` e `criteria` (written_at e `sent`, os
+textos dos blocos que o Praxis mandou ao campo), `tag` (name, written_at) e o estado das
+tentativas; e `triage`, na demanda aprovada na triagem: intake_id, `result` (o parecer da
+triagem, como no card da triagem), stale, approved_by, approved_at e text. approve responde `intake` e `demand_id`. Respostas de erro: 400
+para tipo ausente, justificativa vazia ou nota fora de 1 a 5; 404 para card desconhecido;
+409 para card em triagem, já decidido ou que já é demanda, ID interno em uso no produto e
+captura em produto sem a triagem ligada; 502 quando o Azure DevOps recusa a leitura, com o
+motivo e nunca com o token.
+
+No cadastro do produto (POST e PUT /api/v1/products), a triagem vai em `triage`:
+
+~~~json
+{"enabled": true,
+ "filter": "https://dev.azure.com/org/projeto/_boards/board/t/Time/Backlog%20items?System.State=New",
+ "daily_limit": 30,
+ "write": false,
+ "order_field": "",
+ "criteria": [
+  {"key": "impact", "name": "Impacto", "weight": 40, "source": "agent", "guide": "1 = …; 3 = …; 5 = …"},
+  {"key": "reach", "name": "Alcance", "weight": 30, "source": "field", "field": "Custom.Alcance", "scale": "percent", "bands": [20, 40, 60, 80], "default": "50"},
+  {"key": "cluster", "name": "Cluster de cliente", "weight": 20, "source": "field", "field": "Custom.Cluster_de_cliente", "scale": "options", "options": {"low": 1, "medium": 3, "high": 5}, "default": "high"},
+  {"key": "effort", "name": "Esforço", "weight": 10, "source": "agent", "inverse": true, "guide": "…"}]}
+~~~
+
+`criteria` vazio recebe os critérios de fábrica. Sem `triage`, ou com ela desligada e sem
+endereço, o produto fica sem triagem.
 
 ## Verificações do produto
 
@@ -1453,8 +1825,10 @@ demanda importada de um card. Trocar o tipo ou o ref troca o nome da branch.
 
 Quando a análise de uma melhoria é aprovada, a demanda fica com status
 `awaiting_approval` (etapa analysis) e a proposta em `proposal` (understanding, proposal,
-impacts, affected_routines, acceptance_criteria, run_id, agent_id, created_at e, depois da
-aprovação, approved_by e approved_at; com proposta visual, `screens`). As devoluções ficam
+impacts, affected_routines, acceptance_criteria, `user_story` com who, what e why,
+`requirements`, run_id, agent_id, created_at e, depois da aprovação, approved_by e
+approved_at; com proposta visual, `screens`). Propostas feitas antes do refinamento não têm
+`user_story` nem `requirements` e continuam sendo aprovadas e seguidas como antes. As devoluções ficam
 em `proposal_returns` (by, at, text e, quando houver, id, images com name e size, e visual),
 da mais antiga para a mais recente.
 
@@ -1490,7 +1864,9 @@ curl -X POST "$PRAXIS/api/v1/demands/ID/proposal/return" -H "Authorization: Bear
 GET /api/v1/demands/{id}/proposal/returns/{id-da-devolução}/{nome} mostra a imagem no
 lugar, a qualquer papel que lê a demanda; só imagens listadas na devolução.
 
-Aprovar leva a demanda ao desenvolvimento (evento proposal_approved). Devolver exige o
+Aprovar leva a demanda ao desenvolvimento (evento proposal_approved) e, numa demanda de card
+do Azure DevOps com a escrita ligada no produto, registra o refinamento a escrever no card
+(`card_refinement`; veja "Refinamento no card", na Triagem de cards). Devolver exige o
 texto (sem espaços nas pontas, até 10.000 caracteres; senão 400) e a devolve à análise
 sem contar ciclo (evento proposal_returned com o texto). As duas rotas exigem a permissão
 `demands.decide`, gravam o nome do acesso e respondem 409 fora de `awaiting_approval`

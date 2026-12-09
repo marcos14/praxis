@@ -37,6 +37,11 @@ type Card struct {
 	URL         string `json:"url"`
 	Description string `json:"description,omitempty"`
 	Acceptance  string `json:"acceptance,omitempty"`
+	// Rev is the revision of the card: it grows with every change made to it.
+	Rev int `json:"rev,omitempty"`
+	// Fields are the other fields asked of CardDetails, by reference name, as text; a field the
+	// card does not have is absent.
+	Fields map[string]string `json:"fields,omitempty"`
 }
 
 // CardList is the answer of a listing; Truncated says there were more than CardLimit.
@@ -91,6 +96,17 @@ var (
 )
 
 const cardFilterHelp = "Use o endereço de um quadro (.../_boards/board/t/Time/Backlog items), de um backlog (.../_backlogs/backlog/Time/Backlog items), de uma consulta salva (.../_queries/query/ID), de um card (.../_workitems/edit/123), do projeto, ou só os números dos cards. Campos filtram pelo endereço: ?System.State=New"
+
+// CheckCardFilter says whether filter is one the cards of p can be listed with, without calling
+// the provider.
+func CheckCardFilter(p core.Product, filter string) error {
+	base, project, err := CardBase(p)
+	if err != nil {
+		return err
+	}
+	_, err = parseCardFilter(base, project, filter)
+	return err
+}
 
 // parseCardFilter reads the filter: one address or one list of card numbers per line. Empty
 // means every card of the project of the product.
@@ -303,7 +319,7 @@ func (c *Client) Cards(ctx context.Context, p core.Product, token, filter string
 	if len(ids) > CardLimit {
 		ids, list.Truncated = ids[:CardLimit], true
 	}
-	cards, err := c.readCards(ctx, base, token, ids, false)
+	cards, err := c.readCards(ctx, base, token, ids, false, nil)
 	if err != nil {
 		return list, err
 	}
@@ -316,9 +332,10 @@ func (c *Client) Cards(ctx context.Context, p core.Product, token, filter string
 	return list, nil
 }
 
-// CardDetails reads the given cards in full (texts included). A card the token does not reach,
-// or that does not exist, is left out of the result.
-func (c *Client) CardDetails(ctx context.Context, p core.Product, token string, ids []int) (map[int]Card, error) {
+// CardDetails reads the given cards in full (texts included) and, of each, the fields named in
+// fields (reference names, as Custom.Alcance). A card the token does not reach, or that does not
+// exist, is left out of the result.
+func (c *Client) CardDetails(ctx context.Context, p core.Product, token string, ids []int, fields ...string) (map[int]Card, error) {
 	base, _, err := CardBase(p)
 	if err != nil {
 		return nil, err
@@ -326,7 +343,7 @@ func (c *Client) CardDetails(ctx context.Context, p core.Product, token string, 
 	if len(ids) > CardImportLimit {
 		return nil, fmt.Errorf("no máximo %d cards por vez", CardImportLimit)
 	}
-	return c.readCards(ctx, base, token, ids, true)
+	return c.readCards(ctx, base, token, ids, true, fields)
 }
 
 // cardIDs answers the IDs one line of the filter selects, at most CardLimit+1.
@@ -469,8 +486,9 @@ func (c *Client) teamConditions(ctx context.Context, base, token string, q cardQ
 var cardListFields = []string{"System.Id", "System.Title", "System.WorkItemType", "System.State", "System.TeamProject"}
 
 // readCards reads work items by ID. With full, every field comes (the texts are in fields that
-// depend on the process of the project) and the cards are read a few at a time.
-func (c *Client) readCards(ctx context.Context, base, token string, ids []int, full bool) (map[int]Card, error) {
+// depend on the process of the project) and the cards are read a few at a time; extra names the
+// fields kept in Card.Fields.
+func (c *Client) readCards(ctx context.Context, base, token string, ids []int, full bool, extra []string) (map[int]Card, error) {
 	out := map[int]Card{}
 	size := 200
 	if full {
@@ -485,6 +503,7 @@ func (c *Client) readCards(ctx context.Context, base, token string, ids []int, f
 		var result struct {
 			Value []*struct {
 				ID     int            `json:"id"`
+				Rev    int            `json:"rev"`
 				Fields map[string]any `json:"fields"`
 			} `json:"value"`
 		}
@@ -496,22 +515,48 @@ func (c *Client) readCards(ctx context.Context, base, token string, ids []int, f
 				continue
 			}
 			text := func(name string) string { s, _ := w.Fields[name].(string); return s }
-			card := Card{ID: w.ID, Title: strings.TrimSpace(text("System.Title")), Type: text("System.WorkItemType"), State: text("System.State"), Project: text("System.TeamProject")}
+			// The texts of the request are the ones people wrote: the block the Praxis writes when it
+			// refines the card (refine.go) is not part of it.
+			request := func(name string) string { return StripRefinement(text(name)) }
+			card := Card{ID: w.ID, Title: strings.TrimSpace(text("System.Title")), Type: text("System.WorkItemType"), State: text("System.State"), Project: text("System.TeamProject"), Rev: w.Rev}
 			card.URL = azurePath(base, card.Project, "_workitems", "edit", strconv.Itoa(card.ID))
 			if full {
 				parts := []string{}
 				for _, part := range [][2]string{{"", "System.Description"}, {"Passos para reproduzir:\n", "Microsoft.VSTS.TCM.ReproSteps"}, {"Informações do sistema:\n", "Microsoft.VSTS.TCM.SystemInfo"}} {
-					if t := plainText(text(part[1])); t != "" {
+					if t := plainText(request(part[1])); t != "" {
 						parts = append(parts, part[0]+t)
 					}
 				}
 				card.Description = strings.Join(parts, "\n\n")
-				card.Acceptance = plainText(text("Microsoft.VSTS.Common.AcceptanceCriteria"))
+				card.Acceptance = plainText(request(FieldAcceptance))
+				for _, name := range extra {
+					if v, ok := fieldText(w.Fields[name]); ok {
+						if card.Fields == nil {
+							card.Fields = map[string]string{}
+						}
+						card.Fields[name] = v
+					}
+				}
 			}
 			out[w.ID] = card
 		}
 	}
 	return out, nil
+}
+
+// fieldText is the value of a field of a card as text: a text as it is (without HTML), a number
+// without trailing zeros, a boolean. Other kinds (identities, nothing) are not values.
+func fieldText(v any) (string, bool) {
+	switch x := v.(type) {
+	case string:
+		t := plainText(x)
+		return t, t != ""
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64), true
+	case bool:
+		return strconv.FormatBool(x), true
+	}
+	return "", false
 }
 
 var (

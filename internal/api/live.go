@@ -127,6 +127,13 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 		if run, ok := running[a.ID]; ok {
 			t.State, t.Stage, t.RunID, t.StartedAt = "working", run.Stage, run.ID, run.StartedAt
 			t.Demand = summary(demand(run.DemandID))
+			if run.Stage == core.Triage {
+				// The triage of a card (triage.go): there is no demand yet.
+				var in core.Intake
+				if s.Store.Get("intake", run.DemandID, &in) == nil {
+					t.Demand = &teamDemand{Title: "Card " + strconv.Itoa(in.Card.ID) + ": " + in.Card.Title, Product: in.ProductName}
+				}
+			}
 			t.Last = runner.LastActivity(runner.ActivityPath(s.Engine.Root, run.ID))
 			t.Screen = s.Screens.ForDemand(run.DemandID)
 		} else if demandID, ok := working[a.ID]; ok {

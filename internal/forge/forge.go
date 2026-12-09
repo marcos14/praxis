@@ -33,6 +33,8 @@ type apiError struct {
 	provider string
 	status   int
 	message  string
+	// kind is the type of the error Azure DevOps names (typeName), never shown.
+	kind string
 }
 
 func (e *apiError) Error() string {
@@ -63,6 +65,11 @@ func Validate(p core.Product) error {
 	return nil
 }
 func (c *Client) request(ctx context.Context, method, endpoint, provider, token string, body any, out any) error {
+	return c.send(ctx, method, endpoint, provider, token, "application/json", body, out)
+}
+
+// send is request with the content type of the body (the updates of work items are JSON Patch).
+func (c *Client) send(ctx context.Context, method, endpoint, provider, token, contentType string, body any, out any) error {
 	var data []byte
 	var err error
 	if body != nil {
@@ -75,7 +82,7 @@ func (c *Client) request(ctx context.Context, method, endpoint, provider, token 
 	if err != nil {
 		return err
 	}
-	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Content-Type", contentType)
 	r.Header.Set("Accept", "application/json")
 	switch provider {
 	case "gitlab":
@@ -95,13 +102,12 @@ func (c *Client) request(ctx context.Context, method, endpoint, provider, token 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || resp.StatusCode == http.StatusNonAuthoritativeInfo {
 		// The provider's own message says what to fix (text too long, branch policy, permission).
 		var failure struct {
-			Message string `json:"message"`
+			Message  string `json:"message"`
+			TypeName string `json:"typeName"`
 		}
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		if json.Unmarshal(raw, &failure); failure.Message != "" {
-			return &apiError{provider, resp.StatusCode, cut(failure.Message, 300)}
-		}
-		return &apiError{provider, resp.StatusCode, ""}
+		json.Unmarshal(raw, &failure)
+		return &apiError{provider, resp.StatusCode, cut(failure.Message, 300), failure.TypeName}
 	}
 	if out == nil {
 		return nil

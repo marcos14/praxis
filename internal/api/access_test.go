@@ -266,6 +266,14 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsCreate, "POST", "/demands", "{}"},
 	{core.PermDemandsCreate, "GET", "/products/nao-existe/cards", ""},
 	{core.PermDemandsCreate, "POST", "/products/nao-existe/cards/import", `{"cards":[{"id":1,"kind":"bug"}]}`},
+	{core.PermDemandsOperate, "POST", "/products/nao-existe/triage/capture", ""},
+	{core.PermDemandsOperate, "POST", "/intakes/nao-existe/retriage", ""},
+	{core.PermDemandsOperate, "POST", "/intakes/nao-existe/write", ""},
+	{core.PermDemandsOperate, "POST", "/demands/nao-existe/card-link", ""},
+	{core.PermDemandsOperate, "POST", "/demands/nao-existe/card-refinement", ""},
+	{core.PermDemandsDecide, "POST", "/intakes/nao-existe/approve", `{"kind":"improvement"}`},
+	{core.PermDemandsDecide, "POST", "/intakes/nao-existe/reject", `{"text":"motivo"}`},
+	{core.PermDemandsDecide, "POST", "/intakes/nao-existe/grades", `{"grades":{"impact":3},"text":"motivo"}`},
 	{core.PermDemandsCreate, "PUT", "/demands/nao-existe", "{}"},
 	{core.PermDemandsCreate, "PUT", "/demands/nao-existe/attachment", ""},
 	{core.PermDemandsCreate, "DELETE", "/demands/nao-existe/attachment", ""},
@@ -288,7 +296,7 @@ var accessProbes = []accessProbe{
 }
 
 // Reading is open to anyone authenticated.
-var readRoutes = []string{"/me", "/demands", "/board", "/team", "/limits", "/system", "/products", "/settings"}
+var readRoutes = []string{"/me", "/demands", "/board", "/team", "/limits", "/system", "/products", "/settings", "/intakes"}
 
 func TestEachPermissionOpensOnlyItsRoutes(t *testing.T) {
 	ts, s := apiFixture(t)

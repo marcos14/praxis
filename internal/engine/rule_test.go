@@ -35,7 +35,7 @@ func (r *ruleRunner) Execute(ctx context.Context, req runner.Request) (runner.Re
 		res.Report.Verdict = v
 	}
 	if req.Run.Stage == core.Analysis && req.Demand.Kind == core.Improvement {
-		res.Report.Proposal = &core.Proposal{Understanding: "entendimento", Proposed: "proposta da melhoria", Impacts: []string{"impacto"}, AffectedRoutines: []string{"rotina (src/rotina.go)"}, AcceptanceCriteria: []string{"critério"}}
+		res.Report.Proposal = &core.Proposal{Understanding: "entendimento", Proposed: "proposta da melhoria", Impacts: []string{"impacto"}, AffectedRoutines: []string{"rotina (src/rotina.go)"}, AcceptanceCriteria: []string{"critério"}, UserStory: &core.UserStory{Who: "usuário", What: "a melhoria", Why: "trabalhar melhor"}, Requirements: []string{"requisito"}}
 	}
 	return res, err
 }

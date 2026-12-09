@@ -25,7 +25,8 @@ func (p *proposalRunner) Execute(ctx context.Context, r runner.Request) (runner.
 		p.analyses++
 		if !p.none {
 			n := p.analyses
-			res.Report.Proposal = &core.Proposal{Understanding: fmt.Sprintf("entendimento %d", n), Proposed: fmt.Sprintf("proposta %d", n), Impacts: []string{fmt.Sprintf("impacto %d", n)}, AffectedRoutines: []string{fmt.Sprintf("rotina %d (src/rotina.go)", n)}, AcceptanceCriteria: []string{fmt.Sprintf("critério aprovado %d", n)}}
+			res.Report.Proposal = &core.Proposal{Understanding: fmt.Sprintf("entendimento %d", n), Proposed: fmt.Sprintf("proposta %d", n), Impacts: []string{fmt.Sprintf("impacto %d", n)}, AffectedRoutines: []string{fmt.Sprintf("rotina %d (src/rotina.go)", n)}, AcceptanceCriteria: []string{fmt.Sprintf("critério aprovado %d", n)},
+				UserStory: &core.UserStory{Who: "financeiro", What: fmt.Sprintf("a melhoria %d", n), Why: "fechar o mês"}, Requirements: []string{fmt.Sprintf("requisito %d", n)}}
 		}
 		if p.verdict != "" {
 			res.Report.Verdict = p.verdict

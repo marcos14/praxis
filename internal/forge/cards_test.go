@@ -142,8 +142,12 @@ func (f *fakeAzure) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				fields["Microsoft.VSTS.TCM.ReproSteps"] = "<p>Abrir o pedido</p><p>Somar</p>"
 				fields["Microsoft.VSTS.Common.AcceptanceCriteria"] = "<div>O total bate com os itens.</div>"
 				fields["System.AssignedTo"] = map[string]any{"displayName": "Ana"}
+				fields["Custom.Alcance"] = 80
+				fields["Custom.Cluster_de_cliente"] = " <b>Medium</b> "
+				fields["Custom.Urgente"] = true
+				fields["Custom.Vazio"] = "<div> </div>"
 			}
-			value = append(value, map[string]any{"id": id, "fields": fields})
+			value = append(value, map[string]any{"id": id, "rev": 7, "fields": fields})
 		}
 		json.NewEncoder(w).Encode(map[string]any{"count": len(value), "value": value})
 	default:
@@ -246,5 +250,43 @@ func TestPlainText(t *testing.T) {
 		if got := plainText(in); got != want {
 			t.Errorf("%q: %q", in, got)
 		}
+	}
+}
+
+// The triage reads, with the card, its revision and the fields its criteria name: numbers, texts
+// (without the HTML) and flags, as text; an empty field, a field that is not a value and one the
+// card does not have are left out. Without names, no field is copied.
+func TestCardDetailsWithFieldsAndRevision(t *testing.T) {
+	c, _, p := cardFixture(t)
+	cards, err := c.CardDetails(context.Background(), p, "pat-do-produto", []int{1695}, "Custom.Alcance", "Custom.Cluster_de_cliente", "Custom.Urgente", "Custom.Vazio", "Custom.NaoExiste", "System.AssignedTo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := cards[1695]
+	if card.Rev != 7 || len(card.Fields) != 3 || card.Fields["Custom.Alcance"] != "80" || card.Fields["Custom.Cluster_de_cliente"] != "Medium" || card.Fields["Custom.Urgente"] != "true" {
+		t.Fatal(card.Rev, card.Fields)
+	}
+	if cards, err = c.CardDetails(context.Background(), p, "pat-do-produto", []int{1695}); err != nil || cards[1695].Fields != nil || cards[1695].Rev != 7 {
+		t.Fatal(cards, err)
+	}
+	// The list of a board has the revision too: it is how a changed card is noticed.
+	list, err := c.Cards(context.Background(), p, "pat-do-produto", "")
+	if err != nil || len(list.Cards) == 0 || list.Cards[0].Rev != 7 {
+		t.Fatal(list, err)
+	}
+}
+
+// The address of the board of a triage is checked when the product is saved, without the network.
+func TestCheckCardFilter(t *testing.T) {
+	p := core.Product{Provider: "azure", ForgeURL: "https://dev.azure.com/acme", Repository: "Loja/api"}
+	if err := CheckCardFilter(p, "https://dev.azure.com/acme/Loja/_boards/board/t/Produto/Backlog%20items?System.State=New"); err != nil {
+		t.Fatal(err)
+	}
+	var refused *CardFilterError
+	if err := CheckCardFilter(p, "https://dev.azure.com/outra/Loja"); !errors.As(err, &refused) {
+		t.Fatal(err)
+	}
+	if err := CheckCardFilter(core.Product{Provider: "github"}, ""); err == nil {
+		t.Fatal("github has no board")
 	}
 }

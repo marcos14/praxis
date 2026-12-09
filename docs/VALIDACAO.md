@@ -827,6 +827,130 @@ de leitura de Work Items.
 
 Não verificado: push com o nome novo num provedor real e o caminho numa VM Windows.
 
+## Triagem de cards do quadro, fase 1 (2026-12-08, decisão 36)
+
+| Verificação | Resultado |
+|---|---|
+| Testes novos de modelo (internal/core/triage_test.go): regras do cadastro da triagem, nota de campo por faixa e por lista, score com os pesos de fábrica nos extremos (0 e 100) e no meio, valor padrão marcado, alteração de nota por humano, recálculo por campo, validação do parecer, ordem dos cards | Aprovados |
+| Testes novos do leitor do Azure DevOps (internal/forge/cards_test.go): revisão do card e campos nomeados (número, texto sem HTML, booleano; vazio e ausente ficam de fora), endereço do quadro conferido sem rede | Aprovados |
+| Testes novos de execução (internal/runner/triage_test.go): schema estrito, prompt com o card como dado, critérios do agente e os de campo fora, parecer de triagem descartado fora da etapa de triagem | Aprovados |
+| Testes novos de motor (internal/engine/triage_test.go), com quadro e agente simulados: captura, triagem e score; card alterado volta à fila e campo alterado recalcula; limite diário e falha; aprovar, rejeitar, reabrir e alterar nota; score na ordem da fila | Aprovados, em container Linux (o pacote de testes do motor não compila no Windows por causa de um teste anterior a esta entrega) |
+| Testes novos de API (internal/api/triage_test.go) com Azure simulado: cadastro da triagem, captura com o token do produto, lista e detalhe, permissões, aprovação que vira demanda com ref, branch, origem e score, card que já é demanda, token fora das respostas; matriz TestEachPermissionOpensOnlyItsRoutes com as cinco rotas de escrita | Aprovados |
+| Painel num Chrome real, sem interface gráfica, contra a API real com dados semeados e Azure simulado (roteiro descartável, não versionado): página Triagem ordenada por score com quartil, seções de fila, falha e decididos, "Ler quadro agora", detalhe do card, alterar nota (recusa sem justificativa), rejeitar com a alternativa proposta no texto, aprovar e cair na página da demanda, score no card do Quadro, nova triagem de card com falha, seção de triagem no cadastro (pesos que não somam 100 recusados com a mensagem do servidor) | Aprovado; nenhum erro de script no navegador |
+| `go build ./...`, `go vet ./...`, `go test ./...` (container Linux) e `node --check web/app.js` | Aprovados |
+
+Não verificado: nenhuma triagem rodou com um modelo real nem contra o Azure DevOps de
+verdade. Faltam, com o cadastro real: a leitura do quadro do produto com o token real, os
+nomes de referência dos campos `Alcance` e `Cluster_de_cliente` (que ainda não existem no
+processo), a execução da triagem num container com uma conta real e, principalmente, a
+comparação das notas do agente com as da triagem manual, que é o objetivo desta fase.
+A primeira versão do roteiro de navegador fez, por engano, uma leitura em dev.azure.com
+numa organização de exemplo com um token fictício; foi recusada e o roteiro foi corrigido
+para não sair da máquina.
+
+## Triagem de cards do quadro, fase 2: devolução ao Azure DevOps (2026-12-08, decisão 37)
+
+| Verificação | Resultado |
+|---|---|
+| Testes novos de modelo (internal/core/writeback_test.go): valor da ordem pelo score (extremos, décimos, limites), espera entre tentativas (1 min dobrando até 1 h), pendência da decisão, opção de escrita e campo de ordem no cadastro | Aprovados |
+| Testes novos de escrita no Azure DevOps simulado por httptest (internal/forge/writeback_test.go): tag somada às existentes com teste de `/rev`, nova leitura em conflito (412) preservando a tag que outra pessoa pôs no meio, desistência depois de 3 conflitos; comentário em HTML escapado com a marca, resposta perdida que não duplica o comentário; campo de ordem pelo backlogconfiguration do time (e do time padrão), ordem gravada, regravada e não tocada depois de mudada; vínculo do PR por relação ArtifactLink no work item da organização, sem repetir; 401 e 403 com "o token do produto não tem permissão de escrita em Work Items" e sem o token | Aprovados |
+| Testes novos de motor (internal/engine/writeback_test.go), com quadro e escrita simulados: rejeição (comentário com justificativa, alternativa, score e quem decidiu, tag) e aprovação (comentário com score e notas) escritas, estado do card nunca escrito; falha com nova tentativa sem comentário duplicado e repetindo só a tag; erro sem o token no card e no histórico; ordem regravada com nova nota e parada depois de arrasto visto pela captura ou pela própria escrita; as escritas do Praxis não devolvem o card para a fila, não recalculam o score e não geram laço; chave desligada não escreve nada e decisão tomada com ela desligada não é escrita depois; vínculo do PR com token sem permissão (PR aberto, erro visível, nova tentativa), sem vínculo para outro provedor e outra organização; demanda ligada herda o card | Aprovados, em container Linux |
+| Mutação manual: sem guardar a revisão escrita pelo Praxis, TestOwnWritesDoNotReopenTheTriage falha (o card seria lido de novo a cada escrita) | Falhou como esperado; código restaurado |
+| Testes novos de API (internal/api/triage_test.go): opção de escrita e campo de ordem no cadastro (nome inválido recusado), `writing` no detalhe e `write` na lista, nova tentativa de escrita (403 sem permissão, 409 com a chave desligada, 404), nova tentativa do vínculo (409 sem pendência, 404), `card_link` na demanda sem o token; matriz TestEachPermissionOpensOnlyItsRoutes com as duas rotas novas | Aprovados |
+| Painel: `node --check web/app.js`; as funções novas (estado da escrita no card, vínculo do PR, campos do cadastro) renderizadas em Node com stubs nos estados sombra, pendente com erro, arrastado, chave desligada com pendência, vínculo pendente, com erro (com e sem a permissão de operar) e vinculado; eventos novos com título e ícone (web/app_test.go) | Aprovados |
+| `go build ./...`, `go vet ./...`, `go test ./...` (container Linux) | Aprovados |
+
+Não verificado: nenhuma chamada ao Azure DevOps de verdade. Faltam, com o cadastro real: o
+formato real da resposta de conflito do teste de `/rev` (tratada como 409, 412 ou typeName de
+revisão; se for outro, a escrita só cai na espera e é repetida), se o comentário pela API de
+comentários aumenta a revisão do card (indiferente: só card decidido recebe comentário, e a
+captura não o lê), a relação ArtifactLink aparecendo na seção de desenvolvimento do card, o
+vínculo com card em outro projeto da organização, o nome do campo de ordem no processo real e
+a ordem resultante no quadro, e um token sem a permissão de escrita (o código HTTP real). O
+painel não foi aberto num navegador de verdade nesta entrega (as imagens de teste do runner e
+do controlador não estavam construídas na máquina): faltam a seção "Azure DevOps" no detalhe do
+card, o botão de nova tentativa, a opção no cadastro e o aviso do vínculo na página da demanda
+renderizados e clicados.
+
+## Triagem de cards do quadro, fase 3: refinamento no card (2026-12-08, decisão 38)
+
+| Verificação | Resultado |
+|---|---|
+| Testes novos de modelo (internal/core/model_test.go, internal/core/refine_test.go): análise aprovada de melhoria recusada sem a história (cada uma das três partes) ou sem requisito, ou com requisito vazio; correção aceita sem eles; relatório e demanda gravados antes dos campos abrem pelo JSON antigo; frase da história sem palavra repetida nem pontuação dobrada; pendência do refinamento (pendente, escrito, nulo); parecer da triagem congelado do card | Aprovados |
+| Testes novos do runner (internal/runner/prompts_test.go, internal/runner/triage_test.go): prompt da melhoria pede user_story e requirements; esquema estrito com os dois obrigatórios na proposta e a história em who, what e why; proposta aprovada levada ao desenvolvimento, testes e homologação com história e requisitos quando existem, e igual à de antes sem eles; parecer da triagem (alternativa, notas com motivo e quem mudou, campo do card, impactados, achados, observação de quem aprovou, aviso de card mudado) só no prompt da análise, como dado; correção sem a instrução da proposta | Aprovados |
+| Testes novos de escrita no Azure DevOps simulado por httptest (internal/forge/refine_test.go): bloco escapado; bloco acrescentado depois do texto de pessoa, nada gravado quando igual, troca no lugar preservando o texto antes e depois, bloco editado por pessoa mantido e o novo acrescentado, marcação reescrita pelo provedor ainda reconhecida, menção solta à linha de início nunca tocada; bloco tirado da leitura; conflito de revisão (412) com nova leitura preservando a edição concorrente; campo inválido recusado | Aprovados |
+| Testes novos de motor (internal/engine/refine_test.go) com o cliente real contra um Azure simulado por httptest, demanda importada à mão (sem intake): aprovação grava a pendência e vale na hora sem nenhuma chamada ao Azure; escrita da tag (somada à existente), do bloco no fim da descrição (história, requisitos, impactados) e do bloco no fim dos critérios, texto de pessoa e estado do card intactos; segunda passada sem nova gravação; nova aprovação depois de uma nota de pessoa após o bloco e de uma edição de pessoa dentro do bloco dos critérios: descrição com um só bloco, novo, e a nota preservada; critérios com o bloco editado e o novo; leitura do card (captura e importação) sem os blocos | Aprovados, em container Linux |
+| Idem: resposta perdida (o Azure grava e responde 500) seguida de espera, token sem permissão (403, mensagem em português sem o token, no registro e no histórico) e nova tentativa pelo motor: um bloco só em cada campo | Aprovados |
+| Idem: chave desligada não registra nem escreve, nem depois de ligada; demanda ligada não escreve; tabela de `refinable` (outra organização, sem card, outro provedor, chave desligada) | Aprovados |
+| Idem, caminho da triagem (quadro e escrita simulados): parecer congelado na demanda ao aprovar o card e recuperado do card para demanda aprovada antes do campo; parecer no prompt da análise sem o token; produto impactado declarado pela análise e apontado pela triagem numa linha só; escritas feitas; depois delas, duas capturas não leem o card, não criam nem atualizam card de triagem, não mudam o pedido da demanda (também cancelada) e não geram nova escrita | Aprovados |
+| Testes de API (internal/api/triage_test.go, access_test.go): `card_refinement` na demanda sem o token; nova tentativa do refinamento (403 sem permissão, 409 com a escrita desligada e sem nada pendente, 200 limpando a espera, 404); rota nova na matriz TestEachPermissionOpensOnlyItsRoutes | Aprovados |
+| Painel: `node --check web/app.js`; história, requisitos e estado do refinamento (pendente, com erro com e sem a permissão de operar, escrito, proposta antiga sem nada disso) renderizados em Node com stubs; eventos novos com título e ícone (web/app_test.go) | Aprovados |
+| `go build ./...`, `go vet ./...`, `go test ./...` (container Linux) | Aprovados |
+
+Não verificado: nenhuma chamada ao Azure DevOps de verdade nem a modelo real (o agente da análise
+é simulado: não se sabe se um modelo real preenche bem a história e os requisitos). Faltam, com o
+cadastro real: se o Azure guarda o HTML do bloco como enviado ou o reescreve a ponto de mudar o
+texto simples (nesse caso o bloco antigo deixaria de ser reconhecido e o novo iria depois dele, sem
+apagar nada); o campo de critérios de aceite e a descrição nos tipos de card reais do processo
+(Bug, por exemplo, mostra os passos para reproduzir, não a descrição); campos configurados como
+Markdown; a resposta real de conflito do teste de `/rev` (a mesma da fase 2). O painel não foi
+aberto num navegador de verdade: faltam a história, os requisitos, o estado do refinamento e o
+botão "Tentar de novo" renderizados e clicados.
+
+## Triagem de cards: pendências da fase 1 (2026-12-08, decisão 39)
+
+| Verificação | Resultado |
+|---|---|
+| Testes novos de modelo (internal/core/triage_test.go): core.Rescore com pesos novos (nota do agente e quem a alterou mantidas, resultado original intacto), critério removido fora do score, critério novo do agente e Key trocada devolvidos como sem nota (nada inventado); core.CriteriaChanges ignora nome e orientação e descreve peso, régua, critério novo e removido | Aprovados |
+| Testes novos de motor (internal/engine/triagefollow_test.go), agente e quadro simulados: pesos novos recalculam o card aguardando decisão (70,0 para 67,5) sem rodar o agente, com evento de quem salvou, do que mudou e de quanto para quanto; card aprovado e a demanda dele mantêm 72,5; salvar os mesmos critérios ou só um nome não muda nada; régua de campo nova muda a nota e o score | Aprovados, em container Linux |
+| Idem: critério novo de nota do agente devolve os dois cards à fila (Stale, `ungraded`, parecer e score antigos visíveis, evento), o limite diário segura a fila, e a triagem seguinte dá todas as notas; critério criado durante uma triagem devolve o card à fila no fim dela, sem aviso | Aprovados |
+| Idem, com a escrita no Azure DevOps simulada: o score novo regrava a ordem do card que ainda tem o valor gravado pelo Praxis (130000 para 132500) e não toca no card que uma pessoa arrastou (fica 7, marcado como movido) | Aprovados |
+| Idem: limite diário de 1 depois de recriar o motor sobre o mesmo banco (segura a fila; a triagem de antes conta) e liberado quando a execução gravada passa de 24 horas | Aprovados |
+| Idem: cancelar a demanda (engine.Control) devolve o card a "aguardando decisão" com o parecer, `returned` com a demanda, quem cancelou e quem aprovou, eventos no card e na demanda, comentário já escrito mantido; refinamento pendente da demanda cancelada não é escrito nem por nova tentativa; nova aprovação cria outra demanda. Com demanda ligada de outro produto carregando o card: o card fica aprovado até ela ser cancelada também, e então volta, com o comentário pendente descartado e nunca escrito | Aprovados |
+| Idem, avisos com um Google Chat simulado por httptest: nada enquanto a rodada do produto continua; uma mensagem só com os dois cards (maior score primeiro, número, título, score, link `#/triage`), sem o parecer, o texto do card ou o token; nenhuma repetição; triagem falha com mensagem própria sem o erro; rodada longa avisa depois de uma hora da pendência mais antiga; o filtro de estados do produto descarta o aviso; nenhum segredo do webhook nos eventos | Aprovados |
+| Testes novos de API (internal/api/triage_test.go): PUT do produto com pesos novos recalcula o card aguardando decisão e não o decidido nem a demanda; critério novo do agente devolve o card à fila; aprovar, cancelar a demanda pela rota de controle, ver o card de volta com `returned` e aprovar de novo (outra demanda com o mesmo ID 1696) | Aprovados |
+| Mutação manual: sem o recálculo no salvamento, sem a carga da contagem gravada, sem a volta do card e com a rodada sempre encerrada, os testes acima falham (6 testes) | Falharam como esperado; código restaurado |
+| Painel: `node --check web/app.js`; evento novo `triage_returned` com título e ícone (web/app_test.go) | Aprovados |
+| `go build ./...`, `go vet ./...`, `go test -count=1 ./...` (container Linux) | Aprovados |
+
+Não verificado: nenhuma chamada ao Azure DevOps nem a um webhook do Google Chat de verdade, e
+nenhum modelo real (o agente é simulado). O painel não foi aberto num navegador: faltam as marcas
+"Critério novo: nova triagem na fila" e "Voltou: demanda cancelada", os avisos no detalhe do card,
+os dois estados novos em "Estados que avisam" e o texto do refinamento de demanda cancelada
+renderizados (só a sintaxe foi conferida). Não foi testada a concorrência real entre um
+salvamento do cadastro e uma captura em andamento (a captura relê os critérios sob a trava; só
+o raciocínio cobre a corrida). O aviso no fim de rodada com o limite diário esgotado e com contas
+indisponíveis (fila parada) só é coberto pela espera de uma hora no teste, não por uma fila real.
+## Triagem de cards: verificação conjunta das fases 1 a 3 (2026-12-08, decisões 36 a 39)
+
+Feita depois das quatro entregas, sobre a árvore inteira.
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `go vet ./...`, `go test -count=1 ./...` (container Linux) e `node --check web/app.js` | Aprovados |
+| Teste de jornada (internal/engine/journey_test.go), com o cliente real (forge.Client) fazendo a leitura e toda a escrita contra um único Azure DevOps simulado por httptest, e o agente simulado: captura do quadro, triagem dos dois cards, score (70,0 e 72,5), ordem do backlog gravada pelo score e não regravada depois de novas capturas; rejeição (tag `Rejeitado_Praxis` somada às tags do card, comentário com a justificativa e a alternativa, estado mantido) e aprovação (comentário com o score, sem tag); recaptura sem card de volta à fila nem escrita repetida; análise da demanda recebendo o parecer da triagem, sem o token; aprovação da proposta escrevendo o bloco na descrição e nos critérios depois do texto das pessoas (com escape de HTML) e a tag `Refinado_Praxis`; pedido da demanda inalterado depois da recaptura; PR aberto e vinculado ao card (`ArtifactLink`); no fim, a lista exata das nove escritas feitas, nenhuma a mais | Aprovado |
+| Painel num Chrome real (headless), servido pela API real com o motor real e o cliente real; todo pedido a `dev.azure.com` era desviado para um Azure DevOps simulado na própria máquina e qualquer outro destino seria recusado e reprovaria o ensaio (nenhum ocorreu). Quadro de time com filtro de estado (`.../_boards/board/t/Produto/Backlog%20items?System.State=Melhoria%20interna%2CNew`): a consulta saiu com área, tipo e estado | Aprovado |
+| Idem: ordem gravada nos quatro cards pontuados, na ordem do score, e nenhuma no card sem score; detalhe do card mostra o campo e o valor gravados; cadastro mostra a opção de escrita, o campo de ordem e os dois estados de aviso da triagem | Aprovados |
+| Idem: mudar os pesos no cadastro (Impacto 50, Alcance 20) recalcula os cards aguardando decisão (47,5 para 45,0 e 32,5 para 35,0) e regrava a ordem deles no quadro | Aprovado |
+| Idem: rejeitar pelo painel grava a tag e o comentário e mantém o estado; com o Azure simulado recusando a escrita (HTTP 403), a rejeição vale, o erro "o token do produto não tem permissão de escrita em Work Items" aparece no card sem o token, nada é escrito, e "Tentar escrever no card de novo" grava depois que a permissão volta (tags `urgente; Rejeitado_Praxis`, estado `Melhoria interna`) | Aprovados |
+| Idem: aprovar pelo painel cria a demanda com o ID do card, o score e o parecer da triagem, e grava o comentário; a página da demanda mostra a história do usuário e os requisitos da proposta; aprovar a proposta grava o refinamento no card (texto original da descrição e dos critérios preservado, bloco depois dele, tag `Refinado_Praxis`, estado mantido) e a página passa a dizer que foi escrito | Aprovados |
+| Idem: demanda com PR aberto e vínculo que falhou mostra o erro e o botão; "Tentar de novo" cria a relação do PR no card e a página passa a mostrar o vínculo | Aprovado |
+| Idem: cancelar a demanda devolve o card a "aguardando decisão" com o aviso de que voltou; "Ler quadro agora" e mais de uma rodada de escrita depois, nenhum card mudou de situação e nenhuma escrita se repetiu; com a opção de escrita desligada, uma rejeição não escreve nada no card e o painel não oferece nova tentativa | Aprovados |
+| Sem erro de script nem pedido do navegador para fora do painel em todo o ensaio | Aprovado |
+
+Dois ajustes saíram desta verificação: o cadastro do produto passou a dizer que a opção de escrita
+também grava o refinamento aprovado (antes só citava a decisão e a ordem), e a nota do bloco de
+refinamento deixou de trazer a data, que saía no relógio do controlador (UTC num container) e
+podia divergir em um dia da data de quem lê o card; o histórico do card já data a escrita.
+
+Não verificado: o Azure DevOps de verdade (forma real das respostas de conflito e de permissão, a
+API de comentários em prévia, o `ArtifactLink` aparecendo na seção de desenvolvimento, card em
+outro projeto, campos em Markdown, como o Azure guarda o HTML do bloco), os campos `Alcance` e
+`Cluster_de_cliente` reais, um webhook real e um modelo real triando ou refinando. No ensaio de
+navegador os pareceres da triagem e a proposta foram semeados no banco, não produzidos por um
+agente; a triagem e a análise rodando de fato só são cobertas pelos testes de motor, com agente
+simulado.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

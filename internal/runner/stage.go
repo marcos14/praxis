@@ -23,7 +23,7 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	}
 	files := map[string][]byte{
 		filepath.Join(in, "prompt.txt"):   []byte(r.Prompt),
-		filepath.Join(in, "schema.json"):  []byte(ReportSchema),
+		filepath.Join(in, "schema.json"):  []byte(schemaFor(r.Run.Stage)),
 		filepath.Join(in, "change.patch"): r.Patch,
 		filepath.Join(in, "mcp.json"):     []byte(`{"mcpServers":{}}`),
 		filepath.Join(in, "request.json"): []byte(core.JSON(map[string]string{"harness": r.Agent.Harness, "model": r.Agent.Model, "auth_mode": r.Agent.AuthMode, "stage": string(r.Run.Stage)})),
@@ -148,6 +148,10 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	// approved analysis).
 	if r.Run.Stage != core.Analysis {
 		result.Report.LinkedDemand = nil
+	}
+	// Nor is the answer of a triage: only the triage of a card gives one.
+	if r.Run.Stage != core.Triage {
+		result.Report.Triage = nil
 	}
 	if err = core.ValidateReport(r.Demand.Kind, r.Run.Stage, result.Report); err != nil || result.Report.Verdict != "passed" {
 		return result, err

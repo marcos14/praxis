@@ -18,7 +18,14 @@ const GuideFile = "fonte.md"
 // workspace). A commit without the file returns an empty text and no warning; a file that is
 // not a regular UTF-8 text file, or passes MaxFileSize, returns a warning instead of the text.
 func ReadGuide(ctx context.Context, repo, sha string) (text, warning string, err error) {
-	name := core.ConfigDir + "/" + GuideFile
+	return ReadText(ctx, repo, sha, GuideFile)
+}
+
+// ReadText reads the text file core.ConfigDir/file from commit sha of the clone at repo, with
+// the rules of ReadGuide: the guide of a source, or the guidance of the product for the triage
+// of its cards (core.TriageGuideFile).
+func ReadText(ctx context.Context, repo, sha, file string) (text, warning string, err error) {
+	name := core.ConfigDir + "/" + file
 	tree, err := gitops.Run(ctx, repo, "", "", nil, "ls-tree", "-l", "-z", "--full-tree", sha, "--", name)
 	if err != nil {
 		return "", "", fmt.Errorf("leitura de %s: %w", name, err)

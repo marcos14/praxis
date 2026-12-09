@@ -184,7 +184,10 @@ func (d *Docker) container(ctx context.Context, name, image string, labels []str
 }
 func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	r.testEnv = TestEnvFrom(ctx)
-	r.Prompt += navegadorNote
+	if r.Run.Stage != core.Triage {
+		// A triage only reads: it tests no screen.
+		r.Prompt += navegadorNote
+	}
 	root := filepath.Join(d.Root, "runs", r.Run.ID)
 	in, out, auth, err := stage(root, r)
 	defer os.RemoveAll(auth)

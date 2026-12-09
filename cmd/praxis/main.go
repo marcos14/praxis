@@ -139,7 +139,12 @@ func run() error {
 	if n, err := strconv.Atoi(os.Getenv("PRAXIS_VM_IDLE_MINUTES")); err == nil && n > 0 {
 		vm.Idle = time.Duration(n) * time.Minute
 	}
-	e := engine.New(s, v, &gitops.Git{Root: root}, &runner.Router{Linux: docker, Windows: vm}, forge.New(), root)
+	provider := forge.New()
+	e := engine.New(s, v, &gitops.Git{Root: root}, &runner.Router{Linux: docker, Windows: vm}, provider, root)
+	// The boards of the products whose triage is on are read with the same client (triage.go).
+	e.Cards = provider
+	// And the same client writes back to them: decisions, order and links of PRs (writeback.go).
+	e.Writer = provider
 	// Execution limits: saved in the panel (they win), or the first values, where
 	// PRAXIS_MAX_VMS still gives the limit of VMs of an installation that never saved its own.
 	first := core.DefaultSettings

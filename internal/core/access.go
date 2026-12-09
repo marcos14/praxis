@@ -33,8 +33,8 @@ var Permissions = []Permission{
 	{PermProducts, "Produtos", "Cadastra e altera produtos, testa o aviso e vê o cadastro completo."},
 	{PermAgents, "Agentes", "Vê, cadastra e altera as contas de agente."},
 	{PermDemandsCreate, "Abrir demandas", "Abre demandas, edita o pedido no Backlog e troca ou remove o anexo."},
-	{PermDemandsOperate, "Conduzir demandas", "Pausa, retoma, cancela e prioriza demandas, concede ciclos e aplica limites."},
-	{PermDemandsDecide, "Decidir demandas", "Aprova ou devolve propostas e aceita ou converte mudanças de regra de negócio."},
+	{PermDemandsOperate, "Conduzir demandas", "Pausa, retoma, cancela e prioriza demandas, concede ciclos e aplica limites; lê o quadro da triagem e pede nova triagem de um card."},
+	{PermDemandsDecide, "Decidir demandas", "Aprova ou devolve propostas, aceita ou converte mudanças de regra de negócio, e aprova ou rejeita cards da triagem."},
 	{PermScreen, "Assistir à tela", "Assiste à tela das VMs e do navegador dos testes em andamento."},
 	{PermSettings, "Limites de execução", "Altera quantas demandas e VMs rodam ao mesmo tempo e a reserva de recursos do servidor."},
 }

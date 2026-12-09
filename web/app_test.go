@@ -22,7 +22,7 @@ func TestTimelineNamesEveryEvent(t *testing.T) {
 		return m[1]
 	}
 	titles, icons := block("eventTitles"), block("eventIcons")
-	for _, kind := range []string{"guidance", "created", "edited", "control", "priority", "cycles", "limits", "rework", "cycle_limit", "error", "waiting", "waiting_resources", "recovery", "pr_open", "check", "vm_retry", "awaiting_approval", "proposal_approved", "proposal_returned", "rule_blocked", "rule_accepted", "converted", "rule_flag", "notice_sent", "notice_failed", "sources", "sources_frozen", "sources_used", "source_included", "guided", "moved", "closed", "ref"} {
+	for _, kind := range []string{"guidance", "created", "edited", "control", "priority", "cycles", "limits", "rework", "cycle_limit", "error", "waiting", "waiting_resources", "recovery", "pr_open", "check", "vm_retry", "awaiting_approval", "proposal_approved", "proposal_returned", "rule_blocked", "rule_accepted", "converted", "rule_flag", "notice_sent", "notice_failed", "sources", "sources_frozen", "sources_used", "source_included", "guided", "moved", "closed", "ref", "card_linked", "card_link_failed", "card_link_retry", "card_refined", "card_refine_failed", "card_refine_retry", "triage_returned"} {
 		if !strings.Contains(titles, kind+":'") || !strings.Contains(icons, kind+":'") {
 			t.Error("event without title or icon:", kind)
 		}

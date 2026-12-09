@@ -340,7 +340,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     prints (multipart; PNG, JPG, WebP ou GIF pelos bytes iniciais, 5 MB cada e 20 MB no
     total) guardados em data/attachments/ID/devolucoes, lidos no painel por quem lê a
     demanda e entregues à análise em input/devolucoes/N; a devolução pode ligar a proposta
-    visual para as próximas rodadas.
+    visual para as próximas rodadas. Revisto na decisão 38: a proposta ganhou a história do
+    usuário e os requisitos, obrigatórios na análise aprovada de melhoria; a aprovação dela
+    escreve o refinamento no card de origem.
 25. 2026-11-22: implantação em servidor Linux (Ubuntu 26.04 LTS), preparada depois do
     desenvolvimento. O controlador roda pelo compose.yaml, como no Windows.
     - scripts/preparar-ubuntu.sh (root, repetível) instala Docker pelo repositório oficial,
@@ -677,7 +679,10 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     informa (o de um quadro, com campos nos parâmetros) e sem filtro lista todos; um card já
     importado não entra de novo.
     - internal/forge/cards.go só lê (WIQL, leitura em lote, áreas e backlog do time): nenhuma
-      rota escreve no provedor. Client.Cards lista sem os textos (até CardLimit, 200, os
+      rota escreve no provedor. Revisto na decisão 37: o PR da demanda é vinculado ao card, e a
+      triagem pode escrever a decisão e a ordem (internal/forge/writeback.go). Revisto na
+      decisão 38: a proposta aprovada escreve o refinamento no card (internal/forge/refine.go),
+      e a leitura dos cards deixa o bloco do Praxis fora do pedido. Client.Cards lista sem os textos (até CardLimit, 200, os
       alterados mais recentemente); Client.CardDetails lê os escolhidos por inteiro (até
       CardImportLimit, 50). plainText converte o HTML do card em texto simples.
     - O filtro é digitado por uma pessoa e o token é do produto: parseCardFilter só aceita
@@ -791,3 +796,283 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       guarda o código (aplicado como numa aprovação) e a demanda espera antes do teste; testes e
       homologação são refeitos. Ignorados todos, a demanda segue na etapa; com algum a resolver,
       volta ao desenvolvimento como retrabalho (novo ciclo, o problema como correção pedida).
+36. 2026-12-08: triagem de cards do quadro (fase 1, modo sombra), pedida pelo usuário: a
+    triagem de produto era feita por um fluxo externo e a importação de cards (decisão 32) era
+    manual. Decisões do usuário: módulo do Praxis, não aplicação à parte; o agente tria e o
+    controlador pontua; quatro pilares com pesos 40/30/20/10 (impacto, alcance, cluster de
+    cliente, esforço, este com pouco peso porque com IA tarefa grande leva horas); alcance e
+    cluster vêm de campos do card (`Alcance`, padrão 50, percentual da base; `Cluster_de_cliente`,
+    low/medium/high, padrão high), e card sem eles segue com o padrão; não há corte automático
+    por quartil: aprovar ou rejeitar é sempre humano; os quadros se separam por produto, pela
+    área do card; o token é o do cadastro do produto. Pesos e campos ficam no cadastro e a
+    régua em texto em `.praxis/triagem.md` (proposto pelo agente, aceito pelo usuário; é a
+    regra da decisão 19: o que orienta fica no repositório, o que decide fica na plataforma).
+    - O card em triagem é uma entidade própria (core.Intake, documento `intake`), não uma
+      demanda: a demanda continua nascendo com produto congelado e pedido de um humano. A
+      aprovação cria a demanda pelo mesmo caminho da importação (cardRequest, External, ref =
+      número do card, Server.importMu), com Demand.Score.
+    - core.TriageConfig no produto (Product.Triage): filtro, limite diário e critérios
+      (core.Criterion: peso, nota do agente ou de campo, escala percentual com faixas ou lista
+      de valores, invertido). core.DefaultCriteria são os do pedido; os pesos somam 100. O
+      score é do controlador (core.ScoreTriage: peso × (nota − 1) / 4, de 0 a 100): o agente
+      só dá as notas que são dele, de 1 a 5.
+    - Captura em internal/engine/triage.go: a cada 5 minutos por produto com a triagem ligada,
+      com forge.Client.Cards e CardDetails (que passaram a trazer a revisão do card e os campos
+      nomeados nos critérios). Card novo entra na fila; texto alterado volta para a fila com o
+      parecer anterior marcado (Stale); campo alterado só recalcula (TriageResult.Refield).
+      Card de outro produto, decidido ou que já é demanda não é lido. Continua só leitura.
+    - A triagem é um core.Run de etapa core.Triage, fora de core.AgentStages (não é etapa de
+      demanda nem função de conta). Roda sempre em container Linux, também em produto
+      Windows: recebe o próprio produto como fonte somente leitura em /fontes/<slug>
+      (gitops.SourceCopy, na branch de destino) e as fontes "sempre" dele, um workspace vazio,
+      sem ambiente de teste, sem gates e sem anexo. Prompt e schema próprios
+      (runner.TriagePrompt, runner.TriageSchema); Report.Triage só é aceito nessa etapa.
+    - Decidido pelo agente: tria a conta com a função de análise, com o harness que o produto
+      dá à análise (sem função nova no cadastro de agentes); uma triagem por vez na
+      instalação, só em vaga de MaxConcurrent que nenhuma demanda ocupou; limite diário por
+      produto (padrão 30) porque cada triagem consome uso das contas; limite de uso da conta
+      devolve o card à fila; a contagem diária fica em memória e zera quando o controlador
+      reinicia (revisto na decisão 39: a primeira contagem de cada execução do controlador soma
+      as triagens gravadas nas últimas 24 horas); as cópias das fontes da última triagem de cada
+      produto são mantidas (Engine.triageKept) e limpas quando o commit muda.
+    - Rotas em internal/api/triage.go. Decidido pelo agente: ler é de qualquer acesso
+      autenticado, como o quadro; aprovar, rejeitar e alterar nota exigem demands.decide; ler o
+      quadro agora e pedir nova triagem, demands.operate. Sem permissão nova. Rejeição e
+      alteração de nota exigem justificativa; só notas do agente são alteradas (as de campo
+      mudam no card). Aprovar e rejeitar não dependem do parecer.
+    - Ordem: engine.Before passou a comparar Demand.Score depois da prioridade e da etapa e
+      antes da data; demanda sem score conta como zero. O quartil aparece só como informação,
+      calculado no painel entre os cards triados do produto.
+    - Painel: página "Triagem", seção "Triagem de cards" no cadastro do produto e score no
+      card do Quadro. Sem migração: campos novos opcionais.
+    - Limites aceitos: mudar pesos não recalcula os cards já triados; card aprovado cuja
+      demanda foi cancelada não volta para a triagem (importa-se à mão); triagem não gera
+      aviso por webhook. Os três deixaram de valer na decisão 39 (recálculo ao salvar o
+      cadastro, card de volta à decisão quando a demanda é cancelada, aviso agrupado por
+      produto), com a contagem diária que sobrevive a reinício.
+    - Fases seguintes, combinadas com o usuário (a escrita e o vínculo do PR foram feitos na
+      decisão 37, com a ordem regravada enquanto ninguém arrasta o card): escrever no Azure DevOps (tag
+      `Refinado_Praxis` no card refinado e `Rejeitado_Praxis` no rejeitado, sem mudar o estado;
+      comentário com a justificativa; ordem do backlog gravada uma vez), vincular o PR ao
+      card, e o refinamento (análise de melhoria ampliada com história do usuário e
+      requisitos; feito na decisão 38, que também leva o parecer da triagem à análise).
+    - Validado com Azure simulado e agente simulado (docs/VALIDACAO.md). Não validado: quadro
+      real, campos personalizados reais, e a qualidade das notas de um modelo real, que é o
+      que o modo sombra existe para medir.
+37. 2026-12-08: triagem de cards, fase 2: devolução ao Azure DevOps (a fase 2 da decisão 36,
+    com o vínculo do PR). Decisões do usuário:
+    - Toda demanda que nasceu de um card (importada à mão ou aprovada na triagem), e a demanda
+      ligada criada a partir dela em outro produto, tem o PR vinculado ao card, que pode estar
+      em outro projeto da mesma organização. A abertura do PR nunca falha nem espera pelo
+      vínculo: token sem escrita em Work Items abre o PR e deixa o vínculo com erro visível.
+      Provedor que não é Azure não tem vínculo, sem erro.
+    - Card rejeitado fica no estado em que estava e ganha a tag `Rejeitado_Praxis` e um
+      comentário com a justificativa (texto da pessoa, a alternativa recomendada quando houver,
+      quem decidiu). Card aprovado fica no estado e ganha um comentário curto com o score, as
+      notas por critério e quem aprovou. A tag `Refinado_Praxis` é da fase 3 (feita na decisão
+      38: vai quando a proposta da demanda é aprovada, com o refinamento).
+    - O quadro ordena pelo campo de ordem do backlog (o que muda quando alguém arrasta o card).
+      O Praxis o grava quando pontua o card e nunca desfaz o que uma pessoa arrastou.
+    Desenho dado pelo usuário na encomenda, seguido: chave por produto ("Escrever no Azure
+    DevOps", core.TriageConfig.Write, desligada por padrão: o modo sombra continua possível);
+    o vínculo do PR não depende dela nem da triagem. A decisão vale na hora no Praxis; a
+    escrita é uma pendência no Intake (core.CardWrite: comentário, tags, ordem e o estado das
+    tentativas, core.Retry), tentada no tick e repetida até dar certo, com erro visível e nova
+    tentativa no painel. Comentário marcado como escrito ao confirmar. Tag por leitura de
+    System.Tags e PATCH com `op: test` em `/rev`, repetido em conflito. Campo de ordem pelo
+    backlogconfiguration do time (typeFields.Order), com possibilidade de fixá-lo no cadastro
+    (TriageConfig.OrderField); valor função só do score; regrava só se o card ainda tem o valor
+    gravado. Token do cofre, erros pela redação; 401/403 viram "o token do produto não tem
+    permissão de escrita em Work Items".
+    Decidido pelo agente:
+    - Vínculo num passo separado (relação ArtifactLink no work item, artefato do PR lido em GET
+      do PR), não `workItemRefs` na criação: o comportamento da criação com card sem permissão
+      não está documentado (falharia o PR inteiro ou descartaria o vínculo sem aviso), o PR já
+      existente (reabertura idempotente de Open) não seria vinculado e o erro visível exige
+      estado de qualquer jeito. Estado: core.CardLink em Demand.CardLink, gravado em engine.Step
+      junto com pr_open (engine.cardLinkFor: card azure, produto azure, mesma organização) e
+      escrito por engine.linkCard; engine.keepHuman o preserva. A demanda ligada herda
+      Demand.External da origem (engine.CreateLinked); por isso a edição do ID no Backlog
+      passou a ser aceita numa ligada com card (api.editDemand, painel).
+    - Ordem gravada para todo card com score (também os decididos) e só quando a chave está
+      ligada. Valor core.OrderValue: 100000 + (1000 − score×10)×100 (100.000 a 200.000), que põe
+      os cards pontuados acima dos não pontuados nos processos de fábrica e deixa espaço para
+      arrastar acima deles. A primeira gravação não confere o valor anterior.
+    - A armadilha da revisão: forge.updateCard devolve a revisão lida e a escrita
+      (forge.CardRevs); engine.followRev guarda a escrita como a conhecida só quando a lida era a
+      conhecida (mudança de outra pessoa continua sendo lida). A captura ignora leitura mais
+      antiga do que a revisão guardada, separa o campo de ordem dos campos de critério
+      (engine.splitOrder) e detecta arrasto (engine.orderSeen). writeCard e a captura se
+      excluem (captureMu). Comentário e tag só existem em card decidido, que a captura não lê.
+    - Comentário com última linha de marca (`Praxis 2 · triagem <intake>.<tempo>`): tentativa
+      que saiu sem resposta marca `sent`, e a seguinte procura a marca nos comentários do card
+      antes de escrever. Cada item confirmado é gravado na hora (só o que falta é repetido).
+    - Espera entre tentativas: 1 min dobrando até 1 h; evento só na primeira falha de cada
+      mensagem. Nova tentativa pelo painel com demands.operate (POST /intakes/{id}/write e
+      /demands/{id}/card-link), sem permissão nova. Decisão tomada com a chave desligada nunca
+      é escrita depois; "Triar de novo" descarta o que a rejeição ainda não escreveu.
+    Pontos para a fase 3: engine.decisionWrite(in, p, comentário, tags...) registra o que
+    escrever (a tag `Refinado_Praxis` entra como mais uma tag), engine.writeDecision escreve, e
+    CardWriter.TagCard/CommentCard (forge.Client) são as chamadas.
+    Limites aceitos: reordenamento feito pelo próprio Azure DevOps nos valores do campo de ordem
+    conta como arrasto; um campo de ordem por produto (o do primeiro time do filtro); ligar a
+    chave grava de uma vez a ordem dos cards já pontuados; reabrir um rejeitado não tira a tag;
+    PR aberto antes desta entrega não é vinculado; resposta de conflito do Azure tratada como
+    409, 412 ou typeName de revisão (não confirmado no serviço real; sem reconhecer, a escrita
+    só cai na espera e é repetida).
+    Validado com Azure simulado (docs/VALIDACAO.md). Não validado contra o Azure DevOps real.
+    Revisto na decisão 38: a tag `Refinado_Praxis` e o refinamento são escritos como pendência da
+    demanda (core.CardRefinement), não do Intake; engine.decisionWrite não foi usado para isso.
+    O mecanismo de tentativas (core.Retry, writeBack, evento só na primeira falha de cada mensagem,
+    nova tentativa no painel) e CardWriter.TagCard foram reaproveitados.
+38. 2026-12-08: triagem de cards, fase 3: refinamento (a fase 3 das decisões 36 e 37). O time de
+    produto refinava fora do Praxis os cards aprovados (requisitos, critérios de aceite, produtos
+    impactados, história do usuário) e escrevia isso no card antes do desenvolvimento.
+    Decisões do usuário:
+    - O refinamento é a etapa de análise que já existe, ampliada com a história do usuário e os
+      requisitos, seguida da aprovação da proposta que já existe: não há outro passo de aprovação.
+    - Aprovada a proposta, o refinamento vai para o card do Azure DevOps, que fica no estado em
+      que estava e ganha a tag `Refinado_Praxis` (core.TagRefined, ao lado de core.TagRejected):
+      história, requisitos e produtos impactados na descrição; critérios de aceite no campo de
+      critérios (`Microsoft.VSTS.Common.AcceptanceCriteria`). Só com a chave de escrita do produto
+      (Product.Writing, decisão 37) ligada.
+    - Nunca apagar nem substituir texto de pessoa no card: o Praxis acrescenta um bloco delimitado
+      e identificável ("Refinamento (Praxis)") no fim do campo e, numa nova aprovação, substitui só
+      o próprio bloco. Os campos são HTML: o conteúdo é escapado. Leitura e gravação com teste de
+      `/rev` e repetição em conflito, como a tag.
+    - Produtos impactados: os que a análise declarou (demanda ligada) e os que a triagem apontou,
+      sem duplicar. Vale também para demanda importada à mão (sem Intake). Demanda ligada
+      (LinkedFrom) não escreve: quem escreve é a demanda de origem.
+    - A demanda que nasceu da triagem leva o parecer da triagem para a análise, sem segredo no prompt.
+    Decidido pelo agente:
+    - Obrigatório onde há proposta: core.Proposal ganhou `user_story` (core.UserStory: who, what,
+      why; a frase "Como ..., quero ..., para ..." é montada por UserStory.Text, que limpa a
+      palavra repetida e a pontuação) e `requirements`. core.ValidateReport recusa a análise
+      aprovada de melhoria sem eles (Proposal.Refined); correção não tem proposta e não é
+      refinada (nem escreve no card), como o usuário pediu. No runner.ReportSchema os dois são
+      obrigatórios dentro de `proposal` (o objeto continua anulável). Proposta e relatório já
+      gravados sem os campos abrem, são aprovados e seguem como antes; o bloco escrito omite a
+      parte que falta. Critérios de aceite e produtos impactados reaproveitam o que já existia
+      (acceptance_criteria e linked_demand); a seção "Rotinas afetadas" continua só no Praxis.
+    - Contexto da triagem congelado na demanda na aprovação do card (Demand.Triage,
+      core.TriageOrigin: o TriageResult inteiro, Stale e a decisão humana), gravado por
+      engine.ApproveIntake, não pela API. Demanda aprovada antes do campo o recebe do Intake na
+      análise (engine.triageOrigin, procurando o Intake com DemandID). runner.TriageOriginSection
+      entra só no prompt da análise (correção também; a instrução de partir da alternativa só na
+      melhoria), como dado a conferir no código, nunca instrução. Desenvolvimento, testes e
+      homologação não o recebem (o que importa dele já está na proposta aprovada).
+    - Pendência na demanda: Demand.CardRefinement (core.CardRefinement: o conteúdo congelado na
+      aprovação, uma core.CardSection por campo com WrittenAt e Sent, a tag e core.Retry), gravada
+      em engine.ApproveProposal por engine.refineOnApproval quando engine.refinable (card azure,
+      produto azure com Writing, mesma organização, sem LinkedFrom). Escrita por engine.refineCard
+      no mesmo writeBack das intakes (descrição, critérios, tag, nessa ordem, cada parte gravada ao
+      confirmar), com o produto do cadastro atual e o token dele; chave desligada deixa a pendência
+      esperando, como nas intakes. engine.keepHuman preserva o registro (a etapa que roda depois da
+      aprovação nunca o sobrescreve). Nova tentativa pelo painel: POST
+      /api/v1/demands/{id}/card-refinement (demands.operate, engine.RetryCardRefinement), rota
+      nova na matriz de permissões; eventos card_refined, card_refine_failed e card_refine_retry.
+    - Bloco (internal/forge/refine.go, forge.Client.RefineCard): primeira linha "Refinamento
+      (Praxis)", nota com quem aprovou, a demanda e a data, as seções, última linha "Fim do
+      refinamento (Praxis)". O bloco é achado pelo texto visível das duas linhas (não por atributo
+      ou comentário HTML, que o editor do Azure pode descartar) e vai das tags de abertura antes da
+      primeira linha às de fechamento depois da última (no máximo as que abriu). "É do Praxis" é
+      decidido pelo texto simples: um bloco cujo texto é um dos que o Praxis mandou ao campo
+      (CardSection.Sent, os 5 últimos, gravados antes de cada envio) é trocado no lugar; igual ao
+      novo, nada é gravado; editado por alguém, fica, e o novo vai depois. Assim uma resposta
+      perdida não duplica o bloco e a marcação que o Azure reescrever ao guardar não importa.
+    - O bloco não volta ao pedido nem reabre a triagem: forge.readCards tira os blocos
+      (forge.StripRefinement) da descrição e dos critérios antes de converter em texto, o que vale
+      para a captura e para a importação. A captura já não lê card que é demanda nem card decidido;
+      depois de cada escrita, engine.followCard aplica engine.followRev no Intake da demanda, se
+      houver (demanda importada à mão não tem revisão guardada a seguir).
+    Limites aceitos: campo em Markdown no Azure DevOps não foi considerado (o bloco é HTML); tipo de
+    card sem o campo de critérios, ou cuja descrição não aparece no formulário (Bug), recebe o erro
+    do provedor, visível e repetido, sem desvio para outro campo; texto de pessoa dentro do bloco
+    faz o bloco deixar de ser do Praxis (fica, e sai do pedido lido pela captura); a tag
+    `Refinado_Praxis` não é removida por nada; proposta aprovada com a chave desligada não é
+    escrita depois; o refinamento usa o token do produto atual, como as escritas da triagem (o
+    vínculo do PR usa o do produto congelado na demanda).
+    Validado com Azure simulado por httptest e agente simulado (docs/VALIDACAO.md). Não validado
+    contra o Azure DevOps real.
+    Revisto na decisão 39: o refinamento que uma demanda cancelada ainda tinha a escrever não é
+    mais escrito (o card pode ter voltado para a triagem).
+39. 2026-12-08: triagem de cards, pendências da fase 1 (os limites aceitos da decisão 36), pedidas
+    pelo usuário depois das fases 2 e 3. Decididas pelo usuário na encomenda: o recálculo ao salvar
+    o cadastro, sem rodar o agente, só para cards não decididos (decidido e demanda guardam o score
+    da decisão), com evento de quanto para quanto e por quê, e a ordem regravada pela regra da
+    decisão 37; o card aprovado volta para "aguardando decisão" com o parecer que tinha quando a
+    demanda é cancelada, com evento, podendo ser aprovado ou rejeitado de novo; o limite diário
+    sobrevive a reinício, de preferência derivado do que está gravado; aviso de card aguardando
+    decisão e de triagem que falhou pelo mecanismo de avisos que existe, com a mesma configuração,
+    sem canal novo, sem enxurrada e sem nada do card além de número, título e score.
+    - Recálculo (internal/engine/rescore.go): api.saveProduct chama engine.RescoreIntakes(antes,
+      depois, quem) depois de gravar o produto. core.CriteriaChanges descreve só o que muda score
+      (peso, régua: fonte, campo, escala, faixas, opções, padrão e inversão; critério novo ou
+      removido); nome e orientação não. core.Rescore refaz as notas com os critérios de agora: as do
+      agente (com quem alterou) por Key, as de campo pelos valores guardados do card; critério
+      removido sai do score. Cards em `running` ficam de fora: engine.finishTriage aplica os
+      critérios do momento em que a triagem termina. A captura relê os critérios sob mu
+      (concorrência com o salvamento). Critério de campo novo recebe o padrão na hora, e os cards
+      não decididos ganham Card.Rev 0 para a próxima captura lê-los de novo. Evento
+      `intake_regraded` com quem salvou, o que mudou e o score de antes e de depois.
+    - Decidido pelo agente: critério de nota do agente criado, ou com Key trocada, devolve o card
+      `triaged` à fila (engine.requeueUngraded: Stale, Intake.Ungraded com os nomes, evento
+      `intake_requeued`), em vez de mantê-lo marcado aguardando decisão. Motivo: o score sem a nota
+      não é comparável ao dos outros cards do produto (os pesos somam 100 só com ela), a fila já
+      respeita o limite diário e o parecer anterior fica visível; um humano continua podendo decidir
+      antes da nova triagem. Card na fila ou com triagem falha fica como está (a próxima triagem dá
+      todas as notas). O mesmo vale para critério criado durante uma triagem.
+    - Card de volta (internal/engine/reopen.go): engine.Control, ao cancelar, chama
+      engine.reopenCard. O card da triagem `approved` com a mesma core.CardKey volta quando nenhuma
+      demanda não cancelada carrega o card; então Decision e DemandID são limpos, Intake.Returned
+      guarda a demanda, quem cancelou e a aprovação desfeita, e o status é `triaged` (com parecer e
+      sem Stale) ou `new` (sem parecer atual). Eventos `intake_returned` no card e `triage_returned`
+      na demanda. Decidido pelo agente: a demanda ligada de outro produto herda o card (decisão 37),
+      então enquanto ela não for cancelada o card fica aprovado (evento `intake_kept`) e volta
+      quando ela for; assim api.refInUse, api.importedCards e a captura (`taken`) continuam com a
+      regra de sempre (só demanda cancelada libera o card e o ID), e a nova aprovação passa por eles
+      sem mudança. O comentário da aprovação ainda não escrito é descartado (dropDecisionWrite);
+      o escrito fica. O refinamento pendente da demanda cancelada deixa de ser escrito (writeBack e
+      RetryCardRefinement pulam demanda cancelada; evento na demanda); o que foi escrito e a tag
+      `Refinado_Praxis` ficam no card (limite: não há como apagar comentário, e a tag nunca é
+      removida). Demanda importada à mão continua como antes.
+    - Limite diário (engine.loadTriageStarts): derivado do que está gravado, sem tabela nova. A
+      primeira contagem de cada execução do controlador lê os core.Run da etapa core.Triage com
+      StartedAt nas últimas 24 horas e o produto pelo Intake; depois a contagem segue em memória
+      (Engine.triageStarts). Decidido pelo agente: não consultar o banco a cada olhada da fila (a
+      cada 10 s; os documentos de run guardam o parecer inteiro e a consulta por JSON percorreria
+      todos), e sim carregar uma vez, antes da primeira triagem da execução. Triagem que falhou
+      antes de gravar a execução (cópia do código) não conta depois de um reinício: não consumiu
+      uso da conta.
+    - Avisos (internal/engine/triagenotice.go): core.NoticeKinds ganhou `triage_ready` e
+      `triage_failed` (core.NoticeTriageReady e NoticeTriageFailed), no mesmo filtro por produto e
+      no mesmo webhook (do produto ou PRAXIS_NOTIFY_WEBHOOK). engine.finishTriage grava a pendência
+      no card (Intake.Notice); engine.triageNoticeTick, no Tick, a cada 10 s, manda uma mensagem
+      por produto quando a rodada termina (nenhum card do produto em triagem e nenhum na fila que
+      possa ser triado hoje) ou uma hora depois da pendência mais antiga. Decidido pelo agente:
+      agrupar por rodada de triagens do produto, não por rodada de captura (as triagens de uma
+      captura terminam ao longo de horas, uma por vez), com a espera máxima de uma hora para uma
+      rodada longa avisar no caminho; a pendência fica no card (sobrevive a reinício). Mensagem com
+      a contagem, até 10 cards por grupo (número, título até 120 caracteres, score) e o link
+      `#/triage`; nunca o parecer, o texto do card nem o erro. Card decidido ou de volta à fila
+      antes do envio fica de fora; o resultado vai para o histórico de cada card (engine.deliver
+      passou a receber vários ids). Produto que tinha um subconjunto de estados gravado não recebe
+      os avisos novos até marcá-los. O card que volta por demanda cancelada não gera aviso.
+    - Painel: estados novos em "Estados que avisam"; marcas "Critério novo: nova triagem na fila" e
+      "Voltou: demanda cancelada" na lista da triagem; avisos no detalhe do card (critério sem
+      nota, de qual demanda voltou e o que fica no Azure DevOps); refinamento de demanda cancelada
+      que não será escrito; evento `triage_returned` com título e ícone; texto do cadastro
+      explicando o recálculo. Sem rota nova, sem permissão nova, sem migração (campos novos
+      opcionais no Intake).
+    Limites aceitos: o aviso pendente de um card só sai no Tick (até 10 s depois da condição);
+    produtos com estados de aviso escolhidos antes não recebem os da triagem até marcá-los; card
+    rejeitado depois de voltar fica com `Refinado_Praxis` e `Rejeitado_Praxis`; renomear só o nome
+    de um critério não atualiza o nome guardado nas notas até o próximo recálculo ou triagem.
+    Validado com agente, quadro, escrita e Google Chat simulados (docs/VALIDACAO.md). Não validado
+    contra o Azure DevOps real, um webhook real nem no navegador.
+    Verificação conjunta das decisões 36 a 39 (2026-12-08): suíte inteira, um teste de jornada
+    com o cliente real contra um único Azure DevOps simulado (internal/engine/journey_test.go) e
+    o painel num navegador real com o motor escrevendo nesse Azure simulado
+    (docs/VALIDACAO.md). Dela saíram dois ajustes: o cadastro diz que a opção de escrita também
+    grava o refinamento, e a nota do bloco de refinamento não traz mais a data (saía no relógio
+    do controlador). O Azure DevOps real, os campos reais e um modelo real continuam sem validar.

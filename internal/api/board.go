@@ -47,6 +47,7 @@ type boardCard struct {
 	Iteration     int             `json:"iteration"`
 	MaxIterations int             `json:"max_iterations"`
 	Priority      bool            `json:"priority"`
+	Score         float64         `json:"score,omitempty"` // of the triage of its card; orders the queue after the priority
 	Paused        bool            `json:"paused"`
 	Attention     *boardAttention `json:"attention,omitempty"`
 	Note          string          `json:"note,omitempty"` // situation message without attention (pause, waiting)
@@ -125,7 +126,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		list := byDemand[d.ID]
 		sort.SliceStable(list, func(i, j int) bool { return list[i].StartedAt < list[j].StartedAt })
 		agentID, active := live[d.ID]
-		c := boardCard{ID: d.ID, Title: d.Title, Kind: d.Kind, ProductID: d.ProductID, Product: d.Product.Name, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: d.Product.MaxIterations, Priority: d.Priority, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
+		c := boardCard{ID: d.ID, Title: d.Title, Kind: d.Kind, ProductID: d.ProductID, Product: d.Product.Name, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: d.Product.MaxIterations, Priority: d.Priority, Score: d.Score, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
 		var current *core.Run
 		steps := map[core.Stage]*boardStep{}
 		for i, run := range list {

@@ -113,14 +113,17 @@ type Product struct {
 	ReferenceOnly bool `json:"reference_only,omitempty"`
 	// Sources are the products the stages of this product's demands consult (source.go).
 	Sources []Source `json:"sources,omitempty"`
+	// Triage is the triage of the cards of the board of the product (triage.go); nil: none.
+	Triage *TriageConfig `json:"triage,omitempty"`
 }
 
-// NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman),
-// in the order the panel shows them; each one can send a notice.
-var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, "cycle_limit", "error", "pr_open"}
+// NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman) and,
+// last, the ends of the triage of the cards of the board (decision 39), in the order the panel
+// shows them; each one can send a notice.
+var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, "cycle_limit", "error", "pr_open", NoticeTriageReady, NoticeTriageFailed}
 
 // NoticeNames are the NoticeKinds in business language, in notices and in the panel.
-var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge"}
+var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou"}
 type Agent struct {
 	ID            string  `json:"id"`
 	Name          string  `json:"name"`
@@ -163,6 +166,9 @@ type Demand struct {
 	RequestedBy  string           `json:"requested_by"`
 	// Priority demands are scheduled before any other, in every column.
 	Priority bool `json:"priority"`
+	// Score is the score of the triage of the card the demand came from (triage.go), from 0 to
+	// 100; zero: none. Among demands of the same column, the highest score is scheduled first.
+	Score float64 `json:"score,omitempty"`
 	// StartedAt is set when the scheduler first reserves an agent. Until then the
 	// demand is in the backlog and humans may still edit the request.
 	StartedAt string `json:"started_at,omitempty"`
@@ -216,6 +222,15 @@ type Demand struct {
 	LinkedFrom *LinkOrigin `json:"linked_from,omitempty"`
 	// External is the card of an external board the demand was imported from (card.go).
 	External *ExternalCard `json:"external,omitempty"`
+	// CardLink is the link of the PR of the demand to the card External (writeback.go), written
+	// after the PR opens; nil: there is no card, or the provider has no such link.
+	CardLink *CardLink `json:"card_link,omitempty"`
+	// CardRefinement is the refinement written to the card External when a human approves the
+	// proposal (writeback.go, decision 38); nil: nothing to write.
+	CardRefinement *CardRefinement `json:"card_refinement,omitempty"`
+	// Triage is what the triage of the card said, when the demand was approved in it (triage.go):
+	// context for the analysis and the impacted products of the refinement.
+	Triage *TriageOrigin `json:"triage,omitempty"`
 	// Ref is the number of the board card (imported) or the internal ID a human gave at
 	// creation: unique among the demands of the product that are not cancelled, and the name
 	// of the branch (route.go, BranchName). Empty in demands created before the field.
@@ -343,6 +358,52 @@ type Proposal struct {
 	Impacts            []string `json:"impacts"`
 	AffectedRoutines   []string `json:"affected_routines"`
 	AcceptanceCriteria []string `json:"acceptance_criteria"`
+	// UserStory and Requirements refine the request for the product team (decision 38): required
+	// in an approved analysis of an improvement from then on, absent in the proposals made before.
+	UserStory    *UserStory `json:"user_story,omitempty"`
+	Requirements []string   `json:"requirements,omitempty"`
+}
+
+// UserStory is the user story of an improvement, in its three parts: "Como <Who>, quero <What>,
+// para <Why>".
+type UserStory struct {
+	Who  string `json:"who"`
+	What string `json:"what"`
+	Why  string `json:"why"`
+}
+
+// Complete reports whether the three parts were filled in.
+func (s *UserStory) Complete() bool {
+	return s != nil && strings.TrimSpace(s.Who) != "" && strings.TrimSpace(s.What) != "" && strings.TrimSpace(s.Why) != ""
+}
+
+// Text is the story as one sentence. A part that repeats its own lead word ("Como", "quero",
+// "para") or ends with punctuation is cleaned, so the sentence never reads "Como como".
+func (s *UserStory) Text() string {
+	if !s.Complete() {
+		return ""
+	}
+	part := func(text, lead string) string {
+		text = strings.TrimSpace(text)
+		if len(text) > len(lead) && strings.EqualFold(text[:len(lead)], lead) && text[len(lead)] == ' ' {
+			text = strings.TrimSpace(text[len(lead):])
+		}
+		return strings.TrimSpace(strings.TrimRight(text, ".,;: "))
+	}
+	return fmt.Sprintf("Como %s, quero %s, para %s.", part(s.Who, "como"), part(s.What, "quero"), part(s.Why, "para"))
+}
+
+// Refined reports whether the proposal has the user story and the requirements.
+func (p *Proposal) Refined() bool {
+	if p == nil || !p.UserStory.Complete() || len(p.Requirements) == 0 {
+		return false
+	}
+	for _, r := range p.Requirements {
+		if strings.TrimSpace(r) == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // Complete reports whether every part of the proposal was filled in.
@@ -445,6 +506,8 @@ type Report struct {
 	// Preexisting, only in an approved analysis, are the problems older than the demand that make
 	// a mandatory check fail or get in the way of the request (preexisting.go); empty elsewhere.
 	Preexisting []Preexisting `json:"preexisting,omitempty"`
+	// Triage, only in the run of a triage of a card (triage.go), is its answer; null elsewhere.
+	Triage *TriageReport `json:"triage,omitempty"`
 }
 type CheckResult struct {
 	Name       string `json:"name"`
@@ -575,6 +638,9 @@ func ValidateProduct(p *Product) error {
 	if err := validateSources(p); err != nil {
 		return err
 	}
+	if err := validateTriage(p); err != nil {
+		return err
+	}
 	// A reference-only product receives no demand: nothing of it is ever checked.
 	if len(p.Checks) == 0 && !p.ReferenceOnly {
 		return errors.New("cadastre pelo menos um comando de verificação obrigatório")
@@ -657,12 +723,25 @@ func ValidateReport(kind string, s Stage, r Report) error {
 	if !Contains([]string{"passed", "changes_requested", "blocked"}, r.Verdict) || strings.TrimSpace(r.Summary) == "" {
 		return errors.New("parecer ausente ou inválido")
 	}
+	if s == Triage {
+		// A triage answers the card (passed) or says why it cannot be triaged (blocked).
+		if r.Verdict == "changes_requested" {
+			return errors.New("triagem não pede correções: entregue as notas (passed) ou explique o impedimento (blocked)")
+		}
+		if r.Verdict == "passed" {
+			return validateTriageReport(r.Triage)
+		}
+		return nil
+	}
 	if r.Verdict == "passed" {
 		if s == Analysis && len(r.Plan) == 0 {
 			return errors.New("análise sem plano")
 		}
 		if s == Analysis && kind == Improvement && !r.Proposal.Complete() {
 			return errors.New("análise de melhoria sem proposta completa (entendimento, proposta, impactos, rotinas afetadas e critérios de aceite)")
+		}
+		if s == Analysis && kind == Improvement && !r.Proposal.Refined() {
+			return errors.New("análise de melhoria sem o refinamento da proposta (história do usuário com quem, o quê e para quê, e ao menos um requisito)")
 		}
 		if (s == Analysis || s == Review) && kind == Bug && !r.BusinessRule.Complete() {
 			return errors.New("parecer de correção sem a declaração de regra de negócio completa (changes no, yes ou uncertain, regra atual, origem e o que muda)")

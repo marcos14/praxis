@@ -13,8 +13,10 @@ const improvementProposalNote = "\n\nPROPOSTA DA MELHORIA\nEsta demanda é uma m
 	"- proposal: o que será feito, em linguagem de negócio;\n" +
 	"- impacts: o que muda para usuários, dados e integrações, um impacto por item;\n" +
 	"- affected_routines: as demais rotinas, telas e relatórios afetados, cada um com onde fica no código (arquivo ou módulo); se nenhuma outra for afetada, diga isso num item e explique por quê;\n" +
-	"- acceptance_criteria: critérios de aceite verificáveis, um por item, que o teste e a homologação vão conferir.\n" +
-	"Uma aprovação (passed) sem a proposta completa é recusada. Dúvidas de negócio que não impedem a proposta vão em assumptions e na própria proposta, para quem aprova decidir. Não use changes_requested nesta etapa; use blocked só quando não for possível propor nada sem uma informação que só o solicitante tem."
+	"- acceptance_criteria: critérios de aceite verificáveis, um por item, que o teste e a homologação vão conferir;\n" +
+	"- user_story: a história do usuário, em três partes: who (quem precisa, por exemplo \"vendedor da loja\"), what (o que quer fazer) e why (o benefício que obtém); a plataforma monta a frase \"Como <who>, quero <what>, para <why>.\", então não repita \"Como\", \"quero\" nem \"para\" nas partes;\n" +
+	"- requirements: os requisitos que a entrega precisa cumprir, um por item, em linguagem de negócio (regras, dados, permissões, mensagens, integrações), sem detalhe de implementação.\n" +
+	"A história do usuário, os requisitos, os produtos impactados e os critérios de aceite são o refinamento do pedido: o time de produto os lê também no card de origem, quando a demanda veio de um. Uma aprovação (passed) sem a proposta completa, com a história do usuário e ao menos um requisito, é recusada. Dúvidas de negócio que não impedem a proposta vão em assumptions e na própria proposta, para quem aprova decidir. Não use changes_requested nesta etapa; use blocked só quando não for possível propor nada sem uma informação que só o solicitante tem."
 
 // returnedProposalSection gives the analysis the proposal a human sent back and every return,
 // in order. The returns guide the proposal like the request; they never change the stage.
@@ -62,14 +64,22 @@ func approvedCasesNote(d core.Demand) string {
 	return " e da proposta aprovada (os critérios de aceite dela também precisam de evidência)"
 }
 
-// proposalText writes the five parts of a proposal for a prompt.
+// proposalText writes the parts of a proposal for a prompt; the user story and the requirements
+// only when the proposal has them (the ones made before them do not).
 func proposalText(p core.Proposal) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Entendimento do pedido:\n%s\nProposta:\n%s\n", p.Understanding, p.Proposed)
+	fmt.Fprintf(&b, "Entendimento do pedido:\n%s\n", p.Understanding)
+	if story := p.UserStory.Text(); story != "" {
+		fmt.Fprintf(&b, "História do usuário:\n%s\n", story)
+	}
+	fmt.Fprintf(&b, "Proposta:\n%s\n", p.Proposed)
 	for _, part := range []struct {
 		title string
 		items []string
-	}{{"Impactos", p.Impacts}, {"Rotinas, telas e relatórios afetados", p.AffectedRoutines}, {"Critérios de aceite", p.AcceptanceCriteria}} {
+	}{{"Requisitos", p.Requirements}, {"Impactos", p.Impacts}, {"Rotinas, telas e relatórios afetados", p.AffectedRoutines}, {"Critérios de aceite", p.AcceptanceCriteria}} {
+		if part.title == "Requisitos" && len(part.items) == 0 {
+			continue
+		}
 		b.WriteString(part.title + ":\n")
 		for _, item := range part.items {
 			b.WriteString("- " + item + "\n")

@@ -30,7 +30,7 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 
 // proposalReport is an approved analysis of an improvement with two impacts.
 func proposalReport() core.Report {
-	return core.Report{Verdict: "passed", Summary: "ok", Plan: []string{"Fase 1 - tudo"}, Proposal: &core.Proposal{Understanding: "u", Proposed: "p", Impacts: []string{"botão exportar", "coluna comissão"}, AffectedRoutines: []string{"r"}, AcceptanceCriteria: []string{"c"}}}
+	return core.Report{Verdict: "passed", Summary: "ok", Plan: []string{"Fase 1 - tudo"}, Proposal: &core.Proposal{Understanding: "u", Proposed: "p", Impacts: []string{"botão exportar", "coluna comissão"}, AffectedRoutines: []string{"r"}, AcceptanceCriteria: []string{"c"}, UserStory: &core.UserStory{Who: "w", What: "x", Why: "y"}, Requirements: []string{"q"}}}
 }
 
 // The manifest and the images of a visual proposal are checked by the controller: readable

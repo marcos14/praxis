@@ -141,7 +141,7 @@ func TestConvertedBugAnalysisPrompt(t *testing.T) {
 func TestImprovementAnalysisPrompts(t *testing.T) {
 	d := core.Demand{Title: "t", Description: "d", Kind: core.Improvement}
 	first := Prompt(d, core.Analysis, nil)
-	for _, want := range []string{"PROPOSTA DA MELHORIA", "understanding:", "proposal:", "impacts:", "affected_routines:", "onde fica no código", "acceptance_criteria:", "sem a proposta completa é recusada", "Não use changes_requested", "PLANO EM FASES"} {
+	for _, want := range []string{"PROPOSTA DA MELHORIA", "understanding:", "proposal:", "impacts:", "affected_routines:", "onde fica no código", "acceptance_criteria:", "user_story:", "\"Como <who>, quero <what>, para <why>.\"", "requirements:", "refinamento do pedido", "sem a proposta completa, com a história do usuário e ao menos um requisito, é recusada", "Não use changes_requested", "PLANO EM FASES"} {
 		if !strings.Contains(first, want) {
 			t.Fatal("missing", want, first)
 		}
@@ -192,6 +192,26 @@ func TestApprovedProposalIsPartOfTheRequest(t *testing.T) {
 	}
 	if p := Prompt(d, core.Development, plan); !strings.Contains(p, "Siga a proposta aprovada") {
 		t.Fatal(p)
+	}
+}
+
+// The approved proposal handed to the later stages carries the user story and the requirements
+// when it has them; a proposal approved before them reads as it did.
+func TestApprovedProposalCarriesTheRefinement(t *testing.T) {
+	d := core.Demand{Title: "t", Description: "d", Kind: core.Improvement, Proposal: sampleProposal(true)}
+	old := Prompt(d, core.Development, &core.Report{Plan: []string{"x"}})
+	if strings.Contains(old, "História do usuário") || strings.Contains(old, "Requisitos:") || !strings.Contains(old, "Entendimento do pedido:\nO financeiro precisa das vendas\nProposta:\nBotão Exportar CSV") {
+		t.Fatal(old)
+	}
+	d.Proposal.UserStory = &core.UserStory{Who: "financeiro", What: "exportar as vendas", Why: "conferir as comissões"}
+	d.Proposal.Requirements = []string{"O arquivo respeita os filtros", "Só quem vê vendas exporta"}
+	for _, stage := range []core.Stage{core.Development, core.Testing, core.Review} {
+		p := Prompt(d, stage, &core.Report{Plan: []string{"x"}})
+		for _, want := range []string{"PROPOSTA APROVADA", "História do usuário:\nComo financeiro, quero exportar as vendas, para conferir as comissões.\nProposta:", "Requisitos:\n- O arquivo respeita os filtros\n- Só quem vê vendas exporta\nImpactos:"} {
+			if !strings.Contains(p, want) {
+				t.Fatal(stage, "missing", want, p)
+			}
+		}
 	}
 }
 

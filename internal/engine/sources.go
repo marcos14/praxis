@@ -174,6 +174,12 @@ func (e *Engine) cleanSources() {
 				}
 			}
 		}
+		// The copies the latest triage of each product read serve the next one (triage.go).
+		for _, sources := range e.triageKept {
+			for _, s := range sources {
+				keep[gitops.SourceKey(s)] = true
+			}
+		}
 		return keep, nil
 	})
 	if err != nil {

@@ -26,7 +26,9 @@ import (
 type active struct {
 	agent, product string
 	windows        bool
-	cancel         context.CancelFunc
+	// triage: the work is the triage of a card (triage.go), keyed by its intake, not a demand.
+	triage bool
+	cancel context.CancelFunc
 }
 type Engine struct {
 	Store         *store.Store
@@ -43,6 +45,25 @@ type Engine struct {
 	gates         map[string]*gate // product check in progress, by demand
 	following     map[string]bool  // demands whose source moves to the commit of their linked demand (link.go)
 	wg            sync.WaitGroup
+
+	// Triage of the cards of the boards of the products (triage.go).
+	Cards        CardSource    // reads the boards; nil: nothing is captured
+	TriageEvery  time.Duration // between two captures of the boards; zero: triageEvery
+	captureMu    sync.Mutex    // one capture at a time
+	capturing    bool
+	captured     time.Time
+	queueChecked time.Time
+	captures     map[string]CaptureState        // latest capture of each product
+	triageStarts map[string][]time.Time         // triages started in the last 24 hours, by product
+	triageLoaded bool                           // triageStarts holds the triages the store recorded before this run
+	triageKept   map[string][]core.DemandSource // sources of the latest triage of each product: their copies stay
+	noticeLooked time.Time                      // latest look at the notices of the triage (triagenotice.go)
+
+	// Write back to the boards: decisions, order of the backlog and links of PRs (writeback.go).
+	Writer       CardWriter // writes in the cards; nil: nothing is written
+	writing      bool
+	writeChecked time.Time
+	orderFields  map[string]string // field of the order of the backlog found, by product and filter
 
 	// Notices of demands that wait for a human (notify.go).
 	PublicURL     string       // PRAXIS_PUBLIC_URL, for the link to the demand; empty: the notice carries the ID
@@ -72,7 +93,7 @@ type LiveGate struct {
 }
 
 func New(s *store.Store, v *security.Vault, g *gitops.Git, r runner.Executor, p forge.Publisher, root string) *Engine {
-	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: core.DefaultSettings.MaxConcurrent, MaxVMs: core.DefaultSettings.MaxVMs, active: map[string]active{}, gates: map[string]*gate{}, held: map[string]string{}, following: map[string]bool{}}
+	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: core.DefaultSettings.MaxConcurrent, MaxVMs: core.DefaultSettings.MaxVMs, active: map[string]active{}, gates: map[string]*gate{}, held: map[string]string{}, following: map[string]bool{}, captures: map[string]CaptureState{}, triageStarts: map[string][]time.Time{}, triageKept: map[string][]core.DemandSource{}, orderFields: map[string]string{}}
 	e.noticeCtx, e.noticeCancel = context.WithCancel(context.Background())
 	return e
 }
@@ -114,7 +135,9 @@ func (e *Engine) Live() (map[string]string, []LiveGate) {
 	defer e.mu.Unlock()
 	demands := map[string]string{}
 	for id, a := range e.active {
-		demands[id] = a.agent
+		if !a.triage {
+			demands[id] = a.agent
+		}
 	}
 	gates := []LiveGate{}
 	for id, g := range e.gates {
@@ -306,6 +329,9 @@ func (e *Engine) Recover(ctx context.Context) error {
 			}
 		}
 	}
+	if err = e.recoverTriage(); err != nil {
+		return err
+	}
 	// Copies of sources of consultation that no unfinished demand uses, and copies left half
 	// made by the interruption.
 	e.cleanSources()
@@ -352,13 +378,17 @@ func stageRank(d core.Demand) int {
 
 // Before is the scheduling order: priority demands first, in any column; then
 // from right to left on the board (finish what started before starting new
-// work); then the oldest demand.
+// work); then the highest score of the triage (a demand without one counts as
+// zero); then the oldest demand.
 func Before(a, b core.Demand) bool {
 	if a.Priority != b.Priority {
 		return a.Priority
 	}
 	if ra, rb := stageRank(a), stageRank(b); ra != rb {
 		return ra > rb
+	}
+	if a.Score != b.Score {
+		return a.Score > b.Score
 	}
 	if a.CreatedAt != b.CreatedAt {
 		return a.CreatedAt < b.CreatedAt
@@ -407,6 +437,13 @@ func keepHuman(d *core.Demand, current core.Demand) {
 	if current.Link != nil {
 		d.Link = current.Link
 	}
+	// The link of the PR to the card is written by the engine after the PR opens (writeback.go).
+	if current.CardLink != nil && (d.CardLink == nil || d.CardLink.PRURL == current.CardLink.PRURL) {
+		d.CardLink = current.CardLink
+	}
+	// And the refinement of the card, recorded by a human approval and written afterwards: a stage
+	// never changes it (refine.go).
+	d.CardRefinement = current.CardRefinement
 }
 
 func (e *Engine) Tick(ctx context.Context) {
@@ -582,6 +619,12 @@ func (e *Engine) Tick(ctx context.Context) {
 			finished = len(d.Sources) > 0 && core.Finished(d)
 		}(d, agent)
 	}
+	// The cards of the boards: capture and, in a place no demand took, one triage (triage.go).
+	e.triageTick(ctx, agents)
+	// The notices of the triage, grouped by product (triagenotice.go).
+	e.triageNoticeTick()
+	// What is still to be written in the cards of the boards (writeback.go).
+	e.writeTick(ctx)
 }
 // warm tells the executor which VM images the enabled products use: it may keep machines of
 // them booted, waiting for the next demand.
@@ -735,6 +778,8 @@ func (e *Engine) Control(id, action, by string) error {
 		if d.Link != nil && d.Link.Decision != nil && d.Link.Decision.DemandID != "" && d.Link.Commit == "" {
 			e.Store.Event(d.Link.Decision.DemandID, "link_cancelled", fmt.Sprintf("A demanda de origem “%s” foi cancelada por %s. Esta demanda continua; cancele-a também se a mudança não for mais necessária.", d.Title, by))
 		}
+		// The card in triage whose approval made this demand goes back to a human (reopen.go).
+		e.reopenCard(d, by)
 	}
 	return nil
 }
@@ -922,13 +967,15 @@ func (e *Engine) ApproveProposal(id, by string, choices []string) (core.Demand, 
 	d.Proposal.ApprovedBy, d.Proposal.ApprovedAt = by, core.Now()
 	d.Stage, d.Status, d.Error = core.Development, "queued", ""
 	d.UpdatedAt = d.Proposal.ApprovedAt
+	// The approved proposal is the refinement of the card the demand came from (refine.go).
+	refined := e.refineOnApproval(&d)
 	if err = e.Store.Put("demand", id, d); err != nil {
 		return d, err
 	}
 	if decided != "" {
 		e.Store.Event(id, "preexisting_decided", decided)
 	}
-	return d, e.Store.Event(id, "proposal_approved", "Proposta aprovada por "+by+".")
+	return d, e.Store.Event(id, "proposal_approved", "Proposta aprovada por "+by+"."+refined)
 }
 
 // ReturnProposal sends the proposal of an improvement back to the analysis with what was
@@ -1317,6 +1364,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return err
 		}
 		d.Status = "pr_open"
+		// The link of the PR to the card the demand came from is written later (writeback.go):
+		// the PR never waits for it nor fails because of it.
+		d.CardLink = cardLinkFor(*d)
 		os.RemoveAll(filepath.Join(e.Root, "progress", d.ID))
 		e.waitHuman(*d, "pr_open", d.PRURL)
 		return nil
@@ -1395,6 +1445,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	progress := runner.ProgressDir(e.Root, *d)
 	if err = os.MkdirAll(progress, 0700); err != nil {
 		return err
+	}
+	if d.Stage == core.Analysis && d.Triage == nil {
+		// A demand approved in the triage before the context was frozen in it gets it from its card.
+		d.Triage = e.triageOrigin(*d)
 	}
 	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.PreexistingSection(*d, d.Stage) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
 	req := runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}

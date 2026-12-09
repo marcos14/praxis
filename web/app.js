@@ -46,7 +46,7 @@ const demandKinds = {bug:'Correção (bug)',improvement:'Melhoria'};
 const kindTag = kind => demandKinds[kind] ? `<span class="tag kind-${esc(kind)}">${icon(kind==='bug'?'edit':'plus')}${esc(demandKinds[kind])}</span>` : '';
 const date = v => v ? new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
 const safeURL = v => {try{const u=new URL(v);return ['https:','http:'].includes(u.protocol)?u.href:'#'}catch{return '#'}};
-let state = {user:null,products:[],agents:[],demands:[],users:[],roles:null,tokens:[],page:'overview',detail:null,search:'',status:'',product:'',board:null,boardSearch:'',boardProduct:'',boardCancelled:false};
+let state = {user:null,products:[],agents:[],demands:[],users:[],roles:null,tokens:[],page:'overview',detail:null,search:'',status:'',product:'',board:null,boardSearch:'',boardProduct:'',boardCancelled:false,triage:null,triageProduct:'',triageDecided:false};
 let refreshBusy = false, refreshAgain = false;
 const modal = $('#modal');
 // Page of a demand: no periodic redraw. A stream (GET /demands/{id}/stream, Server-Sent Events)
@@ -143,6 +143,8 @@ function toast(text){$('#toast').textContent=text;$('#toast').classList.add('sho
 // What the panel offers follows the permissions of the identity (GET /me); the server checks each route again.
 const can = perm => !!state.user?.permissions?.includes(perm);
 // Pages that need a permission; without it, the hash falls back to the overview.
+// A triage is a run without a demand: its name stays out of stageNames, which lists the stages of a demand.
+const stageLabel = s => stageNames[s]||(s==='triage'?'Triagem de card':s||'');
 const pagePerms = {products:'products.manage',agents:'agents.manage',integrations:'integrations.manage',users:'users.manage'};
 function brand(){return `<div class="brand"><span class="brandmark">${icon('layers')}</span><span>Praxis 2</span></div>`;}
 const loginStory=()=>`<section class="login-story">${brand()}<h1>Uma demanda.<br>Um time inteiro<br>trabalhando nela.</h1><p>Da ideia ao código validado, com agentes independentes em cada etapa.</p><div class="login-steps"><span>Analisar</span><span>Desenvolver</span><span>Testar</span><span>Homologar</span></div></section>`;
@@ -194,10 +196,10 @@ async function refresh(){
   if(state.user.must_change){watchStop();if(!$('#password-form'))passwordView();return;}
   refreshBusy=true;
   try{
-    const parts=route(),onBoard=state.page==='board',onUsers=state.page==='users',onKeys=state.page==='integrations';
-    const paths=['/products','/demands',onBoard?'/board':null,can('agents.manage')?'/agents':null,onUsers?'/users':null,onUsers||onKeys?'/roles':null,onKeys?'/tokens':null].filter(Boolean);
+    const parts=route(),onBoard=state.page==='board',onUsers=state.page==='users',onKeys=state.page==='integrations',onTriage=state.page==='triage';
+    const paths=['/products','/demands',onBoard?'/board':null,can('agents.manage')?'/agents':null,onUsers?'/users':null,onUsers||onKeys?'/roles':null,onKeys?'/tokens':null,onTriage?'/intakes':null].filter(Boolean);
     const values=Object.fromEntries(await Promise.all(paths.map(async p=>[p,await request(p)])));
-    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];if(onBoard)state.board=values['/board'];
+    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];if(onBoard)state.board=values['/board'];if(onTriage)state.triage=values['/intakes'];
     state.users=values['/users']||[];state.roles=values['/roles']||null;state.tokens=values['/tokens']||[];
     state.detail=parts[0]==='demands'&&parts[1]?await request('/demands/'+encodeURIComponent(parts[1])):null;
     watch.key=state.detail?JSON.stringify(state.detail):'';watch.stale=!!state.detail&&modal.open;
@@ -209,14 +211,14 @@ async function refresh(){
   }catch(err){toast(err.message)}finally{refreshBusy=false;if(refreshAgain){refreshAgain=false;refresh();}}
 }
 function render(){
-  const pageTitle=state.detail?'Detalhes da demanda':({overview:'Visão geral',board:'Quadro',demands:'Demandas',team:'Time',resources:'Recursos',products:'Produtos',agents:'Agentes',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Visão geral');
-  const links=[['overview','grid','Visão geral'],['board','columns','Quadro'],['demands','list','Demandas'],['team','team','Time'],['resources','gauge','Recursos'],['products','box','Produtos'],['agents','bot','Agentes'],['integrations','plug','Integrações'],['users','user','Usuários']].filter(([p])=>!pagePerms[p]||can(pagePerms[p]));
+  const pageTitle=state.detail?'Detalhes da demanda':({overview:'Visão geral',board:'Quadro',triage:'Triagem',demands:'Demandas',team:'Time',resources:'Recursos',products:'Produtos',agents:'Agentes',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Visão geral');
+  const links=[['overview','grid','Visão geral'],['board','columns','Quadro'],['triage','layers','Triagem'],['demands','list','Demandas'],['team','team','Time'],['resources','gauge','Recursos'],['products','box','Produtos'],['agents','bot','Agentes'],['integrations','plug','Integrações'],['users','user','Usuários']].filter(([p])=>(!pagePerms[p]||can(pagePerms[p]))&&(p!=='triage'||state.page==='triage'||state.products.some(triageOn)));
   const u=state.user;
   $('#app').innerHTML=`<div class="shell"><aside class="sidebar">${brand()}<div class="nav-label">Espaço de trabalho</div><nav>${links.map(([p,i,n])=>`<a class="nav-link ${state.page===p?'active':''}" href="#/${p}">${icon(i)}${n}</a>`).join('')}</nav><div class="side-bottom"><div class="side-note">${icon('shield')}<strong>Independência em cada etapa</strong>O aceite final continua com você, no pull request.</div><div class="user-panel"><span class="avatar">${esc(u.name.slice(0,2).toUpperCase())}</span><div class="user-info"><div class="user-name" title="${esc(u.email||u.name)}">${esc(u.name)}</div><div class="user-role">${esc(u.role_name||u.role)}${u.kind==='key'?' · chave de acesso':''}</div>${u.kind==='user'?'<button type="button" class="user-action" id="change-password">Trocar senha</button>':''}</div><button class="logout" id="logout" title="Sair" aria-label="Sair">${icon('logout')}</button></div></div></aside><main class="main"><header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content" id="content"></div></main></div>`;
   $('#logout').onclick=logout;
   if($('#change-password'))$('#change-password').onclick=passwordForm;
   const allowed=p=>state.page===p&&can(pagePerms[p]);
-  if(state.detail)detailView();else if(state.page==='board')boardView();else if(state.page==='team')teamView();else if(state.page==='resources')resourcesView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else overviewView();
+  if(state.detail)detailView();else if(state.page==='board')boardView();else if(state.page==='triage')triageView();else if(state.page==='team')teamView();else if(state.page==='resources')resourcesView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else overviewView();
 }
 function head(title,subtitle,button=''){return `<div class="page-head"><div><h1>${title}</h1><p>${subtitle}</p></div>${button}</div>`;}
 function newDemandButton(){return can('demands.create')?`<button class="btn primary" data-new-demand>${icon('plus')}Nova demanda</button>`:'';}
@@ -364,9 +366,23 @@ function bindRef(){
 // Kind and visual proposal in the request blocks of the detail page and of the card.
 function requestKind(d){
   // A demand imported from a card says where it came from; the request is the text copied then.
-  const x=d.external,origin=x?`<div class="detail-label">Origem</div><p class="small">${/^https?:\/\//.test(x.url||'')?`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Card ${esc(x.id)} do Azure DevOps</a>`:`Card ${esc(x.id)} do Azure DevOps`}${x.type?' · '+esc(x.type):''} · importado; o pedido é o texto copiado na importação</p>`:'';
+  const x=d.external,origin=x?`<div class="detail-label">Origem</div><p class="small">${/^https?:\/\//.test(x.url||'')?`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Card ${esc(x.id)} do Azure DevOps</a>`:`Card ${esc(x.id)} do Azure DevOps`}${x.type?' · '+esc(x.type):''} · ${d.linked_from?'card da demanda de origem; o PR desta demanda também é vinculado a ele':'importado; o pedido é o texto copiado na importação'}</p>${cardLinkState(d)}`:'';
   return `<div class="detail-label">Tipo da demanda</div><p class="small">${esc(demandKinds[d.kind]||'Não informado (demanda anterior ao campo)')}${d.kind==='improvement'?` · Proposta visual: ${d.visual_proposal?'pedida':'não pedida'}`:''}</p>`+origin;
 }
+// The link of the PR of a demand to the card it came from, written after the PR opens: shown when
+// it is pending or failed, with a new attempt for whoever operates demands (decision 37).
+function cardLinkState(d){
+  const l=d.card_link;
+  if(!l)return '';
+  if(l.linked_at)return `<p class="small">PR vinculado ao card em ${date(l.linked_at)}: aparece na seção de desenvolvimento do card.</p>`;
+  if(!l.error)return `<p class="small muted">Vínculo do PR com o card pendente: sai em alguns segundos.</p>`;
+  return `<div class="banner error">O PR está aberto, mas não foi vinculado ao card ${esc(l.card)}: ${esc(sentence(l.error))}${l.next_at?` Nova tentativa automática a partir de ${date(l.next_at)}.`:''}${can('demands.operate')?` <button type="button" class="btn small" data-card-link="${esc(d.id)}">Tentar de novo</button>`:''}</div>`;
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest?.('[data-card-link]');if(!b)return;
+  b.disabled=true;
+  try{await send('/demands/'+encodeURIComponent(b.dataset.cardLink)+'/card-link',{});toast('Nova tentativa pedida: o vínculo do PR com o card sai em alguns segundos.')}catch(err){toast(err.message);b.disabled=false}
+});
 // Versions of the proposal: each analysis that delivered one is a version (v1, v2...), with its
 // text and its screens; the demand's proposal is the latest.
 function proposalVersions(d,runs){
@@ -405,9 +421,14 @@ function proposalBlock(d,actions,runs){
   const switcher=vs.length>1?`<div class="pv-switch" role="group" aria-label="Versões da proposta">${vs.map((x,k)=>`<button type="button" class="btn small${k===i?' primary':''}" data-pversion="${k}" aria-pressed="${k===i}">v${k+1}</button>`).join('')}<span class="small muted">${esc(date(v.at))}</span></div>`:'';
   const returns=d.proposal_returns||[];
   const returnItem=(r,k)=>`<li><div class="small"><strong>${esc(r.by)}</strong> · ${esc(date(r.at))}${k<vs.length?` · sobre a v${k+1}`:''}${r.visual?' · pediu proposta visual':''}</div><div class="prose">${esc(r.text)}</div>${r.images?.length?`<div class="gallery-grid rimg-thumbs">${r.images.map((img,j)=>`<button type="button" class="thumb" data-rimg="${k}:${j}" title="Ampliar"><img loading="lazy" src="${esc(returnImageURL(d,r,img))}" alt="${esc(img.name)}"><span>${esc(img.name)}</span></button>`).join('')}</div>`:''}</li>`;
-  return switcher+situation+
+  // The user story and the requirements refine the request (decision 38); proposals made before
+  // them do not have them.
+  const story=userStory(p.user_story);
+  return switcher+situation+(latest?cardRefinementState(d):'')+
     `<div class="detail-label">Entendimento do pedido</div><div class="prose">${esc(p.understanding)}</div>`+
+    (story?`<div class="detail-label">História do usuário</div><div class="prose">${esc(story)}</div>`:'')+
     `<div class="detail-label">Proposta</div><div class="prose">${esc(p.proposal)}</div>`+
+    ((p.requirements||[]).length?`<div class="detail-label">Requisitos</div>${list(p.requirements)}`:'')+
     `<div class="detail-label">Impactos</div>${list(p.impacts,true)}`+
     `<div class="detail-label">Rotinas, telas e relatórios afetados</div>${list(p.affected_routines)}`+
     `<div class="detail-label">Critérios de aceite</div>${list(p.acceptance_criteria)}`+
@@ -415,6 +436,28 @@ function proposalBlock(d,actions,runs){
     (returns.length?`<div class="detail-label">Devoluções (${returns.length})</div><ol class="proposal-returns">${returns.map(returnItem).join('')}</ol>`:'')+
     (actions&&latest?`<div class="actions proposal-actions"><button type="button" class="btn primary" data-proposal="approve">${icon('check')}Aprovar proposta</button><button type="button" class="btn" data-proposal="return">${icon('back')}Devolver</button></div>`:actions?`<p class="small muted">Para aprovar ou devolver, volte à versão atual (v${last+1}).</p>`:'');
 }
+// The user story as one sentence, as the backend writes it in the card (core.UserStory.Text).
+function userStory(s){
+  if(!s||!s.who?.trim()||!s.what?.trim()||!s.why?.trim())return '';
+  const part=(t,lead)=>{t=t.trim();if(t.length>lead.length&&t.slice(0,lead.length).toLowerCase()===lead&&t[lead.length]===' ')t=t.slice(lead.length).trim();return t.replace(/[.,;: ]+$/,'')};
+  return `Como ${part(s.who,'como')}, quero ${part(s.what,'quero')}, para ${part(s.why,'para')}.`;
+}
+// The refinement written to the card of the demand when its proposal is approved (decision 38):
+// written, pending, or failed with a new attempt for whoever operates demands.
+function cardRefinementState(d){
+  const r=d.card_refinement;
+  if(!r)return '';
+  const pending=[!r.description?.written_at&&'descrição',!r.criteria?.written_at&&'critérios de aceite',!r.tag?.written_at&&'tag '+(r.tag?.name||'')].filter(Boolean);
+  if(!pending.length)return `<p class="small">Refinamento escrito no card ${esc(r.card)} do Azure DevOps (história do usuário, requisitos e produtos impactados na descrição; critérios de aceite no campo deles; tag ${esc(r.tag.name)}).</p>`;
+  if(d.status==='cancelled')return `<p class="small muted">Demanda cancelada: o refinamento não foi escrito por inteiro no card ${esc(r.card)} (faltou: ${esc(pending.join(', '))}) e não será mais.</p>`;
+  if(!r.error)return `<p class="small muted">Refinamento pendente no card ${esc(r.card)} do Azure DevOps (${esc(pending.join(', '))}): sai em alguns segundos, enquanto a escrita no Azure DevOps estiver ligada no produto.</p>`;
+  return `<div class="banner error">O refinamento não foi escrito no card ${esc(r.card)} (falta: ${esc(pending.join(', '))}): ${esc(sentence(r.error))}${r.next_at?` Nova tentativa automática a partir de ${date(r.next_at)}.`:''}${can('demands.operate')?` <button type="button" class="btn small" data-card-refinement="${esc(d.id)}">Tentar de novo</button>`:''}</div>`;
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest?.('[data-card-refinement]');if(!b)return;
+  b.disabled=true;
+  try{await send('/demands/'+encodeURIComponent(b.dataset.cardRefinement)+'/card-refinement',{});toast('Nova tentativa pedida: o refinamento sai para o card em alguns segundos.')}catch(err){toast(err.message);b.disabled=false}
+});
 const proposalPill=d=>d.proposal?.approved_at?'APROVADA':d.status==='awaiting_approval'?'AGUARDANDO APROVAÇÃO':'EM REVISÃO';
 function proposalPanel(d){
   const anchor=$('.detail-grid > div > section');if(!anchor||!d.proposal)return;
@@ -744,7 +787,7 @@ function checkRow(c={}){
   return `<div class="check-row"><div class="form-grid">${field('Nome','check_name',c.name||'','','text')}${select('Tipo','check_kind',[['unit','Testes unitários'],['api','API'],['browser','Navegação'],['build','Build'],['integration','Integração']],c.kind||'unit')}</div>${area('Comando no container','check_command',c.command||'','Ex.: npm ci && npm test')}${field('Só quando a demanda alterar (opcional)','check_paths',(c.paths||[]).join(', '),'Padrões separados por vírgula, ex.: source/**, **/*.pas. Vazio: sempre roda','text')}<div class="check-row-footer"><label>Tempo limite (s) <input type="number" name="check_timeout" min="1" max="7200" value="${c.timeout_seconds||600}"></label><button type="button" class="btn text small" data-remove-check>Remover</button></div></div>`;
 }
 // States that send a notice (core.NoticeKinds), in business language.
-const noticeStates=[['awaiting_approval','Proposta aguardando aprovação'],['rule_blocked','Bloqueada: muda regra de negócio'],['link_pending','Aguardando decisão sobre demanda ligada'],['preexisting_pending','Aguardando decisão sobre problema preexistente'],['cycle_limit','Limite de ciclos ou impasse entre etapas'],['error','Falha'],['pr_open','PR/MR aberto aguardando merge']];
+const noticeStates=[['awaiting_approval','Proposta aguardando aprovação'],['rule_blocked','Bloqueada: muda regra de negócio'],['link_pending','Aguardando decisão sobre demanda ligada'],['preexisting_pending','Aguardando decisão sobre problema preexistente'],['cycle_limit','Limite de ciclos ou impasse entre etapas'],['error','Falha'],['pr_open','PR/MR aberto aguardando merge'],['triage_ready','Triagem: card aguardando decisão'],['triage_failed','Triagem de card falhou']];
 // A registered variable keeps its name; its value is never sent back, only replaced.
 function envRow(name=''){
   return `<div class="env-row"><div class="form-grid"><label class="field"><span>Nome da variável</span><input name="env_name" value="${esc(name)}" placeholder="Ex.: ERP_SENHA_BANCO" ${name?'readonly':''} autocomplete="off"></label><label class="field"><span>${name?'Novo valor (vazio mantém o atual)':'Valor'}</span><input type="password" name="env_value" autocomplete="new-password" placeholder="${name?'••••••••':'Valor secreto'}"></label></div><div class="check-row-footer"><span class="small muted">${name?'Valor guardado no cofre':''}</span><button type="button" class="btn text small" data-remove-env>Remover</button></div></div>`;
@@ -789,7 +832,8 @@ function productForm(p={}){
     `<div id="checks">${(p.checks||[{name:'Testes unitários',kind:'unit',command:'',timeout_seconds:600}]).map(checkRow).join('')}</div><button type="button" id="add-check" class="btn small">${icon('plus')}Adicionar verificação</button>`+
     '<div class="form-section"><h3>Ambiente de teste (segredos)</h3></div><div class="form-hint">Variáveis entregues às etapas e às verificações deste produto, como senhas de bancos e sistemas de teste. Os valores ficam no cofre e nunca são exibidos; os agentes recebem só os nomes e a descrição do arquivo <code>.praxis/ambiente-teste.env</code> do repositório. Valores com até 4 caracteres não são mascarados nos registros.</div>'+
     `<div id="env-rows">${(p.test_env||[]).map(n=>envRow(n)).join('')}</div><button type="button" id="add-env" class="btn small">${icon('plus')}Adicionar variável</button>`+
-    '<div class="form-section"><h3>Avisos no Google Chat</h3></div><div class="form-hint">Quando uma demanda passa a esperar um humano, o controlador avisa um espaço do Google Chat pelo webhook de entrada. A URL contém a chave do espaço: fica no cofre e nunca é exibida. Sem webhook próprio, vale o da instalação (<code>PRAXIS_NOTIFY_WEBHOOK</code>), se houver. Situações calculadas só no quadro, como falta de conta disponível ou produto inativo, não geram aviso.</div>'+
+    triageFields(p)+
+    '<div class="form-section"><h3>Avisos no Google Chat</h3></div><div class="form-hint">Quando uma demanda passa a esperar um humano, o controlador avisa um espaço do Google Chat pelo webhook de entrada. A URL contém a chave do espaço: fica no cofre e nunca é exibida. Sem webhook próprio, vale o da instalação (<code>PRAXIS_NOTIFY_WEBHOOK</code>), se houver. Situações calculadas só no quadro, como falta de conta disponível ou produto inativo, não geram aviso. Os avisos da triagem de cards vão agrupados: uma mensagem por produto ao fim de cada rodada de triagens (no máximo uma hora depois da primeira pendente), com número, título e score de cada card.</div>'+
     field(p.notify_webhook_id?'Novo webhook (vazio mantém o atual)':'Webhook de entrada do espaço (opcional)','notify_webhook','',p.notify_webhook_id?'••••••••':'https://chat.googleapis.com/v1/spaces/…','password')+
     (p.notify_webhook_id?'<label class="checkbox-label"><input type="checkbox" name="notify_webhook_remove">Remover o webhook deste produto</label>':'')+
     '<label class="field"><span>Estados que avisam</span></label><div class="role-checks">'+noticeStates.map(([k,l])=>`<label class="checkbox-label"><input type="checkbox" name="notify_state" value="${k}" ${!p.notify_states?.length||p.notify_states.includes(k)?'checked':''}>${l}</label>`).join('')+'</div>'+
@@ -806,7 +850,8 @@ function productForm(p={}){
     // A reference-only product needs no checks: the empty suggested row is not sent.
     if(data.reference_only)data.checks=data.checks.filter(c=>c.command.trim());
     data.sources=$$('.source-row',form).map(row=>{const use=$('[name=source_use]',row).value;return {product_id:$('[name=source_product]',row).value,use,mode:$('[name=source_mode]',row).value,path:use==='build'?$('[name=source_path]',row).value.trim():'',branch:$('[name=source_branch]',row).value.trim(),purpose:$('[name=source_purpose]',row).value.trim(),paths:$('[name=source_paths]',row).value.split(',').map(x=>x.trim()).filter(Boolean)}}).filter(s=>s.product_id||s.purpose);
-    for(const k of Object.keys(data))if(k.startsWith('route_')||k.startsWith('check_')||k.startsWith('env_')||k.startsWith('source_'))delete data[k];
+    for(const k of Object.keys(data))if(k.startsWith('route_')||k.startsWith('check_')||k.startsWith('env_')||k.startsWith('source_')||k.startsWith('crit_')||k.startsWith('triage_'))delete data[k];
+    const triage=triageData(fd,form);if(triage)data.triage=triage;
     // The complete list of names goes every time; values only when typed (write-only).
     data.test_env=[];data.test_env_values={};
     for(const row of $$('.env-row',form)){const name=$('[name=env_name]',row).value.trim(),value=$('[name=env_value]',row).value;if(!name)continue;data.test_env.push(name);if(value)data.test_env_values[name]=value;}
@@ -824,6 +869,8 @@ function productForm(p={}){
   $('#add-env').onclick=()=>{$('#env-rows').insertAdjacentHTML('beforeend',envRow());bindEnv()};bindEnv();
   const bindSources=()=>{$$('[data-remove-source]',modal).forEach(b=>b.onclick=()=>b.closest('.source-row').remove());$$('.source-row',modal).forEach(row=>{$('[name=source_use]',row).onchange=()=>syncSourceRow(row);syncSourceRow(row)})};
   $('#add-source').onclick=()=>{$('#sources').insertAdjacentHTML('beforeend',sourceRow({},p.id));bindSources()};bindSources();
+  const bindCriteria=()=>{$$('[data-remove-criterion]',modal).forEach(b=>b.onclick=()=>b.closest('.criterion-row').remove());$$('.criterion-row',modal).forEach(row=>{$('[name=crit_source]',row).onchange=$('[name=crit_scale]',row).onchange=()=>syncCriterionRow(row);syncCriterionRow(row)})};
+  $('#add-criterion').onclick=()=>{$('#criteria').insertAdjacentHTML('beforeend',criterionRow());bindCriteria()};bindCriteria();
   if(p.id)$('[name=repo_url]',modal).readOnly=true;
   const test=$('#notify-test');
   if(test)test.onclick=async()=>{const out=$('#notify-test-result');test.disabled=true;out.textContent='Enviando…';
@@ -936,7 +983,7 @@ const humanWait=c=>['awaiting_approval','rule_blocked','link_pending','preexisti
 const attentionTone=c=>humanWait(c)?'approval':'attention';
 const boardCache={};
 function boardTags(c){
-  return kindTag(c.kind)+(c.priority?`<span class="tag priority">${icon('flag')}Prioridade</span>`:'')+(c.paused?`<span class="tag paused">${icon('pause')}Pausada</span>`:'')+(c.attention?`<span class="tag ${attentionTone(c)}">${icon(c.attention.kind==='awaiting_approval'?'clock':c.attention.kind==='rule_blocked'?'shield':c.attention.kind==='link_pending'?'layers':c.attention.kind==='preexisting_pending'?'shield':'alert')}${esc(attentionNames[c.attention.kind]||'Atenção')}</span>`:'')+linkTags(c);
+  return kindTag(c.kind)+(c.priority?`<span class="tag priority">${icon('flag')}Prioridade</span>`:'')+(c.score?`<span class="tag score" title="Score da triagem: ordena a fila entre demandas da mesma prioridade">Score ${scoreText(c.score)}</span>`:'')+(c.paused?`<span class="tag paused">${icon('pause')}Pausada</span>`:'')+(c.attention?`<span class="tag ${attentionTone(c)}">${icon(c.attention.kind==='awaiting_approval'?'clock':c.attention.kind==='rule_blocked'?'shield':c.attention.kind==='link_pending'?'layers':c.attention.kind==='preexisting_pending'?'shield':'alert')}${esc(attentionNames[c.attention.kind]||'Atenção')}</span>`:'')+linkTags(c);
 }
 function holderLine(c){
   const h=c.holder;
@@ -951,7 +998,7 @@ function holderLine(c){
 }
 function boardCard(c){
   const steps=c.steps.length?`<ul class="kc-steps">${c.steps.map(s=>`<li><span>${esc(shortStage[s.stage]||s.stage)}</span>${esc(s.agents.join(', ')||'—')}</li>`).join('')}</ul>`:'';
-  return `<article class="kcard${c.attention?' '+attentionTone(c):''}${c.priority?' priority':''}${c.paused?' paused':''}" role="button" tabindex="0" data-card="${esc(c.id)}" aria-label="Abrir ${esc(c.title)}">${c.kind||c.priority||c.paused||c.attention||c.link||c.waiting_link?`<div class="kc-tags">${boardTags(c)}</div>`:''}<h3>${esc(c.title)}</h3><div class="kc-meta">${esc(c.product)} · Ciclo ${esc(c.iteration)}/${esc(c.max_iterations)}${c.attachment?` · <span class="kc-att" title="Anexo: ${esc(c.attachment.name)}">${icon('clip')}anexo</span>`:''}</div>${holderLine(c)}${c.attention?`<p class="kc-reason ${attentionTone(c)}">${esc(c.attention.reason)}</p>`:''}${steps}</article>`;
+  return `<article class="kcard${c.attention?' '+attentionTone(c):''}${c.priority?' priority':''}${c.paused?' paused':''}" role="button" tabindex="0" data-card="${esc(c.id)}" aria-label="Abrir ${esc(c.title)}">${c.kind||c.priority||c.paused||c.score||c.attention||c.link||c.waiting_link?`<div class="kc-tags">${boardTags(c)}</div>`:''}<h3>${esc(c.title)}</h3><div class="kc-meta">${esc(c.product)} · Ciclo ${esc(c.iteration)}/${esc(c.max_iterations)}${c.attachment?` · <span class="kc-att" title="Anexo: ${esc(c.attachment.name)}">${icon('clip')}anexo</span>`:''}</div>${holderLine(c)}${c.attention?`<p class="kc-reason ${attentionTone(c)}">${esc(c.attention.reason)}</p>`:''}${steps}</article>`;
 }
 function boardView(){
   $('#content').innerHTML=head('Quadro','Cada demanda na etapa em que está agora. O time move os cards; aqui você acompanha, prioriza, pausa e libera.',demandButtons())+
@@ -986,8 +1033,8 @@ function drawBoard(){
   if(focused&&!document.activeElement?.closest?.('[data-card]'))$(`[data-card="${CSS.escape(focused)}"]`,root)?.focus({preventScroll:true});
   tick();
 }
-const eventTitles={awaiting_approval:'Proposta aguardando aprovação',preexisting_pending:'Aguardando decisão sobre problema preexistente',preexisting_decided:'Problemas preexistentes decididos',preexisting:'Parecer com problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',link_pending:'Aguardando decisão sobre demanda ligada',link_created:'Demanda ligada criada',link_skipped:'Seguiu sem a demanda ligada',link_followed:'Fonte no commit da demanda ligada',link_cancelled:'Demanda ligada cancelada',link_ignored:'Declaração de demanda ligada ignorada',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta',ref:'ID do card preenchido',guided:'Orientação humana e retomada',moved:'Card movido por um humano',closed:'Concluída sem PR'};
-const eventIcons={preexisting_pending:'shield',preexisting_decided:'check',preexisting:'info',link_pending:'layers',link_created:'layers',link_skipped:'layers',link_followed:'layers',link_cancelled:'alert',link_ignored:'info',guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message',ref:'branch',guided:'message',moved:'team',closed:'check'};
+const eventTitles={awaiting_approval:'Proposta aguardando aprovação',preexisting_pending:'Aguardando decisão sobre problema preexistente',preexisting_decided:'Problemas preexistentes decididos',preexisting:'Parecer com problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',link_pending:'Aguardando decisão sobre demanda ligada',link_created:'Demanda ligada criada',link_skipped:'Seguiu sem a demanda ligada',link_followed:'Fonte no commit da demanda ligada',card_linked:'PR vinculado ao card',card_link_failed:'PR não vinculado ao card',card_link_retry:'Nova tentativa de vínculo com o card',card_refined:'Refinamento escrito no card',card_refine_failed:'Refinamento não escrito no card',card_refine_retry:'Nova tentativa de escrever o refinamento',triage_returned:'Card de volta à triagem',link_cancelled:'Demanda ligada cancelada',link_ignored:'Declaração de demanda ligada ignorada',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta',ref:'ID do card preenchido',guided:'Orientação humana e retomada',moved:'Card movido por um humano',closed:'Concluída sem PR'};
+const eventIcons={preexisting_pending:'shield',preexisting_decided:'check',preexisting:'info',link_pending:'layers',link_created:'layers',link_skipped:'layers',link_followed:'layers',card_linked:'branch',card_link_failed:'info',card_link_retry:'branch',card_refined:'edit',card_refine_failed:'info',card_refine_retry:'edit',triage_returned:'back',link_cancelled:'alert',link_ignored:'info',guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message',ref:'branch',guided:'message',moved:'team',closed:'check'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 function eventItem(e){
   let text=esc(e.message),tone=['error','cycle_limit','impasse'].includes(e.kind)?'failed':['rework','vm_retry','awaiting_approval','rule_blocked','link_pending','preexisting_pending','link_cancelled','rule_flag','notice_failed'].includes(e.kind)?'warn':'';
@@ -1039,7 +1086,7 @@ async function refreshCard(){
   const html=(c.attention?`<div class="banner ${attentionTone(c)==='attention'?'error':''}"><strong>${esc(attentionNames[c.attention.kind]||'Atenção')}.</strong> ${esc(c.attention.reason)}</div>`:c.note?`<div class="banner">${esc(c.note)}</div>`:'')+
     (c.pr_url?`<div class="banner success">PR/MR aberto: <a href="${esc(safeURL(c.pr_url))}" target="_blank" rel="noopener noreferrer">${esc(c.pr_url)}</a>. A aprovação e o merge continuam no provedor.</div>`:'')+
     `<div class="card-facts"><div><span>Coluna</span><strong>${esc(col)}</strong></div><div><span>Ciclo</span><strong>${esc(c.iteration)} de ${esc(c.max_iterations)}</strong></div><div><span>Solicitado por</span><strong>${esc(c.requested_by||'—')}</strong></div><div><span>Recebida em</span><strong>${esc(date(c.created_at))}</strong></div></div>`+
-    `<div class="card-now">${holderLine(c)}${c.kind||c.priority||c.paused?`<div class="kc-tags">${boardTags({...c,attention:null})}</div>`:''}</div>`+
+    `<div class="card-now">${holderLine(c)}${c.kind||c.priority||c.paused||c.score?`<div class="kc-tags">${boardTags({...c,attention:null})}</div>`:''}</div>`+
     (acts?`<div class="actions card-actions">${acts}</div>`:'')+
     `<h3 class="card-section">Pedido${c.column==='backlog'?' <span class="pill">EDITÁVEL NO BACKLOG</span>':' <span class="pill">PRESERVADO</span>'}</h3><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados.')}</div>${requestKind(d)}`+
     (hasRule(d)?`<h3 class="card-section">Regra de negócio <span class="pill">${rulePill(d)}</span></h3>${ruleBlock(d,can('demands.decide')&&c.actions.includes('accept_rule'))}`:'')+
@@ -1079,7 +1126,7 @@ async function cardAction(c,d,act,button){
 function editDemandForm(d){
   formDialog('Editar pedido','Possível somente enquanto a demanda está no Backlog. A alteração fica registrada na linha do tempo.',
     kindFields(d.kind||'',!!d.visual_proposal)+
-    (d.external?'':refField(d.ref||''))+
+    (d.external&&!d.linked_from?'':refField(d.ref||''))+
     field('Título','title',d.title)+area('O que precisa mudar?','description',d.description)+area('Critérios de aceite (requisitos adicionais, regras de teste, escopo)','acceptance',d.acceptance)+
     mentionBox+
     '<details open><summary>Preferência de harness por etapa</summary>'+routingFields(d.stage_harness)+'</details>',
@@ -1359,13 +1406,183 @@ function agentCard(a){
   const open=a.run_id?` role="button" tabindex="0" data-run="${esc(a.run_id)}" aria-label="Abrir a atividade de ${esc(a.name)}"`:'';
   const rest=a.state==='paused'?`Pausa por limite de uso até ${esc(clock(a.cooldown_until))}.`:a.state==='disabled'?'Conta inativa no cadastro.':`Pronto para: ${(a.roles||[]).map(r=>stageNames[r]).join(', ')}.`;
   return `<article class="team-card ${esc(a.state)}"${open}><div class="team-top"><span class="team-avatar ${esc(a.harness)}">${esc(initials(a.name))}</span><div class="team-who"><strong>${esc(a.name)}</strong><span>${esc(harnessNames[a.harness]||a.harness)} · ${esc(a.model||'modelo padrão')}</span></div><span class="team-state"><i class="live-dot"></i>${label}</span></div>`+
-    (busy?`<div class="team-demand">${esc(a.demand?.title||'Demanda')}</div><div class="team-meta">${esc(stageNames[a.stage]||a.stage||'')} · ${esc(a.demand?.product||'')} · há <span data-since="${esc(a.started_at)}"></span></div>${subs}<div class="team-action ${esc(last?.kind||'')} ${last?.state==='started'?'running':''}"><span class="act-icon">${icon(last?.name==='Agent'?'team':kindIcons[last?.kind]||'clock')}</span><p>${esc(action)}</p>${a.last&&!gate?`<time data-ago="${esc(a.last.ts)}"></time>`:''}</div>${screenButton(a.screen,`${a.name} · ${gate?`verificação “${gate.name}”`:stageNames[a.stage]||a.stage||''} · ${a.demand?.title||''}`)}${a.run_id?'<span class="team-open">Acompanhar ao vivo →</span>':''}`
+    (busy?`<div class="team-demand">${esc(a.demand?.title||'Demanda')}</div><div class="team-meta">${esc(stageLabel(a.stage))} · ${esc(a.demand?.product||'')} · há <span data-since="${esc(a.started_at)}"></span></div>${subs}<div class="team-action ${esc(last?.kind||'')} ${last?.state==='started'?'running':''}"><span class="act-icon">${icon(last?.name==='Agent'?'team':kindIcons[last?.kind]||'clock')}</span><p>${esc(action)}</p>${a.last&&!gate?`<time data-ago="${esc(a.last.ts)}"></time>`:''}</div>${screenButton(a.screen,`${a.name} · ${gate?`verificação “${gate.name}”`:stageLabel(a.stage)} · ${a.demand?.title||''}`)}${a.run_id?'<span class="team-open">Acompanhar ao vivo →</span>':''}`
       :`<p class="team-rest">${rest}</p>${a.note&&a.state!=='idle'?`<p class="team-rest muted">${esc(a.note)}</p>`:''}`)+`</article>`;
 }
 function gateCard(g){
   return `<article class="team-card gate"><div class="team-top"><span class="team-avatar gate">${icon('shield')}</span><div class="team-who"><strong>${esc(g.name)}</strong><span>${esc(kindNames[g.kind]||g.kind)} · ${esc(g.demand?.title||'')}</span></div><span class="team-state"><i class="live-dot"></i>há <span data-since="${esc(g.started_at)}"></span></span></div><pre class="gate-lines">${esc((g.lines||[]).join('\n')||'Aguardando a saída do comando…')}</pre>${screenButton(g.screen,`Verificação “${g.name}” · ${g.demand?.title||''}`)}</article>`;
 }
 function liveGateFor(demandID){const g=live.team?.gates.find(x=>x.demand_id===demandID);return g?`<div class="detail-label">Verificação automática em andamento</div><div class="live-gate">${gateCard(g)}</div>`:'';}
+// Triage of the cards of the boards (decision 36): what the controller captured from the board of
+// each product and an agent triaged. The score only orders: approving (the card becomes a demand)
+// and rejecting are human. With the write back of the product on, the controller writes the
+// decision and the order to the card afterwards (decision 37); here one sees it and asks it again.
+const intakeStatus={new:'Na fila da triagem',running:'Em triagem',triaged:'Aguardando decisão',failed:'Triagem falhou',approved:'Aprovado',rejected:'Rejeitado'};
+const altNames={no:'Sem alternativa',partial:'Alternativa parcial',yes:'Já existe alternativa'};
+const triageOn=p=>p.triage===true||!!p.triage?.enabled;
+const scoreText=n=>Number(n||0).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});
+const gradePoints=g=>g.weight*((g.inverse?6-g.grade:g.grade)-1)/4;
+const intakeBadge=i=>`<span class="badge intake-${esc(i.status)}">${esc(intakeStatus[i.status]||i.status)}</span>`;
+const altTag=t=>`<span class="tag alt-${esc(t.alternative.exists)}">${esc(altNames[t.alternative.exists]||t.alternative.exists)}</span>`;
+// Quartile of each triaged card among the triaged cards of its product: information for whoever
+// decides, never a cut. With fewer than four cards there is no quartile.
+function quartiles(list){
+  const by={},out={};
+  for(const i of list)if(i.triage)(by[i.product_id]??=[]).push(i);
+  for(const g of Object.values(by)){
+    if(g.length<4)continue;
+    g.sort((a,b)=>b.triage.score-a.triage.score);
+    // Cards with the same score share the quartile of the first of them.
+    g.forEach((i,n)=>{out[i.id]=n&&g[n-1].triage.score===i.triage.score?out[g[n-1].id]:Math.floor(n*4/g.length)+1});
+  }
+  return out;
+}
+function intakeCardCell(i){
+  return `<td><a class="demand-title" href="#/triage" data-intake="${esc(i.id)}">${esc(i.card.title)}</a><div class="demand-meta">Card ${i.card.id}${i.card.type?' · '+esc(i.card.type):''}${i.card.state?' · '+esc(i.card.state):''}${i.stale?` · <span class="tag approval">${i.ungraded?.length?'Critério novo: nova triagem na fila':'Nova triagem na fila'}</span>`:''}${i.returned?' · <span class="tag attention">Voltou: demanda cancelada</span>':''}${i.write?.error?' · <span class="tag attention">Erro ao escrever no card</span>':''}</div></td>`;
+}
+function triageView(){
+  const t=state.triage||{intakes:[],products:[]},q=quartiles(t.intakes);
+  const list=t.intakes.filter(i=>!state.triageProduct||i.product_id===state.triageProduct);
+  const of=(...s)=>list.filter(i=>s.includes(i.status));
+  const waiting=of('triaged'),queue=of('running','new'),failed=of('failed'),decided=of('approved','rejected');
+  const boards=t.products.map(p=>{const c=p.capture;
+    return `<div class="triage-board"><div><strong>${esc(p.name)}</strong><span class="small muted">${c?(c.error?`<span class="triage-error">A última leitura do quadro falhou: ${esc(c.error)}</span>`:`Quadro lido <span data-ago="${esc(c.at)}"></span> · ${c.listed} card(s) no filtro${c.truncated?' (o filtro devolve mais cards do que o limite de uma leitura)':''}`):'Quadro ainda não lido nesta execução do controlador'} · até ${p.daily_limit} triagens por dia · ${p.write?'escreve as decisões e a ordem no Azure DevOps':'modo sombra: nada é escrito no Azure DevOps'}</span></div>${can('demands.operate')?`<button class="btn small" data-capture="${esc(p.id)}">Ler quadro agora</button>`:''}</div>`}).join('');
+  const waitingRows=waiting.map(i=>`<tr><td class="nowrap"><strong class="score">${scoreText(i.triage.score)}</strong>${q[i.id]?`<div class="demand-meta">${q[i.id]}º quartil</div>`:''}</td>${intakeCardCell(i)}<td>${esc(i.product_name)}</td><td>${altTag(i.triage)}</td><td><div class="chips triage-grades">${i.triage.grades.map(g=>`<span class="chip" title="${esc(g.name)}: peso ${g.weight}%${g.inverse?', invertido':''}${g.defaulted?', valor padrão (campo vazio no card)':''}">${esc(g.name)} ${g.grade}${g.defaulted?'*':''}</span>`).join('')}</div></td><td class="muted small nowrap">${date(i.triage.at)}</td></tr>`).join('');
+  const section=(title,note,body,count)=>`<section class="panel"><div class="panel-head"><div><h2>${title}</h2><p class="small muted">${note}</p></div><span class="chip">${count}</span></div>${body}</section>`;
+  const plain=(rows,cols)=>`<div class="table-wrap"><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  $('#content').innerHTML=head('Triagem','Cards do quadro de produto, analisados contra o código. O score ordena; aprovar ou rejeitar é decisão sua.',t.products.length>1?`<select id="triage-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${t.products.map(p=>`<option value="${esc(p.id)}" ${state.triageProduct===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`:'')+
+    (t.products.length?`<section class="panel triage-boards">${boards}</section>`:`<div class="banner">Nenhum produto com a triagem ligada. ${can('products.manage')?'Ligue em Produtos, no cadastro do produto, seção “Triagem de cards”.':'Peça a quem administra os produtos para ligar a triagem no cadastro.'}</div>`)+
+    section('Aguardando decisão','Do maior para o menor score. Os pesos são os do cadastro de cada produto, então o score só se compara dentro do mesmo produto. O asterisco marca nota calculada com o valor padrão, porque o campo está vazio no card.',waiting.length?plain(waitingRows,['Score','Card','Produto','Alternativa','Notas (1 a 5)','Triado em']):'<div class="empty"><p>Nenhum card esperando decisão.</p></div>',waiting.length)+
+    (queue.length?section('Na fila da triagem','Um card por vez, em uma vaga que nenhuma demanda ocupou.',plain(queue.map(i=>`<tr>${intakeCardCell(i)}<td>${esc(i.product_name)}</td><td>${intakeBadge(i)}</td><td class="muted small nowrap">${date(i.queued_at)}</td></tr>`).join(''),['Card','Produto','Situação','Na fila desde']),queue.length):'')+
+    (failed.length?section('Triagem falhou','Peça outra triagem ou decida sem ela.',plain(failed.map(i=>`<tr>${intakeCardCell(i)}<td>${esc(i.product_name)}</td><td class="small">${esc(i.error||'')}</td></tr>`).join(''),['Card','Produto','Erro']),failed.length):'')+
+    (decided.length?`<section class="panel"><div class="panel-head"><div><h2>Decididos</h2><p class="small muted">Aprovados viraram demanda; rejeitados guardam a justificativa.</p></div><button class="btn small" id="triage-decided">${state.triageDecided?'Ocultar':'Mostrar'} (${decided.length})</button></div>${state.triageDecided?plain(decided.map(i=>`<tr>${intakeCardCell(i)}<td>${esc(i.product_name)}</td><td>${intakeBadge(i)}${i.demand_id?` <a class="small" href="#/demands/${esc(i.demand_id)}">abrir demanda</a>`:''}</td><td class="nowrap">${i.triage?scoreText(i.triage.score):'—'}</td><td class="small">${esc(i.decision?.by||'')}<div class="demand-meta">${date(i.decision?.at)}</div></td></tr>`).join(''),['Card','Produto','Decisão','Score','Por']):''}</section>`:'');
+  if($('#triage-product'))$('#triage-product').onchange=e=>{state.triageProduct=e.target.value;triageView()};
+  if($('#triage-decided'))$('#triage-decided').onclick=()=>{state.triageDecided=!state.triageDecided;triageView()};
+  $$('[data-intake]').forEach(a=>a.onclick=e=>{e.preventDefault();openIntake(a.dataset.intake)});
+  $$('[data-capture]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Lendo…';
+    try{const r=await send('/products/'+encodeURIComponent(b.dataset.capture)+'/triage/capture',{});toast(`Quadro lido: ${r.listed} card(s), ${r.created} novo(s), ${r.updated} atualizado(s).`)}catch(err){toast(err.message)}
+    await refresh()});
+  tick();
+}
+// One card in triage, whole: the opinion of the agent, the grades, the text captured and the history.
+async function openIntake(id){
+  let data;try{data=await request('/intakes/'+encodeURIComponent(id))}catch(err){toast(err.message);return}
+  const {intake:i,events,runs,writing}=data,t=i.triage,c=i.card,a=t?.alternative,decided=['approved','rejected'].includes(i.status),idle=i.status!=='running';
+  const q=t?quartiles(state.triage?.intakes||[])[i.id]:0;
+  const block=(title,body)=>body?`<div class="rule-title">${title}</div>${body}`:'';
+  const gradeRows=(t?.grades||[]).map(g=>`<tr><td><strong>${esc(g.name)}</strong><div class="demand-meta">${g.source==='field'?'campo do card':'agente'}${g.inverse?' · invertido':''}</div></td><td class="nowrap">${g.weight}%</td><td class="nowrap">${g.grade}</td><td class="nowrap">${scoreText(gradePoints(g))}</td><td class="small">${g.source==='field'?`${esc(g.field)} = ${esc(g.value)}${g.defaulted?' (valor padrão: campo vazio no card)':''}`:esc(g.reason||'')}${g.changed_by?`<div class="demand-meta">Nota alterada por ${esc(g.changed_by)}</div>`:''}</td></tr>`).join('');
+  const actions=[
+    can('demands.decide')&&!decided&&idle?'<button class="btn primary" type="button" data-intake-act="approve">Aprovar: vira demanda</button><button class="btn danger" type="button" data-intake-act="reject">Rejeitar</button>':'',
+    can('demands.decide')&&i.status==='triaged'?'<button class="btn" type="button" data-intake-act="grades">Alterar notas</button>':'',
+    can('demands.operate')&&['triaged','failed','rejected'].includes(i.status)?`<button class="btn" type="button" data-intake-act="retriage">${i.status==='rejected'?'Reabrir e triar de novo':'Triar de novo'}</button>`:'',
+    can('demands.operate')&&writing&&i.write?.error?'<button class="btn" type="button" data-intake-act="write">Tentar escrever no card de novo</button>':''].join('');
+  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Card ${c.id}: ${esc(c.title)}</h2><p>${esc(i.product_name)}${c.type?' · '+esc(c.type):''}${c.state?' · '+esc(c.state):''} · ${intakeBadge(i)}${c.url?` · <a href="${esc(safeURL(c.url))}" target="_blank" rel="noopener noreferrer">abrir no Azure DevOps</a>`:''}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body intake-body">`+
+    (i.error?`<div class="banner error">${esc(i.error)}</div>`:'')+
+    (i.stale?`<div class="banner">${i.ungraded?.length?`Os critérios da triagem mudaram no cadastro do produto e o parecer abaixo não tem nota para ${esc(i.ungraded.join(', '))}. O score abaixo é o dos critérios anteriores; uma nova triagem está na fila.`:t?'O card mudou no quadro, ou alguém pediu outra triagem, depois do parecer abaixo. Uma nova triagem está na fila.':'Uma nova triagem está na fila.'}</div>`:'')+
+    (i.returned?`<div class="banner">Este card voltou para a triagem: a demanda <a href="#/demands/${esc(i.returned.demand_id)}" data-dismiss>${esc(i.returned.demand_id)}</a>${i.returned.approval?`, criada pela aprovação de ${esc(i.returned.approval.by)} em ${date(i.returned.approval.at)},`:''} foi cancelada por ${esc(i.returned.cancelled_by)} em ${date(i.returned.cancelled_at)}. ${t&&i.status==='triaged'?'O parecer abaixo é o que ele já tinha; aprove ou rejeite de novo.':'Ele aguarda uma triagem.'} O que o Praxis já escreveu no card do Azure DevOps (comentário da aprovação, refinamento, tag Refinado_Praxis) continua lá.</div>`:'')+
+    (i.decision?`<div class="banner ${i.decision.approved?'success':''}">${i.decision.approved?'Aprovado':'Rejeitado'} por ${esc(i.decision.by)} em ${date(i.decision.at)}.${i.decision.text?' '+esc(i.decision.text):''}${i.demand_id?` <a href="#/demands/${esc(i.demand_id)}" data-dismiss>Abrir a demanda</a>`:''}</div>`:'')+
+    (t?`<div class="score-box"><strong>${scoreText(t.score)}</strong><span>de 100${q?` · ${q}º quartil entre os cards triados deste produto`:''}<br>Triado em ${date(t.at)}${t.commit?` · código no commit <span class="mono">${esc(t.commit.slice(0,12))}</span>`:''}</span></div>`+
+      block('Parecer',`<div class="prose">${esc(t.summary)}</div>`)+
+      block('Alternativa já implementada',`<p>${altTag(t)}</p>`+(a.exists!=='no'?`<ul class="proposal-list"><li><strong>O que é:</strong> ${esc(a.what)}</li><li><strong>Onde fica:</strong> ${esc(a.where)}</li><li><strong>Como usar:</strong> ${esc(a.how)}</li>${a.gaps?`<li><strong>O que não atende:</strong> ${esc(a.gaps)}</li>`:''}</ul>`:''))+
+      block('Notas',`<div class="table-wrap intake-grades"><table><thead><tr><th>Critério</th><th>Peso</th><th>Nota</th><th>Pontos</th><th>Motivo ou valor</th></tr></thead><tbody>${gradeRows}</tbody></table></div>`)+
+      block('Produtos impactados',t.impacted?.length?`<ul class="proposal-list">${t.impacted.map(x=>`<li><span class="mono">${esc(x.product)}</span>: ${esc(x.reason)}</li>`).join('')}</ul>`:'')+
+      block('Observações do agente',t.findings?.length?`<ul class="proposal-list">${t.findings.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'')
+      :`<p class="muted">${i.status==='running'?'Um agente está triando este card agora.':'Este card ainda não tem um parecer.'}</p>`)+
+    block('Azure DevOps',cardWriteState(i,writing))+
+    `<details class="intake-text"><summary>Texto do card capturado do quadro</summary>${c.description?`<div class="rule-title">Descrição</div><div class="prose">${esc(c.description)}</div>`:'<p class="muted small">O card não tem descrição.</p>'}${c.acceptance?`<div class="rule-title">Critérios de aceite</div><div class="prose">${esc(c.acceptance)}</div>`:''}${Object.keys(c.fields||{}).length?`<div class="rule-title">Campos lidos</div><ul class="proposal-list">${Object.entries(c.fields).map(([k,v])=>`<li><span class="mono">${esc(k)}</span> = ${esc(v)}</li>`).join('')}</ul>`:''}</details>`+
+    (runs.length?block('Triagens',`<ul class="proposal-list">${runs.map(r=>`<li>${date(r.started_at)} · ${esc(r.agent||'conta removida')} (${esc(harnessNames[r.harness]||r.harness)}) · ${esc(statusNames[r.status]||r.status)} <button type="button" class="btn text small" data-intake-run="${esc(r.id)}">ver atividade</button>${r.error?`<div class="demand-meta">${esc(r.error)}</div>`:''}</li>`).join('')}</ul>`):'')+
+    block('Histórico',`<ul class="timeline">${events.map(e=>`<li><p>${esc(e.message)}</p><span class="small muted">${date(e.created_at)}</span></li>`).join('')}</ul>`)+
+    `</div><div class="modal-foot">${actions}<button class="btn" type="button" data-dismiss>Fechar</button></div>`;
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  $$('[data-intake-run]',modal).forEach(b=>b.onclick=()=>openActivity(b.dataset.intakeRun,()=>openIntake(id)));
+  $$('[data-intake-act]',modal).forEach(b=>b.onclick=()=>intakeAction(i,b.dataset.intakeAct,writing));
+  if(!modal.open)modal.showModal();
+}
+// An error of the provider as a sentence, before the next one.
+const sentence=t=>/[.!?]$/.test(String(t||'').trim())?String(t).trim():String(t||'').trim()+'.';
+// What the Praxis writes, or still has to write, in the card of the board (decision 37).
+function cardWriteState(i,writing){
+  const w=i.write,o=w?.order,rows=[];
+  const pending=writing?'pendente':'pendente; a escrita no Azure DevOps está desligada no cadastro do produto';
+  if(w?.comment)rows.push(`<li><strong>Comentário da decisão:</strong> ${w.comment.written_at?'escrito em '+date(w.comment.written_at):w.comment.sent?pending+' (uma tentativa saiu sem confirmação: antes de escrever de novo, o Praxis procura o comentário no card)':pending}<div class="prose small muted">${esc(w.comment.text)}</div></li>`);
+  for(const g of w?.tags||[])rows.push(`<li><strong>Tag ${esc(g.name)}:</strong> ${g.written_at?'escrita em '+date(g.written_at):pending}</li>`);
+  if(o?.moved)rows.push(`<li><strong>Ordem do backlog:</strong> uma pessoa moveu o card (o campo tem ${esc(o.found??'vazio')}, o Praxis tinha gravado ${esc(o.written??'—')}); o Praxis não mexe mais na ordem dele</li>`);
+  else if(o?.written!=null)rows.push(`<li><strong>Ordem do backlog:</strong> <span class="mono">${esc(o.field)}</span> = ${esc(o.written)}, gravada em ${date(o.written_at)} pelo score</li>`);
+  else if(writing&&i.triage)rows.push('<li><strong>Ordem do backlog:</strong> pendente</li>');
+  if(!writing&&!rows.length)return '<p class="muted small">Modo sombra: a escrita no Azure DevOps está desligada no cadastro deste produto, e nada deste card é escrito lá.</p>';
+  return (w?.error?`<div class="banner error">A última tentativa de escrever no card falhou${w.last_at?' em '+date(w.last_at):''}: ${esc(sentence(w.error))}${w.next_at&&writing?` Nova tentativa automática a partir de ${date(w.next_at)}.`:''}</div>`:'')+(rows.length?`<ul class="proposal-list">${rows.join('')}</ul>`:'');
+}
+function intakeAction(i,action,writing){
+  const path='/intakes/'+encodeURIComponent(i.id)+'/',what=`Card ${i.card.id}: ${esc(i.card.title)}`;
+  if(action==='write'){
+    send(path+'write',{}).then(()=>{toast('Nova tentativa pedida: a escrita no card sai em alguns segundos.');openIntake(i.id)}).catch(err=>toast(err.message));
+  }else if(action==='retriage'){
+    formDialog(i.status==='rejected'?'Reabrir e triar de novo':'Triar de novo',what,'<div class="form-hint">O card volta para o fim da fila da triagem. O parecer atual continua visível até o novo chegar.</div>',async()=>{await send(path+'retriage',{});toast('Card na fila da triagem.')},'Pôr na fila');
+  }else if(action==='reject'){
+    formDialog('Rejeitar card',what,area('Justificativa (obrigatória)','text',i.triage?.alternative.exists==='yes'?`Já existe alternativa: ${i.triage.alternative.what}. ${i.triage.alternative.how}`:'','Ex.: já existe alternativa; indique qual e como usar')+(writing?'<div class="form-hint">O card do Azure DevOps recebe a tag Rejeitado_Praxis e um comentário com esta justificativa, a alternativa já existente (quando a triagem achou uma) e o seu nome. O estado do card não muda.</div>':'<div class="form-hint">A escrita no Azure DevOps está desligada neste produto (modo sombra): a rejeição fica registrada só no Praxis.</div>'),async fd=>{await send(path+'reject',{text:String(fd.get('text'))});toast('Card rejeitado.')},'Rejeitar');
+  }else if(action==='approve'){
+    formDialog('Aprovar card',what,(i.triage?'':'<div class="banner">Este card não tem uma triagem concluída: a demanda nasce sem score e fica atrás das que têm.</div>')+kindFields(/bug|erro|defeito/i.test(i.card.type||'')?'bug':'improvement')+
+      '<label class="checkbox-label"><input type="checkbox" name="paused">Criar em espera (não entra na fila até alguém retomar)</label>'+
+      '<label class="checkbox-label"><input type="checkbox" name="priority">Prioridade: atender antes das demandas sem prioridade</label>'+
+      area('Observação (opcional)','text','','Fica no histórico do card')+
+      `<div class="form-hint">O card vira uma demanda do Backlog de ${esc(i.product_name)}, com o texto capturado do quadro, o número do card como ID${i.triage?` e o score ${scoreText(i.triage.score)}, que a ordena na fila entre as demandas da mesma prioridade`:''}.${writing?' O card do Azure DevOps recebe um comentário com o score, as notas e o seu nome; o estado dele não muda.':''} Quando a demanda abrir o PR, ele é vinculado ao card.</div>`,
+      async fd=>{const r=await send(path+'approve',{kind:fd.get('kind'),visual_proposal:fd.has('visual_proposal'),paused:fd.has('paused'),priority:fd.has('priority'),text:String(fd.get('text'))});toast('Card aprovado: demanda criada.');location.hash='#/demands/'+r.demand_id},'Aprovar');
+    bindKind();
+  }else if(action==='grades'){
+    const grades=i.triage.grades.filter(g=>g.source==='agent');
+    formDialog('Alterar notas',what,'<div class="form-hint">Só as notas que o agente propôs mudam aqui. As que vêm de um campo do card (como Alcance e Cluster) mudam no próprio card, e a captura seguinte recalcula o score.</div>'+
+      grades.map(g=>select(`${g.name} (peso ${g.weight}%${g.inverse?', invertido':''})`,'grade_'+g.key,[1,2,3,4,5].map(n=>[String(n),String(n)]),String(g.grade))+(g.reason?`<div class="form-hint">${esc(g.reason)}</div>`:'')).join('')+
+      area('Justificativa (obrigatória)','text','','Por que a nota muda'),
+      async fd=>{const changed=Object.fromEntries(grades.filter(g=>Number(fd.get('grade_'+g.key))!==g.grade).map(g=>[g.key,Number(fd.get('grade_'+g.key))]));
+        if(!Object.keys(changed).length)throw new Error('Nenhuma nota foi alterada.');
+        const r=await send(path+'grades',{grades:changed,text:String(fd.get('text'))});toast('Notas alteradas: score '+scoreText(r.intake.triage.score)+'.')},'Salvar notas');
+  }
+}
+// Criteria of the triage of a product: who gives the grade (the agent or a field of the card) and
+// the weight. The suggested ones are the defaults of the server (core.DefaultCriteria).
+const defaultCriteria=[
+  {key:'impact',name:'Impacto',weight:40,source:'agent',guide:'Quanto o pedido muda o resultado de quem usa: 1 = cosmético ou conveniência; 3 = melhora um fluxo usado com frequência; 5 = destrava uma operação, evita perda financeira ou obrigação legal.'},
+  {key:'reach',name:'Alcance',weight:30,source:'field',field:'Custom.Alcance',scale:'percent',bands:[20,40,60,80],default:'50'},
+  {key:'cluster',name:'Cluster de cliente',weight:20,source:'field',field:'Custom.Cluster_de_cliente',scale:'options',options:{low:1,medium:3,high:5},default:'high'},
+  {key:'effort',name:'Esforço',weight:10,source:'agent',inverse:true,guide:'Tamanho da mudança no código: 1 = localizada, um ponto do sistema; 3 = várias rotinas ou telas de um módulo; 5 = atravessa módulos ou produtos, muda dados ou integrações.'}];
+function criterionRow(c={}){
+  return `<div class="criterion-row check-row"><div class="form-grid">${field('Critério','crit_name',c.name||'','Ex.: Impacto')}${field('Peso (%)','crit_weight',c.weight||'','','number')}</div><div class="form-grid">${field('Identificador','crit_key',c.key||'','Minúsculas, números e _, ex.: impact')}${select('De onde vem a nota','crit_source',[['agent','Do agente, lendo o código'],['field','De um campo do card']],c.source||'agent')}</div>`+
+    `<div class="crit-agent">${area('Régua da nota (vai para o prompt)','crit_guide',c.guide||'','O que é nota 1, 3 e 5 neste critério')}</div>`+
+    `<div class="crit-field"><div class="form-grid">${field('Nome de referência do campo','crit_field',c.field||'','Ex.: Custom.Alcance')}${select('Escala','crit_scale',[['percent','Percentual, de 0 a 100'],['options','Lista de valores']],c.scale||'percent')}</div><div class="form-grid"><div class="crit-bands">${field('Limites das notas 1 a 4','crit_bands',(c.bands||[20,40,60,80]).join(', '),'20, 40, 60, 80')}</div><div class="crit-options">${field('Valores e notas','crit_options',Object.entries(c.options||{}).map(([k,n])=>k+'='+n).join(', '),'low=1, medium=3, high=5')}</div>${field('Valor quando o campo está vazio','crit_default',c.default||'','Ex.: 50')}</div></div>`+
+    `<label class="checkbox-label"><input type="checkbox" name="crit_inverse" ${c.inverse?'checked':''}>Invertido: nota maior dá menos pontos (ex.: esforço)</label><div class="check-row-footer"><span></span><button type="button" class="btn text small" data-remove-criterion>Remover</button></div></div>`;
+}
+function syncCriterionRow(row){
+  const byField=$('[name=crit_source]',row).value==='field',percent=$('[name=crit_scale]',row).value==='percent';
+  $('.crit-agent',row).hidden=byField;$('.crit-field',row).hidden=!byField;$('.crit-bands',row).hidden=!percent;$('.crit-options',row).hidden=percent;
+}
+function triageFields(p){
+  const t=p.triage||{};
+  return '<div class="form-section"><h3>Triagem de cards</h3></div><div class="form-hint">Só para produtos do Azure DevOps. Com a triagem ligada, o controlador lê o quadro abaixo a cada 5 minutos com a credencial deste produto, e um agente com a função de análise lê o código, procura uma alternativa já implementada e propõe as notas. O score (0 a 100) só ordena: aprovar ou rejeitar é de quem tem a permissão de decidir demandas, na página Triagem. O que volta para o Azure DevOps depende da opção “Escrever no Azure DevOps”, abaixo. A régua em texto do produto (o que é impacto alto, o que conta como alternativa) fica em <code>.praxis/triagem.md</code> no repositório.</div>'+
+    `<label class="checkbox-label"><input type="checkbox" name="triage_enabled" ${t.enabled?'checked':''}>Triar os cards do quadro deste produto</label>`+
+    field('Endereço do quadro ou da consulta do produto','triage_filter',t.filter||'','https://dev.azure.com/organizacao/Projeto/_boards/board/t/Time/Backlog%20items?System.State=New')+
+    '<div class="form-hint">Use o quadro do time ou da área deste produto: é o endereço que separa os cards de um produto dos de outro. Cada card pertence ao primeiro produto que o capturar.</div>'+
+    field('Triagens por dia (limite)','triage_daily',t.daily_limit||30,'','number')+
+    `<label class="checkbox-label"><input type="checkbox" name="triage_write" ${t.write?'checked':''}>Escrever no Azure DevOps: a decisão no card, a ordem do backlog pelo score e o refinamento aprovado</label>`+
+    '<div class="form-hint">Desligada, a triagem só lê o quadro (modo sombra). Ligada: o card rejeitado ganha a tag <code>Rejeitado_Praxis</code> e um comentário com a justificativa; o aprovado, um comentário com o score, as notas e quem aprovou; o estado do card nunca muda. O card pontuado recebe no campo de ordem do backlog um valor que segue o score (maior score, mais acima no quadro); se alguém arrastar o card, o Praxis não mexe mais na ordem dele. Quando a proposta de uma demanda que veio de um card é aprovada, o card ganha a tag <code>Refinado_Praxis</code> e o refinamento: história do usuário, requisitos e produtos impactados ao fim da descrição, critérios de aceite ao fim do campo deles, num bloco "Refinamento (Praxis)" que nunca apaga o que as pessoas escreveram. O token do produto precisa da permissão Work Items (leitura e escrita). Uma escrita que falha não desfaz a decisão: fica pendente, com o erro visível na página Triagem, e é repetida. O vínculo do PR com o card não depende desta opção.</div>'+
+    field('Campo de ordem do backlog (opcional)','triage_order_field',t.order_field||'','Vazio: o do processo do time do quadro, como Microsoft.VSTS.Common.BacklogPriority (Scrum) ou Microsoft.VSTS.Common.StackRank (Agile)')+
+    '<div class="form-hint">Critérios: os pesos precisam somar 100. Nota do agente: de 1 a 5, com a régua que você escrever. Nota de campo: lida do card pelo nome de referência do campo; em percentual, os quatro limites dizem até onde vai cada nota de 1 a 4 (acima do último é 5); em lista, cada valor tem a sua nota. Card com o campo vazio usa o valor padrão. Ao salvar, os cards que aguardam decisão ganham o score dos critérios novos sem nova triagem (cada um registra de quanto para quanto); os já decididos e as demandas criadas mantêm o score com que foram decididos. Critério novo de nota do agente, ou com identificador trocado, põe esses cards de volta na fila da triagem (dentro do limite diário), porque o parecer não tem nota para ele.</div>'+
+    `<div id="criteria">${(t.criteria?.length?t.criteria:defaultCriteria).map(criterionRow).join('')}</div><button type="button" id="add-criterion" class="btn small">${icon('plus')}Adicionar critério</button>`;
+}
+// The triage goes with the product only when it is on or has a board: without both it is not kept.
+function triageData(fd,form){
+  const enabled=fd.has('triage_enabled'),filter=String(fd.get('triage_filter')||'').trim();
+  if(!enabled&&!filter)return null;
+  const criteria=$$('.criterion-row',form).map(row=>{
+    const v=n=>$(`[name=${n}]`,row).value.trim(),source=v('crit_source'),c={key:v('crit_key'),name:v('crit_name'),weight:Number(v('crit_weight')),source,inverse:$('[name=crit_inverse]',row).checked};
+    if(source==='agent')c.guide=v('crit_guide');
+    else{
+      c.field=v('crit_field');c.scale=v('crit_scale');c.default=v('crit_default');
+      if(c.scale==='percent')c.bands=v('crit_bands').split(',').map(x=>x.trim()).filter(Boolean).map(Number);
+      else c.options=Object.fromEntries(v('crit_options').split(',').map(x=>x.split('=').map(y=>y.trim())).filter(x=>x[0]).map(([k,n])=>[k,Number(n)]));
+    }
+    return c});
+  return {enabled,filter,daily_limit:Number(fd.get('triage_daily'))||0,write:fd.has('triage_write'),order_field:String(fd.get('triage_order_field')||'').trim(),criteria};
+}
 function teamBoard(){
   const t=live.team;
   if(!t)return `<section class="panel"><div class="empty"><p>Carregando o time…</p></div></section>`;
@@ -1524,7 +1741,7 @@ async function refreshActivity(id){
   const c=await pullActivity(id);
   $$('[data-live]').filter(b=>b.dataset.live===id).forEach(b=>drawActivity(b,c));
   if(live.viewing===id&&modal.open&&$('#activity-sub')){
-    $('#activity-sub').textContent=[c.agent,harnessNames[c.harness]||c.harness,stageNames[c.stage],date(c.started_at)].filter(Boolean).join(' · ');
+    $('#activity-sub').textContent=[c.agent,harnessNames[c.harness]||c.harness,stageLabel(c.stage),date(c.started_at)].filter(Boolean).join(' · ');
     $('#activity-status').innerHTML=c.finished?`Execução encerrada · ${esc(statusNames[c.status]||c.status)}`:'<i class="live-dot"></i>Ao vivo · atualiza a cada 2 segundos';
   }
 }

@@ -42,13 +42,18 @@ func TestImprovementAnalysisRequiresCompleteProposal(t *testing.T) {
 	if ValidateReport(Improvement, Analysis, r) == nil {
 		t.Fatal("improvement approved without proposal")
 	}
-	full := Proposal{Understanding: "Entendi", Proposed: "Exportar", Impacts: []string{"novo botão"}, AffectedRoutines: []string{"Relatório de vendas (web/vendas.js)"}, AcceptanceCriteria: []string{"CSV com os filtros"}}
+	full := Proposal{Understanding: "Entendi", Proposed: "Exportar", Impacts: []string{"novo botão"}, AffectedRoutines: []string{"Relatório de vendas (web/vendas.js)"}, AcceptanceCriteria: []string{"CSV com os filtros"},
+		UserStory: &UserStory{Who: "financeiro", What: "exportar as vendas", Why: "conferir as comissões"}, Requirements: []string{"O arquivo respeita os filtros da tela"}}
 	for name, broken := range map[string]func(*Proposal){
 		"understanding": func(p *Proposal) { p.Understanding = " " },
 		"proposal":      func(p *Proposal) { p.Proposed = "" },
 		"impacts":       func(p *Proposal) { p.Impacts = nil },
 		"routines":      func(p *Proposal) { p.AffectedRoutines = []string{""} },
 		"criteria":      func(p *Proposal) { p.AcceptanceCriteria = []string{} },
+		"story":         func(p *Proposal) { p.UserStory = nil },
+		"story why":     func(p *Proposal) { p.UserStory = &UserStory{Who: "financeiro", What: "exportar", Why: " "} },
+		"requirements":  func(p *Proposal) { p.Requirements = nil },
+		"requirement":   func(p *Proposal) { p.Requirements = []string{"ok", ""} },
 	} {
 		p := full
 		broken(&p)
@@ -59,6 +64,10 @@ func TestImprovementAnalysisRequiresCompleteProposal(t *testing.T) {
 	}
 	r.Proposal = &full
 	if err := ValidateReport(Improvement, Analysis, r); err != nil {
+		t.Fatal(err)
+	}
+	// The refinement is of the proposal of an improvement: a bug and the other stages do not need it.
+	if err := ValidateReport(Bug, Analysis, bug); err != nil || bug.Proposal != nil {
 		t.Fatal(err)
 	}
 	// A request for changes or a block does not need a proposal.

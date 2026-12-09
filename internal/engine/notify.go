@@ -72,16 +72,22 @@ func (e *Engine) notice(d core.Demand, kind, reason string) {
 		secrets = append(secrets, env.Values()...)
 	}
 	text := security.Redact(noticeText(d, p.Name, kind, reason, e.PublicURL), secrets...)
-	e.deliver(d.ID, label, notify.GoogleChat{URL: hook, Client: e.NotifyClient}, text, secrets)
+	e.deliver([]string{d.ID}, label, notify.GoogleChat{URL: hook, Client: e.NotifyClient}, text, secrets)
 }
 
-// deliver sends one notice in the background and records the result in the demand's timeline,
-// without the destination. After the shutdown began (stopNotices), nothing more is sent.
-func (e *Engine) deliver(demandID, label string, s notify.Sender, text string, secrets []string) {
+// deliver sends one notice in the background and records the result in the timeline of each of
+// ids (the demand, or the cards in triage a grouped notice is about), without the destination.
+// After the shutdown began (stopNotices), nothing more is sent.
+func (e *Engine) deliver(ids []string, label string, s notify.Sender, text string, secrets []string) {
 	e.noticeMu.Lock()
 	defer e.noticeMu.Unlock()
+	event := func(kind, message string) {
+		for _, id := range ids {
+			e.Store.Event(id, kind, message)
+		}
+	}
 	if e.noticeStop {
-		e.Store.Event(demandID, "notice_failed", fmt.Sprintf("Aviso de “%s” não enviado: o controlador está encerrando.", label))
+		event("notice_failed", fmt.Sprintf("Aviso de “%s” não enviado: o controlador está encerrando.", label))
 		return
 	}
 	e.noticeWG.Add(1)
@@ -90,10 +96,10 @@ func (e *Engine) deliver(demandID, label string, s notify.Sender, text string, s
 		ctx, cancel := context.WithTimeout(e.noticeCtx, noticeTimeout)
 		defer cancel()
 		if err := s.Send(ctx, text); err != nil {
-			e.Store.Event(demandID, "notice_failed", security.Redact(fmt.Sprintf("Aviso de “%s” não enviado pelo webhook: %s.", label, err), secrets...))
+			event("notice_failed", security.Redact(fmt.Sprintf("Aviso de “%s” não enviado pelo webhook: %s.", label, err), secrets...))
 			return
 		}
-		e.Store.Event(demandID, "notice_sent", fmt.Sprintf("Aviso de “%s” enviado pelo webhook.", label))
+		event("notice_sent", fmt.Sprintf("Aviso de “%s” enviado pelo webhook.", label))
 	}()
 }
 

@@ -150,6 +150,12 @@ func (e *Engine) CreateLinked(id, kind, by string) (core.Demand, core.Demand, er
 		linked.Ref = d.Ref
 		linked.NameBranch()
 	}
+	// And the card of the origin, when it came from one: the PR of the linked demand is linked to
+	// the same card (decision 37).
+	if d.External != nil {
+		card := *d.External
+		linked.External = &card
+	}
 	d.Link.Decision = &core.LinkDecision{Action: core.LinkCreated, DemandID: linked.ID, Kind: kind, By: by, At: now}
 	notice, reason := resumeLink(&d)
 	d.UpdatedAt = now

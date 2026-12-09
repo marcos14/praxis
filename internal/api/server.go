@@ -17,6 +17,7 @@ import (
 	"github.com/marcos14/praxis/internal/security"
 	"github.com/marcos14/praxis/internal/store"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -99,6 +100,16 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/products/{id}/notify/test", s.auth(core.PermProducts, http.HandlerFunc(s.testNotice)))
 	m.Handle("GET /api/v1/products/{id}/cards", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.listCards)))
 	m.Handle("POST /api/v1/products/{id}/cards/import", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.importCards)))
+	m.Handle("POST /api/v1/products/{id}/triage/capture", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.captureCards)))
+	m.Handle("GET /api/v1/intakes", s.auth("", http.HandlerFunc(s.intakes)))
+	m.Handle("GET /api/v1/intakes/{id}", s.auth("", http.HandlerFunc(s.intake)))
+	m.Handle("POST /api/v1/intakes/{id}/approve", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.approveIntake)))
+	m.Handle("POST /api/v1/intakes/{id}/reject", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.rejectIntake)))
+	m.Handle("POST /api/v1/intakes/{id}/grades", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.gradeIntake)))
+	m.Handle("POST /api/v1/intakes/{id}/retriage", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retriage)))
+	m.Handle("POST /api/v1/intakes/{id}/write", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retryCardWrite)))
+	m.Handle("POST /api/v1/demands/{id}/card-link", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retryCardLink)))
+	m.Handle("POST /api/v1/demands/{id}/card-refinement", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retryCardRefinement)))
 	m.Handle("GET /api/v1/agents", s.auth(core.PermAgents, http.HandlerFunc(s.agents)))
 	m.Handle("POST /api/v1/agents", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
 	m.Handle("PUT /api/v1/agents/{id}", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
@@ -195,7 +206,7 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 				sources = append(sources, map[string]string{"product_id": src.ProductID, "slug": byID[src.ProductID].Slug, "name": byID[src.ProductID].Name, "mode": mode, "use": use})
 			}
 			// card_import: the cards of the board of the product can be imported (cards.go).
-			out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "enabled": p.Enabled, "slug": p.Slug, "reference_only": p.ReferenceOnly, "sources": sources, "card_import": p.Provider == "azure" && p.CredentialID != ""})
+			out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "enabled": p.Enabled, "slug": p.Slug, "reference_only": p.ReferenceOnly, "sources": sources, "card_import": p.Provider == "azure" && p.CredentialID != "", "triage": p.Triaging()})
 		}
 		respond(w, 200, out)
 		return
@@ -268,7 +279,7 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		p.Slug = core.UniqueSlug(p.Name, taken)
 	}
-	for _, err := range []error{core.ValidateProduct(&p), gitops.ValidateRepo(p.RepoURL), gitops.ValidateBranch(p.BaseBranch), gitops.ValidateBranch(p.TargetBranch), forge.Validate(p), core.CheckSources(p, products), sourceBranches(p)} {
+	for _, err := range []error{core.ValidateProduct(&p), gitops.ValidateRepo(p.RepoURL), gitops.ValidateBranch(p.BaseBranch), gitops.ValidateBranch(p.TargetBranch), forge.Validate(p), core.CheckSources(p, products), sourceBranches(p), triageFilter(p)} {
 		if err != nil {
 			problem(w, 400, err)
 			return
@@ -302,6 +313,13 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	if old.NotifyWebhookID != "" && p.NotifyWebhookID == "" {
 		s.Vault.Delete(old.NotifyWebhookID)
+	}
+	// New weights or scales give a new score to the cards still waiting for a decision, without
+	// running the agent again (decision 39). The product is saved either way.
+	if s.Engine != nil && old.ID != "" {
+		if _, err := s.Engine.RescoreIntakes(old, p, who(r).Name); err != nil {
+			slog.Warn("triagem: cards não recalculados", "produto", p.Name, "erro", err)
+		}
 	}
 	s.Store.Event("", "product_saved", who(r).Name+" · "+p.Name)
 	respond(w, 200, p)
@@ -690,7 +708,9 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 			changed = append(changed, "tipo ("+kindNames[in.Kind]+")")
 		}
 		if in.Ref != nil && *in.Ref != d.Ref {
-			if d.External != nil {
+			// The ID of a demand of a card is the number of the card; a linked demand carries the
+			// card of its origin and its ID only when its product does not use it.
+			if d.External != nil && d.LinkedFrom == nil {
 				return nil, errRefFromCard
 			}
 			other, err := s.refInUse(d.ProductID, *in.Ref, d.ID)
