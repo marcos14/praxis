@@ -5,6 +5,9 @@ praxis_v2, commit 8c00c49, 2026-11-22). Entre parênteses, o arquivo de origem, 
 tiver o código e quiser reconferir depois de uma atualização. O que o código não confirma
 está marcado como "não confirmado".
 
+A triagem de cards (seção 13 e o que as seções 1, 2, 6 e 11 dizem dela) foi conferida no
+commit e6426a7 (2026-12-08).
+
 ## 1. Como uma demanda anda
 
 | Etapa (nome no painel) | Pode alterar arquivos | Orientação `.praxis` lida de | Observação |
@@ -32,6 +35,12 @@ está marcado como "não confirmado".
   comprovar, ou pedido fora do que o produto atende, bloqueia a demanda para decisão humana
   antes do desenvolvimento (o mesmo bloqueio da mudança de regra de negócio). Numa melhoria,
   o problema dos critérios entra na proposta que um humano aprova.
+- **A análise de uma melhoria também refina o pedido.** A proposta que um humano aprova traz
+  a história do usuário ("Como <quem>, quero <o quê>, para <benefício>") e os requisitos,
+  além do entendimento, da proposta, dos impactos, das rotinas afetadas e dos critérios de
+  aceite. Quando a demanda veio de um card do Azure DevOps e a escrita no quadro está ligada
+  (seção 13), a aprovação grava esse refinamento no card. Uma correção não tem proposta nem
+  refinamento (internal/core/model.go, Proposal; internal/engine/refine.go).
 - **As etapas trabalham como um time.** Desenvolvimento, testes e homologação recebem o
   HISTÓRICO DA DEMANDA: o que cada etapa anterior fez em cada ciclo (resumo, achados,
   testes executados com o resultado, critérios conferidos, resultado das verificações) e
@@ -105,9 +114,16 @@ ValidateProduct).
 | 14 | Verificações (uma linha por verificação): Nome, Tipo, Comando no container, Tempo limite (s) | `checks[]`: `name`, `kind`, `command`, `timeout_seconds` | Pelo menos uma. Nome único. Tipo: `unit` (Testes unitários), `api` (API), `browser` (Navegação), `build` (Build), `integration` (Integração). Tempo: padrão 600, de 1 a 7200 |
 | | *Seção "Ambiente de teste (segredos)"* | | |
 | 15 | Nome da variável / Valor | `test_env` (nomes) e `test_env_values` (valores) | **Segredo**. Ver seção 7 |
+| | *Seção "Triagem de cards"* (só Azure DevOps; seção 13) | | |
+| T1 | Triar os cards do quadro deste produto | `triage.enabled` | Padrão desligado. Só com `provider` `azure`; recusado em produto só de referência. O quadro só é lido com o produto ativo |
+| T2 | Endereço do quadro ou da consulta do produto | `triage.filter` | Obrigatório com a triagem ligada. Uma linha, até 2.000 caracteres, na organização do `forge_url`. Formas aceitas na seção 13 |
+| T3 | Triagens por dia (limite) | `triage.daily_limit` | Padrão 30, de 1 a 500 |
+| T4 | Escrever no Azure DevOps: a decisão no card, a ordem do backlog pelo score e o refinamento aprovado | `triage.write` | Padrão desligado (modo sombra: a triagem só lê o quadro). Ligado, o token precisa de Work Items (leitura e escrita) |
+| T5 | Campo de ordem do backlog (opcional) | `triage.order_field` | Nome de referência. Vazio: o do processo do time do quadro |
+| T6 | Critérios (uma linha por critério): Critério, Peso (%), origem da nota, Identificador e, na nota de campo, Nome de referência do campo, escala, Limites das notas 1 a 4 ou Valores e notas, Valor quando o campo está vazio | `triage.criteria[]`: `key`, `name`, `weight`, `source`, `guide`, `inverse`, `field`, `scale`, `bands`, `options`, `default` | Até 12; os pesos somam 100. Ausente ou vazio: os quatro critérios padrão (seção 13) |
 | | *Seção "Avisos no Google Chat"* | | |
 | 15a | Webhook de entrada do espaço (opcional) | `notify_webhook` | **Segredo** (a URL traz a chave do espaço). HTTPS em `chat.googleapis.com`. Sem webhook próprio, vale o da instalação, se houver |
-| 15b | Estados que avisam | `notify_states[]` | Vazio ou ausente: todos. Valores: `awaiting_approval` (proposta aguardando aprovação), `rule_blocked` (bloqueada: muda regra de negócio), `cycle_limit`, `error` (falha), `pr_open` |
+| 15b | Estados que avisam | `notify_states[]` | Vazio ou ausente: todos. Valores: `awaiting_approval` (proposta aguardando aprovação), `rule_blocked` (bloqueada: muda regra de negócio), `link_pending` (aguardando decisão sobre demanda ligada), `preexisting_pending` (aguardando decisão sobre problema preexistente), `cycle_limit`, `error` (falha), `pr_open` e, na triagem de cards, `triage_ready` (card aguardando decisão) e `triage_failed` (triagem falhou), agrupados por produto. Um produto com estados escolhidos só recebe os que estiverem na lista |
 | | *Seção "Independência e capacidade"* | | |
 | 16 | Padrões de arquivos que o testador pode alterar (um por linha) | `test_patterns[]` | Padrão: `tests/**`, `test/**`, `**/*_test.go`, `**/*.test.*`, `**/*.spec.*`. Sem `..`, sem `/` no início, sem `\` |
 | 17 | Demandas simultâneas | `max_concurrent` | Padrão 2, de 1 a 16 |
@@ -343,6 +359,7 @@ Arquivos que a plataforma interpreta, relativos a `.praxis/`:
 | `skills/<nome>/SKILL.md` | Vira skill do produto; os demais arquivos de `skills/<nome>/` são o apoio dela |
 | `ambiente-teste.env` | Descrição das variáveis do ambiente de teste (nomes e comentários, sem valores) |
 | `fonte.md` | Guia do produto quando **outro** produto o consulta como fonte: onde ficam regras, contratos e telas neste repositório. Lido do commit congelado na demanda do outro produto e posto no prompt dela como descrição (até 8 KB), nunca como instrução. As demais orientações desta pasta não valem para quem consulta |
+| `triagem.md` | Orientação da triagem de cards deste produto (seção 13), em palavras: o que é impacto alto ou baixo aqui, o que conta como alternativa satisfatória, onde fica cada módulo. Vai só ao prompt da triagem (até 16 KB; acima disso, o começo), nunca às etapas de uma demanda. Não muda critérios, pesos nem o formato da resposta |
 
 Qualquer outro arquivo da pasta é entregue como está, para consulta.
 
@@ -352,6 +369,9 @@ Regras de leitura:
   commit da branch de destino em testes e homologação. Arquivo não commitado não existe para
   a plataforma; mudança na pasta só orienta testes e homologação depois do merge na branch de
   destino.
+- `triagem.md` é lido do commit da branch de destino do produto no momento de cada triagem
+  (a triagem lê o produto como lê uma fonte de consulta). Precisa ser texto UTF-8 dentro
+  do limite de 256 KB; fora disso é ignorado, com aviso no histórico do card.
 - Limites: 200 arquivos, 256 KB por arquivo, 2 MB no total, caminho dentro da pasta com até
   150 caracteres. O que passa disso fica de fora com aviso no prompt e na linha do tempo,
   sem parar a etapa.
@@ -485,6 +505,15 @@ prints.
 - O token precisa clonar e buscar as branches de origem e destino, fazer push da branch da
   demanda (`hotfix/T_<ID>` numa correção, `T_<ID>` numa melhoria) e abrir PR/MR. A plataforma
   nunca faz merge nem sobrescreve uma branch remota de mesmo nome.
+- Azure DevOps, além do repositório: a triagem de cards e a importação de cards leem o quadro
+  com o mesmo token (Work Items, leitura). A escrita no quadro (seção 13) e o vínculo do PR
+  com o card pedem Work Items (leitura e escrita). Sem essa permissão o PR abre do mesmo
+  jeito, a decisão da triagem vale, e o que faltou escrever fica pendente, com o erro visível
+  e repetido (internal/forge/writeback.go).
+- O PR de toda demanda que veio de um card do Azure DevOps (importada ou aprovada na
+  triagem) é vinculado ao card, quando o repositório e o card estão na mesma organização; a
+  demanda ligada em outro produto vincula o PR dela ao mesmo card. Não depende da triagem
+  nem da escrita no quadro estarem ligadas.
 - Repositório local (caminho no disco do controlador) funciona sem credencial, mas não
   publica PR: a demanda para na publicação. Provedor e identificador continuam
   obrigatórios no cadastro mesmo assim (internal/core/model.go, ValidateProduct).
@@ -504,3 +533,63 @@ prints.
 - Não guarda as cópias de trabalho das execuções: elas são apagadas quando a execução
   termina. Ficam os registros, as entradas e as evidências. Enquanto roda, cada etapa de
   repositório grande ocupa o tamanho da cópia de trabalho (duas vezes na etapa de testes).
+
+## 13. Triagem de cards do quadro (só Azure DevOps)
+
+(internal/core/triage.go; internal/engine/triage.go, writeback.go e refine.go;
+internal/forge/cards.go e writeback.go; internal/runner/triage.go)
+
+Antes de virar demanda, o card de um quadro do Azure DevOps pode passar por uma triagem. É
+opcional, por produto, e não muda o caminho de uma demanda (seção 1).
+
+- **Captura.** Com a triagem ligada e o produto ativo, o controlador lê o quadro do cadastro
+  a cada 5 minutos com a credencial do produto. Cada card pertence ao primeiro produto que o
+  capturar: por isso o endereço é o do quadro do time ou da área deste produto.
+- **Endereço aceito** (`triage.filter`, uma linha, na organização do `forge_url`): quadro de
+  um time (`.../Projeto/_boards/board/t/Time/Backlog items`), backlog
+  (`.../Projeto/_backlogs/backlog/Time/Backlog items`), consulta salva
+  (`.../Projeto/_queries/query/ID`) ou o projeto (`.../Projeto`). Campos filtram pelo
+  endereço, com vírgula entre os valores: `?System.State=New,Melhoria interna`.
+- **Triagem.** Uma conta com a função de análise lê o card contra o código do produto (cópia
+  somente leitura do commit da branch de destino, mais as fontes de consulta sempre
+  entregues), num container Linux, também em produto Windows. Diz se já existe alternativa
+  implementada (não, em parte, sim; o que é, onde fica, como usar), dá nota de 1 a 5 aos
+  critérios de nota do agente e aponta produtos impactados. Roda uma por vez, em vaga que
+  nenhuma demanda ocupou, até o limite diário do produto. Não compila nem roda as
+  verificações. CLAUDE.md, AGENTS.md, `.praxis` e as skills do repositório são dado para a
+  triagem, não instrução: a única orientação do produto para ela é `.praxis/triagem.md`
+  (seção 6).
+- **Score.** O controlador calcula de 0 a 100 pelos critérios do cadastro. Padrão: Impacto 40
+  (agente), Alcance 30 (campo `Custom.Alcance`, percentual de 0 a 100 em faixas de 20,
+  padrão 50), Cluster de cliente 20 (campo `Custom.Cluster_de_cliente`: low 1, medium 3,
+  high 5; padrão high) e Esforço 10 (agente, invertido: menos esforço, mais pontos). Card
+  com o campo vazio usa o valor padrão. O score só ordena: não há corte automático.
+- **Decisão.** Uma pessoa com a permissão de decidir demandas aprova ou rejeita na página
+  Triagem. Aprovado, o card vira demanda do Backlog com o número do card como ID, o score
+  (que ordena a fila entre demandas da mesma prioridade) e o parecer da triagem, que a
+  análise recebe como ponto de partida. Se a demanda for cancelada, o card volta para a
+  decisão.
+- **Critérios no JSON** (`triage.criteria[]`, até 12): `key` (minúsculas, números e `_`,
+  começando por letra, até 32, única), `name` (até 60), `weight` (1 a 100; a soma é 100),
+  `source` `agent` ou `field`. Nota do agente: `guide` (a régua em texto, até 2.000) e
+  `inverse`. Nota de campo: `field` (nome de referência, um campo por critério), `scale`
+  `percent` (com `bands`, quatro limites crescentes de 0 a 100; ausente: 20, 40, 60, 80) ou
+  `options` (valor em minúsculas com a nota de 1 a 5, até 20 valores), e `default`, um valor
+  da escala (obrigatório em `options`; em `percent`, ausente é 50).
+- **Campos do card** que os critérios leem (como `Custom.Alcance`) precisam existir no
+  processo do Azure DevOps com esse nome de referência. A plataforma não os cria nem confere
+  na hora do cadastro: card sem o campo usa o valor padrão.
+- **Escrita no quadro** (`triage.write`, desligada por padrão): o card rejeitado ganha a tag
+  `Rejeitado_Praxis` e um comentário com a justificativa; o aprovado, um comentário com o
+  score e as notas; o campo de ordem do backlog recebe um valor que segue o score, até uma
+  pessoa arrastar o card; e, quando a proposta de uma melhoria que veio de um card é
+  aprovada, o card ganha a tag `Refinado_Praxis` e um bloco "Refinamento (Praxis)" ao fim
+  da descrição (história do usuário, requisitos, produtos impactados) e dos critérios de
+  aceite, sem apagar o que as pessoas escreveram. O estado do card nunca muda. Escrita que
+  falha não desfaz a decisão: fica pendente, visível e repetida.
+- **Avisos**: card aguardando decisão (`triage_ready`) e triagem falha (`triage_failed`),
+  agrupados por produto, pelo webhook do produto (seção 2).
+- Mudar pesos ou escalas recalcula o score dos cards que aguardam decisão sem nova triagem;
+  critério novo de nota do agente, ou com `key` trocada, devolve esses cards à fila.
+- Não validado pela plataforma contra um Azure DevOps real até o commit conferido: o
+  primeiro uso deve começar com a escrita desligada.

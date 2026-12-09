@@ -18,6 +18,12 @@
     {"name": "Testes DUnitX", "kind": "unit", "command": "call \"C:\\Program Files (x86)\\Embarcadero\\Studio\\23.0\\bin\\rsvars.bat\"\nmsbuild tests\\EstoqueTests.dproj /t:Build /p:Config=Release /p:Platform=Win32 /nologo /v:minimal || exit /b 1\ntests\\Win32\\Release\\EstoqueTests.exe", "timeout_seconds": 900},
     {"name": "Navegação", "kind": "browser", "command": "call \"C:\\Program Files (x86)\\Embarcadero\\Studio\\23.0\\bin\\rsvars.bat\"\nmsbuild Estoque.dproj /t:Build /p:Config=Release /p:Platform=Win32 /nologo /v:minimal || exit /b 1\ncall robo executar tests\\ui", "timeout_seconds": 1200}
   ],
+  "triage": {
+    "enabled": true,
+    "filter": "https://dev.azure.com/organizacao/Estoque/_boards/board/t/Produto/Backlog%20items?System.State=New",
+    "daily_limit": 30,
+    "write": false
+  },
   "test_patterns": ["tests/**"],
   "max_concurrent": 2,
   "max_iterations": 3,

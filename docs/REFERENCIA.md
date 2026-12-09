@@ -749,7 +749,11 @@ fora do Git), a pasta `.praxis` vinculando a orientação que o repositório já
 propostas de build, testes e `.gitignore` que tornam as verificações possíveis, sem alterar
 código de produção nem commitar. A pasta é autossuficiente (contrato da plataforma,
 modelos e scripts de levantamento e conferência em Node): copie-a para o repositório ou
-para as skills do harness e peça ao agente para seguir o `SKILL.md`.
+para as skills do harness e peça ao agente para seguir o `SKILL.md`. Em produto do Azure
+DevOps, a skill pergunta se o time de produto tria cards de um quadro e, se sim, propõe a
+seção "Triagem de cards" do cadastro (com a escrita no quadro desligada), o objeto `triage` do
+JSON e o `.praxis/triagem.md`; o `conferir.mjs` aplica ao JSON as mesmas regras do cadastro
+(endereço do quadro na organização do produto, critérios, pesos somando 100).
 
 ## Fontes de consulta
 

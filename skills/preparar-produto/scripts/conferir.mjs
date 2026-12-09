@@ -27,7 +27,7 @@ const errors = [], warnings = [], notes = [];
 const err = s => errors.push(s), warn = s => warnings.push(s), note = s => notes.push(s);
 
 // ---- Regras copiadas da plataforma (internal/core e internal/repoconfig) ----
-const MAX_FILES = 200, MAX_FILE = 256 << 10, MAX_TOTAL = 2 << 20, MAX_PATH = 150, PROMPT_INSTR = 24 << 10;
+const MAX_FILES = 200, MAX_FILE = 256 << 10, MAX_TOTAL = 2 << 20, MAX_PATH = 150, PROMPT_INSTR = 24 << 10, PROMPT_TRIAGE = 16 << 10;
 const skillName = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const reservedName = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 const envName = /^[A-Z_][A-Z0-9_]{0,63}$/;
@@ -107,6 +107,7 @@ function testPath(patterns, file) {
 // ---- 1. Pasta .praxis da árvore de trabalho ----
 const cfg = path.join(top, '.praxis');
 const envNames = [];
+let triageGuide = false;
 if (!fs.existsSync(cfg)) {
   warn(fs.existsSync(path.join(top, '.orquestrador'))
     ? 'Não há pasta .praxis na raiz, e há uma .orquestrador (nome antigo): a plataforma só lê .praxis. Renomeie a pasta.'
@@ -180,6 +181,18 @@ if (!fs.existsSync(cfg)) {
       }
       if (envNames.length > 50) err('ambiente-teste.env: a plataforma aceita no máximo 50 variáveis no cadastro');
       note(`Variáveis descritas: ${envNames.join(', ') || 'nenhuma'}.`);
+    }
+  }
+  // Orientação da triagem de cards (internal/core/triage.go, TriageGuideFile).
+  const guideFile = found.find(f => f.rel === 'triagem.md');
+  if (guideFile) {
+    triageGuide = true;
+    const t = asText(fs.readFileSync(guideFile.full));
+    if (t === null) err('triagem.md não é texto UTF-8 (a triagem de cards ignora).');
+    else {
+      if (Buffer.byteLength(t.trim()) > PROMPT_TRIAGE) warn(`triagem.md passa de ${PROMPT_TRIAGE >> 10} KB: o prompt da triagem leva só o começo.`);
+      if (/\{\{[^}]*\}\}/.test(t)) warn('triagem.md ainda tem marcadores {{...}} do modelo.');
+      if (/RASCUNHO/.test(t)) note('triagem.md tem seções marcadas como RASCUNHO: o time de produto precisa revisar.');
     }
   }
   // Texto que não deve existir na orientação.
@@ -276,6 +289,84 @@ if (product) {
   if (p.stage_timeout_minutes && gateSeconds / 60 > p.stage_timeout_minutes * 0.7) warn(`${name}: a soma dos limites das verificações (${Math.round(gateSeconds / 60)} min) ocupa mais de 70% do tempo da etapa (${p.stage_timeout_minutes} min), que também cobre o agente de testes e as cópias`);
   if (!givenPatterns.length && (!Array.isArray(p.test_patterns) || !p.test_patterns.length)) note('test_patterns ausente: a plataforma usa o padrão tests/**, test/**, **/*_test.go, **/*.test.*, **/*.spec.*.');
   if (!givenPatterns.length) checkPatterns(Array.isArray(p.test_patterns) && p.test_patterns.length ? p.test_patterns : DEFAULT_PATTERNS, name);
+  // Triagem de cards (internal/core/triage.go, validateTriage; internal/forge/cards.go, parseCardLine).
+  const tr = p.triage;
+  if (tr !== undefined && tr !== null && (typeof tr !== 'object' || Array.isArray(tr))) err(`${name}: triage deve ser um objeto`);
+  else if (tr) {
+    const filter = String(tr.filter ?? '').trim(), fieldName = /^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9_]+)+$/;
+    if (tr.enabled && p.provider !== 'azure') err(`${name}: triage: a triagem de cards só existe para produtos do Azure DevOps`);
+    if (tr.enabled && p.reference_only) err(`${name}: triage: um produto só de referência não recebe demandas`);
+    if (tr.enabled && !filter) err(`${name}: triage.filter: informe o endereço do quadro do produto`);
+    if (filter.length > 2000 || /[\r\n]/.test(filter)) err(`${name}: triage.filter é uma linha só, de até 2.000 caracteres`);
+    if (/A-DEFINIR/.test(filter)) { /* o aviso geral de A-DEFINIR já cobre */ }
+    else if (/^https?:\/\//i.test(filter)) {
+      const org = String(p.forge_url || '').replace(/\/+$/, '').toLowerCase();
+      const clean = filter.split(/[?#]/)[0].toLowerCase();
+      if (!org || !(clean + '/').startsWith(org + '/')) err(`${name}: triage.filter precisa ser um endereço da organização do forge_url (o token do produto só vai até ela)`);
+      else if (clean.replace(/\/+$/, '') === org) err(`${name}: triage.filter não diz o projeto`);
+      else {
+        let tail = clean.slice(org.length + 1);
+        try { tail = decodeURI(tail); } catch { /* fica como veio */ }
+        const rest = tail.split('/').filter(Boolean).slice(1).join('/');
+        if (rest && !/^(_boards\/board\/t\/[^/]+(\/[^/]+)?|_backlogs\/backlog\/[^/]+(\/[^/]+)?|_queries\/query(-edit)?\/[0-9a-f-]{36}|_workitems\/edit\/\d+)$/.test(rest)) err(`${name}: triage.filter não é o endereço de um quadro, de um backlog, de uma consulta salva nem do projeto`);
+        if (/^_workitems\//.test(rest)) warn(`${name}: triage.filter aponta um card só; a triagem espera o quadro do time ou da área do produto`);
+      }
+    } else if (filter && !/^[\d\s,;]+$/.test(filter)) err(`${name}: triage.filter não reconhecido: use o endereço do quadro do produto`);
+    const daily = tr.daily_limit ?? 0;
+    if (daily !== 0 && (!Number.isInteger(daily) || daily < 1 || daily > 500)) err(`${name}: triage.daily_limit vai de 1 a 500`);
+    const orderField = String(tr.order_field ?? '').trim();
+    if (orderField && (!fieldName.test(orderField) || orderField.length > 120)) err(`${name}: triage.order_field é um nome de referência, como Microsoft.VSTS.Common.BacklogPriority`);
+    const criteria = tr.criteria ?? [];
+    let fields = ['Custom.Alcance', 'Custom.Cluster_de_cliente'];
+    if (!Array.isArray(criteria)) err(`${name}: triage.criteria deve ser uma lista`);
+    else if (criteria.length) {
+      if (criteria.length > 12) err(`${name}: triage.criteria: no máximo 12 critérios`);
+      const keys = new Set(), used = new Set();
+      let total = 0;
+      fields = [];
+      for (const c of criteria) {
+        const key = String(c?.key ?? '').trim(), label = String(c?.name ?? '').trim() || key || '(sem nome)';
+        if (!/^[a-z][a-z0-9_]{0,31}$/.test(key) || keys.has(key)) err(`${name}: triage.criteria: identificador inválido ou repetido: "${key}" (minúsculas, números e _)`);
+        keys.add(key);
+        if (!String(c?.name ?? '').trim() || String(c.name).trim().length > 60) err(`${name}: triage.criteria: o critério ${key} precisa de um nome de até 60 caracteres`);
+        if (!Number.isInteger(c?.weight) || c.weight < 1 || c.weight > 100) err(`${name}: triage.criteria: o peso de ${label} vai de 1 a 100`);
+        else total += c.weight;
+        if (String(c?.guide ?? '').trim().length > 2000) err(`${name}: triage.criteria: a orientação de ${label} aceita até 2.000 caracteres`);
+        if (c?.source === 'agent') continue;
+        if (c?.source !== 'field') { err(`${name}: triage.criteria: a nota de ${label} vem do agente (agent) ou de um campo do card (field)`); continue; }
+        const field = String(c.field ?? '').trim();
+        if (!fieldName.test(field) || field.length > 120) err(`${name}: triage.criteria: ${label} precisa do nome de referência do campo do card, como Custom.Alcance`);
+        else if (used.has(field.toLowerCase())) err(`${name}: triage.criteria: o campo ${field} está em mais de um critério`);
+        else { used.add(field.toLowerCase()); fields.push(field); }
+        const def = String(c.default ?? '').trim();
+        if (c.scale === 'percent') {
+          const bands = c.bands ?? [];
+          if (bands.length && (bands.length !== 4 || bands.some((b, i) => !Number.isInteger(b) || b < 0 || b > 100 || (i > 0 && b <= bands[i - 1])))) err(`${name}: triage.criteria: ${label} precisa de quatro limites de faixa crescentes, de 0 a 100`);
+          const v = Number((def || '50').replace(/%$/, '').replace(',', '.'));
+          if (!Number.isFinite(v) || v < 0 || v > 100) err(`${name}: triage.criteria: o valor padrão de ${label} não é um número de 0 a 100`);
+        } else if (c.scale === 'options') {
+          const options = Object.entries(c.options && typeof c.options === 'object' ? c.options : {});
+          if (!options.length || options.length > 20) err(`${name}: triage.criteria: ${label} precisa de 1 a 20 opções com nota`);
+          if (options.some(([value, grade]) => !value.trim() || value.trim().length > 60 || !Number.isInteger(grade) || grade < 1 || grade > 5)) err(`${name}: triage.criteria: cada opção de ${label} tem um valor e uma nota de 1 a 5`);
+          if (!options.some(([value]) => value.trim().toLowerCase() === def.toLowerCase()) || !def) err(`${name}: triage.criteria: o valor padrão de ${label} precisa ser uma das opções`);
+        } else err(`${name}: triage.criteria: a escala de ${label} é percent (0 a 100) ou options (lista de valores)`);
+      }
+      if (total !== 100) err(`${name}: triage.criteria: os pesos somam ${total}; precisam somar 100`);
+    }
+    if (tr.enabled) {
+      note(`Triagem de cards ligada: quadro ${filter || '(sem endereço)'}; ${criteria.length ? criteria.length + ' critério(s) do cadastro' : 'os quatro critérios padrão'}.`);
+      if (fields.length) note(`Campos do card que a triagem lê: ${fields.join(', ')}. Precisam existir no processo do Azure DevOps com esses nomes de referência (a plataforma não confere: card sem o campo usa o valor padrão).`);
+      if (tr.write) warn(`${name}: triage.write ligado: o token do produto precisa de Work Items (leitura e escrita), e o Praxis passa a escrever nos cards. Comece com a escrita desligada, comparando as notas com a triagem manual.`);
+      else note('Escrita no quadro desligada (modo sombra): o token precisa de Work Items (leitura).');
+      if (!triageGuide) note('Sem .praxis/triagem.md: a triagem roda só com a régua dos critérios do cadastro.');
+    }
+  }
+  if (triageGuide && !(tr && tr.enabled)) warn(`${name}: há .praxis/triagem.md, mas o cadastro não liga a triagem de cards (triage.enabled).`);
+  const noticeStates = ['awaiting_approval', 'rule_blocked', 'link_pending', 'preexisting_pending', 'cycle_limit', 'error', 'pr_open', 'triage_ready', 'triage_failed'];
+  if (Array.isArray(p.notify_states) && p.notify_states.length) {
+    for (const st of p.notify_states) if (!noticeStates.includes(st)) warn(`${name}: notify_states: estado desconhecido: ${st}`);
+    if (tr && tr.enabled && !p.notify_states.includes('triage_ready')) note('notify_states não inclui triage_ready: este produto não avisa quando há card aguardando decisão na triagem.');
+  }
   if ('credential' in p && p.credential) err(`${name}: tem credential; segredo não vai no arquivo (preencha no painel)`);
   if (p.test_env_values && Object.keys(p.test_env_values).length) err(`${name}: tem test_env_values; segredo não vai no arquivo (preencha no painel)`);
   if (Array.isArray(p.test_env) && p.test_env.some(n => !(p.test_env_values || {})[n])) err(`${name}: test_env com nome sem valor é recusado no POST ("informe o valor"; num PUT o nome sem valor mantém o atual); deixe test_env fora do JSON e cadastre as variáveis no painel`);

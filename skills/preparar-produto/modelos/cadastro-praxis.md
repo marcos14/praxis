@@ -75,6 +75,7 @@ tempo podem ser levados a uma demanda existente, pela ação "Aplicar limites do
 
 Preencha no painel: token com leitura das branches de origem e destino, push de branches
 novas e criação de PR/MR {{escopos exatos do provedor, se souber}}. Nunca neste arquivo.
+{{Azure DevOps com triagem de cards ou com demandas importadas de cards: acrescente Work Items (leitura). Para a escrita no quadro e para vincular o PR ao card: Work Items (leitura e escrita).}}
 
 ## Fontes de consulta
 
@@ -139,6 +140,51 @@ em `.praxis/ambiente-teste.env`.
 |---|---|---|
 | `{{NOME}}` | {{descrição}} | {{time ou sistema}} |
 
+## Triagem de cards
+
+{{Só para produto do Azure DevOps cujo time de produto tria cards de um quadro antes de virarem demanda. Se não for o caso, escreva "Não usa" e apague os blocos abaixo.}}
+
+### Triar os cards do quadro deste produto
+
+{{Marcado | Desmarcado}}
+
+### Endereço do quadro ou da consulta do produto
+
+```text
+{{https://dev.azure.com/organização/Projeto/_boards/board/t/Time/Backlog%20items?System.State=New}}
+```
+
+{{O quadro do time ou da área deste produto: cada card pertence ao primeiro produto que o capturar. Diga quem informou o endereço.}}
+
+### Triagens por dia (limite)
+
+```text
+{{30}}
+```
+
+### Escrever no Azure DevOps: a decisão no card, a ordem do backlog pelo score e o refinamento aprovado
+
+{{Desmarcado para começar (modo sombra): a triagem só lê o quadro, e o time compara as notas com a triagem manual. Marcado, o Praxis grava no card a tag e o comentário da decisão, a ordem do backlog pelo score e o refinamento aprovado, sem mudar o estado do card.}}
+
+### Campo de ordem do backlog (opcional)
+
+```text
+{{vazio: o do processo do time do quadro}}
+```
+
+### Critérios
+
+Os pesos somam 100. Sem mudança, valem os quatro padrão da plataforma.
+
+| Critério | Peso (%) | Origem da nota | Campo do card e escala, ou régua do agente | Valor quando o campo está vazio |
+|---|---|---|---|---|
+| Impacto | 40 | Agente | {{régua padrão, ou a do produto}} | |
+| Alcance | 30 | Campo do card | `Custom.Alcance`, percentual de 0 a 100 (limites 20, 40, 60, 80) | 50 |
+| Cluster de cliente | 20 | Campo do card | `Custom.Cluster_de_cliente`: low 1, medium 3, high 5 | high |
+| Esforço | 10 | Agente, invertido | {{régua padrão, ou a do produto}} | |
+
+{{Confirme com quem administra o processo do Azure DevOps o nome de referência de cada campo. A orientação em texto para o agente fica em `.praxis/triagem.md`.}}
+
 ## Avisos no Google Chat
 
 ### Webhook de entrada do espaço (opcional)
@@ -149,7 +195,7 @@ receber os avisos deste produto. Em branco, vale o webhook da instalação, se h
 ### Estados que avisam
 
 ```text
-Todos (padrão)
+Todos (padrão; inclui os dois da triagem de cards: card aguardando decisão e triagem falha)
 ```
 
 ## Independência e capacidade
@@ -194,7 +240,7 @@ Sorteio automático nas quatro etapas
 
 ## Pré-requisitos de infraestrutura
 
-{{O que precisa existir antes da primeira demanda e não depende do repositório: imagem Docker própria (com o Dockerfile proposto), imagem de VM com toolchain e componentes de terceiros, banco ou serviço de teste acessível, licenças. "Nenhum além da imagem padrão" se for o caso.}}
+{{O que precisa existir antes da primeira demanda e não depende do repositório: campos do card que a triagem lê, criados no processo do Azure DevOps (quando houver triagem); imagem Docker própria (com o Dockerfile proposto), imagem de VM com toolchain e componentes de terceiros, banco ou serviço de teste acessível, licenças. "Nenhum além da imagem padrão" se for o caso.}}
 
 ## JSON equivalente
 

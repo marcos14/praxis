@@ -951,6 +951,25 @@ navegador os pareceres da triagem e a proposta foram semeados no banco, não pro
 agente; a triagem e a análise rodando de fato só são cobertas pelos testes de motor, com agente
 simulado.
 
+## Skill preparar-produto: triagem de cards (2026-12-08, decisões 36 a 39)
+
+A skill não conhecia a triagem. Passou a trazer: a seção 13 da referência da plataforma e o que
+as seções 1, 2, 6 e 11 dizem dela (campos `triage.*`, `triagem.md`, estados de aviso, permissão
+de Work Items do token, vínculo do PR com o card, refinamento na análise de melhoria); a
+pergunta sobre a triagem no passo 2, o `triagem.md` no passo 7 e a seção do cadastro no passo 8;
+o modelo `modelos/triagem.md`; a seção "Triagem de cards" no modelo do cadastro; o objeto
+`triage` no JSON de exemplo do Azure DevOps; e as conferências do `conferir.mjs`.
+
+| Verificação | Resultado |
+|---|---|
+| `node --check skills/preparar-produto/scripts/conferir.mjs`; os dois JSON de exemplo continuam válidos | Aprovados |
+| `conferir.mjs` num repositório descartável com `.praxis/triagem.md` do modelo e 23 cadastros: 8 válidos (modelo, quadro de time com filtro de dois estados, critérios explícitos, só o projeto, consulta salva, escrita ligada, sem triagem, estados de aviso) saem com código 0; 15 inválidos (provedor que não é Azure DevOps, quadro de outra organização, pesos somando 90, valor padrão fora das opções, faixas fora de ordem, endereço não reconhecido, sem endereço, limite diário 900, campo repetido, identificador inválido, campo de ordem inválido, produto só de referência, endereço sem projeto, escala e origem desconhecidas) saem com código 1 e a mensagem da regra | Aprovados |
+| Os mesmos 23 cadastros passados por `core.ValidateProduct` e `forge.CheckCardFilter` (teste Go temporário, removido): a plataforma aceita os 8 e recusa os 15, igual ao conferidor | Aprovado |
+| Avisos e informações do conferidor: marcadores do modelo e seções RASCUNHO no `triagem.md`, campos do card que precisam existir no Azure DevOps, permissão do token, aviso quando a escrita está ligada e quando há `triagem.md` sem triagem no cadastro | Conferidos na saída |
+
+Não verificado: a skill conduzida por um agente num repositório de verdade depois desta
+mudança (só o conferidor e os modelos foram exercitados).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

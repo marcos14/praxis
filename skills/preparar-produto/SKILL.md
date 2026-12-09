@@ -13,7 +13,7 @@ Arquivos de apoio:
 - `<skill>/referencia-plataforma.md`: o contrato da plataforma (campos do cadastro,
   verificações, padrões de teste, tempos, `.praxis`, imagens). Leia inteiro antes do
   passo 2. Não afirme nada sobre a plataforma que não esteja lá.
-- `<skill>/modelos/`: modelos de `instrucoes.md`, `ambiente-teste.env`, skill do produto,
+- `<skill>/modelos/`: modelos de `instrucoes.md`, `ambiente-teste.env`, `triagem.md`, skill do produto,
   `cadastro-praxis.md`, JSON de exemplo Linux e Windows e relatório.
 - `<skill>/scripts/levantar.mjs` e `<skill>/scripts/conferir.mjs`: levantamento e
   conferência (Node 18 ou mais novo e git; só leem). Sem Node, faça as mesmas conferências
@@ -85,6 +85,14 @@ Use as seções 3, 8 e 9 da referência.
 4. Interface: produto com tela precisa de suítes de navegação (robo para VCL no Windows,
    navegar com Playwright para web no Linux). Se existem, localize; se não, proponha a pasta
    e a estrutura, sem escrever casos de regra de negócio.
+5. Triagem de cards (seção 13 da referência): só existe para produto do Azure DevOps.
+   Pergunte se o time de produto tria cards de um quadro antes de virarem demanda. Se sim,
+   peça o endereço do quadro do time ou da área deste produto (com o filtro de estado, se
+   houver), se os critérios e pesos padrão servem, e o nome de referência dos campos do card
+   que dão as notas de campo. Não invente endereço, pesos nem nomes de campo: sem resposta,
+   deixe a triagem fora do cadastro e registre em "Em aberto". Proponha sempre começar com a
+   escrita no quadro desligada (modo sombra), para o time comparar as notas com a triagem
+   manual antes de ligá-la.
 
 ## Passo 3. Definir e conferir os comandos de build e de testes
 
@@ -210,6 +218,13 @@ Use as seções 3, 8 e 9 da referência.
 7. `ambiente-teste.env` a partir do modelo, só se o passo 6 achou variáveis: só nomes, com
    descrição em comentário logo acima de cada um. Sem variáveis, não crie o arquivo e tire
    a seção correspondente do `instrucoes.md` e a linha do relatório.
+8. `triagem.md` a partir de `<skill>/modelos/triagem.md`, só quando a triagem de cards foi
+   pedida no passo 2: a régua em palavras do produto (o que ele faz, onde fica cada módulo,
+   o que conta como alternativa satisfatória, o que é impacto alto e baixo, o que encarece
+   uma mudança). O mapa dos módulos sai do código e é conferido (`git ls-files`); o que é
+   de negócio fica marcado como RASCUNHO para o time de produto revisar. Curto: o prompt
+   leva até 16 KB. Não repita critérios nem pesos do cadastro: o arquivo orienta a nota,
+   não muda a conta. Só a triagem o lê, da branch de destino (seção 6 da referência).
 
 ## Passo 8. Escrever a proposta de cadastro
 
@@ -223,10 +238,17 @@ Use as seções 3, 8 e 9 da referência.
 3. "Instruções do produto": complemento curto com fatos do ambiente ligados à imagem e às
    verificações (o que a imagem tem e não tem, escopo coberto) e a indicação de
    `.praxis/instrucoes.md`. O resto fica no repositório.
-4. `cadastro-praxis.json` equivalente (exemplos em `modelos/cadastro-*.json`): sem
+4. Triagem de cards, quando pedida no passo 2: preencha a seção "Triagem de cards"
+   (endereço do quadro, limite diário, critérios e pesos, escrita desligada) e, no JSON, o
+   objeto `triage` (seção 13 da referência; sem `criteria` valem os quatro padrão; exemplo em
+   `modelos/cadastro-windows.json`). Ponha em "Pré-requisitos de infraestrutura" os campos
+   do card que os critérios leem e que alguém precisa criar no processo do Azure DevOps, e
+   na credencial a permissão de Work Items. Se não foi pedida, escreva "Não usa" na seção
+   e deixe `triage` fora do JSON.
+5. `cadastro-praxis.json` equivalente (exemplos em `modelos/cadastro-*.json`): sem
    `credential`, `test_env`, `test_env_values` e `notify_webhook` (segredos, preenchidos só
    no painel), com `"enabled": false`.
-5. Exclusão local: `git rev-parse --git-path info/exclude` dá o arquivo; acrescente
+6. Exclusão local: `git rev-parse --git-path info/exclude` dá o arquivo; acrescente
    `cadastro-praxis.md`, `cadastro-praxis.json` e `preparacao-praxis.md`
    se ainda não estiverem lá. Esses arquivos são proposta de fiscalização para quem
    administra o painel, não orientação versionada: não devem ser commitados.
@@ -239,7 +261,8 @@ Use as seções 3, 8 e 9 da referência.
    "não executado" e dos campos `A-DEFINIR`, e esses avisos vão para o relatório.
    Confira você mesmo que `cadastro-praxis.md` e o JSON dizem a mesma coisa.
 2. Sem Node, confira à mão: limites e nomes da pasta (seção 6), cabeçalho de cada
-   `SKILL.md`, nomes do `ambiente-teste.env` (seção 7), regras do JSON (seção 2), e
+   `SKILL.md`, nomes do `ambiente-teste.env` (seção 7), regras do JSON (seção 2 e, com
+   triagem, os critérios da seção 13: pesos somando 100, escalas e valor padrão), e
    `git check-ignore -v cadastro-praxis.md`.
 3. Releia `instrucoes.md` e as skills: cada caminho citado existe (`git ls-files <caminho>`),
    nenhum valor secreto, nenhuma ordem de imprimir variável, nada que redefina etapa ou
@@ -250,5 +273,7 @@ Use as seções 3, 8 e 9 da referência.
 Escreva `preparacao-praxis.md` a partir de `<skill>/modelos/relatorio.md` e mostre um
 resumo curto na conversa: o que foi criado; o que a pessoa precisa fazer (commit e merge de
 `.praxis` nas branches de origem e destino, cadastro no painel, credencial, valores
-do ambiente de teste, imagem); propostas que aguardam aprovação; o que ficou em aberto; o
+do ambiente de teste, imagem e, com triagem de cards, os campos do card a criar no Azure
+DevOps e a permissão de Work Items do token); propostas que aguardam aprovação; o que
+ficou em aberto; o
 que não foi possível verificar.

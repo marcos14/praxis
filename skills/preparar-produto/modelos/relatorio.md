@@ -9,6 +9,7 @@ Skill preparar-produto, {{data}}, commit {{hash curto}} da branch {{branch}}. Fo
 |---|---|
 | `.praxis/instrucoes.md` | {{resumo}} |
 | `.praxis/ambiente-teste.env` | {{N variáveis, só nomes}} |
+| `.praxis/triagem.md` | {{Orientação da triagem de cards; a parte de negócio é rascunho}} |
 | `.praxis/skills/{{nome}}/` | {{origem: nova, ou cópia de .claude/skills/x}} |
 | `cadastro-praxis.md` | Textos do cadastro, campo a campo (fora do Git) |
 | `cadastro-praxis.json` | JSON para POST /api/v1/products, sem segredos (fora do Git) |
@@ -16,7 +17,7 @@ Skill preparar-produto, {{data}}, commit {{hash curto}} da branch {{branch}}. Fo
 | `.git/info/exclude` | Acrescentados os três arquivos de proposta |
 
 Tire da tabela as linhas do que não foi criado (por exemplo, `ambiente-teste.env` quando
-não há variáveis).
+não há variáveis, `triagem.md` quando o produto não usa a triagem de cards).
 
 Orientação existente vinculada (não copiada): {{lista de caminhos}}.
 Skills existentes não levadas e por quê: {{lista}}.
@@ -30,6 +31,7 @@ Skills existentes não levadas e por quê: {{lista}}.
 | Codificação e fim de linha | {{levantamento + arquivos abertos}} | {{regra registrada}} |
 | Padrões de teste | {{conferir.mjs, caminhos testados}} | {{...}} |
 | Pasta .praxis | {{conferir.mjs}} | {{0 erros}} |
+| Triagem de cards | {{conferir.mjs: critérios e endereço do quadro; quem informou o quadro e os campos}} | {{pesos somam 100; campos a criar}} |
 
 ## O que você precisa fazer
 
@@ -41,8 +43,9 @@ Skills existentes não levadas e por quê: {{lista}}.
    `cadastro-praxis.json`.
 4. Preencher no painel: a credencial Git e de PR/MR e os valores do ambiente de teste
    ({{nomes}}).
-5. {{Infraestrutura: imagem Docker própria ou imagem de VM com {{componentes}}; banco ou serviço de teste.}}
-6. Marcar "Produto ativo" e abrir uma demanda pequena para validar o cadastro.
+5. {{Triagem de cards, se usada: criar no processo do Azure DevOps os campos {{nomes de referência}}; dar ao token Work Items (leitura, e escrita quando ligar a escrita no quadro); revisar `.praxis/triagem.md` com o time de produto; ligar a triagem com a escrita no quadro desligada e comparar as notas com a triagem manual antes de ligá-la. Tire este item se o produto não usa.}}
+6. {{Infraestrutura: imagem Docker própria ou imagem de VM com {{componentes}}; banco ou serviço de teste.}}
+7. Marcar "Produto ativo" e abrir uma demanda pequena para validar o cadastro.
 
 ## Propostas que precisam da sua aprovação
 
