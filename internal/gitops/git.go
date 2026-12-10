@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -70,7 +71,16 @@ func Run(ctx context.Context, dir, token, repo string, input []byte, args ...str
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git %s: %s", args[0], security.Redact(strings.TrimSpace(stderr.String()), token))
+		// Some commands report the failure only on stdout (git merge lists its CONFLICT lines
+		// there): without stderr, the end of stdout says what went wrong.
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(string(out))
+			if len(msg) > 2000 {
+				msg = "…" + msg[len(msg)-2000:]
+			}
+		}
+		return nil, fmt.Errorf("git %s: %s", args[0], security.Redact(msg, token))
 	}
 	return out, nil
 }
@@ -178,19 +188,68 @@ func (g *Git) Target(ctx context.Context, d core.Demand, token string) (string, 
 	b, err := Run(ctx, dir, "", "", nil, "rev-parse", "refs/remotes/origin/"+d.Product.TargetBranch)
 	return strings.TrimSpace(string(b)), err
 }
-func (g *Git) MergeTarget(ctx context.Context, d *core.Demand, sha string) error {
+// MergeTarget merges the target branch at sha into the demand's branch. A merge with content
+// conflicts is still committed, with the conflict markers in the files, and the conflicted
+// files are returned: the demand goes back to development to resolve them (decision 40). Any
+// other failure aborts the merge and leaves the branch as it was.
+func (g *Git) MergeTarget(ctx context.Context, d *core.Demand, sha string) ([]string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	_, err := Run(ctx, d.Workspace, "", "", nil, "merge", "--no-edit", sha)
+	var conflicts []string
+	if _, err := Run(ctx, d.Workspace, "", "", nil, "merge", "--no-edit", sha); err != nil {
+		out, listErr := Run(ctx, d.Workspace, "", "", nil, "diff", "--name-only", "-z", "--diff-filter=U")
+		for _, f := range strings.Split(string(out), "\x00") {
+			if f != "" {
+				conflicts = append(conflicts, f)
+			}
+		}
+		if listErr != nil || len(conflicts) == 0 {
+			Run(ctx, d.Workspace, "", "", nil, "merge", "--abort")
+			return nil, fmt.Errorf("falha ao atualizar com a branch destino: %w", err)
+		}
+		// The worktree holds the result of the merge: text files with the markers, and for a
+		// conflict git cannot mark (binary, removed on one side) the version of the demand.
+		if _, err = Run(ctx, d.Workspace, "", "", nil, "add", "-A"); err == nil {
+			_, err = Run(ctx, d.Workspace, "", "", nil, "commit", "--no-edit", "--no-verify")
+		}
+		if err != nil {
+			Run(ctx, d.Workspace, "", "", nil, "merge", "--abort")
+			return nil, fmt.Errorf("conflito ao atualizar branch destino em %s, e o merge não pôde ser gravado: %w", strings.Join(conflicts, ", "), err)
+		}
+	}
+	head, err := Head(ctx, d.Workspace)
 	if err != nil {
-		Run(ctx, d.Workspace, "", "", nil, "merge", "--abort")
-		return fmt.Errorf("conflito ao atualizar branch destino: %w", err)
+		return nil, err
 	}
 	d.TargetSHA = sha
-	d.CandidateSHA, err = Head(ctx, d.Workspace)
+	d.CandidateSHA = head
 	d.TestedSHA = ""
 	d.ReviewedSHA = ""
-	return err
+	return conflicts, nil
+}
+
+// conflictMarker is a line a merge leaves in a file with a content conflict: the start or the
+// end of the conflict (the middle line, =======, is also a Markdown underline and is not used).
+var conflictMarker = regexp.MustCompile(`^(<{7}|>{7})( |$)`)
+
+// ConflictMarkers lists the files where the commit sha adds conflict markers relative to base:
+// a merge with the target that development has not resolved yet.
+func ConflictMarkers(ctx context.Context, workspace, base, sha string) ([]string, error) {
+	out, err := Run(ctx, workspace, "", "", nil, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", base, sha)
+	if err != nil {
+		return nil, err
+	}
+	files, file := []string{}, ""
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++ "):
+			// A name with unusual characters comes quoted ("b/...").
+			file = strings.TrimPrefix(strings.Trim(strings.TrimPrefix(line, "+++ "), `"`), "b/")
+		case strings.HasPrefix(line, "+") && conflictMarker.MatchString(line[1:]) && file != "" && !core.Contains(files, file):
+			files = append(files, file)
+		}
+	}
+	return files, nil
 }
 // Stamp is a file as a machine that keeps the workspace has it: the content (blob of the
 // product's repository) and the modification time, in seconds.

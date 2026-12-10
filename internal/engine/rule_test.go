@@ -444,7 +444,7 @@ func TestRestartKeepsTheIntegratedTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = e.Git.MergeTarget(ctx, d, target); err != nil {
+	if _, err = e.Git.MergeTarget(ctx, d, target); err != nil {
 		t.Fatal(err)
 	}
 	if err = e.Git.Restart(ctx, d); err != nil {

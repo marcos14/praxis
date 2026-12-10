@@ -1241,6 +1241,16 @@ func (e *Engine) rework(d *core.Demand, feedback []string) {
 	e.restartDevelopment(d)
 }
 
+// conflictFeedback is what development receives for a merge with the target that left conflict
+// markers in files (merged: the merge has just been made).
+func conflictFeedback(target string, files []string, merged bool) string {
+	head := "A entrega ainda tem marcadores de conflito com a branch de destino"
+	if merged {
+		head = "A branch de destino (" + target + ") avançou e o merge com ela teve conflito"
+	}
+	return head + " em: " + strings.Join(files, ", ") + ". O controlador gravou o merge com os marcadores de conflito nesses arquivos (linhas <<<<<<<, ======= e >>>>>>>; o lado HEAD é o desta demanda). Resolva cada conflito preservando o que a branch de destino trouxe e o que esta demanda muda, sem deixar marcador, confira que o resto do merge continua íntegro e valide de novo as verificações afetadas."
+}
+
 // impasse stops a demand whose tester or reviewer saw that one more cycle would not settle
 // its request (runner.HistorySection): a human decides, with a guidance text, and the demand
 // goes back to development (MoreCycles). No cycle is spent.
@@ -1340,14 +1350,37 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if d.Stage == core.Publish && core.Manual(*d) {
 		return e.close(ctx, d, token)
 	}
+	if d.Stage == core.Testing || d.Stage == core.Review || d.Stage == core.Publish {
+		// A merge with the target committed with conflicts (MergeTarget) is resolved by
+		// development: nothing with the markers is tested, reviewed or published.
+		base := d.TargetSHA
+		if base == "" {
+			base = d.BaseSHA
+		}
+		files, err := gitops.ConflictMarkers(ctx, d.Workspace, base, d.CandidateSHA)
+		if err != nil {
+			return err
+		}
+		if len(files) > 0 {
+			e.Store.Event(d.ID, "target_conflict", fmt.Sprintf("A entrega ainda tem marcadores de conflito com a branch de destino em %s; a etapa de %s não roda.", strings.Join(files, ", "), stageLabels[d.Stage]))
+			e.rework(d, []string{conflictFeedback(d.Product.TargetBranch, files, false)})
+			return nil
+		}
+	}
 	if d.Stage == core.Publish {
 		target, err := e.Git.Target(ctx, *d, token)
 		if err != nil {
 			return err
 		}
 		if target != d.TargetSHA {
-			if err = e.Git.MergeTarget(ctx, d, target); err != nil {
+			conflicts, err := e.Git.MergeTarget(ctx, d, target)
+			if err != nil {
 				return err
+			}
+			if len(conflicts) > 0 {
+				e.Store.Event(d.ID, "target_conflict", fmt.Sprintf("A branch de destino avançou para %.12s e o merge teve conflito em %s; gravado com os marcadores, a demanda volta ao desenvolvimento.", target, strings.Join(conflicts, ", ")))
+				e.rework(d, []string{conflictFeedback(d.Product.TargetBranch, conflicts, true)})
+				return nil
 			}
 			e.rework(d, []string{"A branch de destino avançou; revise a integração e valide novamente."})
 			return nil

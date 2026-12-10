@@ -1,6 +1,9 @@
 package core
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestReportRequiresEvidenceAndExecutedTests(t *testing.T) {
 	r := Report{Verdict: "passed", Summary: "Tudo certo"}
@@ -185,5 +188,24 @@ func TestProductPlatform(t *testing.T) {
 	p.Platform = "macos"
 	if ValidateProduct(&p) == nil {
 		t.Fatal("accepted unknown platform")
+	}
+}
+
+// The refusal of an approval names the test and its status: the person who resumes the demand
+// sees which item the stage declared failed, not a generic "missing" test.
+func TestRefusedApprovalNamesTheTest(t *testing.T) {
+	r := Report{Verdict: "passed", Summary: "ok", Evidence: []Evidence{{Criterion: "C1", Action: "executar", Result: "ok"}}}
+	r.Tests = []TestEvidence{{Name: "Build", Command: "make", Status: "passed"}, {Name: "Integração na DESENV50", Command: "mvn verify", Status: "failed"}}
+	err := ValidateReport(Improvement, Testing, r)
+	if err == nil || !strings.Contains(err.Error(), `"Integração na DESENV50" está como failed`) {
+		t.Fatal(err)
+	}
+	r.Tests = []TestEvidence{{Command: "npm test", Status: "not_run"}}
+	if err = ValidateReport(Improvement, Development, r); err == nil || !strings.Contains(err.Error(), `"npm test" está como not_run`) {
+		t.Fatal(err)
+	}
+	r.Tests = []TestEvidence{{Name: "unit", Status: "passed"}}
+	if err = ValidateReport(Improvement, Review, r); err == nil || !strings.Contains(err.Error(), `"unit" está sem comando`) {
+		t.Fatal(err)
 	}
 }

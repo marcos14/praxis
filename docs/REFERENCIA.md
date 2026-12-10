@@ -399,9 +399,20 @@ confirmação humana não se aplicam. O prompt também diz que a base de dados i
 pedido vale para todas as etapas e que critério que depende do banco só é comprovado com
 execução real.
 Limite de ciclos e timeout são configurados por produto. Se a branch destino avançar,
-integra a atualização quando não há conflito e reinicia a validação.
+a publicação integra a atualização e a demanda volta ao desenvolvimento (um ciclo) para
+revalidar. Com conflito, o controlador grava o merge com os marcadores de conflito
+(`<<<<<<<`, `=======`, `>>>>>>>`) e o desenvolvimento recebe a lista dos arquivos para
+resolvê-los (evento "Conflito com a branch de destino"). Testes, homologação e publicação
+não rodam enquanto a entrega acrescentar marcadores em relação à branch de destino: a
+demanda volta ao desenvolvimento com os arquivos. A mensagem de uma falha do Git traz o
+que ele escreveu no stderr ou, sem stderr, o fim da saída (as linhas `CONFLICT` do merge).
 Conflito Git, credencial ausente ou teste que não pode ser executado ficam explícitos;
-não equivalem a aprovação.
+não equivalem a aprovação. Num parecer aprovado de desenvolvimento, testes ou homologação,
+o campo `tests` só lista comandos que passaram: um item failed ou not_run recusa o parecer
+inteiro (a entrega da etapa se perde), e o erro diz qual teste e com que status. A falha de
+um problema preexistente que um humano mandou ignorar fica fora de `tests`: a etapa exclui
+o caso do comando pelo filtro da ferramenta ou registra o resultado nos achados e a
+dispensa nas evidências.
 
 O sorteio padrão acontece **entre harnesses elegíveis, depois entre contas disponíveis**.
 Três contas Claude e uma Codex não tornam o Claude três vezes mais provável.
@@ -2258,5 +2269,7 @@ Limites atuais: controlador único; sem SSO, webhooks de saída além dos avisos
 Chat, orçamento monetário por fornecedor ou acompanhamento após merge; sem Docker Compose arbitrário dentro do runner.
 O controle de acesso é por papéis e permissões globais: ainda sem escopo por produto ou
 por solicitante; ver "Controle de acesso" na [arquitetura](ARQUITETURA.md#controle-de-acesso).
-Snapshots recusam symlinks/submódulos nesta versão. Conflitos de merge bloqueiam
-a publicação com causa explícita, sem resolução destrutiva.
+Snapshots recusam symlinks/submódulos nesta versão. Conflitos de merge com a branch de
+destino voltam ao desenvolvimento com os arquivos e os marcadores, sem resolução automática;
+um conflito que o Git não marca no arquivo (binário, arquivo removido de um lado) fica com a
+versão da demanda e só aparece na lista do retrabalho.

@@ -129,7 +129,7 @@ func testsRule(stage core.Stage) string {
 	if stage == core.Analysis {
 		return " Na análise, um teste failed pode constar em tests e não impede verdict=passed: o que já falha no snapshot segue a seção PROBLEMAS PREEXISTENTES."
 	}
-	return " Uma aprovação com teste failed ou not_run é recusada; a falha que é só de problema anterior à demanda segue a seção PROBLEMA ANTERIOR À DEMANDA."
+	return " Uma aprovação com teste failed ou not_run é recusada inteira, e a entrega desta etapa se perde: num parecer passed, tests só tem comandos com status passed. Uma tentativa que falhou e foi refeita depois de um ajuste entra só pela execução final, que passou. A falha que é só de problema anterior à demanda segue a seção PROBLEMA ANTERIOR À DEMANDA; a de um problema que um humano mandou ignorar segue PROBLEMAS PREEXISTENTES DECIDIDOS POR UM HUMANO, nunca como teste failed numa aprovação."
 }
 
 // laterPreexistingNote tells development, testing and review what to do when the only thing
@@ -173,7 +173,7 @@ func PreexistingSection(d core.Demand, stage core.Stage) string {
 	}
 	if len(ignore) > 0 {
 		b += "\nA IGNORAR (tratados fora da plataforma; não os corrija nem os registre como defeito desta demanda):\n" + core.JSON(ignore)
-		b += "\nAs verificações citadas em checks estão dispensadas nesta demanda só pela falha causada por esse problema: rode a verificação excluindo apenas o caso afetado, quando o comando permitir, e liste em tests o comando realmente executado; se não for possível isolar, registre em findings como [PREEXISTENTE] e em evidence a dispensa humana. Qualquer outra falha dessas verificações continua valendo. Nas verificações automáticas do controlador, a falha de uma verificação dispensada é registrada e não devolve a demanda."
+		b += "\nAs verificações citadas em checks estão dispensadas nesta demanda só pela falha causada por esse problema: rode a verificação excluindo do comando apenas os casos afetados, pelo filtro de testes da própria ferramenta (exclusão de classe, método, arquivo ou nome de caso), e liste em tests esse comando, que precisa passar. Se não for possível isolar, não liste em tests a execução com a falha dispensada (uma aprovação com teste failed é recusada): registre em findings como [PREEXISTENTE] o que rodou e que as únicas falhas foram as do problema dispensado, com os casos que falharam, e em evidence a dispensa humana. Qualquer outra falha dessas verificações continua valendo. Nas verificações automáticas do controlador, a falha de uma verificação dispensada é registrada e não devolve a demanda."
 	}
 	return b
 }

@@ -1076,3 +1076,31 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     (docs/VALIDACAO.md). Dela saíram dois ajustes: o cadastro diz que a opção de escrita também
     grava o refinamento, e a nota do bloco de refinamento não traz mais a data (saía no relógio
     do controlador). O Azure DevOps real, os campos reais e um modelo real continuam sem validar.
+40. 2026-12-10: aprovações recusadas e conflito na publicação, pedido pelo usuário depois de
+    três cards pararem: 1898 e 1904 em "aprovação contém teste ausente, pulado ou falho" (quatro
+    execuções descartadas, duas retomadas com orientação humana que não mudava nada) e 1891 em
+    "conflito ao atualizar branch destino: git merge: " (mensagem vazia).
+    - Causa das recusas: as etapas aprovavam listando em `tests` um item failed que era só a
+      falha de um problema preexistente que um humano mandou ignorar, ou uma tentativa já
+      refeita. runner.PreexistingSection mandava listar "o comando realmente executado" quando
+      não desse para isolar o caso, contra runner.testsRule. Agora as duas dizem o mesmo: num
+      parecer passed, `tests` só tem comandos que passaram; a falha dispensada sai do comando
+      pelo filtro da ferramenta ou vai para findings ([PREEXISTENTE], com os casos que falharam)
+      e a dispensa para evidence; tentativa refeita entra só pela execução final.
+    - core.ValidateReport diz qual teste (nome, ou o começo do comando) e com que status. A
+      regra continua no código: orientação humana não a dispensa. Fora desta entrega (proposto,
+      não pedido): guardar a entrega de uma etapa cujo parecer foi recusado.
+    - gitops.Run, sem stderr, usa o fim do stdout (até 2.000 caracteres) na mensagem de erro: o
+      git merge escreve os CONFLICT no stdout.
+    - Conflito com a branch de destino na publicação (gitops.MergeTarget), decidido pelo agente
+      entre falhar para um humano (antes) e devolver ao desenvolvimento: o controlador grava o
+      merge com os marcadores (git add -A; conflito que o Git não marca fica com a versão da
+      demanda), TargetSHA passa ao destino novo e a demanda volta ao desenvolvimento com a lista
+      dos arquivos (engine.conflictFeedback; evento `target_conflict`; conta um ciclo, como o
+      avanço sem conflito). Outra falha do merge aborta e falha como antes. O commit com
+      marcadores fica só na worktree: testes, homologação e publicação (fora da rota manual)
+      primeiro conferem gitops.ConflictMarkers (linhas <<<<<<< ou >>>>>>> acrescentadas em
+      relação ao TargetSHA; ======= não, por ser sublinhado de Markdown) e, havendo, devolvem
+      ao desenvolvimento sem rodar a etapa.
+    Validado com testes (engine.TestTargetConflictGoesBackToDevelopment, gitops e core); não
+    validado contra o Azure DevOps real nem com um agente real resolvendo o conflito.

@@ -765,11 +765,41 @@ func ValidateReport(kind string, s Stage, r Report) error {
 		for _, t := range r.Tests {
 			// The analysis only plans: it may list checks that were not run yet.
 			if s != Analysis && (t.Command == "" || t.Status != "passed") {
-				return errors.New("aprovação contém teste ausente, pulado ou falho")
+				return fmt.Errorf("aprovação recusada: o teste %s está %s no parecer; uma aprovação só lista testes que passaram (falha de problema preexistente dispensado fica fora de tests)", testLabel(t), testStatusLabel(t))
 			}
 		}
 	}
 	return nil
+}
+// testLabel names a test of a report in an error: its name, or the start of its command.
+func testLabel(t TestEvidence) string {
+	label := strings.TrimSpace(t.Name)
+	if label == "" {
+		label = strings.TrimSpace(t.Command)
+	}
+	if label == "" {
+		return "sem nome nem comando"
+	}
+	if r := []rune(label); len(r) > 120 {
+		label = string(r[:120]) + "…"
+	}
+	return fmt.Sprintf("%q", label)
+}
+
+// testStatusLabel says why a test keeps a report from being an approval.
+func testStatusLabel(t TestEvidence) string {
+	if strings.TrimSpace(t.Command) == "" {
+		return "sem comando"
+	}
+	switch t.Status {
+	case "failed":
+		return "como failed"
+	case "not_run":
+		return "como not_run"
+	case "":
+		return "sem status"
+	}
+	return fmt.Sprintf("com status %q", t.Status)
 }
 func TestPath(patterns []string, file string) bool {
 	file = strings.ReplaceAll(file, "\\", "/")
