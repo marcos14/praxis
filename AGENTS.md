@@ -1104,3 +1104,19 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       ao desenvolvimento sem rodar a etapa.
     Validado com testes (engine.TestTargetConflictGoesBackToDevelopment, gitops e core); não
     validado contra o Azure DevOps real nem com um agente real resolvendo o conflito.
+41. 2026-12-11: coordenador e chat, planejado, não implementado; plano completo em
+    docs/COORDENADOR.md, pedido pelo usuário depois de os usuários relatarem cards que "não andam
+    e voltam a bloquear". A análise da produção (08 a 11/12) mediu cerca de 890 h de card parado
+    esperando ação humana em 4 dias, 80 paradas por problema preexistente em 32 demandas (a
+    maioria por dados da DESENV50 sob até 12 execuções simultâneas e por gate dispensado que
+    estoura o tempo) e só 6 PRs. Desenho proposto, a validar com o proprietário: Fase 0, regras
+    determinísticas e causas-raiz (limite de uso pelo resetsAt, conta com 401 fora do sorteio,
+    uma repetição de falha de infraestrutura, limite por recurso compartilhado, gate dispensado
+    que exclui os casos e não reprova por tempo); Fase 1, coordenador em modo sombra (agente só
+    leitura sobre um dossiê da demanda, como a triagem da decisão 36, que devolve diagnóstico e
+    ação proposta de um catálogo fechado); Fase 2, políticas never/ask/once/always gravadas só por
+    clique de um humano autorizado, com tetos e prova de preexistente no commit de destino antes
+    de qualquer dispensa autônoma; Fase 3, chat ligado ao Praxis, cujas ações executam com as
+    permissões e o nome de quem confirma. Ficam exclusivos de humanos: aprovar ou devolver
+    proposta, aceitar ou converter regra de negócio, cancelar, mover, decidir cards da triagem e
+    o merge. Questões em aberto na seção 15 do plano.
