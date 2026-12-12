@@ -1539,3 +1539,19 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       errado aparece como falha da execução.
     Validado por teste (núcleo, API e motor) e no ambiente local. Não validado: nenhuma execução
     com harness real usando um modelo por função.
+51. 2026-12-12: análise das paradas que já esperavam, pedida pelo dono ao ligar o coordenador em
+    produção. Uma coordenação só é aberta quando a parada é registrada (decisão 45), então as
+    paradas anteriores à ligação, ou cuja análise falhou, ficavam sem diagnóstico. A tela
+    Coordenador, aba Recomendações, diz quantas são e oferece "Analisar as N paradas"
+    (POST /api/v1/coordinator/waiting, permissão Coordenador; engine/waiting.go).
+    - Cada uma vira uma coordenação comum, sob os mesmos tetos por demanda por dia e por hora; o
+      que passa do teto por hora fica para um novo clique.
+    - A coordenação fica marcada (waited, asked_by): não segura aviso (o da parada já saiu), o
+      prazo conta do início da execução e não da fila, porque muitas entram de uma vez, e uma
+      parada nova passa na frente delas.
+    - Nada roda sem o clique: ligar o coordenador não dispara análise de parada antiga, porque
+      cada análise é uma execução paga.
+    - No modo que age, uma autorização ativa vale para essas paradas como para qualquer outra; a
+      confirmação do botão diz isso.
+    Validado por teste (motor e API) e, até a confirmação, no ambiente local. Não validado: a
+    execução das análises com harness real.

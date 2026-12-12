@@ -135,6 +135,11 @@ type CoordinationDoc struct {
 	Text    string               `json:"text,omitempty"`
 	Outcome *CoordinationOutcome `json:"outcome,omitempty"`
 	Notice  *HeldNotice          `json:"notice,omitempty"`
+	// Waited: the stop already waited when a person asked for its analysis (engine/waiting.go),
+	// AskedBy. Many are asked at once, so its time counts from the start of the run, not from the
+	// queue, and a stop that has just happened goes before it.
+	Waited  bool   `json:"waited,omitempty"`
+	AskedBy string `json:"asked_by,omitempty"`
 	// Phase 2 (engine/policy.go). CandidateSHA is the commit of the demand at the stop, to see the
 	// same situation repeat on the same code. Autonomy is what the coordinator did with an
 	// authorization: pending between the answer and the action, then acted or skipped, with the rule

@@ -1152,6 +1152,20 @@ aplicar agora" e "Nunca recomendar" não foram capturados em tela (têm teste).
 Não validado: nenhuma execução com harness real usando um modelo por função.
 
 
+## Análise das paradas que já esperavam (2026-12-12, decisão 51)
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `node --check web/app.js`, `go vet` e `go test` no Windows e em Linux (engine, runner, forge) | ok |
+| Ligar o coordenador não analisa parada antiga; o pedido abre uma coordenação por parada, marcada e no nome de quem pediu; a mesma parada não é pedida duas vezes | ok, por teste |
+| Horas na fila não fazem a análise falhar por prazo; parada nova passa na frente; teto por hora deixa o resto de fora e diz quantas | ok, por teste |
+| Rota: exige a permissão Coordenador; desligado responde 409 com o motivo; a contagem cai a zero depois do pedido | ok, por teste |
+| Ambiente local: a linha e o botão só aparecem com o coordenador ligado; a confirmação diz custo, tetos e o que pode acontecer; "Voltar" não pede nada; 1280 e 390 px | ok |
+
+Não validado: a confirmação até o fim com harness real (no ambiente local o clique final não foi
+dado, para não iniciar execuções de agente).
+
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

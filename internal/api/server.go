@@ -157,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/coordination/decline", s.auth("", http.HandlerFunc(s.declineRecommendation)))
 	m.Handle("GET /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.coordinator)))
 	m.Handle("PUT /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.saveCoordinator)))
+	m.Handle("POST /api/v1/coordinator/waiting", s.auth(core.PermCoordinator, http.HandlerFunc(s.analyzeWaiting)))
 	// The authorizations of the coordinator (policy.go): coordinator.manage for any product, the
 	// owner of a product only for it; checked by the handlers. The proof of a preexisting problem asks
 	// to conduct the demand, checked by the engine (Execute).

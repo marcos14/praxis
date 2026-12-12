@@ -794,8 +794,11 @@ function coordinatorView(){
   const panel=(k,html)=>`<section class="px detail-panel" role="tabpanel" id="coord-panel-${k}" aria-labelledby="coord-tab-${k}"${k===coordTab?'':' hidden'}>${html}</section>`;
   const demandLink=(id,title,ref)=>`<a href="${esc(demandHref(id))}">${ref?'#'+esc(ref)+' · ':''}${esc(title)}</a>`;
   const table=(cols,rows)=>`<div class="list-scroll"><table class="px-table"><thead><tr>${cols.map(c=>`<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
-  const recent=v.recent.length?table(['Quando','Demanda','Tipo de parada','Recomendação','O que foi decidido'],v.recent.map(r=>`<tr${r.auto?' class="is-auto"':''}><td class="nowrap">${esc(date(r.created_at))}</td><th scope="row">${demandLink(r.demand_id,r.title,r.ref)}<span class="px-table__sub">${esc(r.product)}</span></th><td>${esc(r.situation)}</td><td>${esc(r.recommendation)}</td><td>${r.auto?pxMark(true)+' ':''}${esc(r.decided)}</td></tr>`).join('')):
-    pxNotice(shadow?'Nenhuma parada analisada ainda. Cada parada que espera uma pessoa aparece aqui com o que o coordenador recomendou e o que foi decidido.':'O coordenador está desligado. Escolha “Só recomenda” para ver aqui o que ele recomenda a cada parada.');
+  // The stops that already waited when the coordinator was turned on get no analysis by themselves:
+  // a person asks for them here.
+  const waiting=shadow&&v.ready&&v.waiting?`<div class="policy-new"><p class="px-muted">${esc(count(v.waiting,'parada espera','paradas esperam'))} uma pessoa sem análise do coordenador: ${v.waiting===1?'parou':'pararam'} antes de ele ser ligado, ou a análise não saiu.</p><button type="button" class="px-btn" id="coord-waiting">${icon('compass')}${v.waiting===1?'Analisar esta parada':'Analisar as '+esc(v.waiting)+' paradas'}</button></div>`:'';
+  const recent=waiting+(v.recent.length?table(['Quando','Demanda','Tipo de parada','Recomendação','O que foi decidido'],v.recent.map(r=>`<tr${r.auto?' class="is-auto"':''}><td class="nowrap">${esc(date(r.created_at))}</td><th scope="row">${demandLink(r.demand_id,r.title,r.ref)}<span class="px-table__sub">${esc(r.product)}</span></th><td>${esc(r.situation)}</td><td>${esc(r.recommendation)}</td><td>${r.auto?pxMark(true)+' ':''}${esc(r.decided)}</td></tr>`).join('')):
+    pxNotice(shadow?'Nenhuma parada analisada ainda. Cada parada que espera uma pessoa aparece aqui com o que o coordenador recomendou e o que foi decidido.':'O coordenador está desligado. Escolha “Só recomenda” para ver aqui o que ele recomenda a cada parada.'));
   const criterion='Para autorizar o coordenador a agir sozinho num tipo de parada, a referência é 90 % de concordância em pelo menos 20 casos decididos por pessoas. O que ele fez sozinho, com autorização, fica numa coluna à parte e não entra na conta. Aqui é só informação: nada muda sozinho.';
   const agreement=pxText(criterion)+(v.agreement.length?table(['Tipo de parada','Decididas por pessoas','Coincidiu','Concordância','Feitas pelo coordenador, com autorização'],v.agreement.map(a=>`<tr><th scope="row">${esc(a.situation)}</th><td>${esc(a.cases)}</td><td>${esc(a.agreed)}</td><td>${a.cases?esc(a.percent)+' %':'Sem casos'}${a.enough?' <span class="px-tag">Atende ao critério</span>':''}</td><td>${esc(a.auto)}</td></tr>`).join('')):
     pxNotice('Nenhuma decisão registrada depois de uma recomendação ainda. A concordância conta cada parada decidida com um diagnóstico pronto.'));
@@ -814,6 +817,20 @@ function coordinatorView(){
   // "Parar as ações sozinho": back to "Só recomenda" in one click; only the mode changes.
   const stopBtn=$('#coord-stop');
   if(stopBtn)stopBtn.onclick=async()=>{stopBtn.disabled=true;try{await send('/coordinator',{mode:'shadow'},'PUT');toast('O coordenador parou de agir sozinho. As autorizações ficam guardadas; ele só recomenda.');await refresh();}catch(x){toast(x.message)}finally{stopBtn.disabled=false}};
+  const waitBtn=$('#coord-waiting');
+  if(waitBtn)waitBtn.onclick=async()=>{
+    const n=v.waiting,acts=v.mode==='auto'&&v.policies_acting;
+    const ok=await confirmDialog({title:n===1?'Analisar a parada que já espera?':`Analisar as ${n} paradas que já esperam?`,
+      text:['O coordenador lê cada uma e recomenda o que fazer. Cada análise é uma execução na conta com o papel Coordenação, uma de cada vez, e uma parada nova passa na frente.',
+        `Valem os tetos: ${v.per_demand} por demanda por dia e ${v.per_hour} por hora em toda a instalação. O que passar do teto fica para um novo clique.`,
+        acts?'O modo é “Age com autorização”: uma autorização ativa vale também para estas paradas, e o coordenador pode agir sozinho nelas.':'Nada é decidido por ele: cada recomendação espera uma pessoa.'],
+      button:'Analisar'});
+    if(!ok)return;
+    waitBtn.disabled=true;
+    try{const r=await send('/coordinator/waiting',{});
+      toast(`${count(r.queued,'parada foi','paradas foram')} para análise. As recomendações aparecem aqui à medida que ficam prontas.${r.left?` ${count(r.left,'ficou','ficaram')} de fora: ${r.reason}.`:''}`);await refresh();}
+    catch(x){toast(x.message)}finally{waitBtn.disabled=false}
+  };
   $('#coord-form').onsubmit=async e=>{
     e.preventDefault();const f=e.target,fd=new FormData(f),b=$('[type=submit]',f),err=$('#coord-error');err.textContent='';
     // Turning on "Age com autorização" says what changes and how many authorizations act by now.

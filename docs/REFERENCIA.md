@@ -774,6 +774,26 @@ o mesmo valor de `--model`).
   `role_models` (`{"coordination": "…"}`) em `POST|PUT /api/v1/agents`.
 
 
+## Paradas que já esperavam
+
+O coordenador analisa uma parada no momento em que ela acontece. As paradas anteriores à ligação
+dele, ou cuja análise não saiu, ficam sem diagnóstico até alguém pedir (decisão 51).
+
+- **Onde:** Coordenador, aba Recomendações. Quando há paradas nessa situação, a aba diz quantas e
+  mostra "Analisar as N paradas". Exige a permissão "Coordenador", o modo em "Só recomenda" ou "Age
+  com autorização" e uma conta com o papel Coordenação.
+- **O que acontece:** cada parada entra na fila de análise, uma execução por vez na conta de
+  coordenação. Uma parada nova passa na frente. As recomendações aparecem na aba e na página de
+  cada demanda à medida que ficam prontas; enquanto isso a linha diz "Diagnóstico em preparo".
+- **Tetos:** valem os de sempre (por demanda por dia e por hora em toda a instalação). O que
+  passar do teto por hora fica de fora e a tela diz quantas; um novo clique mais tarde as pega.
+- **Custo:** cada análise é uma execução de agente. Nada roda sem o clique.
+- **Com autorização:** em "Age com autorização", uma autorização ativa vale também para essas
+  paradas, e o coordenador pode agir sozinho nelas.
+- **API:** `POST /api/v1/coordinator/waiting` responde `{"queued": n, "left": m, "reason": "…"}`;
+  `GET /api/v1/coordinator` traz `waiting`, a contagem.
+
+
 ## Autorizações do coordenador
 
 Com uma autorização, o coordenador aplica sozinho uma ação numa situação, sem esperar uma

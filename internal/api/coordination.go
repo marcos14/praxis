@@ -392,6 +392,22 @@ const (
 
 var spaces = regexp.MustCompile(`\s+`)
 
+// analyzeWaiting: POST /coordinator/waiting sends to the coordinator the stops that wait without an
+// analysis (engine/waiting.go), in the name of who asked. Each one is a run of an agent, under the
+// ceilings; 409 when none went to the queue and something stayed out.
+func (s *Server) analyzeWaiting(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Engine.AnalyzeWaiting(who(r).Name)
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	if out.Queued == 0 && out.Left > 0 {
+		problem(w, 409, errors.New("nenhuma parada foi para análise: "+out.Reason))
+		return
+	}
+	respond(w, 200, out)
+}
+
 // coordinator: GET /coordinator, the mode, the ceilings, whether an account can coordinate, and
 // the three tabs of the screen.
 func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
@@ -422,6 +438,11 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.Engine.CoordinatorReady() {
 		out["missing"] = "Nenhuma conta ativa tem o papel Coordenação. Sem ela, o coordenador não analisa nenhuma parada, nem para só recomendar: marque o papel no cadastro de uma conta, em Agentes."
+	}
+	// The stops that wait for a person without an analysis (they stopped before the coordinator was
+	// on, or their analysis failed): the screen offers to ask for them.
+	if waiting, err := s.Engine.WaitingStops(); err == nil {
+		out["waiting"] = len(waiting)
 	}
 	list, err := s.Store.Coordinations("")
 	if err != nil {

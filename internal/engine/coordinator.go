@@ -43,19 +43,36 @@ const NoticeHold = 2 * time.Minute
 // says whether it holds the notice of the stop (noticeKind, reason), which it then sends when it
 // ends. It may run under the engine lock or not: it only touches the store.
 func (e *Engine) coordinate(d core.Demand, eventKind, noticeKind, reason string, eventID int64) bool {
+	return e.openCoordination(d, eventKind, noticeKind, reason, eventID, "") == coordOpened
+}
+
+// Why a stop got no coordination (openCoordination).
+const (
+	coordOpened = iota
+	coordNotForIt // not a stop the coordinator analyses
+	coordOff
+	coordNoAccount
+	coordDemandCeiling
+	coordHourCeiling
+	coordStoreError
+)
+
+// openCoordination is coordinate saying why not. askedBy is the person who asked for the analysis
+// of a stop that already waited (waiting.go); empty for a stop just recorded.
+func (e *Engine) openCoordination(d core.Demand, eventKind, noticeKind, reason string, eventID int64, askedBy string) int {
 	if eventKind == "pr_open" || eventID == 0 {
-		return false
+		return coordNotForIt
 	}
 	set := LoadSettings(e.Store, core.DefaultSettings)
 	if !set.Shadow() {
-		return false
+		return coordOff
 	}
 	sit := core.Classify(d, "", nil)
 	if !sit.Coordinated() {
-		return false
+		return coordNotForIt
 	}
 	if _, ok := e.coordinationAccounts(); !ok {
-		return false
+		return coordNoAccount
 	}
 	perDemand, perHour, _ := set.CoordinatorCeilings()
 	now := time.Now()
@@ -63,11 +80,11 @@ func (e *Engine) coordinate(d core.Demand, eventKind, noticeKind, reason string,
 	dayStart := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location()).UTC().Format(time.RFC3339Nano)
 	if n, err := e.Store.CoordinationsSince(dayStart, d.ID); err != nil || n >= perDemand {
 		slog.Info("coordenação não aberta: teto por demanda", "demanda", d.ID, "teto", perDemand)
-		return false
+		return coordDemandCeiling
 	}
 	if n, err := e.Store.CoordinationsSince(now.Add(-time.Hour).UTC().Format(time.RFC3339Nano), ""); err != nil || n >= perHour {
 		slog.Info("coordenação não aberta: teto por hora", "demanda", d.ID, "teto", perHour)
-		return false
+		return coordHourCeiling
 	}
 	pending := 0
 	if d.Preexisting != nil {
@@ -81,22 +98,22 @@ func (e *Engine) coordinate(d core.Demand, eventKind, noticeKind, reason string,
 	defer e.coordMu.Unlock()
 	open, err := e.Store.Coordinations(d.ID, core.CoordQueued, core.CoordRunning)
 	if err != nil {
-		return false
+		return coordStoreError
 	}
 	for _, c := range open {
 		// The stop before is over: its notice is not sent any more (this one is).
 		e.closeCoordination(&c, core.CoordSuperseded, "")
 	}
 	c := core.CoordinationDoc{ID: core.ID(), DemandID: d.ID, StopEventID: eventID, StopKind: eventKind, Situation: sit, Pending: pending,
-		CandidateSHA: d.CandidateSHA, Status: core.CoordQueued, CreatedAt: core.Now()}
+		CandidateSHA: d.CandidateSHA, Status: core.CoordQueued, CreatedAt: core.Now(), Waited: askedBy != "", AskedBy: askedBy}
 	// Without a notice kind the stop is a question (questions.go): its ladder sends the notice.
 	if noticeKind != "" {
 		c.Notice = &core.HeldNotice{Kind: noticeKind, Reason: reason}
 	}
 	if err = e.Store.Put(core.CoordinationKind, c.ID, c); err != nil {
-		return false
+		return coordStoreError
 	}
-	return true
+	return coordOpened
 }
 
 // closeCoordination ends an open coordination (superseded or failed) under coordMu, saving it.
@@ -227,7 +244,14 @@ func (e *Engine) coordTick(ctx context.Context, agents []core.Agent) {
 		}
 		e.coordMu.Unlock()
 	}
-	sort.SliceStable(queue, func(i, j int) bool { return queue[i].CreatedAt < queue[j].CreatedAt })
+	// A stop that has just happened goes before the ones that already waited (waiting.go): its
+	// time is counted from the stop.
+	sort.SliceStable(queue, func(i, j int) bool {
+		if queue[i].Waited != queue[j].Waited {
+			return !queue[i].Waited
+		}
+		return queue[i].CreatedAt < queue[j].CreatedAt
+	})
 	for _, c := range queue {
 		if len(e.active) >= e.MaxConcurrent {
 			return
@@ -265,9 +289,18 @@ func (e *Engine) coordTick(ctx context.Context, agents []core.Agent) {
 	}
 }
 
-// coordDeadline is when the coordination of a stop gives up: minutes after the stop.
+// coordDeadline is when the coordination of a stop gives up: minutes after the stop. The one of a
+// stop that already waited (Waited) was asked together with others and waits its turn in the
+// queue: its minutes count from the start of the run.
 func coordDeadline(c core.CoordinationDoc, minutes int) time.Time {
-	return coordSince(c).Add(time.Duration(minutes) * time.Minute)
+	limit := time.Duration(minutes) * time.Minute
+	if c.Waited {
+		if t, err := time.Parse(time.RFC3339Nano, c.StartedAt); err == nil {
+			return t.Add(limit)
+		}
+		return time.Now().Add(limit)
+	}
+	return coordSince(c).Add(limit)
 }
 
 // coordSince is when the stop of a coordination happened (its creation); a day ago when unreadable, so

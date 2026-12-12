@@ -285,6 +285,7 @@ var accessProbes = []accessProbe{
 	{core.PermSettings, "PUT", "/settings", "{}"},
 	{core.PermCoordinator, "GET", "/coordinator", ""},
 	{core.PermCoordinator, "PUT", "/coordinator", "{}"},
+	{core.PermCoordinator, "POST", "/coordinator/waiting", "{}"},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/pause", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/prioritize", ""},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/proposal/approve", ""},
