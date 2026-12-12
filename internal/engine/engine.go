@@ -88,6 +88,19 @@ type Engine struct {
 	// Coordination of the stops (coordinator.go). coordMu guards the read-modify-write of the
 	// documents of the coordinations; it is taken after mu, never before it.
 	coordMu sync.Mutex
+
+	// Questions of the stops of the products with an owner (questions.go). Push delivers a question
+	// to the devices of a person; nil, the panel is the only way. questionMu guards the documents of
+	// the questions and the maps below; it is taken after mu and coordMu, never before them, and
+	// only the store and the sends are touched while it is held. answerLocks serialize the
+	// decisions of one demand, so the first answer is the one that counts; decidingNow marks the
+	// demands whose decision is running, so the tick does not take the end of their stop for a stop
+	// that ended without an answer.
+	Push           Pusher
+	questionMu     sync.Mutex
+	answerLocks    map[string]*sync.Mutex
+	decidingNow    map[string]int
+	questionLooked time.Time
 }
 
 type gate struct {
@@ -109,6 +122,7 @@ type LiveGate struct {
 func New(s *store.Store, v *security.Vault, g *gitops.Git, r runner.Executor, p forge.Publisher, root string) *Engine {
 	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: core.DefaultSettings.MaxConcurrent, MaxVMs: core.DefaultSettings.MaxVMs, active: map[string]active{}, gates: map[string]*gate{}, held: map[string]string{}, following: map[string]bool{}, waits: map[string]string{}, waitingFor: map[string]string{}, captures: map[string]CaptureState{}, triageStarts: map[string][]time.Time{}, triageKept: map[string][]core.DemandSource{}, orderFields: map[string]string{}}
 	e.noticeCtx, e.noticeCancel = context.WithCancel(context.Background())
+	e.answerLocks, e.decidingNow = map[string]*sync.Mutex{}, map[string]int{}
 	return e
 }
 
@@ -451,6 +465,8 @@ func Staffable(agents []core.Agent, d core.Demand) bool {
 // executor's copy of the demand before it is saved.
 func keepHuman(d *core.Demand, current core.Demand) {
 	d.Priority = current.Priority
+	// The responsible person for the demand changes in the panel at any moment (questions.go).
+	d.Owner = current.Owner
 	// A linked demand cancelled while the stage ran gave the decision back to a human
 	// (unlinkCancelled); a stage only sets the link of a demand that had none.
 	if current.Link != nil {
@@ -649,6 +665,8 @@ func (e *Engine) Tick(ctx context.Context) {
 	e.writeTick(ctx)
 	// The daily summary of the old stops (stale.go).
 	e.staleTick(ds)
+	// The ladders of the questions of the stops (questions.go).
+	e.questionTick()
 }
 // warm tells the executor which VM images the enabled products use: it may keep machines of
 // them booted, waiting for the next demand.
@@ -957,12 +975,28 @@ func (e *Engine) ApplyLimits(id, by string) (core.Demand, error) {
 // (notify.go) in the background: this may run under the engine lock or not.
 func (e *Engine) waitHuman(d core.Demand, kind, message string) {
 	id, _ := e.Store.EventID(d.ID, kind, message)
-	// In shadow mode the stop gets a coordination (coordinator.go), which sends the notice when it
-	// ends, with the recommendation in it.
-	if e.coordinate(d, kind, kind, message, id) {
+	e.stopped(d, kind, kind, message, id)
+}
+
+// stopped calls the people of a stop just recorded (event id, of kind eventKind). In a product with
+// an owner the stop becomes a question with a ladder (questions.go), whose rung of the webhook
+// sends the notice (noticeKind, reason). Otherwise, in shadow mode the stop gets a coordination
+// (coordinator.go), which sends the notice when it ends, with the recommendation in it; without
+// one the notice goes now.
+func (e *Engine) stopped(d core.Demand, eventKind, noticeKind, reason string, id int64) {
+	if eventKind != "pr_open" && id != 0 && e.currentProduct(d).Owner != "" {
+		e.coordinate(d, eventKind, "", reason, id)
+		if e.ask(d, eventKind, noticeKind, reason, id) {
+			return
+		}
+		// The question could not be saved: the stop is not left without a notice.
+		e.notice(d, noticeKind, reason)
 		return
 	}
-	e.notice(d, kind, message)
+	if e.coordinate(d, eventKind, noticeKind, reason, id) {
+		return
+	}
+	e.notice(d, noticeKind, reason)
 }
 
 var ErrNoProposal = errors.New("a demanda não tem proposta aguardando aprovação")
@@ -1298,9 +1332,7 @@ func (e *Engine) impasse(d *core.Demand, conflict string, feedback []string) {
 	d.Status, d.Impasse = "failed", true
 	d.Error = "Impasse entre etapas. " + conflict
 	id, _ := e.Store.EventID(d.ID, "impasse", fmt.Sprintf("A etapa de %s parou a demanda sem gastar ciclo: %s", stageLabels[d.Stage], conflict))
-	if !e.coordinate(*d, "impasse", "cycle_limit", d.Error, id) {
-		e.notice(*d, "cycle_limit", d.Error)
-	}
+	e.stopped(*d, "impasse", "cycle_limit", d.Error, id)
 }
 
 // restartDevelopment sends the demand back to development with d.Feedback.

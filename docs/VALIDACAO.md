@@ -1054,6 +1054,25 @@ recomendação); a linha da recomendação num webhook real; produto Windows; la
 1280 px; o clique em "Salvar" da tela Coordenador por roteiro (o modo foi trocado pela API).
 
 
+## Fase 1.5 do coordenador, primeira parte: responsáveis e escada (2026-12-12, decisão 46)
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `node --check web/app.js` | ok |
+| `go vet` e `go test` no Windows: cmd/praxis, web, core, api, store, gitops, security, notify | ok |
+| `go vet` e `go test` em Linux (praxis-runner:local): engine, runner | ok (engine 50 s, runner 110 s) |
+| Telas a 1280 × 720 no ambiente local de exemplo, como responsável, como corresponsável e como administrador: Sua vez, quadro, lista, página da demanda com a escada, histórico, Novidades, Disponibilidade, cadastro do produto, aba Tempo de resposta | conferidas por captura, sem erro de página |
+| Resposta de verdade no ambiente local: quem só acompanha recebe 403; ação de julgamento pela notificação é recusada; de duas respostas simultâneas uma executa e a outra recebe 409 com quem respondeu; a demanda sai da fila do responsável | ok |
+
+O que os testes cobrem: escada com relógio falso (degraus nos tempos, pulos na hora, reinício sem
+repetir aviso); a primeira resposta vale; regras da rota da pergunta; decisão pela tela fecha a
+pergunta; webhook no degrau e nunca depois de respondida; usuário desativado sai das listas;
+produto sem responsável deixa o `/board` igual ao de antes; `/board` por usuário.
+
+Não validado: as suítes test/*.cjs; largura de celular; o aviso num webhook real; o envio por
+push, que é da segunda parte.
+
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

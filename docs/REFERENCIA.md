@@ -725,6 +725,38 @@ demanda; sem credencial, valor de ambiente de teste nem URL de webhook); `GET` e
 `recommendation` e `risk`. Os eventos trazem `actor` e `via`.
 
 
+## Quem responde: responsáveis e escada
+
+Em **Produtos**, "Quem responde" define o responsável e, se quiser, um substituto e os tempos da
+escada (decisão 46). Com responsável, cada parada que espera uma pessoa vira uma pergunta com
+dono. Sem responsável, nada muda: a espera é de quem tem a permissão.
+
+- **Quem é chamado, em ordem:** o responsável pelo card (quem liberou ou criou a demanda; pode
+  ser trocado em "Mais ações") ou, sem ele, o responsável pelo produto; depois o substituto, os
+  corresponsáveis, o espaço do Google Chat e os administradores do coordenador. Os tempos padrão
+  dependem do tipo de parada: operacionais em 0, 5, 10 e 30 minutos e 2 horas; problema
+  preexistente em 0, 10, 20 e 60 minutos e 4 horas; decisões só de pessoa (proposta, regra de
+  negócio, demanda ligada) em 0, 2 horas, 4 horas e 1 dia.
+- **Quem é pulado:** quem está ausente, fora do horário de atendimento ou silenciou o produto. O
+  degrau passa na hora e a tela diz o motivo.
+- **O que cada pessoa vê:** "Sua vez" só para quem já foi chamado. Os demais veem "Com Ana há 12
+  min", no grupo "Com outras pessoas", e quem tem a permissão ainda pode usar "Responder no lugar
+  de Ana". A primeira resposta vale; a segunda é recusada com o nome de quem respondeu.
+- **Na página da demanda:** "Quem responde" mostra quem já foi chamado, quem é o próximo e
+  quando, quem foi pulado e quem respondeu.
+- **Sino do produto:** "Acompanhar" (recebe as novidades de andamento) ou "Corresponsável" (entra
+  na escada; exige a permissão `products.coresponsible`).
+- **Disponibilidade** (botão com o seu nome, no rodapé do menu): ausente até, horário de
+  atendimento e silenciar um produto por um tempo.
+- **Novidades** (rodapé do menu): só andamento (PR aberto, concluída, alguém respondeu no seu
+  lugar). O que espera você está em Sua vez.
+
+Na API: `GET /api/v1/questions?mine=1`, `GET /questions/{id}`, `POST /questions/{id}/answer`;
+`PUT /demands/{id}/owner`; `GET|PUT /products/{id}/subscription`; `GET|PUT /me/availability`;
+`GET /me/news` e `PUT /me/news/read`; o produto aceita `owner`, `owner_backup` e `ladder`;
+`GET /board` responde por usuário, com `question` em cada card e `counts`.
+
+
 ## Avisos no Google Chat
 
 Quando uma demanda passa a esperar um humano, o controlador avisa um espaço do Google Chat

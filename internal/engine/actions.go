@@ -44,6 +44,12 @@ type Actor struct {
 	Permissions []string
 	// Policy names the policy a coordinator acts under (phase 2).
 	Policy string
+	// UserID is the user of the session (empty for an access key): the question of the stop
+	// records who answered and whether the ladder had reached the person (questions.go).
+	UserID string
+	// Question is the question this action answers (POST /questions/{id}/answer): the decision
+	// runs only while it is still open (the first answer is the one that counts).
+	Question string
 }
 
 // By is the author as the events write it: "Ana" from the screen, "Ana, pelo chat" from the chat
@@ -144,6 +150,14 @@ func (e *Engine) Execute(ctx context.Context, a Action, actor Actor) (core.Deman
 // (proposal, business rule, linked demand) call it around their function; Execute, around every
 // other.
 func (e *Engine) Decide(id string, actor Actor, act core.CoordAction, run func() error) error {
+	// The decisions of one demand go one at a time, whatever the way: the first answer to its
+	// question is the one that counts, and the second finds the question answered (questions.go).
+	unlock := e.deciding(id)
+	defer unlock()
+	q, asked := e.openQuestion(id)
+	if actor.Question != "" && (!asked || q.ID != actor.Question) {
+		return e.questionClosed(actor.Question)
+	}
 	before, _ := e.Store.LastEventID(id)
 	var d core.Demand
 	ready, hasReady := core.CoordinationDoc{}, false
@@ -153,6 +167,12 @@ func (e *Engine) Decide(id string, actor Actor, act core.CoordAction, run func()
 		}
 	}
 	if err := run(); err != nil {
+		if !asked {
+			// Someone else answered the stop a moment ago: say who, not the state error.
+			if late := e.answeredMeanwhile(id); late != nil {
+				return late
+			}
+		}
 		return err
 	}
 	if kinds := actionEvents[act.Action]; len(kinds) > 0 && actor.Via != "" {
@@ -160,6 +180,9 @@ func (e *Engine) Decide(id string, actor Actor, act core.CoordAction, run func()
 	}
 	if hasReady {
 		e.recordOutcome(ready.ID, actor, act, false, "")
+	}
+	if asked {
+		e.answered(q.ID, actor, act)
 	}
 	return nil
 }

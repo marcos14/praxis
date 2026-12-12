@@ -51,6 +51,16 @@ func (s *Server) demandView(id string, after int64) (map[string]any, error) {
 	if c := s.coordinationOf(d); c != nil {
 		view["coordination"] = c
 	}
+	// Who answers for the demand (questions.go): its own responsible person or, without one, the
+	// owner of the product; nothing in a product without an owner.
+	var p core.Product
+	if s.Store.Get("product", d.ProductID, &p) == nil && (p.Owner != "" || d.Owner != "") {
+		owner := map[string]string{"id": d.Owner, "name": s.Store.UserName(d.Owner), "from": "demand"}
+		if owner["name"] == "" {
+			owner = map[string]string{"id": p.Owner, "name": s.Store.UserName(p.Owner), "from": "product"}
+		}
+		view["owner"] = owner
+	}
 	return view, nil
 }
 

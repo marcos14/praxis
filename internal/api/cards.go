@@ -250,6 +250,7 @@ func (s *Server) importCards(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			d := newDemand(p, title, description, acceptance, chosen.Kind, chosen.VisualProposal, routing(p, nil), mentions, who(r).Name, in.Paused, in.Priority)
+			d.Owner = ownerOf(r)
 			d.External = &external
 			// The card number is the ref of the demand and names its branch (core.BranchName).
 			d.Ref = strconv.Itoa(card.ID)

@@ -154,6 +154,22 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/coordination/decline", s.auth("", http.HandlerFunc(s.declineRecommendation)))
 	m.Handle("GET /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.coordinator)))
 	m.Handle("PUT /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.saveCoordinator)))
+	// Questions, owners, bells, availability and news (questions.go, news.go). Answering a
+	// question asks the permission of the action and a place in the product, checked by the engine.
+	m.Handle("GET /api/v1/questions", s.auth("", http.HandlerFunc(s.questions)))
+	m.Handle("GET /api/v1/questions/{id}", s.auth("", http.HandlerFunc(s.question)))
+	m.Handle("POST /api/v1/questions/{id}/answer", s.auth("", http.HandlerFunc(s.answerQuestion)))
+	m.Handle("GET /api/v1/demands/{id}/question", s.auth("", http.HandlerFunc(s.demandQuestion)))
+	m.Handle("PUT /api/v1/demands/{id}/owner", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.demandOwner)))
+	m.Handle("GET /api/v1/people", s.auth(core.PermProducts+"|"+core.PermDemandsOperate, http.HandlerFunc(s.people)))
+	m.Handle("GET /api/v1/products/owners", s.auth("", http.HandlerFunc(s.productOwners)))
+	m.Handle("GET /api/v1/products/{id}/subscription", s.auth("", http.HandlerFunc(s.subscription)))
+	m.Handle("PUT /api/v1/products/{id}/subscription", s.auth("", http.HandlerFunc(s.subscription)))
+	m.Handle("GET /api/v1/me/subscriptions", s.auth("", http.HandlerFunc(s.mySubscriptions)))
+	m.Handle("GET /api/v1/me/availability", s.auth("", http.HandlerFunc(s.availability)))
+	m.Handle("PUT /api/v1/me/availability", s.auth("", http.HandlerFunc(s.availability)))
+	m.Handle("GET /api/v1/me/news", s.auth("", http.HandlerFunc(s.news)))
+	m.Handle("PUT /api/v1/me/news/read", s.auth("", http.HandlerFunc(s.readNews)))
 	m.Handle("POST /api/v1/demands/{id}/{action}", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.control)))
 	m.Handle("GET /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.tokens)))
 	m.Handle("POST /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.createToken)))
@@ -230,6 +246,9 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		// The webhook for notices is write-only too: empty keeps the current one, remove clears it.
 		NotifyWebhook       string `json:"notify_webhook"`
 		NotifyWebhookRemove bool   `json:"notify_webhook_remove"`
+		// Answerers says the form sends who answers (owner, owner_backup, ladder): without it, the
+		// saved ones are kept, so a client that does not know them never clears them.
+		Answerers bool `json:"answerers"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -288,7 +307,16 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		p.Slug = core.UniqueSlug(p.Name, taken)
 	}
-	for _, err := range []error{core.ValidateProduct(&p), gitops.ValidateRepo(p.RepoURL), gitops.ValidateBranch(p.BaseBranch), gitops.ValidateBranch(p.TargetBranch), forge.Validate(p), core.CheckSources(p, products), sourceBranches(p), triageFilter(p)} {
+	// Who answers is kept from the registration when the form does not know it (a client of before);
+	// the owner that left is only cleared by choosing another.
+	if !in.Answerers {
+		p.Owner, p.OwnerBackup, p.Ladder = old.Owner, old.OwnerBackup, old.Ladder
+	}
+	p.OwnerGone = old.OwnerGone
+	if p.Owner != "" {
+		p.OwnerGone = nil
+	}
+	for _, err := range []error{core.ValidateProduct(&p), gitops.ValidateRepo(p.RepoURL), gitops.ValidateBranch(p.BaseBranch), gitops.ValidateBranch(p.TargetBranch), forge.Validate(p), core.CheckSources(p, products), sourceBranches(p), triageFilter(p), s.checkOwners(p)} {
 		if err != nil {
 			problem(w, 400, err)
 			return
@@ -541,6 +569,7 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := newDemand(p, in.Title, in.Description, in.Acceptance, in.Kind, in.VisualProposal, routing(p, in.StageHarness), mentions, who(r).Name, in.Paused, in.Priority)
+	d.Owner = ownerOf(r)
 	d.Ref = in.Ref
 	d.NameBranch()
 	key := r.Header.Get("Idempotency-Key")
@@ -1008,6 +1037,13 @@ func (s *Server) includeSource(w http.ResponseWriter, r *http.Request) {
 func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 	view, err := s.demandView(r.PathValue("id"), after)
+	// The question of the stop as the person sees it (questions.go): only where someone answers for
+	// the demand, so a product without an owner gets the page of before.
+	if err == nil && view["owner"] != nil {
+		if list, _ := s.Store.Questions(r.PathValue("id")); len(list) > 0 {
+			view["question"] = s.Engine.QuestionView(list[len(list)-1], viewer(r), time.Now())
+		}
+	}
 	switch {
 	case errors.Is(err, errNoDemand):
 		problem(w, 404, err)
@@ -1023,7 +1059,14 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	run := func() error { return s.Engine.Control(r.PathValue("id"), r.PathValue("action"), who(r).Name) }
 	if act := engine.ControlAction(r.PathValue("action")); act != "" {
 		run = func() error {
+			// Who releases a demand created on hold answers for it (questions.go), unless it has
+			// a responsible person already.
+			var before core.Demand
+			release := act == core.ActResume && s.Store.Get("demand", r.PathValue("id"), &before) == nil && before.Status == "paused" && before.StartedAt == ""
 			_, err := s.Engine.Execute(r.Context(), engine.Action{Kind: act, Demand: r.PathValue("id")}, actor(r))
+			if err == nil && release {
+				s.Engine.ClaimDemand(r.PathValue("id"), ownerOf(r))
+			}
 			return err
 		}
 	}

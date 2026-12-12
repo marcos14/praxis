@@ -34,7 +34,12 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	// The coordinator keeps its mode, which only PUT /coordinator changes (coordination.go).
-	keepCoordinator(&in, engine.LoadSettings(s.Store, s.Defaults))
+	saved := engine.LoadSettings(s.Store, s.Defaults)
+	keepCoordinator(&in, saved)
+	// The same with the ladder of the questions: a form that does not know it keeps the saved one.
+	if in.Ladder == nil {
+		in.Ladder = saved.Ladder
+	}
 	if err := s.Store.Put(core.SettingsKind, core.SettingsID, in); err != nil {
 		problem(w, 500, err)
 		return

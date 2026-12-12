@@ -1367,3 +1367,41 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     foi aplicada de verdade nesse ambiente. Não validado: nenhuma coordenação com harness real
     (nem custo, nem qualidade da recomendação), o aviso num webhook real, produto Windows,
     larguras abaixo de 1280 px.
+46. 2026-12-12: Fase 1.5 do coordenador, primeira parte (decisão 41, seção 8 do plano, menos PWA
+    e push): cada parada de produto com responsável vira uma pergunta com dono e escada. As
+    escolhas abaixo foram tomadas com o dono do projeto fora e ficam para a conferência dele.
+    - Sem cadastro, nada muda: a pergunta e a escada só existem para produto com responsável
+      (Product.Owner, com OwnerBackup e Ladder opcionais). Produto sem responsável continua como
+      na decisão 42: a espera é de quem tem a permissão e o aviso sai na hora. A pergunta não
+      depende do modo do coordenador; sem recomendação, sai com o motivo da parada (espera a
+      coordenação por no máximo 2 minutos e é atualizada depois).
+    - Responsável pelo card (questão 9 do plano): Demand.Owner é quem liberou ou criou a demanda
+      no painel, editável com demands.operate; sem ele, o do produto. O "Assigned To" do Azure
+      DevOps ficou de fora.
+    - Escada (engine/questions.go, no Tick, com o estado gravado na pergunta): responsável,
+      substituto, corresponsáveis, espaço do chat e administradores do coordenador. Tempos
+      padrão do plano (curta, média e longa por tipo de parada), configuráveis por produto e,
+      pela API, na instalação. Quem está ausente, fora do horário de atendimento ou com o produto
+      silenciado é pulado na hora, com o motivo. Em produto com responsável o aviso do Google Chat
+      sai no degrau dele, e nunca depois de respondida.
+    - Quem responde: a rota da pergunta (POST /api/v1/questions/{id}/answer, a da notificação e
+      do chat) exige a permissão da ação e ser responsável, substituto ou corresponsável do
+      produto (permissão nova products.coresponsible), ou ter coordinator.manage; por
+      via=notification só passa ação da classe safe. As rotas e telas de decisão de antes
+      continuam valendo para quem tem a permissão: quem não está na escada vê "Com Ana há 12 min"
+      e decide por "Responder no lugar de Ana", com confirmação. Ninguém que decidia foi
+      bloqueado. A primeira resposta vale por qualquer caminho; a segunda recebe 409 com quem
+      respondeu e a hora.
+    - Família e contagem por usuário: GET /board entrega por card a pergunta (com quem está,
+      desde quando, se a vez é de quem pede) e counts calculado no servidor. "Sua vez" é o que já
+      chegou a quem vê, mais tudo de produto sem responsável; o resto é "Com outras pessoas".
+    - Pessoas: disponibilidade do usuário (ausente até, horário de atendimento, silenciar
+      produto), sino do produto (acompanhar ou corresponsável) e novidades (só andamento, com
+      ponto sem número). Responsável desativado: o substituto assume e quem administra é avisado.
+    - Ponto de entrega para o push (Engine.Push, nulo): título e corpo mínimos escritos no
+      servidor, sem erro, log, texto do card nem nome de conta. A segunda parte liga o envio.
+    - Não implementado: a sessão de aparelho de 30 dias (questão 12 do plano), que espera o
+      aceite do dono; a tela do padrão da escada da instalação.
+    Validado (docs/VALIDACAO.md): go vet e go test no Windows e em Linux; no ambiente local de
+    exemplo, as telas como três usuários diferentes e uma resposta de verdade com a segunda
+    recusada. Não validado: test/*.cjs, largura de celular, webhook real.

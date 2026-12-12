@@ -89,7 +89,11 @@ func (e *Engine) coordinate(d core.Demand, eventKind, noticeKind, reason string,
 		e.closeCoordination(&c, core.CoordSuperseded, "")
 	}
 	c := core.CoordinationDoc{ID: core.ID(), DemandID: d.ID, StopEventID: eventID, StopKind: eventKind, Situation: sit, Pending: pending,
-		Status: core.CoordQueued, Notice: &core.HeldNotice{Kind: noticeKind, Reason: reason}, CreatedAt: core.Now()}
+		Status: core.CoordQueued, CreatedAt: core.Now()}
+	// Without a notice kind the stop is a question (questions.go): its ladder sends the notice.
+	if noticeKind != "" {
+		c.Notice = &core.HeldNotice{Kind: noticeKind, Reason: reason}
+	}
 	if err = e.Store.Put(core.CoordinationKind, c.ID, c); err != nil {
 		return false
 	}
@@ -278,6 +282,8 @@ func coordSince(c core.CoordinationDoc) time.Time {
 func (e *Engine) failCoordination(c *core.CoordinationDoc, reason string) {
 	e.closeCoordination(c, core.CoordFailed, reason)
 	e.Store.Event(c.DemandID, "coordination_failed", "O coordenador não conseguiu analisar esta parada: "+reason+". A decisão segue com quem decide, como antes.")
+	// The question of the stop no longer waits for it.
+	e.questionCoordinated(*c, "")
 }
 
 // releaseNotice sends the notice the coordination held, with line under the reason (empty:
@@ -437,6 +443,8 @@ func (e *Engine) finishCoordination(parent, ctx context.Context, id string, a co
 			slog.Error("persistência de coordenação", "id", c.ID, "erro", err)
 		}
 		e.Store.Event(c.DemandID, "coordination", coordinationMessage(c, c.Text))
+		// The question of the stop, when there is one, gets the recommendation (questions.go).
+		e.questionCoordinated(c, line)
 	case credentialRefused(err) && ctx.Err() == nil:
 		// The account leaves the draw until a person renews it; the coordination waits for another.
 		reason, _ := credentialInvalid(security.Redact(err.Error()))

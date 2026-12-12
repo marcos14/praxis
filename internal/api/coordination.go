@@ -201,7 +201,7 @@ func (s *Server) demandCoordination(w http.ResponseWriter, r *http.Request) {
 // actor is the person of the request as the engine records who acted: from the screen.
 func actor(r *http.Request) engine.Actor {
 	a := who(r)
-	return engine.Actor{Kind: engine.ActorHuman, Name: a.Name, Via: core.ViaScreen, Permissions: a.Permissions}
+	return engine.Actor{Kind: engine.ActorHuman, Name: a.Name, Via: core.ViaScreen, Permissions: a.Permissions, UserID: ownerOf(r)}
 }
 
 // applyRecommendation: POST /demands/{id}/coordination/apply applies the recommendation of the
@@ -419,6 +419,7 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 		return platform[i].Last > platform[j].Last
 	})
 	out["recent"], out["agreement"], out["platform"] = recent, agreement, platform
+	out["response"] = s.responseTimes()
 	respond(w, 200, out)
 }
 

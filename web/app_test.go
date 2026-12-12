@@ -23,7 +23,7 @@ func TestTimelineNamesEveryEvent(t *testing.T) {
 		return m[1]
 	}
 	titles, icons := block("eventTitles"), block("eventIcons")
-	for _, kind := range []string{"guidance", "created", "edited", "control", "priority", "cycles", "limits", "rework", "cycle_limit", "error", "waiting", "waiting_resources", "recovery", "pr_open", "check", "vm_retry", "awaiting_approval", "proposal_approved", "proposal_returned", "rule_blocked", "rule_accepted", "converted", "rule_flag", "notice_sent", "notice_failed", "sources", "sources_frozen", "sources_used", "source_included", "guided", "moved", "closed", "ref", "card_linked", "card_link_failed", "card_link_retry", "card_refined", "card_refine_failed", "card_refine_retry", "triage_returned"} {
+	for _, kind := range []string{"guidance", "created", "edited", "control", "priority", "cycles", "limits", "rework", "cycle_limit", "error", "waiting", "waiting_resources", "recovery", "pr_open", "check", "vm_retry", "awaiting_approval", "proposal_approved", "proposal_returned", "rule_blocked", "rule_accepted", "converted", "rule_flag", "notice_sent", "notice_failed", "sources", "sources_frozen", "sources_used", "source_included", "guided", "moved", "closed", "ref", "card_linked", "card_link_failed", "card_link_retry", "card_refined", "card_refine_failed", "card_refine_retry", "triage_returned", "question_sent", "question_answered", "question_expired", "owner"} {
 		if !strings.Contains(titles, kind+":'") || !strings.Contains(icons, kind+":'") {
 			t.Error("event without title or icon:", kind)
 		}
@@ -93,9 +93,10 @@ func TestPanelNamesOnlyDefinedDSClasses(t *testing.T) {
 	}
 }
 
-// The groups of the board (cardGroup) put each demand in exactly one tab of the list, the band and
-// the open PRs sorted from the longest wait; the address of the list (listHref, listState) gives back
-// the same tab, search, product and page, and a value it does not know falls back to the default.
+// The groups of the board (cardGroup) put each demand in exactly one tab of the list (a stop with
+// another person, family them, in a tab of its own), the band and the open PRs sorted from the
+// longest wait; the address of the list (listHref, listState) gives back the same tab, search,
+// product and page, and a value it does not know falls back to the default.
 // The functions run in node, when there is one.
 func TestListGroupsAndAddress(t *testing.T) {
 	node, err := exec.LookPath("node")
@@ -117,14 +118,16 @@ func TestListGroupsAndAddress(t *testing.T) {
 const assert=require('assert'),ids=l=>l.map(c=>c.id);
 const cs=[{id:'a',family:'you',lane:'analysis',group:'queued',waiting_since:'2026-01-02T00:00:00Z'},{id:'b',family:'fail',lane:'testing',group:'queued',waiting_since:'2026-01-01T00:00:00Z'},
   {id:'c',family:'run',lane:'development',group:'running'},{id:'d',family:'idle',lane:'analysis',group:'queued'},{id:'e',family:'done',lane:'publish',group:'merge',waiting_since:'2026-01-03T00:00:00Z'},
-  {id:'f',family:'done',lane:'publish',group:'merge',waiting_since:'2026-01-01T00:00:00Z'},{id:'g',family:'idle',lane:'',group:''},{id:'h',family:'fail',lane:'analysis',group:'queued',waiting_since:'2026-01-03T00:00:00Z'}];
+  {id:'f',family:'done',lane:'publish',group:'merge',waiting_since:'2026-01-01T00:00:00Z'},{id:'g',family:'idle',lane:'',group:''},{id:'h',family:'fail',lane:'analysis',group:'queued',waiting_since:'2026-01-03T00:00:00Z'},
+  {id:'i',family:'them',lane:'testing',group:'queued',waiting_since:'2026-01-02T00:00:00Z'},{id:'j',family:'them',lane:'analysis',group:'queued',waiting_since:'2026-01-01T00:00:00Z'}];
 const n=groupCount(cs);
-assert.deepEqual(n,{you:3,running:1,queued:1,merge:2,closed:1});
+assert.deepEqual(n,{you:3,them:2,running:1,queued:1,merge:2,closed:1});
 assert.equal(Object.values(n).reduce((a,b)=>a+b),cs.length);
 assert.deepEqual(ids(inGroup(cs,'you')),['b','a','h']);
 assert.deepEqual(ids(inGroup(cs,'merge')),['f','e']);
+assert.deepEqual(ids(inGroup(cs,'them')),['j','i']);
 assert.deepEqual(ids(inGroup(cs,'queued')),['d']);
-for(const s of [{tab:'sua-vez',q:'',product:'',page:1},{tab:'todas',q:'boleto & juros #12 / 50% ação? a+b',product:'p1',page:4},{tab:'encerradas',q:'',product:'',page:2}])assert.deepEqual(listState(listHref(s)),s);
+for(const s of [{tab:'sua-vez',q:'',product:'',page:1},{tab:'todas',q:'boleto & juros #12 / 50% ação? a+b',product:'p1',page:4},{tab:'encerradas',q:'',product:'',page:2},{tab:'outras',q:'',product:'',page:1}])assert.deepEqual(listState(listHref(s)),s);
 assert.equal(listHref({tab:'sua-vez',q:'',product:'',page:1}),'#/demands');
 assert.equal(listHref({tab:'pr',q:'',product:'',page:3}),'#/demands?aba=pr&pagina=3');
 assert.deepEqual(listState('#/demands?aba=outra&pagina=0'),{tab:'sua-vez',q:'',product:'',page:1});

@@ -179,6 +179,7 @@ func (s *Server) approveIntake(w http.ResponseWriter, r *http.Request) {
 			return core.Demand{}, err
 		}
 		d := newDemand(p, title, description, acceptance, in.Kind, in.VisualProposal, routing(p, nil), mentions, by, in.Paused, in.Priority)
+		d.Owner = ownerOf(r)
 		d.External = &core.ExternalCard{Provider: c.Provider, Base: c.Base, Project: c.Project, ID: c.ID, Type: c.Type, URL: c.URL}
 		d.Ref = strconv.Itoa(c.ID)
 		d.NameBranch()

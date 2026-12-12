@@ -119,6 +119,22 @@ type Product struct {
 	// testing and review (with their gates) use, such as a database shared by every test
 	// environment (resource.go). Empty: no limit besides MaxConcurrent.
 	SharedResources []SharedResource `json:"shared_resources,omitempty"`
+	// Owner is the user responsible for the product (question.go): with one, each stop of a demand
+	// becomes a question with a ladder; empty, every wait is "Sua vez" of whoever has the
+	// permission, as before. OwnerBackup is the user called after the owner. Ladder sets the times
+	// of the rungs (nil: the ones of the installation).
+	Owner       string  `json:"owner,omitempty"`
+	OwnerBackup string  `json:"owner_backup,omitempty"`
+	Ladder      *Ladder `json:"ladder,omitempty"`
+	// OwnerGone is the owner that left (user disabled or removed) while no other was chosen: the
+	// registration shows it and the administrators see it in their news.
+	OwnerGone *OwnerGone `json:"owner_gone,omitempty"`
+}
+
+// OwnerGone says who stopped being the owner of a product, and when.
+type OwnerGone struct {
+	Name string `json:"name"`
+	At   string `json:"at"`
 }
 
 // Notices that are not a transition of one demand (decision 41, phase 0).
@@ -263,6 +279,10 @@ type Demand struct {
 	// Preexisting are the problems older than the demand that the latest approved analysis
 	// declared, with the human decision on each one (preexisting.go).
 	Preexisting *PreexistingBlock `json:"preexisting,omitempty"`
+	// Owner is the user responsible for the demand (question.go): who created it in the panel or
+	// released it, when that is a user; editable with demands.operate. Empty: the owner of the
+	// product answers for it.
+	Owner string `json:"owner,omitempty"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
@@ -672,6 +692,15 @@ func ValidateProduct(p *Product) error {
 		return err
 	}
 	if err := validateResources(p); err != nil {
+		return err
+	}
+	if p.Owner, p.OwnerBackup = strings.TrimSpace(p.Owner), strings.TrimSpace(p.OwnerBackup); p.Owner == "" && p.OwnerBackup != "" {
+		return errors.New("quem responde: escolha o responsável antes do substituto")
+	}
+	if p.Owner != "" && p.Owner == p.OwnerBackup {
+		return errors.New("quem responde: o substituto é outra pessoa, não o responsável")
+	}
+	if err := ValidateLadder(p.Ladder); err != nil {
 		return err
 	}
 	// A reference-only product receives no demand: nothing of it is ever checked.

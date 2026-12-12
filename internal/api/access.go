@@ -452,6 +452,9 @@ func (s *Server) saveUser(w http.ResponseWriter, r *http.Request) {
 		detail += ", senha provisória definida"
 	}
 	s.Store.Event("", "user_saved", me.Name+" · "+in.Name+" ("+detail+")")
+	if !enabled {
+		s.forgetUser(id, in.Name)
+	}
 	u, err := s.Store.User(id)
 	if err != nil {
 		problem(w, 500, err)
@@ -485,6 +488,7 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Store.Event("", "user_deleted", me.Name+" · "+u.Name+" ("+u.Email+")")
+	s.forgetUser(id, u.Name)
 	respond(w, 200, map[string]bool{"ok": true})
 }
 

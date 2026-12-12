@@ -25,6 +25,10 @@ type Settings struct {
 	CoordinatorPerHour int `json:"coordinator_per_hour"`
 	// CoordinatorMinutes is the deadline of one coordination, from the stop.
 	CoordinatorMinutes int `json:"coordinator_minutes"`
+	// Ladder are the times of the rungs of the questions of the products that set none
+	// (question.go). Nil, as in the settings saved before it existed: DefaultLadder. A save that
+	// does not send it keeps the saved one.
+	Ladder *Ladder `json:"ladder,omitempty"`
 }
 
 // DefaultStaleDays is the age of an old stop when the settings do not say.
@@ -52,6 +56,9 @@ func (s Settings) Validate() error {
 		if _, err := LoadZone(s.Timezone); err != nil {
 			return err
 		}
+	}
+	if err := ValidateLadder(s.Ladder); err != nil {
+		return err
 	}
 	return s.validCoordinator()
 }

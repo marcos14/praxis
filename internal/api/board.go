@@ -81,6 +81,10 @@ type boardCard struct {
 	// (coordination.go). The card shows it and does not apply it.
 	Recommendation string `json:"recommendation,omitempty"`
 	Risk           string `json:"risk,omitempty"`
+	// Question is the question of the stop of now, in a product with an owner (questions.go): with
+	// whom and since when, and whether it is the turn of who looks. Not the turn of the viewer, the
+	// card is of the family them ("Com Ana há 12 min").
+	Question *engine.Turn `json:"question,omitempty"`
 }
 type boardFile struct {
 	Name  string `json:"name"`
@@ -139,6 +143,11 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 	now, resourceWaits := time.Now(), s.Engine.Waits()
 	staleDays := engine.LoadSettings(s.Store, s.Defaults).Stale()
 	coordinated := s.boardCoordinations()
+	// The turn of each person (decision 41, phase 1.5): a stop with a question is the turn of the
+	// people its ladder reached; every other one, of whoever has the permission, as before. The count
+	// of "Sua vez" is this one, for the person of the session; the panel adds nothing.
+	questions, v := s.Engine.OpenQuestions(), viewer(r)
+	counts := map[string]int{"you": 0, "them": 0}
 	cards := []boardCard{}
 	for _, d := range demands {
 		list := byDemand[d.ID]
@@ -227,9 +236,24 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Stale = core.Stale(d, core.LastActivity(moments...), staleDays, now)
 		c.Recommendation, c.Risk = coordinated.line(d)
+		if q, ok := questions[d.ID]; ok && (c.Family == "you" || c.Family == "fail") && core.Stopped(d) {
+			if t, ok := s.Engine.TurnOf(q, v, now); ok {
+				c.Question = &t
+				if !t.Mine {
+					c.Family = "them"
+				}
+			}
+		}
+		counts[map[string]string{"you": "you", "fail": "you", "them": "them"}[c.Family]]++
 		cards = append(cards, c)
 	}
-	respond(w, 200, map[string]any{"now": time.Now().UTC().Format(time.RFC3339Nano), "columns": core.BoardColumns, "lanes": core.BoardLanes, "cards": cards, "agents": names})
+	delete(counts, "")
+	out := map[string]any{"now": time.Now().UTC().Format(time.RFC3339Nano), "columns": core.BoardColumns, "lanes": core.BoardLanes, "cards": cards, "agents": names, "counts": counts, "news": s.newsState(r)}
+	// The availability of the person in words, under the name in the menu ("Disponível").
+	if id := ownerOf(r); id != "" {
+		out["me"] = map[string]string{"status": s.Store.Availability(id).Status(now)}
+	}
+	respond(w, 200, out)
 }
 
 // waitOf is the wait of a demand that goes on by itself: a stage whose every possible account is
@@ -299,7 +323,8 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 // in one of five, and this is the only place that derives them. you: a person decides; run: an
 // agent or a gate is working; idle: nobody acts and nothing depends on a person; fail: it stopped
 // and needs someone to unblock it; done: PR/MR open. A status or an attention without a family
-// does not reach the screen: the test of the families fails first.
+// does not reach the screen: the test of the families fails first. A sixth, them, is not derived
+// here: a stop whose question is with another person (board, questions.go).
 var (
 	attentionFamily = map[string]string{core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you", "impasse": "you",
 		"cycle_limit": "fail", "publish_failed": "fail", "failed": "fail", "no_agent": "fail", "product_disabled": "fail"}
