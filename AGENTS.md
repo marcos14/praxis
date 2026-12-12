@@ -1117,6 +1117,13 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     ação proposta de um catálogo fechado); Fase 2, políticas never/ask/once/always gravadas só por
     clique de um humano autorizado, com tetos e prova de preexistente no commit de destino antes
     de qualquer dispensa autônoma; Fase 3, chat ligado ao Praxis, cujas ações executam com as
-    permissões e o nome de quem confirma. Ficam exclusivos de humanos: aprovar ou devolver
+    permissões e o nome de quem confirma. Acrescentada em 2026-12-12, também pedida pelo usuário,
+    a Fase 1.5: o painel como PWA com notificação push (exige HTTPS; Web Push com VAPID na
+    biblioteca padrão, sem dependência nova), responsável e substituto por produto (e,
+    opcionalmente, por card), sino do produto com acompanhante e corresponsável (permissão nova
+    products.coresponsible) e escada de escalonamento por situação (responsável, corresponsáveis
+    com "aguardando Fulano", webhook, administradores), com a primeira resposta valendo, ausência
+    e horário de atendimento, agrupamento e teto de push contra o cansaço, e botão na notificação
+    só para ações seguras. Acelera a resposta humana sem dar autonomia ao coordenador. Ficam exclusivos de humanos: aprovar ou devolver
     proposta, aceitar ou converter regra de negócio, cancelar, mover, decidir cards da triagem e
     o merge. Questões em aberto na seção 15 do plano.

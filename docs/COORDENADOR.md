@@ -11,18 +11,19 @@ Sumário:
 1. [Problema](#1-problema)
 2. [Objetivos e não objetivos](#2-objetivos-e-não-objetivos)
 3. [O que não muda (invariantes)](#3-o-que-não-muda-invariantes)
-4. [Visão geral: quatro peças](#4-visão-geral-quatro-peças)
+4. [Visão geral: cinco peças](#4-visão-geral-cinco-peças)
 5. [Fase 0: regras determinísticas e causas-raiz](#5-fase-0-regras-determinísticas-e-causas-raiz)
 6. [Camada comum: dossiê, situações e ações](#6-camada-comum-dossiê-situações-e-ações)
 7. [Fase 1: coordenador em modo sombra](#7-fase-1-coordenador-em-modo-sombra)
-8. [Fase 2: políticas e autonomia](#8-fase-2-políticas-e-autonomia)
-9. [Fase 3: chat](#9-fase-3-chat)
-10. [Segurança](#10-segurança)
-11. [Contas, custo e concorrência](#11-contas-custo-e-concorrência)
-12. [Métricas de sucesso](#12-métricas-de-sucesso)
-13. [Exemplos completos](#13-exemplos-completos)
-14. [Entrega, testes e validação por fase](#14-entrega-testes-e-validação-por-fase)
-15. [Questões em aberto](#15-questões-em-aberto)
+8. [Fase 1.5: responsáveis, avisos no aparelho e escalonamento](#8-fase-15-responsáveis-avisos-no-aparelho-e-escalonamento)
+9. [Fase 2: políticas e autonomia](#9-fase-2-políticas-e-autonomia)
+10. [Fase 3: chat](#10-fase-3-chat)
+11. [Segurança](#11-segurança)
+12. [Contas, custo e concorrência](#12-contas-custo-e-concorrência)
+13. [Métricas de sucesso](#13-métricas-de-sucesso)
+14. [Exemplos completos](#14-exemplos-completos)
+15. [Entrega, testes e validação por fase](#15-entrega-testes-e-validação-por-fase)
+16. [Questões em aberto](#16-questões-em-aberto)
 
 ---
 
@@ -99,6 +100,8 @@ propósito.
   já lido. A pessoa decide melhor e mais rápido.
 - Permitir que um administrador autorize, situação por situação, que o coordenador aja sozinho
   ("agora" ou "sempre"), com teto, escopo, auditoria e revogação.
+- Dar a cada parada um **dono** avisado no aparelho, com escalonamento para corresponsáveis
+  quando ele não responde (Fase 1.5).
 - Oferecer um **chat** em linguagem natural, ligado a todo o Praxis, para entender por que o
   card parou, o que os testes fizeram, onde o desenvolvimento falhou, e para recomendar a
   abordagem mais acertada.
@@ -122,7 +125,7 @@ Estas regras do AGENTS.md valem também para o coordenador e para o chat:
   humanos**. Não existe política que as libere.
 - **Falta de agente, credencial, teste ou evidência não equivale a aprovação.** Dispensar um
   gate ("ignorar" um preexistente) só pode ser autônomo quando há **prova** de que a falha já
-  existe sem a demanda (seção 8.5). Sem prova, a decisão vai para um humano.
+  existe sem a demanda (seção 9.5). Sem prova, a decisão vai para um humano.
 - **Demanda movida por um humano para outra coluna nunca abre PR/MR** (decisão 33). O
   coordenador não usa `Move`.
 - **Segredos nunca são retornados, nem enviados no prompt.** O dossiê não leva a pasta `auth/`
@@ -134,7 +137,7 @@ Estas regras do AGENTS.md valem também para o coordenador e para o chat:
   política, com quem a autorizou e quando.
 - **Pedido original imutável** depois que um agente assume a demanda.
 
-## 4. Visão geral: quatro peças
+## 4. Visão geral: cinco peças
 
 ```
                        ┌───────────────────────────────────────────────┐
@@ -146,6 +149,8 @@ Estas regras do AGENTS.md valem também para o coordenador e para o chat:
                        │   ├─ Dossiê da demanda (monta, mascara)       │
                        │   ├─ Coordenador (run "coordination")         │──► container só leitura
                        │   │    devolve JSON: diagnóstico + ação       │◄── JSON validado
+                       │   ├─ Perguntas e escada (responsável,         │──► push no aparelho (PWA)
+                       │   │    corresponsáveis, webhook)              │    e Google Chat
                        │   ├─ Políticas (never / ask / always)         │
                        │   └─ Executor de ações (mesmas funções        │
                        │       do caminho humano, com autor)           │
@@ -159,7 +164,11 @@ Estas regras do AGENTS.md valem também para o coordenador e para o chat:
    existentes do motor e suas permissões).
 3. **Coordenador.** A cada parada, um agente lê o dossiê e devolve diagnóstico, recomendação e
    ação proposta. Fase 1: só recomenda (modo sombra). Fase 2: executa o que a política permitir.
-4. **Chat.** Interface conversacional. A pessoa pergunta e o agente responde com base no dossiê
+4. **Responsáveis e escada (Fase 1.5).** Cada parada vira uma pergunta com dono: o responsável
+   pelo card ou pelo produto recebe no aparelho (PWA com push); se não responder no prazo, os
+   corresponsáveis do produto recebem, sabendo que estão no lugar dele. Acelera a resposta
+   humana sem dar autonomia ao coordenador.
+5. **Chat.** Interface conversacional. A pessoa pergunta e o agente responde com base no dossiê
    e no código. Quando a resposta sugere uma ação, o painel mostra um botão que a pessoa
    confirma; a ação roda **com as permissões e o nome da pessoa**. É também por ali que o
    coordenador pergunta "posso fazer isto? agora ou sempre?".
@@ -168,8 +177,10 @@ O precedente direto é a triagem de cards (decisões 36 a 39): um agente que rod
 da demanda, num container Linux só de leitura, com schema próprio (`runner.TriageSchema`,
 `core.Triage`), em modo sombra primeiro. O coordenador e o chat seguem o mesmo molde.
 
-Ordem recomendada: Fase 0 → Fase 1 → Fase 3 (chat de leitura) → Fase 2. O chat de leitura entrega
-valor cedo e não tem risco; a autonomia só vem depois de medir a concordância da Fase 1.
+Ordem recomendada: Fase 0 → Fase 1 → Fase 1.5 → Fase 3 (chat de leitura) → Fase 2. O HTTPS e o
+PWA (8.2 e 8.3) podem começar em paralelo desde já. A Fase 1.5 acelera a resposta humana sem
+risco; o chat de leitura entrega valor cedo; a autonomia só vem depois de medir a concordância
+da Fase 1 e o tempo de resposta da Fase 1.5.
 
 ## 5. Fase 0: regras determinísticas e causas-raiz
 
@@ -220,7 +231,7 @@ laço girar mais rápido e gastando mais tokens.
    (`engine.Before` e a escolha no `Tick`) não inicia uma etapa ou gate que use o recurso além da
    capacidade, e a demanda espera com o evento "Aguardando a base DESENV50 (2 em uso)". Produtos
    diferentes que usam a mesma base declaram o mesmo nome. Decisão pendente: o recurso vale para
-   toda a etapa ou só para os gates (seção 15).
+   toda a etapa ou só para os gates (seção 16).
 2. **Gate dispensado não reprova por tempo, e a suíte exclui os casos dispensados.** Hoje, um
    gate cuja falha foi dispensada (`core.WaivedChecks`, `CheckResult.Waived`) ainda reprova se
    não terminar. Proposta, para o mesmo gate:
@@ -234,7 +245,7 @@ laço girar mais rápido e gastando mais tokens.
    só ignorar e `CandidateSHA` é o mesmo já testado, rodar de novo apenas os gates que falharam
    (agora dispensados) e reaproveitar o parecer do testador que só bloqueou pelo preexistente.
    Precisa de decisão do proprietário, porque toca a regra de "pareceres sobre o mesmo commit"
-   (seção 15).
+   (seção 16).
 4. **Isolamento dos dados de teste** é do produto, não da plataforma: fixtures com prefixo por
    execução e limpeza no fim. Registrar como recomendação no `.praxis/instrucoes.md` do produto
    e na skill de preparação de produto.
@@ -316,7 +327,7 @@ Tabela completa (base para o catálogo de ações e para as políticas):
 | `stage_timeout` | "limite de tempo da etapa" | aplicar limites do cadastro; retomar; retomar com orientação ("divida em fases, rode só os testes da demanda") | humano | ask |
 | `check_timeout` | "limite de tempo da verificação" | retomar; orientar a rodar a suíte filtrada; pedir ajuste do cadastro | humano | ask |
 | `cycle_limit` | `CycleLimitReached` | conceder N ciclos com texto; cancelar; pausar | humano | ask |
-| `preexisting` | `PreexistingPending` | ignorar item (com prova, 8.5); resolver item; pedir prova | humano | ask; `always` só com prova |
+| `preexisting` | `PreexistingPending` | ignorar item (com prova, 9.5); resolver item; pedir prova | humano | ask; `always` só com prova |
 | `report_rejected` | "parecer inválido", "aprovação contém teste" | retomar; orientar | humano | ask |
 | `not_proven` | "agente não conseguiu comprovar a entrega" | retomar; orientar; resolver como preexistente | humano | ask |
 | `target_conflict` | evento `target_conflict` | já volta ao desenvolvimento (decisão 40) | motor | só diagnóstico |
@@ -336,8 +347,8 @@ precisaria.
 | `apply_limits` | `Engine.ApplyLimits(id,by)` | `demands.operate` | — | sim, por política |
 | `more_cycles` | `Engine.MoreCycles(id,n,text,by)` | `demands.operate` | `n` (1–3), `text` | sim, com teto |
 | `guide` | `Engine.Guide(id,text,by)` | `demands.decide` | `text` | sim, por política, texto auditado |
-| `decide_preexisting` | `Engine.DecidePreexisting(id,choices,text,by)` | `demands.decide` | `choices[]`, `text` | `resolve`: por política; `ignore`: só com prova (8.5) |
-| `prove_preexisting` | nova (8.5) | `demands.operate` | `item` | sim |
+| `decide_preexisting` | `Engine.DecidePreexisting(id,choices,text,by)` | `demands.decide` | `choices[]`, `text` | `resolve`: por política; `ignore`: só com prova (9.5) |
+| `prove_preexisting` | nova (9.5) | `demands.operate` | `item` | sim |
 | `priority` | `Engine.Control(id,"priority",by)` | `demands.operate` | — | não (decisão de negócio) |
 | `cancel` | `Engine.Control(id,"cancel",by)` | `demands.operate` | — | **não** |
 | `move` | `Engine.Move` | `demands.decide` | — | **não** (decisão 33) |
@@ -376,7 +387,7 @@ caminho de validação.
    (no máximo uma em andamento por demanda; nova parada cancela a anterior).
 3. A coordenação roda como a triagem: container Linux, só leitura, workspace vazio, dossiê em
    `input/dossie`, fontes em `/fontes`, conta sorteada entre as que têm o papel `coordination`
-   (seção 11). Sem rede além do provedor do modelo.
+   (seção 12). Sem rede além do provedor do modelo.
 4. O agente devolve JSON no schema da 7.3. O controlador valida (`core.ValidateCoordination`):
    ação no catálogo, permitida para a situação, parâmetros nos limites, `demand_id` igual.
 5. O resultado é gravado (documento `coordination`, ligado à demanda e à parada) e aparece:
@@ -388,7 +399,7 @@ caminho de validação.
    do humano) e, para administradores, **"Sempre nesta situação"** (abre a criação de política
    já preenchida, Fase 2).
 7. O humano decide como hoje. O motor grava se a decisão **coincidiu** com a recomendação
-   (métrica de concordância, seção 12).
+   (métrica de concordância, seção 13).
 
 ### 7.2 Gatilhos e limites
 - Gatilho: entrada em `failed`, `preexisting_pending`, `cycle_limit`, `awaiting_approval`,
@@ -519,9 +530,320 @@ Documento novo `coordination` (tabela `documents`, como as demais):
 }
 ```
 
-## 8. Fase 2: políticas e autonomia
+## 8. Fase 1.5: responsáveis, avisos no aparelho e escalonamento
 
-### 8.1 Modelo da política
+### 8.1 Por que esta fase
+O plano tem duas formas de reduzir a espera medida na seção 1:
+- **autonomia** (Fase 2): o coordenador age sozinho; ganho grande, liberado aos poucos;
+- **resposta humana mais rápida** (esta fase): o coordenador ganha velocidade **sem** ganhar
+  autonomia.
+
+Hoje a decisão em si é rápida. A espera (mediana de 3 h no preexistente, 1,4 h no limite de
+ciclos) existe porque **ninguém fica sabendo na hora**. O aviso cai num espaço do Google Chat,
+sem dono e sem cobrança. Esta fase dá a cada parada um **dono**, avisa essa pessoa **no
+aparelho** (PWA com notificação push) e, se ela não responder, **escala** para quem pode
+responder no lugar dela.
+
+Efeitos sobre o coordenador:
+- As situações que continuam em `ask` passam a ser resolvidas em minutos.
+- **Quem autoriza fica definido:** o "Sempre nesta situação" (seção 9.3) vai para o responsável
+  pelo produto, e a política já nasce com o escopo daquele produto.
+- O tempo de resposta e a concordância passam a ser medidos **por pessoa e por produto**, o que
+  mostra onde liberar autonomia primeiro.
+- O coordenador pergunta **a alguém**, não ao sistema.
+
+Divisão de trabalho entre as fases: **de dia, gente rápida (Fase 1.5); à noite, políticas
+(Fase 2).** O p90 alto da seção 1 (17 h no preexistente, 23 h em "teste ausente") vem quase
+todo da noite, e ninguém deve ser acordado por um teste.
+
+Ordem dentro do plano: depois da Fase 1, que produz o conteúdo das perguntas (diagnóstico e
+recomendação), e antes do chat e da Fase 2. Os itens 8.2 (HTTPS) e 8.3 (PWA) podem começar
+antes, em paralelo, porque não dependem do coordenador.
+
+### 8.2 Pré-requisito: HTTPS
+PWA instalável, service worker e notificação push só funcionam em **contexto seguro** (HTTPS,
+ou `localhost`). Hoje o painel é servido em HTTP na rede interna
+(`PRAXIS_PUBLIC_URL=http://<ip>:8095`), o que impede tudo isso no celular e em qualquer máquina
+que não seja o próprio servidor.
+
+Opções:
+1. **Domínio próprio com certificado válido** (recomendado): um nome como
+   `praxis.<dominio-da-empresa>` apontando para o IP interno no DNS, e certificado Let's Encrypt
+   emitido pelo **desafio de DNS** (não precisa expor o servidor à internet). Funciona em qualquer
+   aparelho sem configuração.
+2. **Certificado de uma autoridade interna:** exige instalar a autoridade em cada aparelho
+   (trabalhoso no iPhone e em celulares pessoais).
+
+Implantação: proxy com HTTPS na frente (Caddy ou nginx), `PRAXIS_BIND=127.0.0.1` e
+`PRAXIS_PUBLIC_URL=https://...` no `.env`, como o PRODUCAO.md já descreve. É um passo de
+operação, não de código. Vale por si só: hoje a chave de acesso trafega em claro. Atualizar o
+PRODUCAO.md com o passo a passo do proxy e da renovação do certificado.
+
+O cookie `praxis_session` já é marcado `Secure` quando `PRAXIS_PUBLIC_URL` começa com
+`https://` (`internal/api/access.go:126`), e a verificação de `Origin` dos métodos de escrita
+(`internal/api/server.go:165`) compara com essa URL: trocar a URL para HTTPS é obrigatório, senão
+as escritas do painel são recusadas.
+
+### 8.3 PWA e notificação push
+Peças, todas sem dependência nova (o Go 1.26 tem tudo na biblioteca padrão):
+
+**Frontend (embutido no binário, sem build, como o `app.js`):**
+- `web/manifest.json`: `name` "Praxis 2", `short_name` "Praxis", `start_url` "/", `display`
+  "standalone", `scope` "/", cores do painel, ícones 192 e 512 px (e um "maskable") em `web/img/`.
+- `web/sw.js` (servido em `/sw.js`, escopo `/`):
+  - evento `push`: mostra a notificação com `title`, `body`, `tag` (id da pergunta, para que a
+    notificação seguinte da mesma pergunta **substitua** a anterior), `data.url` e `actions`
+    (até 2 botões, ver 8.6);
+  - evento `notificationclick`: abre ou foca a janela do Praxis em `data.url`; para botão de ação
+    segura, faz `fetch` `POST /api/v1/questions/{id}/answer` com `credentials: 'same-origin'` e
+    mostra o resultado numa nova notificação ("Feito: limites aplicados");
+  - evento `pushsubscriptionchange`: renova a assinatura e a reenvia ao servidor;
+  - **sem cache de páginas ou de API** na primeira versão (o painel é dinâmico e autenticado;
+    cache de dados autenticados no aparelho é risco). No máximo, cache do próprio shell estático.
+- `index.html`: `<link rel="manifest">` e registro do service worker no `app.js`.
+- Tela **"Meus aparelhos"** (no menu do usuário): ativar avisos neste aparelho
+  (`Notification.requestPermission()` e `pushManager.subscribe` com a chave pública VAPID),
+  listar aparelhos (nome dado pelo usuário, navegador, data, último envio), testar, remover.
+
+**CSP** (`internal/api/server.go:161`): acrescentar `worker-src 'self'` e `manifest-src 'self'`.
+Nada de origem externa.
+
+**Backend:**
+- **Chaves VAPID** (par ECDSA P-256): geradas na primeira inicialização, a privada no cofre
+  (AES-GCM, como as demais), a pública em `GET /api/v1/push/key`. Assunto VAPID
+  (`sub`): `mailto:` configurável em `PRAXIS_PUSH_CONTACT`, ou a própria `PRAXIS_PUBLIC_URL`.
+  **Não** usar e-mail de pessoa por padrão.
+- **Envio** (`internal/notify/webpush.go`): carga cifrada pelo RFC 8291 (`aes128gcm`: ECDH
+  P-256 com a chave do aparelho via `crypto/ecdh`, HKDF via `crypto/hkdf`, AES-128-GCM),
+  cabeçalho `Authorization: vapid t=<JWT ES256>, k=<chave pública>` (RFC 8292), `TTL`
+  (padrão 1 h para perguntas, 0 para "respondido por"), `Urgency: high` para perguntas.
+  Resposta 404 ou 410 do serviço de push: apagar a assinatura. 429: respeitar `Retry-After`.
+- **Rede:** o controlador precisa alcançar os serviços de push (Google FCM, Mozilla, Apple).
+  O PRODUCAO.md já prevê saída para a internet; documentar os domínios para quem tiver firewall
+  de saída.
+- **Testes** com vetores do RFC 8291 (o apêndice traz chaves e resultado esperado) e um serviço
+  de push falso em `httptest`.
+
+**Carga da notificação (privacidade):** ela passa cifrada pelos serviços do Google e da Apple,
+mas sai da rede. Levar só o mínimo: produto, número do card, situação em poucas palavras e a
+recomendação curta. **Nunca** erro, log, texto do card, parecer ou nome de conta. Opção
+`PRAXIS_PUSH_MINIMAL=1`: a notificação leva só "Uma decisão aguarda você no Praxis", e o
+conteúdo é carregado pelo app depois de autenticado.
+
+**Particularidades a documentar para os usuários:**
+- iPhone/iPad: push só com o app **instalado na tela de início** (Safari → Compartilhar →
+  Adicionar à Tela de Início), iOS 16.4 ou mais novo. O app instalado tem cookies próprios: a
+  pessoa faz login dentro dele.
+- Android/Chrome e desktop (Chrome, Edge, Firefox): funciona no navegador e instalado.
+- **Sessão de 12 h** (`internal/api/access.go:113`): a assinatura de push continua valendo depois
+  que a sessão expira (a notificação chega), mas tocar nela pode pedir login. Proposta: sessão
+  "deste aparelho" de 30 dias, criada só pela tela "Meus aparelhos", revogável lá e pelo
+  administrador, renovada a cada uso. Ações por botão da notificação exigem sessão válida; sem
+  ela, o botão abre o app no login e volta à pergunta.
+
+### 8.4 Pessoas: responsável, corresponsável e acompanhante
+Separar **receber aviso** de **poder decidir**:
+
+| Papel | Como se define | O que recebe | Pode responder? |
+|---|---|---|---|
+| **Responsável pelo card** (opcional) | ver 8.4.1 | a pergunta primeiro | sim, com a permissão da ação |
+| **Responsável pelo produto** | no cadastro do produto: um titular e um substituto opcional | a pergunta primeiro quando o card não tem responsável; depois do responsável pelo card, se ele não responder | sim, com a permissão da ação |
+| **Corresponsável** | marca o sino no produto e escolhe "corresponsável"; exige a permissão nova `products.coresponsible` | a pergunta depois do prazo, com "aguardando Ana há 5 min" | sim, com a permissão da ação |
+| **Acompanhante** | marca o sino e escolhe "acompanhar"; qualquer usuário que lê o produto | andamento (PR aberto, falha, concluído) na lista do sino e num resumo, **nunca** push de pergunta | não |
+
+Regras:
+- As permissões hoje são **globais** (`internal/core/access.go`), não por produto. Para
+  responder a uma pergunta é preciso **as duas coisas**: a permissão da ação (`demands.operate`
+  ou `demands.decide`, conforme a tabela 6.3) **e** ser responsável ou corresponsável daquele
+  produto (ou administrador com `coordinator.manage`). A assinatura delimita o escopo sem
+  refazer o modelo de papéis. Fora da pergunta, as telas e rotas atuais continuam como hoje.
+- `products.coresponsible` — "Corresponsável de produto": pode se assinar como corresponsável e
+  responder às perguntas dos produtos que assina.
+- O responsável pelo produto precisa ter as permissões de decisão; o cadastro recusa um usuário
+  sem elas (mensagem clara).
+- Usuário desativado sai de todas as listas; se era o responsável, o produto fica "sem
+  responsável" e a escada começa pelos corresponsáveis (com aviso ao administrador).
+
+#### 8.4.1 Responsável pelo card
+Decisão pendente (seção 16). Opções, da mais simples para a mais completa:
+1. **Só o responsável pelo produto** (sem responsável por card). Mais simples.
+2. **Quem liberou a demanda** (o evento `control` "Liberada por X") ou quem a criou no painel.
+3. **O "Assigned To" do card no Azure DevOps**, mapeado para um usuário do Praxis pelo e-mail.
+   Exige a leitura do campo na importação (decisão 32) e tratar quem não tem usuário.
+
+Proposta: começar por 1 + 2 (o campo `Demand.Owner`, preenchido na liberação e editável por quem
+tem `demands.operate`), e deixar 3 para depois.
+
+#### 8.4.2 Ausência e horário de atendimento
+- Cada usuário pode se marcar **"ausente até <data e hora>"** (férias, reunião longa) e definir
+  um **horário de atendimento** (dias da semana e faixa de horas; fuso da instalação).
+- Fora do horário ou ausente: a escada **pula** a pessoa na hora, em vez de esperar o prazo dela.
+- Se ninguém da escada estiver em horário, a pergunta fica pendente e entra no **resumo da
+  manhã** (8.6), salvo política da Fase 2 que resolva sozinha.
+
+### 8.5 Escada de escalonamento
+Toda pergunta tem uma escada. Exemplo padrão:
+
+```
+pergunta criada (parada + diagnóstico do coordenador)
+  0 min    responsável pelo card; sem ele, responsável pelo produto (titular)
+  5 min    substituto do produto, se houver, e o responsável pelo produto, se o primeiro foi o do card
+ 10 min    corresponsáveis do produto: "Aguardando Ana há 10 min. Você pode responder."
+ 30 min    espaço do produto no Google Chat (o webhook de hoje)
+  2 h      administradores com coordinator.manage
+```
+
+- **Tempos configuráveis por produto e por situação.** Nem toda parada tem a mesma urgência:
+
+| Situação | Escada padrão | Motivo |
+|---|---|---|
+| `stage_timeout`, `check_timeout`, `cycle_limit`, `report_rejected`, `not_proven` | curta: 0 / 5 / 10 / 30 min / 2 h | decisões operacionais, rápidas e reversíveis |
+| `preexisting` | média: 0 / 10 / 20 / 60 min / 4 h | pede ler a prova; a recomendação ajuda |
+| `awaiting_approval`, `rule_blocked`, `link_pending` | longa: 0 / 2 h / 4 h / 1 dia, sem push depois do responsável | decisões de negócio; não convém apressar (decisão 24) |
+
+- **A primeira resposta vale.** A resposta passa por `Engine.Execute` (seção 6.3), sob a trava
+  do motor. Se a parada já foi resolvida (por outra pessoa, por política ou porque a demanda
+  mudou de estado), a resposta recebe 409 com "Já respondida por Bruno às 14h07". Para todos que
+  receberam a pergunta, o servidor envia uma notificação com a **mesma `tag`** e o texto
+  "Respondido por Bruno: aplicou os limites", que substitui a pergunta no aparelho.
+- **Cancelamento:** a escada termina quando a parada termina por qualquer caminho (humano pelo
+  painel, política, cancelamento da demanda).
+- **Implementação:** a escada roda no `Tick` do motor, a cada 10 s, como
+  `triageNoticeTick` (`internal/engine/triagenotice.go`). O estado fica gravado na pergunta
+  (degrau atual, horário do próximo degrau, quem já foi avisado), então sobrevive a reinício.
+  Depois de um reinício, degrau vencido dispara uma vez só (sem repetir avisos já enviados).
+- **Sem push disponível** (pessoa sem aparelho ativo): o degrau dela conta como enviado pelo
+  painel (sino) e a escada segue no prazo normal.
+
+### 8.6 Contra o cansaço com notificações
+O problema relatado é "os usuários se cansam e escolhem de qualquer forma". Mais notificações
+podem piorar isso. Regras obrigatórias:
+
+1. **Só pergunta vira push.** Andamento (PR aberto, falha resolvida, concluído) vai para a lista
+   do sino e para o resumo, nunca para push.
+2. **Agrupamento:** várias perguntas do mesmo produto para a mesma pessoa em menos de 2 min viram
+   uma notificação ("3 cards do produto web aguardam decisão"), que abre a lista de pendências.
+3. **Teto por pessoa:** no máximo 1 push a cada 10 min (configurável). O que exceder entra no
+   próximo agrupamento.
+4. **A notificação traz a recomendação** em uma linha, e tocar nela abre o card (ou o chat do
+   card, quando existir) **já com o diagnóstico**, nunca uma tela vazia.
+5. **O que pode ser respondido no botão da notificação depende do risco:**
+
+| Tipo de ação | Pelo botão da notificação? |
+|---|---|
+| Seguras e reversíveis: `apply_limits`, `resume`, `refresh_sources` | sim ("Aplicar recomendação") |
+| Julgamento: `decide_preexisting`, `more_cycles`, `guide` | não; o botão abre o card ou o chat |
+| Exclusivas de humano: aprovar proposta, regra de negócio, demanda ligada | nunca por botão; abre a tela, sem push depois do responsável |
+
+6. **Resumo da manhã** por pessoa (push único às 8h, configurável): "5 cards aguardam você desde
+   ontem: 3 com recomendação pronta, 2 propostas".
+7. **Silenciar:** a pessoa pode silenciar um produto por 1 h, até o fim do dia ou até amanhã às
+   8h. A escada a trata como ausente.
+
+### 8.7 Integração com o coordenador e o chat
+- A **pergunta** é a parada mais a resposta do coordenador (seção 7.3): `diagnosis` resumido,
+  `recommendation.action` e `why`. Sem coordenação concluída em até 2 min, a pergunta sai assim
+  mesmo, com o motivo da parada, e é atualizada (mesma `tag`, sem novo som) quando a coordenação
+  chegar.
+- O botão "Sempre nesta situação" (9.3) aparece para quem tem `coordinator.manage` **ou** é o
+  responsável pelo produto. A política gravada pelo responsável tem escopo obrigatório no produto
+  dele.
+- No chat (seção 10), a conversa do card mostra a pergunta pendente no topo, com o degrau atual
+  ("aguardando Ana há 12 min; você é corresponsável e pode responder").
+- O coordenador pode recomendar **para quem** perguntar quando a situação pede conhecimento
+  específico (ex.: "a falha é da integração fiscal; o substituto Bruno decidiu os 4 últimos casos
+  parecidos"). A escada continua sendo a do cadastro; a recomendação só aparece no texto.
+
+### 8.8 Dados
+Documento `question` (tabela `documents`):
+
+```json
+{
+  "id": "…",
+  "demand_id": "…",
+  "product_id": "…",
+  "situation": "stage_timeout",
+  "stop_event_id": 12345,
+  "coordination_id": "…",
+  "summary": "Card 1904 parou por tempo (60 min); recomendação: aplicar os limites do cadastro (120 min).",
+  "allowed_quick_action": { "action": "apply_limits", "demand_id": "…" },
+  "ladder": [
+    { "after_min": 0,   "who": ["user:ana"],          "channel": "push" },
+    { "after_min": 5,   "who": ["user:bruno"],        "channel": "push" },
+    { "after_min": 10,  "who": ["coresponsible"],     "channel": "push" },
+    { "after_min": 30,  "who": ["product_webhook"],   "channel": "webhook" },
+    { "after_min": 120, "who": ["coordinator_admins"], "channel": "push" }
+  ],
+  "step": 2,
+  "next_at": "2026-12-12T14:15:00Z",
+  "notified": [ { "user": "ana", "at": "…", "devices": 2, "skipped": "" },
+                { "user": "carla", "at": "", "devices": 0, "skipped": "ausente até 15/12" } ],
+  "status": "open | answered | superseded | expired",
+  "answered_by": "bruno",
+  "answered_at": "…",
+  "answer": { "action": "apply_limits", "via": "notification | panel | chat" },
+  "created_at": "…"
+}
+```
+
+Outros:
+- `Product.Owner` (id de usuário), `Product.OwnerBackup` (opcional), `Product.Ladder` (tempos por
+  grupo de situação; vazio = padrão da instalação).
+- `Demand.Owner` (opcional, 8.4.1).
+- Documento `subscription`: `{ user_id, product_id, level: "follow" | "coresponsible", created_at }`.
+- Documento `push_device`: `{ id, user_id, name, endpoint, p256dh, auth, user_agent, created_at,
+  last_ok_at, last_error }`. `endpoint`, `p256dh` e `auth` cifrados em repouso (o endpoint
+  permite enviar ao aparelho).
+- Usuário: `away_until`, `hours` (`{ "days": [1,2,3,4,5], "from": "08:00", "to": "18:00" }`),
+  `mute` (por produto, até quando).
+- Configurações da instalação: escada padrão, teto de push por pessoa, horário do resumo,
+  `PRAXIS_PUSH_MINIMAL`.
+
+### 8.9 Rotas
+
+| Rota | Permissão | O quê |
+|---|---|---|
+| `GET /api/v1/push/key` | autenticado | chave pública VAPID |
+| `GET/POST/DELETE /api/v1/me/devices[/{id}]` | autenticado (dono) | assinar, listar, remover aparelho |
+| `POST /api/v1/me/devices/{id}/test` | autenticado (dono) | notificação de teste |
+| `GET/PUT /api/v1/me/availability` | autenticado | ausência, horário, silêncio |
+| `GET/PUT/DELETE /api/v1/products/{id}/subscription` | autenticado; `coresponsible` exige `products.coresponsible` | sino do produto |
+| `GET /api/v1/questions?mine=1` | autenticado | perguntas pendentes para mim (lista do sino) |
+| `GET /api/v1/questions/{id}` | autenticado | pergunta, degrau, quem foi avisado |
+| `POST /api/v1/questions/{id}/answer` | permissão da ação **e** responsável/corresponsável do produto | responde (executa a ação) |
+| `POST /api/v1/products` (existente) | `products.manage` | ganha `owner`, `owner_backup`, `ladder` |
+
+Eventos novos na demanda: `question_sent` (degrau, quantas pessoas, sem nomes de aparelho),
+`question_answered` (quem, por onde, quanto tempo depois), `question_expired`.
+
+### 8.10 Segurança
+- Responder pelo botão da notificação usa a sessão do aparelho e as mesmas verificações de uma
+  resposta pelo painel. O service worker não guarda token: usa o cookie `praxis_session`
+  (já `HttpOnly`, `Secure` em HTTPS e `SameSite=Strict`). Conferir na validação que a abertura
+do app a partir da notificação (`clients.openWindow`) envia o cookie `Strict` em Android, iOS e
+desktop; se algum não enviar, a página abre no login e volta à pergunta.
+- A rota de resposta passa pela mesma verificação de `Origin` das demais escritas
+  (`internal/api/server.go:165`); o `fetch` do service worker é da mesma origem e a envia.
+- Endpoints de push são segredos (quem os tem envia notificação ao aparelho): cifrados em
+  repouso, nunca retornados pela API depois do cadastro, mascarados em log.
+- Carga mínima (8.3). Nenhum dado do card na notificação quando `PRAXIS_PUSH_MINIMAL=1`.
+- Remover um usuário ou desativá-lo apaga os aparelhos e as sessões de aparelho dele.
+
+### 8.11 Ganho esperado
+
+| Situação | Espera mediana hoje | Com a escada (estimativa) | Como |
+|---|---|---|---|
+| Tempo da etapa | 0,9 h | minutos | responsável recebe a recomendação e resolve no botão |
+| Limite de ciclos | 1,4 h | 10–30 min | abre o card ou o chat com o histórico dos ciclos |
+| Preexistente | 3,0 h (p90 17,5 h) | 15–60 min de dia; à noite depende de política | prova e recomendação prontas na pergunta |
+| Proposta | 0,2 h | parecido | já é rápida; o ganho é ter um dono definido |
+
+Estimativas, a confirmar pelas métricas da seção 13 (tempo até a resposta por degrau, por
+pessoa e por produto).
+
+## 9. Fase 2: políticas e autonomia
+
+### 9.1 Modelo da política
 Documento novo `policy`:
 
 ```json
@@ -559,7 +881,7 @@ Documento novo `policy`:
   - `guide`: `templates` (lista de textos aprovados; o coordenador escolhe um, não escreve livre).
 - Situações e ações exclusivas de humano não aceitam política (validação no salvamento).
 
-### 8.2 Execução
+### 9.2 Execução
 Depois de validar a resposta (7.3), o motor procura uma política `always` ou `once` que case
 situação, ação, escopo e condições. Se casar: executa com `Execute(action, coordinatorActor)` e
 grava evento `coordinated` com a política, a resposta e o autor da política. Se não casar: fica
@@ -568,14 +890,15 @@ como na Fase 1 (recomendação aguardando humano).
 **Interruptor geral** em configurações (`settings.coordinator_mode`: `off`, `shadow`, `auto`),
 com permissão `settings.manage`. `off` desliga tudo; `shadow` ignora políticas; `auto` aplica.
 
-### 8.3 "Posso fazer isto? Agora ou sempre?"
+### 9.3 "Posso fazer isto? Agora ou sempre?"
 É a conversa do pedido original. Funciona assim:
 
 1. O coordenador recomenda uma ação para a qual não há política (`ask`).
 2. O aviso (webhook e chat) pergunta, com três respostas:
    - **Agora**: executa uma vez, com o nome de quem respondeu (equivale ao botão "Aplicar").
    - **Sempre nesta situação**: abre a política pré-preenchida (situação, ação, escopo = este
-     produto, tetos padrão). Quem tem `coordinator.manage` revisa e salva.
+     produto, tetos padrão). Quem tem `coordinator.manage`, ou o responsável pelo produto (8.7,
+     com escopo obrigatório no produto dele), revisa e salva.
    - **Não**: grava a recusa (vira dado de concordância) e, opcionalmente, `never`.
 3. **Quem grava a política é o servidor, a partir da resposta do humano.** O coordenador nunca
    cria, altera ou amplia a própria política. Ele pode **sugerir** uma política (texto + JSON
@@ -584,13 +907,13 @@ com permissão `settings.manage`. `off` desliga tudo; `shadow` ignora políticas
 4. Revogar: na tela de políticas ou pelo chat ("pare de conceder ciclos sozinho"), sempre com
    confirmação.
 
-### 8.4 Permissões novas (`internal/core/access.go`)
+### 9.4 Permissões novas (`internal/core/access.go`)
 - `coordinator.manage` — "Coordenador": cria, altera e revoga políticas e liga/desliga o
   coordenador.
 - `chat.use` — "Chat": conversa com o assistente. As ações sugeridas pelo chat continuam exigindo
   a permissão da ação.
 
-### 8.5 Prova de problema preexistente
+### 9.5 Prova de problema preexistente
 Torna seguro o maior balde (372 h). Ação `prove_preexisting`:
 
 1. O controlador roda o gate que falhou **no commit de destino** (`TargetSHA`, sem a demanda),
@@ -608,23 +931,23 @@ Torna seguro o maior balde (372 h). Ação `prove_preexisting`:
 
 Isto implementa a opção "comparar com a base", já considerada e adiada na decisão 35.
 
-### 8.6 Proteções contra laço e custo
+### 9.6 Proteções contra laço e custo
 - Teto de ações do coordenador por demanda (padrão 5 no total) e por dia.
 - Se a mesma situação se repetir 3 vezes no mesmo card com o mesmo `CandidateSHA`, o coordenador
   não age mais sozinho naquele card: pede humano e marca `platform_issue`.
 - `resume` não é repetido se o último erro for igual ao anterior (`max_consecutive_same_error`).
 - Nenhuma ação autônoma entre 22h e 7h sem política que diga o contrário? Decisão pendente
-  (seção 15).
+  (seção 16).
 
-## 9. Fase 3: chat
+## 10. Fase 3: chat
 
-### 9.1 Para que serve
+### 10.1 Para que serve
 Ajudar a pessoa a **entender** o card antes de decidir: por que parou, o que os testes fizeram e
 viram, onde o desenvolvimento falhou, o que já foi tentado, e qual abordagem tem mais chance de
 fazer o fluxo andar. Hoje a pessoa recebe a 5ª parada do mesmo card, sem contexto, e escolhe de
 qualquer forma. O chat lê tudo por ela e recomenda.
 
-### 9.2 Perguntas que o chat precisa responder bem
+### 10.2 Perguntas que o chat precisa responder bem
 - "Por que o card 1886 está parado?"
 - "Isso é o mesmo bloqueio de ontem?"
 - "O que o testador testou e o que reprovou?" (casos, prints, gate, tempo)
@@ -636,7 +959,7 @@ qualquer forma. O chat lê tudo por ela e recomenda.
 - "Dá mais 2 ciclos e retoma, dizendo para rodar só os testes da OS."
 - "O coordenador pode aplicar sempre os limites do cadastro quando estourar o tempo?"
 
-### 9.3 Arquitetura
+### 10.3 Arquitetura
 - **Um turno = uma execução** (`core.Chat` como estágio de run, como `core.Triage`), num
   container Linux só de leitura. O controlador monta o contexto e o agente responde num schema.
   Não há sessão do CLI mantida entre turnos: o histórico da conversa vai no prompt (últimas N
@@ -659,7 +982,7 @@ qualquer forma. O chat lê tudo por ela e recomenda.
   enquanto há turno em andamento; a atividade do turno pode ser exibida como nas etapas
   (activity.jsonl).
 
-### 9.4 Schema da resposta do chat
+### 10.4 Schema da resposta do chat
 
 ```json
 {
@@ -682,7 +1005,7 @@ qualquer forma. O chat lê tudo por ela e recomenda.
 `cites` vira links no painel (abrir a run, o gate, a evidência, o evento). Toda afirmação sobre a
 demanda deve ter uma citação.
 
-### 9.5 Rotas
+### 10.5 Rotas
 
 | Rota | Permissão | O quê |
 |---|---|---|
@@ -698,7 +1021,7 @@ Dados: documento `chat` (id, dono, demanda opcional, criado) e `chat_message` (i
 `user|assistant|system`, texto, `answer` estruturada, run_id, ações executadas com resultado,
 data). Guardar por 90 dias (configurável).
 
-### 9.6 Painel
+### 10.6 Painel
 - Botão "Perguntar" em cada card (abre conversa vinculada) e um painel lateral de chat geral.
 - Mensagens com Markdown sanitizado (sem HTML do agente, mesma regra da proposta visual).
 - Ações como botões; políticas sugeridas como um cartão "Autorizar sempre" para quem tem a
@@ -706,12 +1029,12 @@ data). Guardar por 90 dias (configurável).
 - Mensagens do coordenador (Fase 2) chegam na conversa geral do administrador: "Posso aplicar os
   limites do cadastro no card 1886? [Agora] [Sempre nesta situação] [Não]".
 
-### 9.7 Limites
+### 10.7 Limites
 - Turnos por usuário por hora (padrão 30) e global (padrão 120).
-- Conta: papel `chat` (seção 11). Sem conta com o papel, o chat responde "sem conta disponível".
+- Conta: papel `chat` (seção 12). Sem conta com o papel, o chat responde "sem conta disponível".
 - Prazo por turno: 5 min.
 
-## 10. Segurança
+## 11. Segurança
 
 - **Injeção pelo conteúdo.** Cards importados do Azure DevOps, pedidos, anexos, logs, pareceres
   de outros agentes e repositórios são dados. O prompt diz isso; mais importante, **nada do que o
@@ -727,7 +1050,7 @@ data). Guardar por 90 dias (configurável).
 - **Auditoria.** Todo evento de ação autônoma leva política, autor da política e a resposta do
   coordenador. A tela de políticas mostra quantas vezes cada uma agiu.
 
-## 11. Contas, custo e concorrência
+## 12. Contas, custo e concorrência
 
 - Novos papéis de conta (`Agent.Roles`): `coordination` e `chat`, como `triage`. Recomendação:
   uma ou duas contas dedicadas, para não competir com as etapas, que hoje já esperam conta
@@ -740,7 +1063,7 @@ data). Guardar por 90 dias (configurável).
 - Custo esperado (ordem de grandeza): com 80 paradas em 4 dias, ~20 coordenações por dia, cada
   uma lendo de 50 a 150 mil tokens de dossiê. Cortar o dossiê pelos limites da 6.1 é importante.
 
-## 12. Métricas de sucesso
+## 13. Métricas de sucesso
 
 Medir antes (linha de base na seção 1) e depois de cada fase:
 
@@ -751,14 +1074,17 @@ Medir antes (linha de base na seção 1) e depois de cada fase:
 - **Concordância** da recomendação com a decisão humana, por situação (Fase 1). Critério para
   liberar `always` numa situação: ≥ 90 % em pelo menos 20 casos.
 - Ações autônomas revertidas ou seguidas de nova parada pela mesma situação (Fase 2).
+- Fase 1.5: tempo até a resposta por degrau da escada, por pessoa e por produto; perguntas
+  respondidas pelo botão da notificação; perguntas expiradas; pushes por pessoa por dia (vigiar o
+  cansaço); respostas por corresponsáveis.
 - Uso do chat: conversas por dia, ações executadas a partir do chat, tempo entre a parada e a
   decisão quando houve conversa.
 
-## 13. Exemplos completos
+## 14. Exemplos completos
 
 Exemplos baseados em casos reais de produção, com nomes trocados.
 
-### 13.1 Conta sem cota (Fase 0, sem agente)
+### 14.1 Conta sem cota (Fase 0, sem agente)
 Saída do CLI na etapa de testes:
 ```
 container terminou com erro: exit status 1: …"rateLimits":{"unifiedWindows":{"five_hour":{"utilization":1,"resetsAt":1797024600}…
@@ -768,7 +1094,7 @@ Depois: `usageLimit` reconhece, `CooldownUntil` = 21h46 (o `resetsAt`), demanda 
 `waiting_agent`, evento: "Conta A sem cota até 21h46. A etapa voltou à fila e será sorteada para
 outra conta disponível." Dois minutos depois, a conta B, ociosa, assume. Ninguém foi chamado.
 
-### 13.2 Credencial inválida (Fase 0)
+### 14.2 Credencial inválida (Fase 0)
 ```
 ERROR codex_models_manager::manager: failed to refresh available models: unexpected status 401 Unauthorized: Encountered invalidated oauth token for user…
 ```
@@ -776,7 +1102,7 @@ Hoje: 17 falhas em 2 horas e várias retomadas manuais.
 Depois: na primeira, a conta entra em quarentena, aviso "Conta Codex 2 com credencial inválida;
 renove em Agentes." A demanda volta à fila e outra conta assume.
 
-### 13.3 Tempo da etapa (Fase 1 e Fase 2)
+### 14.3 Tempo da etapa (Fase 1 e Fase 2)
 Parada: `limite de tempo da etapa esgotado (60 min)`; o cadastro do produto já tem 120 min.
 Resposta do coordenador:
 ```json
@@ -796,7 +1122,7 @@ Fase 1: o card mostra isso com o botão "Aplicar recomendação". Fase 2, com a 
 evento diz "Coordenador aplicou os limites do cadastro (60 → 120 min) e retomou (política
 autorizada por Ana em 11/12)".
 
-### 13.4 O laço do preexistente (Fase 1, prova, Fase 2)
+### 14.4 O laço do preexistente (Fase 1, prova, Fase 2)
 Card com o mesmo commit testado 6 vezes. Nova parada: "4 casos de OsIT reprovam na DESENV50:
 atualizar, fechar e situacaoComColuna recebem 409 em vez de 200".
 
@@ -816,7 +1142,7 @@ mesma falha acontece sem a demanda (2 de 2 execuções)" e decide em segundos.
 
 Com a Fase 0 (5.4) feita, a maior parte dessas paradas nem acontece.
 
-### 13.5 Limite de ciclos (Fase 1)
+### 14.5 Limite de ciclos (Fase 1)
 Parada: limite de ciclos (3) atingido; o testador pediu nos ciclos 2 e 3 a mesma correção ("a
 navegação estoura 20 min porque roda a pasta inteira").
 Resposta: `history` mostra que o pedido se repetiu e que o desenvolvedor respondeu "não há o que
@@ -826,12 +1152,12 @@ foram dispensados por decisão humana." e depois `more_cycles n=1`. `risk`: "se 
 obrigatório do cadastro rodar a pasta inteira, o gate continuará estourando: ajuste o cadastro ou
 aplique a Fase 0 (5.4.2)".
 
-### 13.6 Proposta aguardando aprovação (só humano)
+### 14.6 Proposta aguardando aprovação (só humano)
 `action` sempre `none`. O coordenador resume a proposta em 5 linhas, aponta as rotinas afetadas e
 os critérios de aceite que parecem incompletos ("o critério 3 não diz o que acontece com
 orçamentos já aprovados"). Ajuda a aprovar com atenção, sem aprovar.
 
-### 13.7 Conversa no chat sobre um card
+### 14.7 Conversa no chat sobre um card
 
 > **Ana:** Por que o card 1886 voltou a bloquear? Eu já tinha liberado de manhã.
 >
@@ -854,7 +1180,7 @@ orçamentos já aprovados"). Ajuda a aprovar com atenção, sem aprovar.
 > tempo). O ajuste é da plataforma: excluir os casos dispensados do comando e não reprovar por
 > tempo um gate dispensado. Registrei isso para o administrador.
 
-### 13.8 "Agora ou sempre?" pelo chat
+### 14.8 "Agora ou sempre?" pelo chat
 
 > **Praxis (coordenador):** O card 1904 parou por tempo (60 min) e o cadastro já tem 120. Posso
 > aplicar os limites do cadastro e retomar? Não há autorização para isso.
@@ -873,7 +1199,37 @@ orçamentos já aprovados"). Ajuda a aprovar com atenção, sem aprovar.
 > **Praxis:** Autorização criada por Ana. Apliquei no card 1904: limite 60 → 120 min, etapa
 > retomada.
 
-## 14. Entrega, testes e validação por fase
+### 14.9 Pergunta com escada (Fase 1.5)
+14h00: o card 1904 (produto web) para por tempo da etapa. O coordenador recomenda aplicar os
+limites do cadastro. O card não tem responsável próprio; a responsável pelo produto é Ana.
+
+- **14h00**, no celular de Ana:
+  > **Praxis · produto web** — Card 1904 parou por tempo (60 min). Recomendação: aplicar os
+  > limites do cadastro (120 min) e retomar.
+  > [Aplicar recomendação] [Abrir]
+- Ana está numa reunião e não responde. **14h05**: o substituto Bruno está marcado "ausente até
+  15/12" e é pulado na hora. **14h10**, para os corresponsáveis Carla e Davi:
+  > **Praxis · produto web** — Aguardando Ana há 10 min. Card 1904 parou por tempo (60 min).
+  > Recomendação: aplicar os limites do cadastro. Você pode responder.
+  > [Aplicar recomendação] [Abrir]
+- **14h11**: Carla toca em "Aplicar recomendação". O servidor confere que ela é corresponsável do
+  produto e tem `demands.operate`, executa `apply_limits` com o autor "Carla (pela notificação)",
+  e o evento registra `question_answered` (degrau 3, 11 min).
+- **14h11**, no celular de Ana e de Davi, a notificação é substituída (mesma `tag`):
+  > Respondido por Carla: limites aplicados (60 → 120 min), etapa retomada.
+- Ana sai da reunião e vê a mesma informação no sino. Como responsável pelo produto, ela recebe no
+  painel o cartão "Isto já aconteceu 4 vezes neste produto esta semana. Autorizar sempre?". Se
+  confirmar, a política da Fase 2 é criada com escopo no produto web e autoria de Ana.
+
+Mesma situação às 23h: Ana e os corresponsáveis estão fora do horário, então a escada pula todos.
+Sem política, a pergunta fica pendente e entra no resumo das 8h. Com a política autorizada por
+Ana, o coordenador aplica sozinho e o resumo das 8h só informa o que foi feito.
+
+Exemplo de decisão de julgamento (preexistente): a notificação só tem [Abrir]. Tocar nela abre o
+card com a prova ("a mesma falha acontece sem a demanda, 2 de 2 execuções") e a recomendação; a
+decisão é tomada na tela, com o contexto à vista.
+
+## 15. Entrega, testes e validação por fase
 
 Regras do projeto: `go test ./...`, `go vet ./...`, `go build ./cmd/praxis`,
 `node --check web/app.js`. Teste real do pipeline com harness falso explícito em imagem de
@@ -889,7 +1245,7 @@ tempo em gate dispensado), `deploy/navegador` e `deploy/robo` (exclusão de caso
 (corte por runa), `web/app.js` (marcas e textos).
 
 Testes mínimos:
-- tabela com as mensagens reais de limite de uso e de 401 (as da seção 13);
+- tabela com as mensagens reais de limite de uso e de 401 (as da seção 14);
 - `resetsAt` no passado, ausente e absurdo (teto de 24 h);
 - conta em quarentena não é sorteada; volta só com novo salvamento;
 - gate dispensado com tempo esgotado vira `Waived`; não dispensado continua reprovando;
@@ -911,6 +1267,34 @@ Testes mínimos:
 - harness falso que devolve uma resposta fixa → bloco aparece, botão executa com o nome do
   humano, concordância gravada;
 - nova parada cancela coordenação em andamento; falha da coordenação não muda a demanda.
+
+### Fase 1.5
+Operação: domínio, certificado e proxy com HTTPS (PRODUCAO.md atualizado).
+Arquivos novos: `web/manifest.json`, `web/sw.js`, ícones em `web/img/`,
+`internal/notify/webpush.go` (RFC 8291 e 8292), `internal/core/question.go` (pergunta, escada,
+validação), `internal/engine/questions.go` (criação a partir da parada, escada no `Tick`,
+"respondido por", resumo da manhã), `internal/api/push.go` (aparelhos, chave), 
+`internal/api/questions.go`, `internal/api/subscriptions.go`. Alterados: `internal/core/model.go`
+(`Product.Owner`, `OwnerBackup`, `Ladder`, `Demand.Owner`), usuários (ausência, horário,
+silêncio), `internal/core/access.go` (`products.coresponsible`), CSP em
+`internal/api/server.go`, `web/embed.go`, `web/index.html`, `web/app.js` (sino, Meus aparelhos,
+lista de pendências, cadastro do produto).
+
+Testes mínimos:
+- cifra da carga com os vetores do apêndice do RFC 8291; JWT VAPID verificado com a chave
+  pública; serviço de push falso respondendo 201, 404/410 (assinatura apagada) e 429;
+- escada: degraus nos tempos certos com relógio falso; pessoa ausente ou fora do horário pulada
+  na hora; reinício no meio da escada não repete avisos;
+- primeira resposta vale: duas respostas simultâneas → uma executa, a outra recebe 409 com quem
+  respondeu; "respondido por" enviado com a mesma `tag`;
+- resposta de quem não é responsável nem corresponsável → 403, mesmo com a permissão da ação;
+- botão da notificação só para ações seguras; ação de julgamento pela rota de resposta com
+  `via=notification` → recusada;
+- agrupamento e teto por pessoa; silêncio; resumo da manhã;
+- sem coordenação em 2 min → pergunta sai com o motivo e é atualizada depois;
+- usuário desativado sai das listas e perde aparelhos;
+- validação manual registrada em docs/VALIDACAO.md: instalação e push em Android (Chrome),
+  iPhone (app na tela de início) e desktop, com o certificado real.
 
 ### Fase 3 (chat)
 Arquivos novos: `internal/core/chat.go`, `internal/engine/chat.go`, `internal/runner/chat.go`,
@@ -938,7 +1322,7 @@ Testes mínimos:
 - prova de preexistente: igual nas duas → `proven`; passou no destino → `resolve` sugerido;
   divergente → "instável".
 
-## 15. Questões em aberto
+## 16. Questões em aberto
 
 Precisam de decisão do proprietário antes ou durante a implementação:
 
@@ -949,8 +1333,8 @@ Precisam de decisão do proprietário antes ou durante a implementação:
    desenvolvimento e os testes) ou só os gates? Etapa inteira é mais seguro e mais lento.
 3. **Ações autônomas fora do horário comercial.** Liberar sempre ou só com política explícita?
    Grande parte da espera humana acontece à noite; é justamente onde a autonomia mais ajuda.
-4. **Quem recebe as perguntas "agora ou sempre?"**: todos com `coordinator.manage`, um
-   responsável por produto, ou o espaço do webhook do produto?
+4. **Quem recebe as perguntas "agora ou sempre?"**: proposta da Fase 1.5 é o responsável pelo
+   produto, com a escada (8.5). Confirmar.
 5. **`guide` autônomo**: só a partir de textos-modelo aprovados (proposta) ou texto livre do
    coordenador com auditoria?
 6. **Contas dedicadas** para coordenação e chat ou uso da reserva?
@@ -958,3 +1342,9 @@ Precisam de decisão do proprietário antes ou durante a implementação:
 8. **Resposta pelo Google Chat**: os avisos hoje são só de saída (webhook). Responder "Agora /
    Sempre" direto no Google Chat exigiria um app com endpoint de entrada; a proposta é o link
    para o painel na primeira versão.
+9. **Responsável pelo card (8.4.1):** só o do produto, quem liberou a demanda, ou o "Assigned
+   To" do Azure DevOps? Proposta: começar por quem liberou, com o do produto como reserva.
+10. **Domínio e certificado (8.2):** qual domínio interno usar e quem administra o DNS para o
+    desafio do Let's Encrypt.
+11. **Tempos padrão da escada (8.5)** e o teto de push por pessoa: os da proposta servem?
+12. **Sessão de aparelho de 30 dias (8.3):** aceitável pela política de segurança da empresa?
