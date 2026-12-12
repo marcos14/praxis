@@ -57,7 +57,8 @@ func CleanRef(ref string) (string, error) {
 // T_<ref> for an improvement (customization). Empty without a ref: the demand keeps the
 // branch of the controller (LocalBranch), as before the field existed.
 func BranchName(kind, ref string) string {
-	if ref == "" {
+	// A test publishes on the branch of the person (TestScope.Branch), never on one of its own.
+	if ref == "" || kind == Test {
 		return ""
 	}
 	if kind == Bug {
@@ -70,6 +71,13 @@ func BranchName(kind, ref string) string {
 // at creation and whenever the kind can change (backlog edit, conversion into improvement):
 // nothing is pushed before the PR or the closing, so renaming costs nothing.
 func (d *Demand) NameBranch() {
+	if d.Kind == Test {
+		// The branch of a test is the one the person developed on, whatever the ref.
+		if d.Test != nil {
+			d.Branch = d.Test.Branch
+		}
+		return
+	}
 	if name := BranchName(d.Kind, d.Ref); name != "" {
 		d.Branch = name
 	}

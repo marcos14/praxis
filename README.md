@@ -17,7 +17,7 @@ em uso: veja [Segurança e limites](#segurança-e-limites) antes de expor a uma 
 
 ## Como uma demanda anda
 
-Quem pede informa o produto, o tipo (correção ou melhoria), o que precisa mudar e os critérios
+Quem pede informa o produto, o tipo (correção, melhoria ou teste), o que precisa mudar e os critérios
 de aceite. Pode anexar um zip com material de apoio (logs, prints, exemplos), criar a demanda
 em espera ou marcá-la como prioridade. A partir daí o fluxo é este:
 
@@ -55,6 +55,11 @@ O tipo é obrigatório porque os dois caminhos são diferentes:
   critérios de aceite) e a demanda espera. Aprovada, a proposta passa a fazer parte do pedido:
   desenvolvimento, testes e homologação trabalham sobre ela. Devolvida, volta à análise, de
   preferência com o mesmo analista, que responde a cada ponto.
+- **Teste** é para o card que uma pessoa já desenvolveu, numa branch dela, e só precisa ser
+  testado. A demanda informa essa branch e tem uma etapa só: o testador confere se o que mudou
+  está coberto por testes, escreve os que faltam e roda tudo que cabe, e as verificações do
+  produto rodam em seguida. Aprovado, os testes criados vão para a própria branch do card (sem
+  force e sem PR). Reprovado, a demanda para; a pessoa corrige na branch e retoma.
 
 ### Proposta visual
 

@@ -81,6 +81,10 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 			base += bugDevelopmentRuleNote + acceptedRulesSection(d)
 		}
 	case core.Testing:
+		if core.TestOnly(d) {
+			base += testOnlyNote(d, out)
+			break
+		}
 		base += "\nDerive seus próprios casos do pedido original" + approvedCasesNote(d) + "." + approvedScreensNote(d, core.Testing) + " Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos, inspecione resultados e vincule evidências aos critérios. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. Defeito pede changes_requested com reprodução." + allDefectsNote + findingClassNote + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
 		if d.Kind == core.Bug {
 			// A rule change a human accepted is part of the request: without it the tester
@@ -94,6 +98,41 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 		}
 	}
 	return base
+}
+
+// testOnlyNote is the testing of a demand of kind Test (decision 54): a person developed the card
+// on a branch, outside the platform, and the only stage is this one. The tester maps what
+// changed, says what is covered, writes the tests that are missing and runs everything that
+// applies. What it writes is pushed onto the branch of the person when the demand is approved.
+func testOnlyNote(d core.Demand, out string) string {
+	branch, head := "", d.CandidateSHA
+	if d.Test != nil {
+		branch = d.Test.Branch
+		if d.Test.HeadSHA != "" {
+			head = d.Test.HeadSHA
+		}
+	}
+	if len(head) > 12 {
+		head = head[:12]
+	}
+	note := fmt.Sprintf("\n\nDEMANDA DE TESTE\nEsta demanda só testa. Uma pessoa desenvolveu o card fora da plataforma, na branch %s, e pediu ajuda para testá-lo: não há análise, desenvolvimento nem homologação, e o resultado da demanda é o seu parecer com as verificações obrigatórias. O snapshot é o commit %s dessa branch", branch, head)
+	if d.Test != nil && d.CandidateSHA != d.Test.HeadSHA {
+		note += ", mais os testes que a plataforma já escreveu em rodadas anteriores desta demanda"
+	}
+	note += fmt.Sprintf(". O que a pessoa alterou é a diferença para o commit pai do snapshot, o ponto em que a branch saiu da branch de destino %s: `git diff HEAD~1 --stat` e `git diff HEAD~1` mostram todas as alterações do card. O PEDIDO ORIGINAL e os critérios de aceite dizem o que o card deveria fazer.\n", d.Product.TargetBranch)
+	note += "\nFaça, nesta ordem:\n" +
+		"1. Levante o que mudou. Leia o diff inteiro e relacione cada alteração de comportamento (regra, cálculo, validação, tela, API, consulta, migração de dados) ao pedido e aos critérios de aceite. Alteração sem relação com o pedido também é testada, e apontada em findings como [OBSERVAÇÃO].\n" +
+		"2. Avalie a cobertura. Para cada alteração, diga se já existe teste automatizado que a exercita (do próprio card ou anterior a ele) e se esse teste falharia caso a alteração estivesse errada. Teste que só passa pelo código, sem conferir o resultado, não cobre. Rode os testes existentes das áreas afetadas.\n" +
+		"3. Crie os testes que faltam. Para toda alteração sem cobertura suficiente, escreva testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ", com as ferramentas e convenções de teste que o repositório já usa (unitário, API, integração, navegação). Cubra o caminho principal, os limites e os erros que o diff trata. Não altere código de produção: se uma alteração não puder ser testada sem mudar o código, registre em findings como [OBSERVAÇÃO], com o motivo.\n" +
+		"4. Execute todas as opções de teste cabíveis ao que mudou: os testes novos, os existentes das áreas afetadas e cada verificação obrigatória do produto que se aplica (unitários, API, integração, build, e navegação ou tela quando a alteração tem interface). O que não se aplica ou não pôde rodar vai em findings, com o motivo.\n" +
+		"5. Entregue o parecer. Em evidence, um item por alteração do card e por critério de aceite: criterion é a alteração ou o critério, action é o teste que a cobre (existente ou criado por você, com o arquivo) e o comando executado, result é o resultado real. No resumo, diga quantas alterações já estavam cobertas, quantas receberam teste novo e quantas ficaram sem cobertura, e por quê.\n" +
+		"\nDefeito no que a pessoa desenvolveu (comportamento que contraria o pedido ou os critérios, ou que quebra o que funcionava) pede changes_requested, com reprodução. Não há desenvolvedor na plataforma para esta demanda: quem corrige é a pessoa, na branch dela, a partir do seu resumo e dos seus findings, e depois pede o teste de novo. Um teste que você escreveu e que falha por causa de um defeito do card fica: cite-o no finding, com o arquivo e o caso. Cobertura que falta não é defeito: é o trabalho desta etapa." +
+		allDefectsNote + findingClassNote +
+		" Com verdict passed, os testes que você criou são publicados na própria branch do card, por cima do commit testado, e passam a rodar com o produto: entregue só testes que passam, determinísticos, que não dependam de dado ou arquivo que só existe nesta máquina, e nada além de testes (sem relatórios, anotações ou arquivos temporários no repositório). Se uma verificação obrigatória não puder ser executada, use blocked. Artefatos de navegador podem ficar em " + out + "."
+	if len(d.Feedback) > 0 {
+		note += "\n\nDEFEITOS APONTADOS NA RODADA ANTERIOR\n" + core.JSON(d.Feedback) + "\nA pessoa pode ter corrigido a branch desde então. Confira cada um no código atual: o que foi corrigido vai em evidence, com o teste que agora o cobre; o que continua é [DEFEITO] de novo."
+	}
+	return note
 }
 
 // allDefectsNote asks the tester and the reviewer for the whole list of material defects in one

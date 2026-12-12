@@ -87,6 +87,9 @@ func (e *Engine) Move(id, to, text, by string) (core.Demand, error) {
 	if !Movable(d) {
 		return d, errors.New("a demanda já saiu do fluxo ou está em execução")
 	}
+	if core.TestOnly(d) && to != core.MoveDone {
+		return d, errors.New("uma demanda de teste só tem a etapa de testes: retome-a para testar de novo, ou mova para Concluída para encerrar")
+	}
 	move := core.ManualMove{From: core.Column(d), To: to, Stage: d.Stage, By: by, At: core.Now(), Text: text}
 	d.Moves = append(d.Moves, move)
 	d.HumanNotes = append(d.HumanNotes, core.HumanNote{By: by, At: move.At, Text: fmt.Sprintf("Card movido para %s, sem PR no fim: %s", name, text)})
@@ -97,6 +100,14 @@ func (e *Engine) Move(id, to, text, by string) (core.Demand, error) {
 	switch {
 	case to != core.MoveDone:
 		d.Stage, d.Status = moveStages[to], "queued"
+	case core.TestOnly(d):
+		// A test closed by a person publishes nothing: tests not approved stay out of the branch.
+		d.Status = core.Closed
+		message = fmt.Sprintf("%s encerrou o teste do card sem publicar nada na branch %s. %s", by, d.Test.Branch, text)
+		if k, ok := e.Runner.(runner.Keeper); ok {
+			k.Release(id)
+		}
+		os.RemoveAll(filepath.Join(e.Root, "progress", id))
 	case d.Workspace == "" || d.CandidateSHA == "" || d.CandidateSHA == d.BaseSHA:
 		// Nothing was committed: closed now, with nothing to push.
 		d.Status = core.Closed

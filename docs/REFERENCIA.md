@@ -71,7 +71,8 @@ controladores sobre a mesma pasta: existe uma trava do sistema operacional.
    alteradas, capturadas do produto real (veja "Proposta visual"). O fluxo começa
    automaticamente quando há conta elegível e capacidade no produto, a menos que a demanda
    seja criada **em espera** (campo paused); nesse caso alguém a libera depois, na página da
-   demanda.
+   demanda. **Teste** é para um card que uma pessoa já desenvolveu numa branch e só precisa
+   ser testado (veja "Demanda de teste").
 
 | Provedor | URL de instância/API | Identificador |
 |---|---|---|
@@ -87,7 +88,8 @@ Branches de origem e destino podem diferir. Branch da demanda (decisão 33): `ho
 numa correção (N3) e `T_<ID>` numa melhoria (customização), onde ID é o número do card do
 board (importada) ou o ID interno informado na criação. Demandas criadas antes do campo usam
 codex/demand-ID. A plataforma nunca sobrescreve uma branch remota de mesmo nome com outro
-histórico: a publicação falha e diz por quê.
+histórico: a publicação falha e diz por quê. Uma demanda de teste não cria branch: trabalha
+na branch informada no pedido (veja "Demanda de teste").
 
 ## Usuários, papéis e permissões
 
@@ -433,6 +435,50 @@ em empate, a mais antiga. A prioridade nunca dispensa as regras de elegibilidade
 independência: se a única conta livre não pode assumir a demanda prioritária (por ter
 desenvolvido o código, por exemplo), ela vai para a próxima demanda que pode assumir.
 Demandas pausadas nunca são pegas.
+
+### Demanda de teste
+
+Para o card que uma pessoa desenvolveu fora da plataforma e só precisa ser testado (decisão
+54). No formulário, o tipo é **Teste: card já desenvolvido em uma branch**, e aparece o campo
+**Branch do card**: a branch do repositório do produto em que o card foi desenvolvido, já
+enviada ao provedor e diferente da branch de destino. O ID interno continua obrigatório (o
+número do card), mas não dá nome a branch nenhuma.
+
+- **Uma etapa só.** A demanda espera no Backlog já em Testes. Não há análise, desenvolvimento,
+  homologação nem PR, e basta uma conta com a função de testes.
+- **O que é testado.** Ao sair do Backlog, a worktree nasce no commit atual da branch do card.
+  As alterações do card são as feitas desde o ponto em que a branch saiu da branch de destino;
+  é sobre elas que o testador trabalha e que as verificações com caminhos se aplicam. Uma
+  branch que não existe no repositório, ou sem alterações em relação ao destino, falha com o
+  motivo, e a demanda continua editável para corrigir a branch.
+- **O testador** levanta o que mudou, diz o que já está coberto por testes, escreve os testes
+  que faltam (somente nos padrões de teste do produto) e executa tudo que cabe: os testes
+  novos, os existentes das áreas afetadas e as verificações do produto que se aplicam. O
+  parecer traz uma evidência por alteração do card e por critério de aceite. Depois rodam as
+  verificações obrigatórias, como em qualquer demanda.
+- **Aprovado.** Os testes que o Praxis criou são publicados na própria branch do card, por cima
+  do commit testado, sem force e sem PR, num commit "Testes do card <ID>: <título>". Nada além
+  de arquivos dos padrões de teste é escrito nessa branch. Se não havia teste a acrescentar,
+  nada é publicado. A demanda termina **Concluída sem PR** e a página diz qual dos dois
+  aconteceu; o aviso "Teste de card concluído" (estado test_done) leva o resultado.
+- **Reprovado** (defeito no que foi desenvolvido, ou verificação que falha). A demanda para
+  com os achados. Não existe desenvolvimento automático, limite de ciclos nem impasse: a
+  pessoa corrige na branch dela e usa **Retomar** (ou Orientar e retomar). Os testes já
+  escritos só chegam à branch depois de uma aprovação.
+- **A branch pode andar.** Antes de cada rodada de testes e antes de publicar, o Praxis lê a
+  branch de novo. Se ela recebeu commits, a rodada sobe ("Rodada N" no cabeçalho), os testes
+  já escritos são reaplicados por cima do commit novo (ou descartados e reescritos, quando
+  não se aplicam mais) e tudo é testado de novo. Um push recusado porque a branch andou no
+  meio também volta aos testes. A plataforma nunca sobrescreve um commit da pessoa.
+- **Encerrar.** No lugar de "Mover card" a demanda de teste tem "Encerrar o teste": termina
+  sem publicar nada. Cancelar funciona como nas outras.
+- **ID e card.** Um teste pode usar o ID (e o card) de uma demanda que já terminou, para
+  testar o que ela entregou, e um teste terminado não prende o ID: o mesmo card pode ser
+  testado de novo depois. Enquanto está no fluxo, o teste prende o ID como qualquer demanda.
+- **Onde não existe.** A triagem de cards e a demanda ligada só criam correção ou melhoria.
+
+Um repositório cujas políticas exigem PR para escrever na branch do card recusa o push: a
+demanda para com o erro do provedor, e os testes continuam na worktree da demanda.
 
 ## Quadro
 
@@ -981,6 +1027,7 @@ estados que avisam são as transições gravadas pelo motor:
 | cycle_limit | Limite de ciclos ou impasse entre etapas |
 | error | Falha |
 | pr_open | PR/MR aberto aguardando merge |
+| test_done | Teste de card concluído (demanda de teste: diz se testes foram publicados na branch) |
 | triage_ready | Triagem: card aguardando decisão (triagem de cards, agrupado) |
 | triage_failed | Triagem de card falhou (triagem de cards, agrupado) |
 
@@ -1461,6 +1508,9 @@ conferido antes de um agente assumir; no Backlog ele pode ser editado como qualq
 tipo e endereço), mostrado na página da demanda como "Origem". Um card que já é demanda não é
 importado de novo, em nenhum produto da instalação: a listagem o mostra como "Já importado",
 com a demanda, e a importação responde `exists`. Só uma demanda cancelada libera o card.
+A exceção é o tipo **Teste**: um card cuja demanda já terminou (PR aberto ou concluída) pode
+ser importado de novo como demanda de teste, e a listagem o mostra com `testable`. Com o
+tipo Teste, cada card pede a branch em que foi desenvolvido (`test_branch`).
 
 ~~~http
 GET /api/v1/products/{id}/cards?filter=https%3A%2F%2Fdev.azure.com%2Forg%2Fprojeto%2F_boards%2Fboard%2Ft%2FTime%2FBacklog%2520items%3FSystem.State%3DNew
@@ -1473,10 +1523,11 @@ já foi importado, `demand` com id, title, status e product), `truncated` e `lim
 POST /api/v1/products/{id}/cards/import
 Content-Type: application/json
 
-{"cards": [{"id": 1695, "kind": "bug"}, {"id": 1696, "kind": "improvement", "visual_proposal": false}], "paused": true, "priority": false}
+{"cards": [{"id": 1695, "kind": "bug"}, {"id": 1696, "kind": "improvement", "visual_proposal": false}, {"id": 1697, "kind": "test", "test_branch": "feature/1697-estoque"}], "paused": true, "priority": false}
 ~~~
 
-Até 50 cards por chamada; `kind` é obrigatório em cada um. Responde 200 com `results`, um
+Até 50 cards por chamada; `kind` é obrigatório em cada um, e `test_branch` no card de tipo
+test (sem ela, ou com uma branch inválida, o card responde `error`). Responde 200 com `results`, um
 por card: `status` `created` (com `demand_id`), `exists` (com o `demand_id` da demanda que
 já existe) ou `error` (com o motivo: card não encontrado ou fora do alcance do token, card
 sem título, menção a um produto que não é fonte do produto). As duas rotas respondem 400
@@ -2214,13 +2265,19 @@ Content-Type: application/json
 
 Resposta 201; repetição idempotente responde 200 com o mesmo ID.
 Mesma chave com outro conteúdo responde 409. Chaves são isoladas por acesso de integração.
-kind é obrigatório e não tem padrão: "bug" (correção) ou "improvement" (melhoria); ausente
-ou inválido responde 400. visual_proposal (padrão false) só é aceito numa melhoria; true
+kind é obrigatório e não tem padrão: "bug" (correção), "improvement" (melhoria) ou "test"
+(teste de um card já desenvolvido; veja "Demanda de teste"); ausente ou inválido responde
+400. Com "test", test_branch é obrigatório: a branch do repositório do produto em que o card
+foi desenvolvido, diferente da branch de destino (ausente, inválida ou igual ao destino
+responde 400); nos outros tipos, test_branch responde 400. A demanda de teste devolve
+`test` (branch, e depois head_sha, o commit em teste, e pushed_sha, o commit com os testes
+publicados) e `stage` "testing". visual_proposal (padrão false) só é aceito numa melhoria; true
 numa correção responde 400. ref (o ID interno) é obrigatório: o número do card do board ou
 outro identificador, até 40 letras sem acento, números, hífen ou sublinhado. Ele dá o nome da
 branch (`hotfix/T_<ref>` numa correção, `T_<ref>` numa melhoria) e é único entre as demandas
 não canceladas do produto, sem diferenciar maiúsculas: repetido responde 409 (a repetição
-idempotente com a mesma Idempotency-Key não conta). Na importação de cards, ref é o número do
+idempotente com a mesma Idempotency-Key não conta). Num teste, o ref não nomeia branch, pode
+repetir o de uma demanda já terminada e deixa de valer para a unicidade quando o teste termina. Na importação de cards, ref é o número do
 card. paused e priority são opcionais (padrão false). Com "paused": true a demanda nasce em
 espera e nenhum agente a assume até alguém chamar retry. Com "priority": true ela passa
 à frente das demandas sem prioridade.
@@ -2237,7 +2294,9 @@ Content-Type: application/json
 
 O PUT substitui o pedido inteiro: kind também é obrigatório nele, com as mesmas regras.
 ref é opcional no PUT (ausente mantém o atual) e segue as regras da criação; não muda numa
-demanda importada de um card. Trocar o tipo ou o ref troca o nome da branch.
+demanda importada de um card. Trocar o tipo ou o ref troca o nome da branch. Com kind "test",
+o PUT leva test_branch (obrigatório); trocar para test ou de test muda também a etapa em que
+a demanda espera no Backlog (testes ou análise).
 
 ### Quadro na API
 

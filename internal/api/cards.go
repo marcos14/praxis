@@ -76,8 +76,9 @@ type cardDemand struct {
 	Product string `json:"product"`
 }
 
-// importedCards maps the key of each imported card to the demand it became: the one that is
-// not cancelled when there is one (the card cannot be imported again), else the latest cancelled.
+// importedCards maps the key of each imported card to the demand it became: the one that holds
+// the card when there is one (core.Holds: the card cannot be imported again), then a demand that
+// ended, else the latest cancelled.
 func (s *Server) importedCards() (map[string]core.Demand, error) {
 	ds, err := store.List[core.Demand](s.Store, "demand")
 	if err != nil {
@@ -89,11 +90,25 @@ func (s *Server) importedCards() (map[string]core.Demand, error) {
 			continue
 		}
 		key := d.External.Key()
-		if old, ok := out[key]; !ok || old.Status == "cancelled" && (d.Status != "cancelled" || d.CreatedAt > old.CreatedAt) {
+		if old, ok := out[key]; !ok || cardRank(d) > cardRank(old) || cardRank(d) == cardRank(old) && d.CreatedAt > old.CreatedAt {
 			out[key] = d
 		}
 	}
 	return out, nil
+}
+
+// cardRank orders the demands of one card for importedCards: in the flow, ended (a test last, as
+// it holds nothing), cancelled.
+func cardRank(d core.Demand) int {
+	switch {
+	case d.Status == "cancelled":
+		return 0
+	case !core.Finished(d):
+		return 3
+	case d.Kind == core.Test:
+		return 1
+	}
+	return 2
 }
 
 // cardKind suggests the kind of demand from the type of the card; the person decides.
@@ -131,8 +146,10 @@ func (s *Server) listCards(w http.ResponseWriter, r *http.Request) {
 	type view struct {
 		forge.Card
 		SuggestedKind string `json:"suggested_kind"`
-		// Imported: the card is a demand that was not cancelled and cannot be imported again.
+		// Imported: the card is a demand that was not cancelled and cannot be imported again, except,
+		// when Testable, as a demand of kind test (the demand it became has ended: core.Holds).
 		Imported bool        `json:"imported"`
+		Testable bool        `json:"testable,omitempty"`
 		Demand   *cardDemand `json:"demand,omitempty"`
 	}
 	cards := []view{}
@@ -140,6 +157,7 @@ func (s *Server) listCards(w http.ResponseWriter, r *http.Request) {
 		v := view{Card: c, SuggestedKind: cardKind(c.Type)}
 		if d, ok := imported[core.CardKey("azure", p.ForgeURL, c.ID)]; ok {
 			v.Imported = d.Status != "cancelled"
+			v.Testable = v.Imported && !core.Holds(d, core.Test)
 			v.Demand = &cardDemand{ID: d.ID, Title: d.Title, Status: d.Status, Product: d.Product.Name}
 		}
 		cards = append(cards, v)
@@ -178,8 +196,10 @@ func (s *Server) importCards(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Cards []struct {
 			ID             int    `json:"id"`
-			Kind           string `json:"kind"` // bug or improvement, required like in any demand
+			Kind           string `json:"kind"` // bug, improvement or test, required like in any demand
 			VisualProposal bool   `json:"visual_proposal"`
+			// TestBranch, required in a card of kind test, is the branch the card was developed on.
+			TestBranch string `json:"test_branch"`
 		} `json:"cards"`
 		Paused   bool `json:"paused"`
 		Priority bool `json:"priority"`
@@ -197,7 +217,7 @@ func (s *Server) importCards(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, fmt.Errorf("card inválido ou repetido: %d", c.ID))
 			return
 		}
-		if err := core.ValidateKind(c.Kind, c.VisualProposal); err != nil {
+		if err := core.ValidateRequestKind(c.Kind, c.VisualProposal, c.TestBranch); err != nil {
 			problem(w, 400, fmt.Errorf("card %d: %w", c.ID, err))
 			return
 		}
@@ -236,7 +256,7 @@ func (s *Server) importCards(w http.ResponseWriter, r *http.Request) {
 		external := core.ExternalCard{Provider: "azure", Base: strings.TrimRight(p.ForgeURL, "/"), Project: card.Project, ID: card.ID, Type: card.Type, URL: card.URL}
 		old, exists := imported[core.CardKey("azure", p.ForgeURL, chosen.ID)]
 		switch {
-		case exists && old.Status != "cancelled":
+		case exists && core.Holds(old, chosen.Kind):
 			res.Status, res.DemandID = "exists", old.ID
 		case !found:
 			res.Error = "card não encontrado, ou o token do produto não tem acesso a ele"
@@ -254,8 +274,15 @@ func (s *Server) importCards(w http.ResponseWriter, r *http.Request) {
 			d.External = &external
 			// The card number is the ref of the demand and names its branch (core.BranchName).
 			d.Ref = strconv.Itoa(card.ID)
-			d.NameBranch()
-			if other, err := s.refInUse(p.ID, d.Ref, ""); err != nil || other != nil {
+			branch := ""
+			if chosen.Kind == core.Test {
+				if branch, err = core.CleanTestBranch(p, chosen.TestBranch); err != nil {
+					res.Error = err.Error()
+					break
+				}
+			}
+			d.SetTestBranch(branch)
+			if other, err := s.refInUse(p.ID, d.Ref, "", chosen.Kind); err != nil || other != nil {
 				if err == nil {
 					err = refConflict(d.Ref, *other)
 				}
@@ -269,6 +296,9 @@ func (s *Server) importCards(w http.ResponseWriter, r *http.Request) {
 			imported[external.Key()] = d
 			res.Status, res.DemandID = "created", d.ID
 			message := fmt.Sprintf("Demanda importada do Azure DevOps por %s (card %d, %s), %s", who(r).Name, card.ID, card.Type, kindNames[chosen.Kind])
+			if d.Test != nil {
+				message += " na branch " + d.Test.Branch
+			}
 			if chosen.VisualProposal {
 				message += " com pedido de proposta visual"
 			}

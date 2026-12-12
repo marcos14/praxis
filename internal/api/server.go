@@ -554,8 +554,11 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		Paused       bool                  `json:"paused"`   // created on hold: no agent takes it until released
 		Priority     bool                  `json:"priority"` // scheduled before demands without priority
 
-		Kind           string `json:"kind"`            // bug or improvement, required
+		Kind           string `json:"kind"`            // bug, improvement or test, required
 		VisualProposal bool   `json:"visual_proposal"` // improvements only
+		// TestBranch, required in a demand of kind test and refused in the others, is the branch of
+		// the repository of the product the card was developed on (core.TestScope).
+		TestBranch string `json:"test_branch"`
 		// Mentions are slugs of sources of the product the request asks for, besides the
 		// @slug found in the text (core.ResolveMentions).
 		Mentions []string `json:"mentions"`
@@ -581,7 +584,7 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	if err := core.ValidateKind(in.Kind, in.VisualProposal); err != nil {
+	if err := core.ValidateRequestKind(in.Kind, in.VisualProposal, in.TestBranch); err != nil {
 		problem(w, 400, err)
 		return
 	}
@@ -600,6 +603,14 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, fmt.Errorf("o produto %s é só de referência: serve de fonte de consulta para outros produtos e não recebe demandas", p.Name))
 		return
 	}
+	branch := ""
+	if in.Kind == core.Test {
+		if branch, err = core.CleanTestBranch(p, in.TestBranch); err != nil {
+			problem(w, 400, err)
+			return
+		}
+		in.TestBranch = branch
+	}
 	mentions, err := s.mentions(p, in.Mentions, nil, in.Title, in.Description, in.Acceptance)
 	if err != nil {
 		problem(w, mentionStatus(err), err)
@@ -608,7 +619,7 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 	d := newDemand(p, in.Title, in.Description, in.Acceptance, in.Kind, in.VisualProposal, routing(p, in.StageHarness), mentions, who(r).Name, in.Paused, in.Priority)
 	d.Owner = ownerOf(r)
 	d.Ref = in.Ref
-	d.NameBranch()
+	d.SetTestBranch(branch)
 	key := r.Header.Get("Idempotency-Key")
 	if len(key) > 200 {
 		problem(w, 400, errors.New("Idempotency-Key excede 200 caracteres"))
@@ -630,7 +641,7 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 	// The ref is unique among the demands of the product: the check and the creation are one
 	// step (importMu, shared with the import of cards). An idempotent repetition is not a conflict.
 	s.importMu.Lock()
-	if other, err := s.refInUse(p.ID, d.Ref, ""); err != nil || other != nil {
+	if other, err := s.refInUse(p.ID, d.Ref, "", d.Kind); err != nil || other != nil {
 		if err == nil && key != "" {
 			if id, _ := s.Store.IdempotentDemand(key); id == other.ID {
 				other = nil
@@ -667,6 +678,9 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 		status = 200
 	} else {
 		message := "Demanda recebida de " + who(r).Name + ", " + kindNames[in.Kind]
+		if d.Test != nil {
+			message += " na branch " + d.Test.Branch
+		}
 		if in.VisualProposal {
 			message += " com pedido de proposta visual"
 		}
@@ -690,6 +704,8 @@ func (s *Server) createDemand(w http.ResponseWriter, r *http.Request) {
 // newDemand is a demand as it enters the backlog of product p, on hold when paused.
 func newDemand(p core.Product, title, description, acceptance, kind string, visual bool, harness map[core.Stage]string, mentions []core.SourceMention, by string, paused, priority bool) core.Demand {
 	d := core.Demand{ID: core.ID(), ProductID: p.ID, Product: p, Title: title, Description: description, Acceptance: acceptance, StageHarness: harness, Status: "queued", Stage: core.Analysis, Iteration: 1, CreatedAt: core.Now(), UpdatedAt: core.Now(), RequestedBy: by, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}, Priority: priority, Kind: kind, VisualProposal: visual, Mentions: mentions}
+	// A test has only the testing: it waits in the backlog already in that stage.
+	d.Stage = core.FirstStage(d)
 	if paused {
 		d.Status = "paused"
 		d.Error = "Criada em espera; nenhum agente assume até ser liberada."
@@ -718,7 +734,7 @@ func mentionStatus(err error) int {
 }
 
 // kindNames are the labels of the kinds of demand in events.
-var kindNames = map[string]string{core.Bug: "correção (bug)", core.Improvement: "melhoria"}
+var kindNames = map[string]string{core.Bug: "correção (bug)", core.Improvement: "melhoria", core.Test: "teste de card já desenvolvido"}
 
 // cleanRequest trims and validates the fields of a request shared by creation
 // and backlog edition.
@@ -753,6 +769,8 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 
 		Kind           string `json:"kind"`
 		VisualProposal bool   `json:"visual_proposal"`
+		// TestBranch is the branch of a demand of kind test, required with that kind.
+		TestBranch string `json:"test_branch"`
 		// Mentions replace the structured mentions; the @slug of the texts are added to them.
 		Mentions []string `json:"mentions"`
 		// Ref, when sent, replaces the internal ID (not of a demand imported from a card, whose
@@ -777,9 +795,16 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	if err := core.ValidateKind(in.Kind, in.VisualProposal); err != nil {
+	if err := core.ValidateRequestKind(in.Kind, in.VisualProposal, in.TestBranch); err != nil {
 		problem(w, 400, err)
 		return
+	}
+	if in.Kind == core.Test {
+		// The form of the name is checked here (400); against the product of the demand, below.
+		if _, err := core.CleanTestBranch(core.Product{}, in.TestBranch); err != nil {
+			problem(w, 400, err)
+			return
+		}
 	}
 	d, err := s.Engine.EditBacklog(r.PathValue("id"), who(r).Name, func(d *core.Demand) ([]string, error) {
 		changed := []string{}
@@ -806,10 +831,37 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 			changed = append(changed, "fontes mencionadas ("+core.MentionList(mentions)+")")
 		}
 		d.Mentions = mentions
+		branch, was := "", ""
+		if in.Kind == core.Test {
+			if branch, err = core.CleanTestBranch(d.Product, in.TestBranch); err != nil {
+				return nil, refError{err}
+			}
+		}
+		if d.Test != nil {
+			was = d.Test.Branch
+		}
 		if d.Kind != in.Kind {
+			// The ID a test took from a demand that ended is not free for another kind.
+			if in.Ref == nil || *in.Ref == d.Ref {
+				other, err := s.refInUse(d.ProductID, d.Ref, d.ID, in.Kind)
+				if err != nil {
+					return nil, err
+				}
+				if other != nil {
+					return nil, refConflict(d.Ref, *other)
+				}
+			}
 			d.Kind = in.Kind
-			d.NameBranch()
+			d.SetTestBranch(branch)
+			// A test waits in the backlog in the testing; the other kinds, in the analysis.
+			d.Stage = core.FirstStage(*d)
 			changed = append(changed, "tipo ("+kindNames[in.Kind]+")")
+		}
+		if branch != was {
+			d.SetTestBranch(branch)
+			if branch != "" {
+				changed = append(changed, "branch do card ("+branch+")")
+			}
 		}
 		if in.Ref != nil && *in.Ref != d.Ref {
 			// The ID of a demand of a card is the number of the card; a linked demand carries the
@@ -817,7 +869,7 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 			if d.External != nil && d.LinkedFrom == nil {
 				return nil, errRefFromCard
 			}
-			other, err := s.refInUse(d.ProductID, *in.Ref, d.ID)
+			other, err := s.refInUse(d.ProductID, *in.Ref, d.ID, d.Kind)
 			if err != nil {
 				return nil, err
 			}

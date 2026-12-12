@@ -30,7 +30,7 @@ var BoardColumns = []BoardColumn{
 // InBacklog reports whether no agent has taken the demand yet. Demands created
 // before StartedAt existed count as started once a worktree was prepared.
 func InBacklog(d Demand) bool {
-	return d.StartedAt == "" && d.Workspace == "" && d.Stage == Analysis && d.Status != "running" && !Finished(d)
+	return d.StartedAt == "" && d.Workspace == "" && d.Stage == FirstStage(d) && d.Status != "running" && !Finished(d)
 }
 
 // CycleLimitReached reports a demand whose rework waits for a human: stopped by the rework
@@ -125,6 +125,10 @@ func Column(d Demand) string {
 		}
 		return "awaiting_review"
 	}
+	if TestOnly(d) {
+		// A test has no review: the push of its tests follows the testing.
+		return "testing"
+	}
 	return "review" // publish
 }
 
@@ -172,6 +176,10 @@ func Lane(d Demand) (lane, group string) {
 	group = "queued"
 	if d.Status == "running" {
 		group = "running"
+	}
+	if TestOnly(d) && d.Stage == Publish {
+		// A test opens no PR/MR: the push of its tests is still its testing.
+		return string(Testing), group
 	}
 	switch d.Stage {
 	case Development, Testing, Review, Publish:

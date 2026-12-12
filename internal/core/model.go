@@ -144,15 +144,18 @@ const (
 	NoticeAgentInvalid = "agent_invalid"
 	// NoticeStaleDigest: the daily summary of the failed or paused demands without activity.
 	NoticeStaleDigest = "stale_digest"
+	// NoticeTestDone: a demand of kind Test ended approved (testkind.go). Nobody is called: whoever
+	// asked for the test learns that it ended, and whether tests were pushed to the branch.
+	NoticeTestDone = "test_done"
 )
 
 // NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman), the
 // ends of the triage of the cards of the board (decision 39) and, last, the notices of the accounts
 // and of the old stops (decision 41), in the order the panel shows them; each one can send a notice.
-var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, "cycle_limit", "error", "pr_open", NoticeTriageReady, NoticeTriageFailed, NoticeAgentInvalid, NoticeStaleDigest}
+var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, "cycle_limit", "error", "pr_open", NoticeTestDone, NoticeTriageReady, NoticeTriageFailed, NoticeAgentInvalid, NoticeStaleDigest}
 
 // NoticeNames are the NoticeKinds in business language, in notices and in the panel.
-var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas"}
+var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge", NoticeTestDone: "Teste de card concluído", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas"}
 
 type Agent struct {
 	ID      string  `json:"id"`
@@ -222,9 +225,12 @@ type Demand struct {
 	Attachment *Attachment `json:"attachment,omitempty"`
 	// AttachmentRemoved is set when a human removed the attachment after the backlog.
 	AttachmentRemoved *AttachmentRemoval `json:"attachment_removed,omitempty"`
-	// Kind is the kind of demand (Bug or Improvement), required at creation. Demands created
+	// Kind is the kind of demand (Bug, Improvement or Test), required at creation. Demands created
 	// before the field have it empty and keep the flow they had.
 	Kind string `json:"kind"`
+	// Test, in a demand of kind Test, is the branch a person developed the card on and the commit
+	// of it the demand tests (testkind.go); nil in every other demand.
+	Test *TestScope `json:"test,omitempty"`
 	// VisualProposal asks the analysis of an improvement for a visual proposal (phase 3: only
 	// recorded for now).
 	VisualProposal bool `json:"visual_proposal,omitempty"`

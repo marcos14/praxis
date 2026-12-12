@@ -21,7 +21,7 @@ const maxNoticeReason = 1000
 // noticeStages are the stages as the panel names them.
 var noticeStages = map[core.Stage]string{core.Analysis: "Análise de produto", core.Development: "Desenvolvimento", core.Testing: "Testes independentes", core.Review: "Homologação", core.Publish: "Pull request"}
 
-var noticeKinds = map[string]string{core.Bug: "Correção", core.Improvement: "Melhoria"}
+var noticeKinds = map[string]string{core.Bug: "Correção", core.Improvement: "Melhoria", core.Test: "Teste"}
 
 // ErrNoWebhook: neither the product nor the installation has a webhook for notices.
 var ErrNoWebhook = errors.New("nenhum webhook de avisos configurado neste produto nem na instalação (PRAXIS_NOTIFY_WEBHOOK)")
@@ -183,6 +183,8 @@ func noticeTextWith(d core.Demand, product, kind, reason, line, public string) s
 	reason = notify.Clip(strings.TrimSpace(notify.Plain(reason)), maxNoticeReason)
 	if kind == "pr_open" {
 		b.WriteString("\nPR/MR: " + reason)
+	} else if kind == core.NoticeTestDone {
+		b.WriteString("\nResultado: " + reason)
 	} else if reason != "" {
 		b.WriteString("\nMotivo: " + reason)
 	}

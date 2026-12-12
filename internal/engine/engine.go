@@ -289,6 +289,10 @@ func teamPossible(agents []core.Agent, d core.Demand, selected core.Agent) bool 
 	} else if current == core.Review {
 		stages = stages[2:]
 	}
+	if core.TestOnly(d) {
+		// A test has one stage: no developer or reviewer has to stay possible.
+		stages = []core.Stage{current}
+	}
 	used := map[string]bool{}
 	var assign func(int) bool
 	assign = func(index int) bool {
@@ -1327,6 +1331,11 @@ func (e *Engine) rework(d *core.Demand, feedback []string) {
 	d.Feedback = feedback
 	d.TestedSHA = ""
 	d.ReviewedSHA = ""
+	if core.TestOnly(*d) {
+		// Nothing is developed in a test: the person fixes the branch and resumes (testkind.go).
+		e.reproveTest(d, feedback)
+		return
+	}
 	if core.Manual(*d) {
 		// A human chose this route (Move): a failed test or review does not start development
 		// on its own. The human guides and resumes, closes or cancels.
@@ -1422,6 +1431,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		return err
 	}
+	fresh := false
 	if d.Workspace == "" {
 		// Leaving the backlog: the sources of consultation the demand receives (wantedSources:
 		// the "always" ones and the ones the request mentions) are frozen with the base, from
@@ -1433,9 +1443,16 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if len(d.Sources) > 0 {
 			e.Store.Event(d.ID, "sources_frozen", "Fontes de consulta congeladas: "+sourcesList(d.Sources)+".")
 		}
-		if err = e.Git.Prepare(ctx, d, token); err != nil {
+		if core.TestOnly(*d) {
+			// A test starts at the head of the branch a person developed the card on (testkind.go).
+			err = e.Git.PrepareTest(ctx, d, token)
+		} else {
+			err = e.Git.Prepare(ctx, d, token)
+		}
+		if err != nil {
 			return err
 		}
+		fresh = true
 		e.mu.Lock()
 		var current core.Demand
 		err = e.Store.Get("demand", d.ID, &current)
@@ -1448,6 +1465,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		e.mu.Unlock()
 		if err != nil {
+			return err
+		}
+	}
+	if core.TestOnly(*d) {
+		// The branch of the person is read again, and an approved test ends here (testkind.go).
+		if done, err := e.testStep(ctx, d, token, fresh); done || err != nil {
 			return err
 		}
 	}
@@ -1708,7 +1731,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		return errors.New("agente não conseguiu comprovar a entrega: " + res.Report.Summary)
 	}
 	if d.Stage == core.Development || d.Stage == core.Testing {
-		if err = e.Git.Apply(ctx, d, patch, fmt.Sprintf("%s: %s (ciclo %d)", d.Stage, d.Title, d.Iteration)); err != nil {
+		message := fmt.Sprintf("%s: %s (ciclo %d)", d.Stage, d.Title, d.Iteration)
+		if core.TestOnly(*d) {
+			// This commit goes onto the branch of the person (finishTest): it says what it is.
+			message = testCommitMessage(*d)
+		}
+		if err = e.Git.Apply(ctx, d, patch, message); err != nil {
 			return err
 		}
 	}
@@ -1734,7 +1762,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return errors.New("a análise de uma correção não pede correções: entregue o parecer com a declaração de regra de negócio (passed) ou explique o impedimento (blocked)")
 		}
 		findings := append([]string{res.Report.Summary}, res.Report.Findings...)
-		if conflict := strings.TrimSpace(res.Report.Impasse); conflict != "" && (d.Stage == core.Testing || d.Stage == core.Review) && !core.Manual(*d) {
+		if conflict := strings.TrimSpace(res.Report.Impasse); conflict != "" && (d.Stage == core.Testing || d.Stage == core.Review) && !core.Manual(*d) && !core.TestOnly(*d) {
 			e.impasse(d, conflict, findings)
 			return nil
 		}
@@ -1922,6 +1950,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		d.TestedSHA = d.CandidateSHA
 		d.Stage = core.Review
+		if core.TestOnly(*d) {
+			// A test has no review: its tests are pushed and the demand ends (finishTest).
+			d.Stage = core.Publish
+		}
 	case core.Review:
 		// A demand a human moved straight to review has no test of its own: it never opens a PR.
 		if d.TestedSHA != d.CandidateSHA && !core.Manual(*d) {

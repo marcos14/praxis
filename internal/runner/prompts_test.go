@@ -406,3 +406,36 @@ func TestIndependentStagesAskForAllDefectsAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// The testing of a demand of kind test (decision 54) is the whole demand: the tester maps what
+// the person changed on the branch, says what is covered, writes what is missing and runs
+// everything that applies. It knows there is no developer, and what the earlier round found.
+func TestTestOnlyPromptCoversTheChangesOfTheCard(t *testing.T) {
+	d := core.Demand{Kind: core.Test, Title: "Testar a exportação", Description: "original specification", CandidateSHA: "0123456789abcdef0123", Product: core.Product{TargetBranch: "release", TestPatterns: []string{"tests/**"}}}
+	d.SetTestBranch("feature/1674")
+	d.Test.HeadSHA = d.CandidateSHA
+	p := Prompt(d, core.Testing, nil)
+	for _, want := range []string{"DEMANDA DE TESTE", "na branch feature/1674", "commit 0123456789ab dessa branch", "branch de destino release", "git diff HEAD~1", "Avalie a cobertura", "Crie os testes que faltam", `["tests/**"]`, "Execute todas as opções de teste cabíveis", "Não altere código de produção", "Não há desenvolvedor na plataforma", "publicados na própria branch do card", "original specification"} {
+		if !strings.Contains(p, want) {
+			t.Fatal("missing: " + want)
+		}
+	}
+	for _, not := range []string{"DEFEITOS APONTADOS NA RODADA ANTERIOR", "rodadas anteriores desta demanda"} {
+		if strings.Contains(p, not) {
+			t.Fatal("first round: " + not)
+		}
+	}
+	// A later round: tests of the platform on top of the commit, and what was found before.
+	d.CandidateSHA, d.Feedback = "fedcba9876543210", []string{"[DEFEITO] o total ignora o desconto"}
+	p = Prompt(d, core.Testing, nil)
+	for _, want := range []string{"rodadas anteriores desta demanda", "DEFEITOS APONTADOS NA RODADA ANTERIOR", "o total ignora o desconto"} {
+		if !strings.Contains(p, want) {
+			t.Fatal("missing: " + want)
+		}
+	}
+	// The testing of the other kinds is unchanged.
+	bug := core.Demand{Kind: core.Bug, Title: "T", Description: "D", Feedback: []string{"developer correction context"}}
+	if p = Prompt(bug, core.Testing, nil); strings.Contains(p, "DEMANDA DE TESTE") || strings.Contains(p, "developer correction context") {
+		t.Fatal("test-only note in a demand that develops")
+	}
+}

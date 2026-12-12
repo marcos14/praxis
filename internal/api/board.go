@@ -208,6 +208,13 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			m := d.Moves[n-1]
 			c.Note = "Concluída sem PR. " + m.By + " moveu o card para " + core.MoveNames[m.To] + ": " + m.Text
 		}
+		if outcome := core.TestOutcome(d); outcome != "" {
+			// A test ends closed by itself: the note says whether tests went to the branch.
+			c.Note = outcome
+			if n := len(d.Moves); n > 0 {
+				c.Note += " " + d.Moves[n-1].By + ": " + d.Moves[n-1].Text
+			}
+		}
 		c.Link = linkOf(d, byID)
 		if c.WaitingLink = core.WaitsLinkedPR(d) && d.Status == "queued"; c.WaitingLink && c.Link != nil {
 			c.Note = "Esperando a demanda ligada: o desenvolvimento só começa quando “" + c.Link.Title + "” (" + c.Link.Product + ") tiver PR aberto."

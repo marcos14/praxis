@@ -1632,3 +1632,54 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       mesmo estouro na demanda e das duas execuções o reduz, e a decisão de ignorar continua
       registrada com a prova à vista.
     Validado por teste (motor). Não validado: uma prova real com estouro de limite.
+54. 2026-12-12: demanda do tipo teste, pedida pelo dono. Pessoas desenvolvem um card do Azure
+    DevOps fora da plataforma e precisam de ajuda só para testar: o Praxis sobe o ambiente na
+    branch informada, confere se o que foi desenvolvido está coberto por testes, cria os testes
+    que faltam a partir das alterações e roda todas as opções de teste cabíveis.
+    - Decidido pelo dono: os testes que o Praxis cria são entregues **direto na branch do card**,
+      por cima do commit testado, sem force e sem PR (as opções recusadas eram um PR para a
+      branch do card e uma branch separada). É a única situação em que a plataforma escreve numa
+      branch que não é dela, e só com arquivos de teste.
+    - Tipo novo, `kind: "test"` (core/testkind.go), com o campo obrigatório `test_branch`: a
+      branch do repositório do produto em que o card foi desenvolvido, diferente da branch de
+      destino. O ID interno continua obrigatório, mas não nomeia branch nenhuma. Criada pelo
+      painel, pela API e pela importação de cards (tipo Teste, com a branch por card). A triagem
+      de cards e a demanda ligada continuam só com correção e melhoria: elas sempre desenvolvem.
+    - Uma etapa só. A demanda espera no Backlog já na etapa de testes; não há análise,
+      desenvolvimento, homologação nem PR. Basta um testador elegível (teamPossible).
+    - Ao sair do Backlog (gitops.PrepareTest), a worktree nasce no commit atual da branch da
+      pessoa, na branch local do controlador. O commit de referência (TargetSHA) é o ponto em que
+      a branch saiu da branch de destino (merge-base): o snapshot da etapa tem esse commit como
+      pai, então `git diff HEAD~1` mostra as alterações do card, as verificações com caminhos se
+      aplicam ao que o card mudou e a orientação do repositório (.praxis) vem do destino. Branch
+      inexistente ou sem alterações em relação ao destino falha com o motivo e deixa a demanda
+      ainda editável, para corrigir a branch no pedido.
+    - O testador (runner/prompts.go, testOnlyNote) levanta o que mudou, diz o que já está
+      coberto, escreve os testes que faltam só nos padrões de teste do produto e executa tudo que
+      cabe; as verificações obrigatórias rodam depois, como em qualquer demanda. Defeito no que a
+      pessoa desenvolveu reprova o teste.
+    - Aprovada (testador e verificações), o controlador publica os commits de teste na branch do
+      card (gitops.PushTests) e a demanda termina **Concluída sem PR**, com o aviso novo
+      test_done ("Teste de card concluído"). Sem teste novo a escrever, nada é publicado e a
+      demanda termina do mesmo jeito, dizendo que já estava coberto. PushTests recusa qualquer
+      arquivo fora dos padrões de teste, merge, commit não aprovado e branch fora do escopo.
+    - Reprovada, a demanda para (falha) com os achados: não existe desenvolvimento automático,
+      limite de ciclos nem impasse. A pessoa corrige na branch e retoma; os testes já escritos
+      ficam só na worktree até uma aprovação.
+    - A branch é lida de novo antes de cada rodada de testes e antes da publicação
+      (gitops.SyncTest). Se recebeu commits, a rodada sobe (o cabeçalho mostra "Rodada N"), os
+      testes já escritos são reaplicados por cima do commit novo (ou descartados, quando não se
+      aplicam mais, para serem reescritos) e nada aprovado antes vale: testa de novo. Um push
+      recusado porque a branch andou no meio também volta aos testes. Nunca há force.
+    - Uma pessoa só pode encerrar um teste (Mover card vira "Encerrar o teste"), e encerrar não
+      publica nada.
+    - Decidido pelo agente: uma demanda de teste encerrada não prende o ID nem o card, e um teste
+      novo pode usar o ID e o card de uma demanda já encerrada (PR aberto, concluída), porque
+      testar o que foi entregue e testar de novo depois de mais alterações é o uso do tipo
+      (core.Holds). Um teste ainda no fluxo prende os dois como qualquer demanda. A mensagem do
+      commit publicado é "Testes do card <ID>: <título>", com o autor da plataforma.
+    Validado (docs/VALIDACAO.md) por teste (núcleo, git, motor, prompt e API) e no ambiente
+    local (formulários e página no painel). Não validado: nenhuma demanda de teste com harness
+    real, nem o push numa branch de um Azure DevOps real (políticas de branch que exigem PR
+    recusam o push, e a demanda para com o erro do provedor); a tabela de importação de cards no
+    navegador contra um Azure real.

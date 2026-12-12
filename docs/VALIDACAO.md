@@ -1215,6 +1215,23 @@ Não validado: com harness real, se o coordenador passa a recomendar o que uma a
 Não validado: uma prova real com estouro de limite em produção.
 
 
+## Demanda do tipo teste (2026-12-12, decisão 54)
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `node --check web/app.js`, `docker compose config`, `go vet` e `go test` no Windows (api, core, gitops, forge, store, web) e `go test ./...` em Linux (engine e runner incluídos) | ok |
+| Núcleo: a branch do card é um nome simples, diferente do destino; só o teste nomeia branch; o teste espera no Backlog em Testes e aparece na raia de Testes até terminar; um teste terminado não prende ID nem card | ok, por teste |
+| Git (repositórios locais reais): a worktree nasce no commit da branch da pessoa e a referência é o ponto em que ela saiu do destino; branch inexistente ou sem alterações não muda a demanda; a branch que anda é trazida com os testes reaplicados por cima, ou descartados em conflito; o push é sem force, só de commits aprovados e só de arquivos dos padrões de teste, e recusa quando a branch andou | ok, por teste |
+| Motor (harness e verificações falsos, git real): testes aprovados vão para a branch do card com o commit "Testes do card <ID>" e a demanda fecha sem PR; sem teste novo nada é publicado; reprovado para sem desenvolvimento, limite de ciclos ou impasse, e retomado testa o commit novo com a rodada seguinte; commit que chega entre a aprovação e o push volta aos testes; encerrar por uma pessoa não publica nada; um testador sozinho é time possível | ok, por teste |
+| Prompt: a etapa de testes do tipo teste pede o levantamento do que mudou, a cobertura, os testes que faltam e todas as execuções cabíveis, e recebe os achados da rodada anterior; as outras demandas não mudam | ok, por teste |
+| API: criação, edição no Backlog e importação de cards com `test_branch`; recusas (sem branch, branch do destino, branch em correção ou melhoria); reuso do ID e do card de uma demanda terminada; nota do card terminado | ok, por teste |
+| Ambiente local (controlador separado, porta e dados temporários, sem contas): o tipo Teste mostra e exige "Branch do card"; a página mostra "Teste", "Rodada 1", a etapa única e a branch; a edição traz tipo e branch; "Encerrar o teste" pede o motivo e a página diz que nada foi publicado | ok |
+
+Não validado: nenhuma demanda de teste com harness real (a qualidade dos testes escritos não é
+medida por estes testes); o push dos testes numa branch de um Azure DevOps real, inclusive o
+erro de uma política de branch que exige PR; a tabela de importação de cards com o tipo Teste
+no navegador contra um Azure real (só a montagem das linhas foi conferida).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

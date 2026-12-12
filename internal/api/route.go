@@ -15,7 +15,7 @@ import (
 // refInUse returns the demand of the product, not cancelled, that already uses the ref (the
 // board number or the internal ID that names the branch). Letter case does not tell refs apart:
 // some providers do not tell branches apart by it. except is a demand that does not count.
-func (s *Server) refInUse(productID, ref, except string) (*core.Demand, error) {
+func (s *Server) refInUse(productID, ref, except, kind string) (*core.Demand, error) {
 	if ref == "" {
 		return nil, nil
 	}
@@ -24,7 +24,7 @@ func (s *Server) refInUse(productID, ref, except string) (*core.Demand, error) {
 		return nil, err
 	}
 	for _, d := range ds {
-		if d.ProductID == productID && d.ID != except && d.Status != "cancelled" && strings.EqualFold(d.Ref, ref) {
+		if d.ProductID == productID && d.ID != except && core.Holds(d, kind) && strings.EqualFold(d.Ref, ref) {
 			return &d, nil
 		}
 	}
@@ -37,7 +37,7 @@ type refError struct{ error }
 var errRefFromCard = refError{errors.New("o ID de uma demanda importada de um card é o número do card e não muda")}
 
 func refConflict(ref string, other core.Demand) error {
-	return refError{fmt.Errorf("o ID %s já é usado pela demanda “%s” (%s) deste produto; o ID dá o nome da branch e não pode se repetir (só uma demanda cancelada libera o ID)", ref, other.Title, other.ID)}
+	return refError{fmt.Errorf("o ID %s já é usado pela demanda “%s” (%s) deste produto; o ID dá o nome da branch e não pode se repetir (só uma demanda cancelada libera o ID; uma demanda de teste também pode usar o ID de uma demanda já encerrada)", ref, other.Title, other.ID)}
 }
 
 // guide records a human guidance and resumes a stopped demand (engine.Guide).

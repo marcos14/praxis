@@ -169,7 +169,7 @@ func (s *Server) approveIntake(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return core.Demand{}, err
 		}
-		if old, ok := imported[card.Card.Key()]; ok && old.Status != "cancelled" {
+		if old, ok := imported[card.Card.Key()]; ok && core.Holds(old, in.Kind) {
 			return old, errCardTaken
 		}
 		c := card.Card
@@ -190,7 +190,7 @@ func (s *Server) approveIntake(w http.ResponseWriter, r *http.Request) {
 		} else {
 			message += ", sem triagem concluída"
 		}
-		if other, err := s.refInUse(p.ID, d.Ref, ""); err != nil || other != nil {
+		if other, err := s.refInUse(p.ID, d.Ref, "", in.Kind); err != nil || other != nil {
 			if err == nil {
 				err = refConflict(d.Ref, *other)
 			}
