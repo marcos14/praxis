@@ -1002,7 +1002,9 @@ Torna seguro o maior balde (372 h). Ação `prove_preexisting`:
      `proven: true`, com o id da execução e o resumo;
    - passou no destino → `proven: false`: a falha é da demanda, e o item volta como correção para
      o desenvolvimento (sugestão `resolve`);
-   - inconclusivo (tempo, infraestrutura) → `proven: false`, humano decide.
+   - inconclusivo (tempo, infraestrutura) → `proven: false`, humano decide. Exceção (decisão 53):
+     se o gate terminou na demanda pelo limite de tempo dele, estourar o mesmo limite no destino
+     é a mesma falha.
 3. Só item com `proven: true` pode ser ignorado por política. O PR lista a prova.
 4. Ressalva sobre dados compartilhados: uma falha de dado instável pode passar no destino e
    falhar na demanda por acaso. Regra: rodar a prova **duas vezes**; se divergir, é instável e

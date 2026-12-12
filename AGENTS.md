@@ -1611,3 +1611,21 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Validado por teste (motor, API e prompt) e num Chromium contra um controlador de teste com
     dados de exemplo, em 1440 e 390 px. Não validado: com harness real, se o coordenador passa
     a recomendar o que uma autorização "Perguntar" diz.
+53. 2026-12-12: prova de problema preexistente que é o próprio limite de tempo, pedida pelo dono
+    depois das primeiras provas em produção. Sete das oito provas pedidas repetiam a verificação
+    "Navegação e API", que na demanda parou por não caber nos 20 min do cadastro; no commit de
+    destino ela estoura o mesmo limite, e a prova lia isso como "não terminou" (inconclusiva):
+    esse tipo de problema nunca seria provado.
+    - A execução da prova que estoura o limite da própria verificação conta como a mesma falha
+      quando essa verificação, na última vez em que rodou na demanda, também terminou pelo
+      limite dela. Duas execuções assim provam o problema, como qualquer falha repetida.
+    - Se o problema cita casos, eles precisam estar no que a verificação escreveu antes do
+      limite; senão a execução continua inconclusiva.
+    - Sem o estouro na demanda nada muda: tempo no destino continua inconclusivo, como VM
+      travada, sessão perdida e falta de recurso.
+    - O resultado de cada verificação passa a guardar se ela terminou pelo limite (timed_out);
+      nos registros antigos vale o texto do limite na saída.
+    - Risco aceito: carga da máquina pode causar o estouro nas duas execuções. A exigência do
+      mesmo estouro na demanda e das duas execuções o reduz, e a decisão de ignorar continua
+      registrada com a prova à vista.
+    Validado por teste (motor). Não validado: uma prova real com estouro de limite.

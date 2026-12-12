@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/marcos14/praxis/internal/core"
@@ -227,6 +228,7 @@ func (e *Engine) runProof(ctx context.Context, doc core.ProofDoc, d core.Demand)
 	gated := d
 	gated.Product.Checks = checks
 	results := map[proofKey]proofResult{}
+	limited := e.limitedGates(d.ID)
 	root := filepath.Join(e.Root, "runs", doc.ID)
 	defer os.RemoveAll(root)
 	for attempt := 1; attempt <= core.ProofAttempts; attempt++ {
@@ -254,21 +256,46 @@ func (e *Engine) runProof(ctx context.Context, doc core.ProofDoc, d core.Demand)
 				if !ok {
 					continue
 				}
-				out[i] = append(out[i], proofRun(ctx, attempt, name, it, r))
+				out[i] = append(out[i], proofRun(ctx, attempt, name, it, r, limited[name]))
 			}
 		}
 	}
 	return out, ""
 }
 
+// limitedGates are the gates of demand id whose latest run in it ended by their own time limit: for
+// them, running out of the same limit at the target commit is the failure of the demand, not a
+// run that did not finish (decision 53).
+func (e *Engine) limitedGates(id string) map[string]bool {
+	runs, _ := e.Store.Runs(id)
+	sort.SliceStable(runs, func(i, j int) bool { return runs[i].StartedAt < runs[j].StartedAt })
+	out := map[string]bool{}
+	for _, r := range runs {
+		for _, c := range r.Checks {
+			if !c.Skipped {
+				out[c.Name] = c.HitLimit()
+			}
+		}
+	}
+	return out
+}
+
 // proofRun is how one gate of one attempt counts for the problem it: passed; the failure of the
 // problem (it failed by its own command and, when the problem names cases, every one of them is in
-// the output); another failure; or inconclusive (time, VM, resources).
-func proofRun(ctx context.Context, attempt int, name string, it core.PreexistingItem, r proofResult) core.ProofRun {
+// the output); another failure; or inconclusive (time, VM, resources). limited: the gate ended by
+// its own time limit in the demand; then running out of it here is the same failure, as long as
+// the cases the problem names are in what the gate wrote before the limit.
+func proofRun(ctx context.Context, attempt int, name string, it core.PreexistingItem, r proofResult, limited bool) core.ProofRun {
 	run := core.ProofRun{Attempt: attempt, Check: name, Seconds: int(r.cr.DurationMS / 1000)}
+	shown := true
+	for _, c := range it.Cases {
+		shown = shown && strings.Contains(r.cr.Output, c)
+	}
 	switch {
 	case r.err == nil && r.cr.Passed:
 		run.Result, run.Detail = core.ProofPassed, "passou"
+	case limited && shown && gateTimedOut(ctx, r.err):
+		run.Result, run.Detail = core.ProofSame, "estourou o limite de tempo, como na demanda"
 	case !waivable(ctx, r.err) && r.err != nil:
 		run.Result, run.Detail = core.ProofNone, "não terminou (tempo ou infraestrutura)"
 	default:

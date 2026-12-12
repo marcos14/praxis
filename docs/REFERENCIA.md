@@ -807,7 +807,8 @@ só de pessoa ou sem ação recomendada não tem menu.
   (orientar, mais ciclos, provar ou decidir problema preexistente), como o coordenador a
   escreveu. Exige a permissão que a ação pede de uma pessoa. Aceitar "provar no commit de
   destino" pede a prova no seu nome: ela não decide a parada, então a linha passa a dizer quem
-  pediu e em que pé a prova está, e o coordenador analisa de novo quando ela termina.
+  pediu e em que pé a prova está, e o coordenador analisa de novo quando ela termina. Uma prova
+  que terminou inconclusiva pode ser pedida de novo pelo menu.
 - **Aceitar nas N paradas com esta recomendação:** as outras paradas da lista com o mesmo tipo de
   parada e a mesma ação. Você confere a lista, desmarca o que não quer e confirma; cada demanda
   recebe a recomendação escrita para ela. O que falhar aparece no aviso e continua esperando.
@@ -883,7 +884,10 @@ esperando uma pessoa.
 **Prova de problema preexistente.** No bloco "Problemas preexistentes", "Provar no destino" roda a
 verificação que falhou duas vezes no commit de destino, sem a demanda: falhou nas duas, está
 provado que já existia; passou nas duas, a falha é da demanda; uma de cada, é instável e uma
-pessoa decide. Verificação da VM Windows e problema que não cita uma verificação obrigatória não
+pessoa decide. Execução que não termina (tempo, VM, recurso) deixa a prova inconclusiva, com uma
+exceção: quando a verificação parou na demanda pelo limite de tempo dela e estoura o mesmo
+limite no commit de destino, isso é a mesma falha, e duas execuções assim provam o problema
+(decisão 53). Verificação da VM Windows e problema que não cita uma verificação obrigatória não
 têm prova possível. A prova vai para o texto do PR.
 
 Na API: `GET|POST /api/v1/policies`, `PUT /api/v1/policies/{id}`, `POST

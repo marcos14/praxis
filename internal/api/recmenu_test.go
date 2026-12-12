@@ -155,11 +155,18 @@ func TestRecommendationMenuOfAProof(t *testing.T) {
 	if rows[0].Menu != nil || rows[0].State != "progress" || rows[0].StateLabel != "Prova em andamento" || !strings.HasPrefix(rows[0].Decided, "Ana pediu a prova. Prova na fila") {
 		t.Fatalf("%+v", rows[0])
 	}
-	// The proof ended without proving: the stop waits again, and the proof is not asked twice.
+	// The proof ended inconclusive: the stop waits again and the proof may be asked once more.
 	d.Preexisting.Items[0].Proof.Status, d.Preexisting.Items[0].Proof.Reason = core.ProofInconclusive, "a verificação não terminou no commit de destino (tempo ou infraestrutura)"
 	s.Put("demand", d.ID, d)
 	rows = recentRows(t, ts)
-	if m := rows[0].Menu; m == nil || m.Accept || rows[0].State != "waiting" {
+	if m := rows[0].Menu; m == nil || !m.Accept || rows[0].State != "waiting" {
+		t.Fatalf("%+v %+v", rows[0], m)
+	}
+	// A proof that answered (here: the failure is of the demand) is not asked twice.
+	d.Preexisting.Items[0].Proof.Status, d.Preexisting.Items[0].Proof.Reason = core.ProofNotProven, ""
+	s.Put("demand", d.ID, d)
+	rows = recentRows(t, ts)
+	if m := rows[0].Menu; m == nil || m.Accept {
 		t.Fatalf("%+v %+v", rows[0], m)
 	}
 	// A newer analysis of the same stop replaces the row.

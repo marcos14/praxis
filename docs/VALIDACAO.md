@@ -1200,6 +1200,17 @@ Não validado: com harness real, se o coordenador passa a recomendar o que uma a
 "Perguntar" diz; a tela com os dados de produção.
 
 
+## Prova de problema que é o limite de tempo (2026-12-12, decisão 53)
+
+| Verificação | Resultado |
+|---|---|
+| `go vet ./...`, `go build ./cmd/praxis` e `go test ./...` em Linux (golang:1.26) | ok |
+| Estouro do limite nas duas execuções prova o problema quando a verificação também terminou pelo limite na demanda (campo novo ou texto do registro antigo) | ok, por teste |
+| Sem o estouro na demanda, ou sem os casos citados na saída, a prova continua inconclusiva | ok, por teste |
+
+Não validado: uma prova real com estouro de limite em produção.
+
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

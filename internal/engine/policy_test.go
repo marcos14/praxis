@@ -658,6 +658,50 @@ func TestProofAtTheTargetCommit(t *testing.T) {
 	})
 }
 
+// A gate that ran out of its own time limit in the demand and runs out of it in both runs at the
+// target commit proves the problem (decision 53): it is the same failure. Without the limit in the
+// demand, or without the cases the problem names in what the gate wrote, time stays inconclusive.
+func TestProofOfATimeLimitProblem(t *testing.T) {
+	limit := &runner.LimitError{}
+	for name, c := range map[string]struct {
+		inDemand core.CheckResult
+		cases    []string
+		output   string
+		want     string
+	}{
+		"the limit in the demand":       {core.CheckResult{Name: "unit", TimedOut: true}, nil, "", core.ProofProven},
+		"an older record, by its words": {core.CheckResult{Name: "unit", Output: "…\n" + core.GateLimitWords + " (20 min)"}, nil, "", core.ProofProven},
+		"another failure in the demand": {core.CheckResult{Name: "unit", Output: "FAIL TestArredonda"}, nil, "", core.ProofInconclusive},
+		"cases shown before the limit":  {core.CheckResult{Name: "unit", TimedOut: true}, []string{"TestArredonda"}, "FAIL TestArredonda", core.ProofProven},
+		"cases not shown":               {core.CheckResult{Name: "unit", TimedOut: true}, []string{"TestArredonda"}, "", core.ProofInconclusive},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, seq := proofFixture(t, limit, limit)
+			seq.output = c.output
+			d := load(t, s.e, s.d.ID)
+			d.Preexisting.Items[0].Cases = c.cases
+			s.e.Store.Put("demand", d.ID, d)
+			// The gate passed once in the demand, then ended as the case says: the latest run counts.
+			s.e.Store.Put("run", "r-old", core.Run{ID: "r-old", DemandID: d.ID, Stage: core.Testing, StartedAt: "2026-01-01T10:00:00Z", Checks: []core.CheckResult{{Name: "unit", Passed: true}}})
+			s.e.Store.Put("run", "r-new", core.Run{ID: "r-new", DemandID: d.ID, Stage: core.Testing, StartedAt: "2026-01-02T10:00:00Z", Checks: []core.CheckResult{c.inDemand}})
+			if _, err := s.e.Execute(context.Background(), Action{Kind: core.ActProvePreexisting, Demand: d.ID, N: 1}, ana()); err != nil {
+				t.Fatal(err)
+			}
+			s.e.mu.Lock()
+			s.e.proofTick(context.Background())
+			s.e.mu.Unlock()
+			s.e.wg.Wait()
+			p := load(t, s.e, d.ID).Preexisting.Items[0].Proof
+			if p == nil || p.Status != c.want || seq.calls != 2 {
+				t.Fatalf("%+v calls %d", p, seq.calls)
+			}
+			if c.want == core.ProofProven && (len(p.Runs) != 2 || p.Runs[0].Detail != "estourou o limite de tempo, como na demanda") {
+				t.Fatalf("%+v", p.Runs)
+			}
+		})
+	}
+}
+
 // checkSequence answers the gates in order.
 type checkSequence struct {
 	results []error

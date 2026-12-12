@@ -571,7 +571,9 @@ type CheckResult struct {
 	Skipped bool `json:"skipped,omitempty"`
 	// Waived marks a gate that failed but that a human waived in the demand by ignoring a
 	// preexisting problem (preexisting.go): the failure is recorded and does not hold it.
-	Waived     bool   `json:"waived,omitempty"`
+	Waived bool `json:"waived,omitempty"`
+	// TimedOut marks a gate that ended by its own time limit, with the stage still running.
+	TimedOut   bool   `json:"timed_out,omitempty"`
 	Output     string `json:"output"`
 	DurationMS int64  `json:"duration_ms"`
 	// Artifacts are the evidence files the gate left in EvidenceDir, relative to the run's
@@ -583,6 +585,16 @@ type CheckResult struct {
 // receives the absolute path in PRAXIS_EVIDENCE; the controller moves the folder to the run's
 // artifacts after each gate, so it never counts as a change to the product.
 const EvidenceDir = ".praxis-evidencias"
+
+// GateLimitWords is how the error of a gate that outlived its own time limit begins
+// (runner.GateLimit); the output of such a gate ends with it.
+const GateLimitWords = "limite de tempo da verificação esgotado"
+
+// HitLimit reports a gate that ended by its own time limit. A result recorded before TimedOut
+// existed is read by the words its output carries.
+func (c CheckResult) HitLimit() bool {
+	return c.TimedOut || strings.Contains(c.Output, GateLimitWords)
+}
 
 type Run struct {
 	ID         string        `json:"id"`

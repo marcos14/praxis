@@ -778,11 +778,12 @@ func (s *Server) recentMenuOf(c core.CoordinationDoc, d core.Demand, current fun
 		m.Authorize = rights.onProduct(d.ProductID)
 	}
 	if rec.Action == core.ActProvePreexisting {
-		// A proof already asked for (or made) is not asked again from here.
+		// A proof that gave its answer is not asked again from here; one that ended inconclusive
+		// (time, infrastructure) may be.
 		m.Accept = false
 		if d.Preexisting != nil {
 			for _, it := range d.Preexisting.Items {
-				m.Accept = m.Accept || (it.Decision == "" && it.Proof == nil)
+				m.Accept = m.Accept || (it.Decision == "" && (it.Proof == nil || it.Proof.Status == core.ProofInconclusive))
 			}
 		}
 	}

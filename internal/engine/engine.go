@@ -1878,6 +1878,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 				cr.Output = "[primeira tentativa: " + reason + "; verificação repetida numa VM nova]\n" + cr.Output
 			}
 			e.setGate(d.ID, nil)
+			cr.TimedOut = gateTimedOut(ctx, checkErr)
 			keepEvidence(&cr, gateDir, filepath.Join(e.Root, "runs", r.ID, "output"), i+1)
 			redactGate(&cr, filepath.Join(e.Root, "runs", r.ID, "output"), env)
 			r.Checks = append(r.Checks, cr)

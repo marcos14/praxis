@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/marcos14/praxis/internal/core"
 )
 
 // LimitError is a time limit that ran out, in words a person understands. It still is a
@@ -39,5 +41,5 @@ func GateLimit(limit time.Duration) error {
 	if limit >= time.Minute && limit%time.Minute == 0 {
 		text = fmt.Sprintf("%d min", int(limit.Minutes()))
 	}
-	return &LimitError{"limite de tempo da verificação esgotado (" + text + ")"}
+	return &LimitError{core.GateLimitWords + " (" + text + ")"}
 }
