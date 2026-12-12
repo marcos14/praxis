@@ -780,7 +780,7 @@ function coordinatorView(){
     // The ladder of the installation (Settings.Ladder): the products that set none use it; and the
     // notifications on the devices, which follow the ladder.
     `<details class="px-more" data-more="coord-ladder"><summary>${icon('chev')}Escada padrão e avisos no aparelho: ${v.ladder?'escada própria':'tempos padrão'}, no máximo 1 aviso a cada ${esc(v.push_every)} min por pessoa, resumo às ${esc(v.push_morning)}</summary><div class="px-stack coord-ladder">`+
-      `<p class="px-muted">Quando cada degrau da escada é chamado nos produtos que não definem tempos próprios (Produtos, Editar, Quem responde). Vazio: o tempo do plano, em cinza. 0: sem esse degrau.</p>`+
+      `<p class="px-muted">Quando cada degrau da escada é chamado nos produtos que não definem tempos próprios (Produtos, Editar, Quem responde). Vazio: o tempo padrão, em cinza. 0: sem esse degrau.</p>`+
       `<div class="coord-ladder__table">${ladderTable(v.ladder,v.ladder_default,'Minutos depois da parada em que cada degrau é chamado.')}</div>`+
       `<div class="coord-limits">`+
       pxField('Avisos no aparelho por pessoa: no máximo 1 a cada (min)',id=>`<input class="px-input" id="${id}" type="number" name="push_every" min="2" max="240" value="${esc(v.push_every)}" required>`,'O que chegar nesse intervalo vem junto no aviso seguinte. Nada se perde.')+
