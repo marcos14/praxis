@@ -631,6 +631,11 @@ func (e *Engine) runChat(ctx context.Context, t core.ChatMessage, a core.Agent, 
 	prompt := runner.ChatPrompt(runner.ChatTurn{Demand: cc.demand, Asker: c.OwnerName, History: chatHistory(msgs, question.ID, l.HistoryKiB<<10), Question: question.Text,
 		Mentions: cc.mentions, Sources: cc.sources, Stops: cc.stops})
 	req := runner.Request{Demand: reader, Run: r, Agent: a.ForRole(r.Stage), Credential: credential, Workspace: workspace, Prompt: prompt, Sources: cc.sources, Patch: cc.patch, Dossier: cc.files}
+	if cc.demand != nil {
+		// An improvement with approved screens takes them along, as the stages and the coordination
+		// do: the runner never stages such a demand without the folder they come from.
+		req.Screens = e.proposalScreens(*cc.demand)
+	}
 	res, err := e.Runner.Execute(ctx, req)
 	if res.RefreshedCredential != "" {
 		if _, saveErr := e.Vault.Put(a.CredentialID, res.RefreshedCredential); saveErr != nil {

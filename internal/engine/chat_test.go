@@ -370,3 +370,25 @@ func TestChatActivityInWords(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A conversation about an improvement with approved screens takes the folder they come from, as the
+// stages and the coordination do: without it the runner refuses to stage the demand, and the turn
+// had no answer. A demand without a visual proposal sends no folder.
+func TestChatReceivesTheApprovedScreens(t *testing.T) {
+	c := chatFixture(t)
+	if _, done := c.turn(t, c.d.ID, "Por que parou?"); done.Status != core.TurnDone || c.run.last(t).Screens != "" {
+		t.Fatalf("%+v screens %q", done, c.run.last(t).Screens)
+	}
+	d := load(t, c.e, c.d.ID)
+	d.Kind = core.Improvement
+	d.Proposal = &core.DemandProposal{RunID: "analise-1", ApprovedBy: "Ana", ApprovedAt: core.Now(), Screens: []core.Screen{{Title: "Vendas", Description: "Nova coluna", After: core.VisualDir + "/depois-1.png"}}}
+	c.e.Store.Put("demand", d.ID, d)
+	_, done := c.turn(t, d.ID, "O que a tela nova mostra?")
+	req := c.run.last(t)
+	if want := filepath.Join(c.e.Root, "runs", "analise-1", "output"); done.Status != core.TurnDone || req.Screens != want {
+		t.Fatalf("%+v screens %q, want %q", done, req.Screens, want)
+	}
+	if req.Demand.Proposal == nil || len(req.Demand.Proposal.Screens) != 1 || !strings.Contains(req.Prompt, "input/proposta-visual") || !strings.Contains(req.Prompt, "depois-1.png") {
+		t.Fatalf("the request lost the screens: %+v\n%s", req.Demand.Proposal, req.Prompt)
+	}
+}

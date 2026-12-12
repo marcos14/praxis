@@ -211,7 +211,7 @@ func TestStageDeliversScreensAndReturnImages(t *testing.T) {
 		return in, err
 	}
 	// The coordination of a stop reads the approved screens as the stages do.
-	for _, s := range []core.Stage{core.Development, core.Testing, core.Review, core.Coordination} {
+	for _, s := range []core.Stage{core.Development, core.Testing, core.Review, core.Coordination, core.Chat} {
 		in, err := run(d, s, screens, returns)
 		if err != nil {
 			t.Fatal(s, err)
@@ -260,6 +260,7 @@ func TestStageDeliversScreensAndReturnImages(t *testing.T) {
 	}{
 		"no screens folder": {d, core.Testing, "", returns},
 		"coord. no screens": {d, core.Coordination, "", returns},
+		"chat no screens":   {d, core.Chat, "", returns},
 		"screen missing":    {d, core.Review, t.TempDir(), returns},
 		"no returns folder": {pending, core.Analysis, screens, ""},
 		"return image gone": {pending, core.Analysis, screens, t.TempDir()},

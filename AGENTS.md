@@ -1559,6 +1559,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       produziu", porque a demanda levava as telas e o pedido ao executor não dizia a pasta delas.
       A coordenação passa a receber as telas aprovadas em input/proposta-visual, como as etapas, e
       o prompt as lista. O dono escolheu entregar as telas em vez de rodar sem elas.
+    - A conversa tinha o mesmo defeito, achado no mesmo dia quando o dono perguntou sobre uma
+      melhoria com telas aprovadas e o turno ficou sem resposta, duas vezes: o pedido da conversa
+      também passa a levar a pasta das telas, e o prompt dela as lista.
     Validado por teste (motor e API) e, até a confirmação, no ambiente local; a correção, por
     teste (motor e executor) e em produção no mesmo dia: as duas paradas que tinham falhado
     foram analisadas de novo e responderam. Os agentes receberam as telas e não as abriram; a

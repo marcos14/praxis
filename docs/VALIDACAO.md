@@ -1175,6 +1175,10 @@ visual aprovada).
 | O pedido da coordenação leva a pasta das telas da análise que as produziu; sem proposta visual, nenhuma pasta | ok, por teste |
 | O executor copia as telas e o manifesto para a coordenação e recusa rodar sem a pasta; o prompt lista as telas com caminhos de Linux, também em produto Windows | ok, por teste |
 
+A conversa sobre uma melhoria com telas aprovadas falhava do mesmo jeito (dois turnos sem
+resposta em produção, 2026-12-12); o pedido dela também leva a pasta das telas e o prompt as
+lista. Validado por teste (motor e executor); não validado com harness real.
+
 Em produção, no mesmo dia: as duas paradas foram analisadas de novo depois da correção e
 responderam, sem o erro. Os agentes receberam as telas e não as abriram (as paradas eram de
 verificação, não de tela).
