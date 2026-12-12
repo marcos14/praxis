@@ -2999,12 +2999,12 @@ function usersView(){
       button:'Apagar usuário',back:'Manter o usuário',danger:true}))return;
     b.disabled=true;try{await request('/users/'+encodeURIComponent(u.id),{method:'DELETE'});toast('Usuário apagado.');await refresh()}catch(err){toast(err.message)}finally{b.disabled=false}});
   // A phone lost or a person who left: nothing more goes to the devices of the person.
-  $('[data-user-devices]').forEach(b=>b.onclick=async()=>{const u=us.find(x=>x.id===b.dataset.userDevices);
+  $$('[data-user-devices]').forEach(b=>b.onclick=async()=>{const u=us.find(x=>x.id===b.dataset.userDevices);
     if(!await confirmDialog({title:`Remover os aparelhos de ${u.name}?`,name:`${u.name} · ${count(u.devices,'aparelho','aparelhos')}`,
       text:['Os aparelhos deixam de receber avisos do Praxis na hora. O acesso da pessoa ao painel continua como está.','Para voltar a receber, a pessoa ativa os avisos de novo em Meus aparelhos.'],
       button:'Remover aparelhos',back:'Manter os aparelhos',danger:true}))return;
     b.disabled=true;try{const r=await request('/users/'+encodeURIComponent(u.id)+'/devices',{method:'DELETE'});toast(count(r.removed,'aparelho removido','aparelhos removidos')+'.');await refresh()}catch(err){toast(err.message)}finally{b.disabled=false}});
-  $('[data-delete-role]').forEach(b=>b.onclick=async()=>{const r=rs.find(x=>x.id===b.dataset.deleteRole);
+  $$('[data-delete-role]').forEach(b=>b.onclick=async()=>{const r=rs.find(x=>x.id===b.dataset.deleteRole);
     const used=r.users+r.keys;
     if(!await confirmDialog({title:`Apagar o papel ${r.name}?`,name:r.description?`${r.name} · ${r.description}`:r.name,
       text:['O papel é apagado e não pode ser recuperado: para tê-lo de novo, crie outro com as mesmas permissões.',used?`Só é possível quando nenhum usuário ou chave de acesso o usa, e hoje ${r.users} usuário(s) e ${r.keys} chave(s) o usam: o servidor vai recusar.`:'Nenhum usuário ou chave de acesso o usa.'],

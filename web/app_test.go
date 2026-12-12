@@ -192,3 +192,19 @@ assert.equal(lead('x'.repeat(250)+'. Depois'),'');
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// $ gives one element or null and $$ gives a list: a list method on $ breaks the page with "Cannot
+// read properties of null (reading 'forEach')" (Usuários lost its buttons after an edit turned $$
+// into $, since "$$" is "$" in the replacement string of String.replace).
+func TestPanelListsAreQueriedWithDoubleDollar(t *testing.T) {
+	b, err := assets.ReadFile("app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`(^|[^$\w])\$\(('[^']*'|"[^"]*"|` + "`[^`]*`" + `)(,[^()]*)?\)\.(forEach|map|filter|some|every|find|reduce|length)\b`)
+	for i, line := range strings.Split(string(b), "\n") {
+		if m := re.FindString(line); m != "" {
+			t.Errorf("app.js:%d: %s: use $$ for a list", i+1, strings.TrimSpace(m))
+		}
+	}
+}
