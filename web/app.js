@@ -725,6 +725,9 @@ function agentsView(){
 // GET /coordinator and GET /policies. The owner of a product sees only the authorizations of it.
 const coordTabs=[['recent','Recomendações'],['policies','Autorizações'],['agreement','Concordância'],['platform','Problemas da plataforma'],['response','Tempo de resposta']];
 let coordTab='recent';
+// The tab Recomendações keeps apart what was already handled (decided, declined, replaced, over):
+// those rows are folded until the person asks for them.
+let coordHandled=false;
 // Tempo de resposta (decision 41, phase 1.5): how long the questions took to be answered in the last
 // days, by rung of the ladder, by person and by product (GET /coordinator, response).
 function responseHTML(r,table){
@@ -807,6 +810,8 @@ async function recOfferPolicy(r,products,o={}){
   try{f=await request('/policies/form?coordination='+encodeURIComponent(r.id)+(o.action?'&action='+encodeURIComponent(o.action):'')+(o.mode?'&mode='+encodeURIComponent(o.mode):''));}
   catch(err){toast(err.message);return;}
   if(!f.accepts)return;
+  // An authorization in force already says this: nothing to offer, only the word that it exists.
+  if(f.covered){toast((o.said?o.said+' ':'')+f.covered);return;}
   const known=products.filter((id,i)=>products.indexOf(id)===i&&f.products.some(x=>x.id===id));
   if(known.length)f.policy.scope.product_ids=known;
   if(o.note)f.policy.note=o.note;
@@ -819,10 +824,11 @@ async function recAccept(v,r){
     text:[m.diagnosis,'Recomendação: '+lowerFirst(r.recommendation)+'.'+(m.why?' '+m.why:''),m.detail?'Texto que vai para a demanda: “'+m.detail+'”':'',m.effect,m.confidence?m.confidence+'.':''].filter(Boolean),
     after:['A ação fica registrada no seu nome.'+(m.authorize?' Em seguida você decide se o coordenador passa a fazer o mesmo sozinho, e em quais produtos.':'')],button:'Aceitar'});
   if(!ok)return;
-  try{const x=await send('/demands/'+encodeURIComponent(r.demand_id)+'/coordination/accept',{coordination_id:r.id});toast(x.message);}
+  let said='';
+  try{const x=await send('/demands/'+encodeURIComponent(r.demand_id)+'/coordination/accept',{coordination_id:r.id});said=x.message;toast(said);}
   catch(err){toast(err.message);await refresh();return;}
   await refresh();
-  recOfferPolicy(r,[r.product_id],{lead:'Recomendação aceita em '+recName(r)+'. Para o coordenador fazer o mesmo sozinho nas próximas paradas como esta, confirme a autorização e os produtos em que ela vale.'});
+  recOfferPolicy(r,[r.product_id],{said,lead:'Recomendação aceita em '+recName(r)+'. Para o coordenador fazer o mesmo sozinho nas próximas paradas como esta, confirme a autorização e os produtos em que ela vale.'});
 }
 // The same recommendation (situation and action) in every stop that waits: the list, each one
 // marked, with what goes to each demand; the marked ones are accepted one by one.
@@ -850,14 +856,21 @@ function recAcceptSame(v,r){
       catch(ex){failed.push(recName(x)+': '+ex.message);}
     }
     modal.close();
-    toast(count(done.length,'recomendação aceita','recomendações aceitas')+'.'+(failed.length?' '+count(failed.length,'não foi','não foram')+': '+failed[0]+(failed.length>1?' (e mais '+(failed.length-1)+')':''):''));
+    const said=count(done.length,'recomendação aceita','recomendações aceitas')+'.'+(failed.length?' '+count(failed.length,'não foi','não foram')+': '+failed[0]+(failed.length>1?' (e mais '+(failed.length-1)+')':''):'');
+    toast(said);
     await refresh();
-    if(done.length)recOfferPolicy(done.find(x=>x.menu.authorize)||r,done.map(x=>x.product_id),{lead:count(done.length,'recomendação aceita','recomendações aceitas')+'. Para o coordenador fazer o mesmo sozinho nas próximas paradas como estas, confirme a autorização e os produtos em que ela vale.'});
+    if(done.length)recOfferPolicy(done.find(x=>x.menu.authorize)||r,done.map(x=>x.product_id),{said,lead:count(done.length,'recomendação aceita','recomendações aceitas')+'. Para o coordenador fazer o mesmo sozinho nas próximas paradas como estas, confirme a autorização e os produtos em que ela vale.'});
   };
   all.focus({preventScroll:true});
 }
 // "Sempre aplicar nesta situação": the authorization of the recommendation, to review and confirm.
-const recAlways=(v,r)=>policyOpen('/policies/form?coordination='+encodeURIComponent(r.id));
+// When an authorization in force already covers it, the one that exists is opened to be changed:
+// a second equal one would add nothing.
+async function recAlways(v,r){
+  let f;try{f=await request('/policies/form?coordination='+encodeURIComponent(r.id));}catch(err){toast(err.message);return;}
+  if(f.covered_id){toast(f.covered+' Você está alterando a que existe.');return policyOpen('/policies/form?policy='+encodeURIComponent(f.covered_id));}
+  policyDialog(f);
+}
 // "Rejeitar e sugerir outra ação": the refusal with its reason and, when the person names it, the
 // action that should have been recommended (another one of the situation). The stop stays open.
 function recReject(v,r){
@@ -877,12 +890,13 @@ function recReject(v,r){
     if(b)b.disabled=true;
     try{await send('/demands/'+encodeURIComponent(r.demand_id)+'/coordination/decline',{coordination_id:r.id,reason,suggest});}
     catch(x){err.textContent=x.message;if(b)b.disabled=false;return;}
-    modal.close();toast('Recusa registrada. A parada continua esperando a decisão.');
+    const said='Recusa registrada. A parada continua esperando a decisão.';
+    modal.close();toast(said);
     await refresh();
     const label=m.others.find(o=>o.action===suggest)?.label;
     recOfferPolicy(r,[r.product_id],suggest?
-      {action:suggest,mode:'ask',note:reason,never:{action:rejected,label:m.action},lead:'Recusa registrada em '+recName(r)+'. Para o coordenador recomendar “'+label+'” nas próximas paradas como esta, confirme a autorização e os produtos em que ela vale.'}:
-      {mode:'never',note:reason,lead:'Recusa registrada em '+recName(r)+'. Para o coordenador não recomendar mais isto nas próximas paradas como esta, confirme a autorização e os produtos em que ela vale.'});
+      {said,action:suggest,mode:'ask',note:reason,never:{action:rejected,label:m.action},lead:'Recusa registrada em '+recName(r)+'. Para o coordenador recomendar “'+label+'” nas próximas paradas como esta, confirme a autorização e os produtos em que ela vale.'}:
+      {said,mode:'never',note:reason,lead:'Recusa registrada em '+recName(r)+'. Para o coordenador não recomendar mais isto nas próximas paradas como esta, confirme a autorização e os produtos em que ela vale.'});
   };
   $('[name=suggest]',form).focus({preventScroll:true});
 }
@@ -916,14 +930,16 @@ function coordinatorView(){
     `</div></div></details>`+chatSettingsHTML(v)+`<div class="px-row"><p class="px-field__error" id="coord-error" role="alert"></p><button type="submit" class="px-btn px-btn--primary">Salvar</button></div></form>`;
   const audit=state.chatAudit&&(v.chat_ready||state.chatAudit.chats.length)?state.chatAudit:null,tabList=audit?[...coordTabs,['chats','Conversas']]:coordTabs;
   if(!tabList.some(([k])=>k===coordTab))coordTab='recent';
-  const tabs=`<div class="px px-tabs" id="coord-tabs" role="tablist" aria-label="O que o coordenador fez">${tabList.map(([k,n])=>`<button type="button" class="px-tab" role="tab" id="coord-tab-${k}" data-tab="${k}" aria-controls="coord-panel-${k}" aria-selected="${k===coordTab}" tabindex="${k===coordTab?0:-1}">${esc(n)}<span class="px-tab__count">${esc(k==='response'?(v.response?.by_step||[]).reduce((n,r)=>n+r.answered,0):k==='chats'?audit.chats.length:k==='policies'?(state.policies?.items.length??0):(v[k]||[]).length)}</span></button>`).join('')}</div>`;
+  const tabs=`<div class="px px-tabs" id="coord-tabs" role="tablist" aria-label="O que o coordenador fez">${tabList.map(([k,n])=>`<button type="button" class="px-tab" role="tab" id="coord-tab-${k}" data-tab="${k}" aria-controls="coord-panel-${k}" aria-selected="${k===coordTab}" tabindex="${k===coordTab?0:-1}">${esc(n)}<span class="px-tab__count">${esc(k==='response'?(v.response?.by_step||[]).reduce((n,r)=>n+r.answered,0):k==='chats'?audit.chats.length:k==='policies'?(state.policies?.items.length??0):k==='recent'?v.recent.filter(r=>r.state==='waiting').length:(v[k]||[]).length)}</span></button>`).join('')}</div>`;
   const panel=(k,html)=>`<section class="px detail-panel" role="tabpanel" id="coord-panel-${k}" aria-labelledby="coord-tab-${k}"${k===coordTab?'':' hidden'}>${html}</section>`;
   const demandLink=(id,title,ref)=>`<a href="${esc(demandHref(id))}">${ref?'#'+esc(ref)+' · ':''}${esc(title)}</a>`;
   const table=(cols,rows)=>`<div class="list-scroll"><table class="px-table"><thead><tr>${cols.map(c=>`<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
   // The stops that already waited when the coordinator was turned on get no analysis by themselves:
   // a person asks for them here.
   const waiting=shadow&&v.ready&&v.waiting?`<div class="policy-new"><p class="px-muted">${esc(count(v.waiting,'parada espera','paradas esperam'))} uma pessoa sem análise do coordenador: ${v.waiting===1?'parou':'pararam'} antes de ele ser ligado, ou a análise não saiu.</p><button type="button" class="px-btn" id="coord-waiting">${icon('compass')}${v.waiting===1?'Analisar esta parada':'Analisar as '+esc(v.waiting)+' paradas'}</button></div>`:'';
-  const recent=waiting+(v.recent.length?table(['Quando','Demanda','Tipo de parada','Recomendação','O que foi decidido','Decidir daqui'],v.recent.map(r=>`<tr${r.auto?' class="is-auto"':''}><td class="nowrap">${esc(date(r.created_at))}</td><th scope="row">${demandLink(r.demand_id,r.title,r.ref)}<span class="px-table__sub">${esc(r.product)}</span></th><td>${esc(r.situation)}</td><td>${esc(r.recommendation)}</td><td>${r.auto?pxMark(true)+' ':''}${esc(r.decided)}</td><td class="nowrap">${recMenuHTML(v,r)}</td></tr>`).join('')):
+  const recN=k=>v.recent.filter(r=>r.state===k).length,recWait=recN('waiting'),recRun=recN('progress'),recDone=recN('handled'),recRows=v.recent.filter(r=>coordHandled||r.state!=='handled');
+  const recBar=v.recent.length?`<div class="policy-new"><p class="px-muted">${esc([recWait?count(recWait,'aguarda decisão','aguardam decisão'):'Nenhuma aguarda decisão',recRun?recRun+' em andamento':'',recDone?count(recDone,'já tratada','já tratadas'):''].filter(Boolean).join(' · '))}</p>${recDone?`<button type="button" class="px-btn px-btn--sm" id="coord-handled" aria-pressed="${coordHandled}">${coordHandled?'Ocultar':'Mostrar'} ${recDone===1?'a já tratada':'as '+esc(recDone)+' já tratadas'}</button>`:''}</div>`:'';
+  const recent=waiting+recBar+(v.recent.length?(!recRows.length?pxNotice('Nenhuma recomendação espera decisão agora. As já tratadas estão recolhidas.'):table(['Quando','Demanda','Tipo de parada','Recomendação','O que foi decidido','Decidir daqui'],recRows.map(r=>`<tr${r.auto?' class="is-auto"':''}><td class="nowrap">${esc(date(r.created_at))}</td><th scope="row">${demandLink(r.demand_id,r.title,r.ref)}<span class="px-table__sub">${esc(r.product)}</span></th><td>${esc(r.situation)}</td><td>${esc(r.recommendation)}</td><td><span class="px-tag coord-state coord-state--${esc(r.state)}">${esc(r.state_label)}</span><span class="coord-decided">${r.auto?pxMark(true)+' ':''}${esc(r.decided)}</span></td><td class="nowrap">${recMenuHTML(v,r)}</td></tr>`).join(''))):
     pxNotice(shadow?'Nenhuma parada analisada ainda. Cada parada que espera uma pessoa aparece aqui com o que o coordenador recomendou e o que foi decidido.':'O coordenador está desligado. Escolha “Só recomenda” para ver aqui o que ele recomenda a cada parada.'));
   const criterion='Para autorizar o coordenador a agir sozinho num tipo de parada, a referência é 90 % de concordância em pelo menos 20 casos decididos por pessoas. O que ele fez sozinho, com autorização, fica numa coluna à parte e não entra na conta. Aqui é só informação: nada muda sozinho.';
   const agreement=pxText(criterion)+(v.agreement.length?table(['Tipo de parada','Decididas por pessoas','Coincidiu','Concordância','Feitas pelo coordenador, com autorização'],v.agreement.map(a=>`<tr><th scope="row">${esc(a.situation)}</th><td>${esc(a.cases)}</td><td>${esc(a.agreed)}</td><td>${a.cases?esc(a.percent)+' %':'Sem casos'}${a.enough?' <span class="px-tag">Atende ao critério</span>':''}</td><td>${esc(a.auto)}</td></tr>`).join('')):
@@ -940,6 +956,7 @@ function coordinatorView(){
   nav.onkeydown=e=>{const ts=$$('[role=tab]',nav),i=ts.indexOf(document.activeElement),to={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:ts.length-1}[e.key];if(i<0||to==null)return;e.preventDefault();show(ts[(to+ts.length)%ts.length].dataset.tab,true);};
   bindPolicies($('#coord-panel-policies'),state.policies);
   bindRecMenus($('#coord-panel-recent'),v);
+  const handled=$('#coord-handled');if(handled)handled.onclick=()=>{coordHandled=!coordHandled;coordinatorView();$('#coord-handled')?.focus({preventScroll:true});};
   const saved={shadow:'Coordenador em “Só recomenda”: toda ação espera uma pessoa.',auto:'Coordenador em “Age com autorização”.',off:'Coordenador desligado.'};
   // "Parar as ações sozinho": back to "Só recomenda" in one click; only the mode changes.
   const stopBtn=$('#coord-stop');

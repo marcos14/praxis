@@ -70,6 +70,9 @@ func (e *Engine) SavePolicy(p core.Policy, by, byID, origin string) (core.Policy
 	now := core.Now()
 	verb := "criou"
 	if p.ID == "" {
+		if same, ok := e.samePolicy(p); ok {
+			return same, ErrPolicyExists
+		}
 		p.ID = core.ID()
 		p.Origin = origin
 	} else {
@@ -91,6 +94,58 @@ func (e *Engine) SavePolicy(p core.Policy, by, byID, origin string) (core.Policy
 	}
 	e.Store.Event("", "policy_saved", fmt.Sprintf("%s %s a autorização: %s", by, verb, core.PolicySummary(p, e.productNames())))
 	return p, nil
+}
+
+// ErrPolicyExists: a new authorization that repeats one in force (the same situation, action, mode,
+// products, kinds and approved texts) is refused; its limits are changed in the one that exists.
+var ErrPolicyExists = errors.New("já existe uma autorização ativa igual a esta, para a mesma situação, ação e produtos: altere os limites dela na aba Autorizações em vez de criar outra")
+
+func sameSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, x := range a {
+		if !core.Contains(b, x) {
+			return false
+		}
+	}
+	return true
+}
+
+// samePolicy is the authorization in force that p (new, normalized) would repeat. Under policyMu.
+func (e *Engine) samePolicy(p core.Policy) (core.Policy, bool) {
+	list, _ := e.Store.Policies()
+	for _, q := range list {
+		if q.Active() && q.Situation == p.Situation && q.Action == p.Action && q.Mode == p.Mode &&
+			sameSet(q.Scope.ProductIDs, p.Scope.ProductIDs) && sameSet(q.Scope.Kinds, p.Scope.Kinds) &&
+			sameSet(q.Conditions.Templates, p.Conditions.Templates) {
+			return q, true
+		}
+	}
+	return core.Policy{}, false
+}
+
+// CoveringPolicy is the authorization in force of the mode of draft (one that acts, for a draft
+// that acts) that already covers the action of draft on demand d: saving draft would add nothing
+// for that demand. An authorization of guiding covers only the texts it approves.
+func (e *Engine) CoveringPolicy(draft core.Policy, d core.Demand) (core.Policy, bool) {
+	list, _ := e.Store.Policies()
+	for _, q := range list {
+		if !q.Active() || !q.Covers(draft.Situation, draft.Action, d.ProductID, d.Kind) {
+			continue
+		}
+		if draft.Acts() != q.Acts() || (!draft.Acts() && q.Mode != draft.Mode) {
+			continue
+		}
+		covered := true
+		for _, t := range draft.Conditions.Templates {
+			covered = covered && core.Contains(q.Conditions.Templates, t)
+		}
+		if covered {
+			return q, true
+		}
+	}
+	return core.Policy{}, false
 }
 
 // RevokePolicy ends an authorization; it stays in the list, revoked, with who revoked it. An action

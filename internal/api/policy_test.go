@@ -77,7 +77,8 @@ func TestWhoSavesAnAuthorization(t *testing.T) {
 		t.Fatal(code, body)
 	}
 	// The author comes from the session, never from the body.
-	forged := strings.Replace(policyBody(core.SitStageTimeout, core.ActApplyLimits, p.ID), `"authorized_by":""`, `"authorized_by":"Carla"`, 1)
+	// (Another action: a rule equal to one in force is refused.)
+	forged := strings.Replace(policyBody(core.SitStageTimeout, core.ActResume, p.ID), `"authorized_by":""`, `"authorized_by":"Carla"`, 1)
 	if _, body = call(t, ts, "POST", "/policies", "", anaC, forged); !strings.Contains(body, `"authorized_by":"Ana"`) || strings.Contains(body, "Carla") {
 		t.Fatal(body)
 	}

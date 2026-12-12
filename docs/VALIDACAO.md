@@ -1191,6 +1191,9 @@ verificação, não de tela).
 | A linha de `recent` só traz `menu` com o coordenador ligado e a parada à espera de uma pessoa; some depois da decisão | ok, por teste |
 | O formulário da autorização para a ação sugerida (`action`, `mode`) e a gravação da segunda regra, de modo "Nunca", com o mesmo escopo e observação | ok, por teste |
 | O prompt da coordenação manda seguir as autorizações em vigor | ok, por teste |
+| Estado de cada linha (aguarda, em andamento, tratada) e o texto da linha substituída por análise mais nova; sem menu enquanto a prova roda | ok, por teste |
+| Autorização nova igual a uma em vigor é recusada (409); em outro produto é aceita; o formulário diz quando uma em vigor já cobre o caso | ok, por teste |
+| Chromium: etiquetas nas linhas, tratadas recolhidas e de volta pelo botão, contagem da aba; depois de um aceite coberto por autorização nenhum diálogo abre; "Sempre aplicar" abre a que existe | ok |
 | Chromium contra um controlador de teste com 3 produtos e 13 paradas de exemplo: o menu inteiro dentro da janela (meio da lista, última linha, 1440 e 390 px); os quatro itens até o fim; "Selecionar todos os produtos" grava a autorização para todo produto; "Agora não" não grava nada; sem produto marcado é recusado; nenhum erro no console | ok |
 
 Não validado: com harness real, se o coordenador passa a recomendar o que uma autorização de modo

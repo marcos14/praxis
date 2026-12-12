@@ -393,6 +393,11 @@ type coordinatorRecent struct {
 	// Menu is what a person may do with the recommendation from the row; nil when its stop does not
 	// wait for a decision with a recommendation any more.
 	Menu *recentMenu `json:"menu,omitempty"`
+	// State says where the recommendation of the row is: waiting (a person still decides the stop),
+	// progress (an analysis, a proof or the coordinator is on it) or handled (nothing more to do
+	// with it: decided, declined, replaced or over). StateLabel is it in words.
+	State      string `json:"state"`
+	StateLabel string `json:"state_label"`
 }
 
 // recentMenu is the menu of a row of the tab Recomendações (decision 52): the recommendation of a
@@ -520,17 +525,16 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 		return d
 	}
 	// The coordination of the stop each demand is in now: only it takes a decision from the row.
-	currents := map[string]string{}
-	current := func(d core.Demand) string {
-		id, ok := currents[d.ID]
+	currents := map[string]core.CoordinationDoc{}
+	currentDoc := func(d core.Demand) core.CoordinationDoc {
+		c, ok := currents[d.ID]
 		if !ok {
-			if c, has := s.Engine.CurrentCoordination(d); has {
-				id = c.ID
-			}
-			currents[d.ID] = id
+			c, _ = s.Engine.CurrentCoordination(d)
+			currents[d.ID] = c
 		}
-		return id
+		return c
 	}
+	current := func(d core.Demand) string { return currentDoc(d).ID }
 	rights := s.rightsOf(r)
 	recent := []coordinatorRecent{}
 	bySit := map[core.Situation]*coordinatorAgreement{}
@@ -550,6 +554,7 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 					row.Decided = asked
 				}
 			}
+			rowState(&row, c, d, currentDoc(d))
 			recent = append(recent, row)
 		}
 		if c.Status != core.CoordDone || c.Answer == nil {
@@ -703,6 +708,52 @@ func proofAsked(d core.Demand) string {
 	return ""
 }
 
+// proofOpen reports a proof of the demand that waits or runs.
+func proofOpen(d core.Demand) bool {
+	if d.Preexisting == nil {
+		return false
+	}
+	for _, it := range d.Preexisting.Items {
+		if it.ProofOpen() {
+			return true
+		}
+	}
+	return false
+}
+
+// rowState says where the recommendation of the row of c is, for the label of the row and for the
+// tab to keep apart what still waits for a person. cur is the coordination of the stop the demand is
+// in now. A row whose stop was analysed again, or that the demand left, says so.
+func rowState(row *coordinatorRecent, c core.CoordinationDoc, d core.Demand, cur core.CoordinationDoc) {
+	set := func(state, label string) { row.State, row.StateLabel = state, label }
+	switch {
+	case c.Status == core.CoordQueued || c.Status == core.CoordRunning:
+		set("progress", "Em análise")
+	case c.Status != core.CoordDone:
+		set("handled", "Sem análise")
+	case c.Outcome != nil && c.Outcome.AppliedByPolicy != "":
+		set("handled", "Feita pelo coordenador")
+	case c.Outcome != nil && c.Outcome.Declined && c.Outcome.Action.Action == "":
+		set("handled", "Recusada")
+	case c.Outcome != nil:
+		set("handled", "Decidida")
+	case !core.Stopped(d):
+		set("handled", "Encerrada")
+	case cur.ID != c.ID:
+		set("handled", "Substituída")
+		row.Decided = "A parada terminou sem passar pela decisão"
+		if cur.ID != "" && cur.StopEventID == c.StopEventID {
+			row.Decided = "Substituída por uma análise mais nova desta parada"
+		}
+	case c.Autonomy != nil && c.Autonomy.Status == core.AutonomyPending:
+		set("progress", "Coordenador aplicando")
+	case proofOpen(d):
+		set("progress", "Prova em andamento")
+	default:
+		set("waiting", "Aguarda decisão")
+	}
+}
+
 // recentMenuOf is the menu of the row of coordination c of d: only for the coordination of the stop
 // the demand is in now (current), answered with a recommendation, that nobody decided or declined
 // and that the coordinator is not taking by itself. With the coordinator off there is none.
@@ -712,7 +763,9 @@ func (s *Server) recentMenuOf(c core.CoordinationDoc, d core.Demand, current fun
 		return nil
 	}
 	rec := a.Recommendation.Action
-	if rec.Action == core.ActNone || core.RiskOf(rec.Action) == core.RiskHuman || current(d) != c.ID {
+	// While a proof runs there is nothing to decide about the recommendation: the coordinator reads
+	// the proof and analyses the stop again.
+	if rec.Action == core.ActNone || core.RiskOf(rec.Action) == core.RiskHuman || current(d) != c.ID || proofOpen(d) {
 		return nil
 	}
 	if au := c.Autonomy; au != nil && au.Status != core.AutonomySkipped {

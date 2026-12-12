@@ -1596,6 +1596,18 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       contexto. O que roda sozinho continua decidido pelo controlador (modo, condições, tetos).
     - A linha traz do servidor tudo o que o menu e a confirmação mostram (menu em
       GET /api/v1/coordinator); o painel não decide nada.
+    - Ajustes no mesmo dia, depois do primeiro uso em produção (11 recomendações aceitas pelo
+      menu; o dono confirmou a autorização oferecida a cada aceite e ficou com 7, várias iguais;
+      e as linhas já tratadas continuavam na lista como as outras):
+      - cada linha diz em que pé está (state, state_label): "Aguarda decisão", "Em análise",
+        "Prova em andamento", "Coordenador aplicando", "Decidida", "Recusada", "Feita pelo
+        coordenador", "Substituída", "Encerrada" ou "Sem análise". As já tratadas ficam
+        recolhidas atrás de "Mostrar as N já tratadas", e o número da aba conta só as que
+        aguardam decisão. Enquanto uma prova roda a linha não tem menu;
+      - uma autorização nova igual a uma em vigor (mesma situação, ação, modo, produtos, tipos e
+        textos aprovados) é recusada: os limites se alteram na que existe. Depois de um aceite
+        ou de uma recusa, a tela não oferece autorização quando uma em vigor já cobre o caso, e
+        "Sempre aplicar nesta situação" abre a que existe para alterar.
     Validado por teste (motor, API e prompt) e num Chromium contra um controlador de teste com
     dados de exemplo, em 1440 e 390 px. Não validado: com harness real, se o coordenador passa
     a recomendar o que uma autorização "Perguntar" diz.

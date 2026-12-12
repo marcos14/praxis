@@ -816,6 +816,14 @@ só de pessoa ou sem ação recomendada não tem menu.
   recomendado, entre as outras ações possíveis naquele tipo de parada. A parada continua aberta
   para você decidir na demanda.
 
+Cada linha traz uma etiqueta com o estado da recomendação: "Aguarda decisão"; "Em análise",
+"Prova em andamento" ou "Coordenador aplicando", enquanto algo roda; e, para as já tratadas,
+"Decidida", "Recusada", "Feita pelo coordenador", "Substituída" (a parada foi analisada de novo),
+"Encerrada" (a demanda saiu da parada) ou "Sem análise". As já tratadas ficam recolhidas; "Mostrar
+as N já tratadas" as traz de volta. O número na aba conta as que aguardam decisão. Enquanto uma
+prova roda, a linha não tem menu: quando ela termina o coordenador analisa a parada de novo, e a
+recomendação nova aparece numa linha própria.
+
 Depois de cada decisão a tela pergunta se ela vira autorização, e para quais produtos:
 
 - Depois de aceitar, a autorização proposta é a de aplicar sozinho a mesma ação. O produto da
@@ -826,6 +834,10 @@ Depois de cada decisão a tela pergunta se ela vira autorização, e para quais 
 - "Selecionar todos os produtos" marca todos. Com todos marcados por quem tem a permissão
   "Coordenador", a autorização vale também para os produtos cadastrados depois.
 - Nada vale antes de "Confirmar autorização". "Agora não" fecha e mantém só a decisão tomada.
+- Quando uma autorização em vigor já cobre o caso no produto da demanda, a tela não pergunta de
+  novo: o aviso diz que ela existe. "Sempre aplicar nesta situação" abre então a que existe, para
+  alterar os limites. Uma autorização nova igual a uma em vigor (mesma situação, ação, modo,
+  produtos e tipos de demanda) é recusada.
 
 O coordenador lê as autorizações em vigor a cada análise, com a observação de quem gravou, e
 recomenda o que elas dizem para o produto e o tipo de parada, salvo motivo contrário no dossiê.

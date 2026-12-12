@@ -35,6 +35,9 @@ func TestRecommendationMenuAcceptsFromTheRow(t *testing.T) {
 		t.Fatal(code, body)
 	}
 	rows := recentRows(t, ts)
+	if rows[0].State != "waiting" || rows[0].StateLabel != "Aguarda decisão" {
+		t.Fatalf("%+v", rows[0])
+	}
 	m := rows[0].Menu
 	if m == nil || m.Group != "stage_timeout/guide" || m.Permission != core.PermDemandsDecide || !m.Accept || !m.Authorize || m.Detail != "Use a base de homologação." ||
 		m.Diagnosis == "" || m.Confidence != "Confiança alta" || m.Action != "orientar e retomar" || rows[0].ProductID != d.ProductID {
@@ -59,7 +62,7 @@ func TestRecommendationMenuAcceptsFromTheRow(t *testing.T) {
 		t.Fatalf("%+v", saved)
 	}
 	rows = recentRows(t, ts)
-	if rows[0].Menu != nil || !strings.Contains(rows[0].Decided, "seguiu: orientou e retomou") {
+	if rows[0].Menu != nil || !strings.Contains(rows[0].Decided, "seguiu: orientou e retomou") || rows[0].State != "handled" || rows[0].StateLabel != "Decidida" {
 		t.Fatalf("%+v", rows[0])
 	}
 }
@@ -86,7 +89,7 @@ func TestRejectingSuggestsAndBecomesAuthorizations(t *testing.T) {
 		t.Fatal(code, body)
 	}
 	rows := recentRows(t, ts)
-	if rows[0].Menu != nil || !strings.Contains(rows[0].Decided, "não aplicou: “o limite já é o do cadastro”. Sugeriu retomar a etapa como está") {
+	if rows[0].Menu != nil || !strings.Contains(rows[0].Decided, "não aplicou: “o limite já é o do cadastro”. Sugeriu retomar a etapa como está") || rows[0].StateLabel != "Recusada" {
 		t.Fatalf("%+v", rows[0])
 	}
 	// The form of the action named, which only recommends; an action out of the situation is refused.
@@ -149,7 +152,80 @@ func TestRecommendationMenuOfAProof(t *testing.T) {
 	d.Preexisting.Items[0].Proof = &core.Proof{ID: "p1", Status: core.ProofQueued, By: "Ana", RequestedAt: core.Now()}
 	s.Put("demand", d.ID, d)
 	rows = recentRows(t, ts)
-	if m := rows[0].Menu; m == nil || m.Accept || !strings.HasPrefix(rows[0].Decided, "Ana pediu a prova. Prova na fila") {
+	if rows[0].Menu != nil || rows[0].State != "progress" || rows[0].StateLabel != "Prova em andamento" || !strings.HasPrefix(rows[0].Decided, "Ana pediu a prova. Prova na fila") {
+		t.Fatalf("%+v", rows[0])
+	}
+	// The proof ended without proving: the stop waits again, and the proof is not asked twice.
+	d.Preexisting.Items[0].Proof.Status, d.Preexisting.Items[0].Proof.Reason = core.ProofInconclusive, "a verificação não terminou no commit de destino (tempo ou infraestrutura)"
+	s.Put("demand", d.ID, d)
+	rows = recentRows(t, ts)
+	if m := rows[0].Menu; m == nil || m.Accept || rows[0].State != "waiting" {
 		t.Fatalf("%+v %+v", rows[0], m)
+	}
+	// A newer analysis of the same stop replaces the row.
+	newer := c
+	newer.ID, newer.CreatedAt, newer.Outcome = core.ID(), core.Now(), nil
+	s.Put(core.CoordinationKind, newer.ID, newer)
+	for _, row := range recentRows(t, ts) {
+		switch row.ID {
+		case newer.ID:
+			if row.State != "waiting" || row.Menu == nil {
+				t.Fatalf("%+v", row)
+			}
+		case c.ID:
+			if row.State != "handled" || row.StateLabel != "Substituída" || row.Menu != nil || row.Decided != "Substituída por uma análise mais nova desta parada" {
+				t.Fatalf("%+v", row)
+			}
+		}
+	}
+}
+
+// An authorization equal to one in force is refused, and the form made from a recommendation says
+// when one in force already covers it, so the panel does not offer a second one.
+func TestNoTwoEqualAuthorizations(t *testing.T) {
+	ts, s := apiFixture(t)
+	d, c := stoppedWithCoordination(t, s, core.CoordAction{Action: core.ActApplyLimits})
+	form := func(query string) policyForm {
+		var f policyForm
+		code, body := req(t, ts, "GET", "/policies/form?coordination="+c.ID+query, "admin", "", nil)
+		if json.Unmarshal([]byte(body), &f); code != 200 {
+			t.Fatal(code, body)
+		}
+		return f
+	}
+	if f := form(""); f.Covered != "" || f.CoveredID != "" {
+		t.Fatalf("%+v", f)
+	}
+	rule := core.Policy{Situation: core.SitStageTimeout, Action: core.ActApplyLimits, Mode: core.PolicyAlways}
+	save := func(p core.Policy) (int, string) {
+		return req(t, ts, "POST", "/policies", "admin", core.JSON(map[string]any{"policy": p, "origin": "coordination"}), nil)
+	}
+	if code, body := save(rule); code != 200 {
+		t.Fatal(code, body)
+	}
+	// The same again, also with other limits: refused; in one product only it is another rule.
+	again := rule
+	again.Conditions.MaxPerDay = 7
+	if code, body := save(again); code != 409 || !strings.Contains(body, "já existe uma autorização ativa igual") {
+		t.Fatal(code, body)
+	}
+	narrow := rule
+	narrow.Scope.ProductIDs = []string{d.ProductID}
+	if code, body := save(narrow); code != 200 {
+		t.Fatal(code, body)
+	}
+	if n := policyCount(t, s); n != 2 {
+		t.Fatal(n)
+	}
+	f := form("")
+	if f.CoveredID == "" || !strings.Contains(f.Covered, "Já existe uma autorização para o coordenador fazer isso sozinho neste produto") {
+		t.Fatalf("%+v", f)
+	}
+	// Another action, or only recommending it, is not covered by the ones that act.
+	if f := form("&action=resume&mode=ask"); f.Covered != "" {
+		t.Fatalf("%+v", f)
+	}
+	if f := form("&mode=never"); f.Covered != "" {
+		t.Fatalf("%+v", f)
 	}
 }

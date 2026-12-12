@@ -247,6 +247,10 @@ type policyForm struct {
 	Why       string                     `json:"why,omitempty"`
 	Origin    string                     `json:"origin"`
 	Effect    string                     `json:"effect"`
+	// Covered says, for a form made from a coordination, that an authorization in force already
+	// covers this action on the product of its demand (CoveredID): the panel does not offer another.
+	Covered   string                     `json:"covered,omitempty"`
+	CoveredID string                     `json:"covered_id,omitempty"`
 	ApplyNow  string                     `json:"apply_now,omitempty"` // the coordination whose recommendation "Salvar e aplicar agora" applies
 	ApplyText string                     `json:"apply_text,omitempty"`
 	ChatID    string                     `json:"chat_id,omitempty"`
@@ -383,6 +387,17 @@ func (s *Server) policyFormFor(w http.ResponseWriter, r *http.Request) {
 		draft.Mode = mode
 	}
 	f := s.form(r, draft, "coordination")
+	if have, ok := s.Engine.CoveringPolicy(draft, d); ok {
+		f.CoveredID = have.ID
+		switch {
+		case have.Acts():
+			f.Covered = "Já existe uma autorização para o coordenador fazer isso sozinho neste produto, de " + have.AuthorizedBy + "."
+		case have.Mode == core.PolicyNever:
+			f.Covered = "Já existe uma autorização para o coordenador não recomendar isso neste produto, de " + have.AuthorizedBy + "."
+		default:
+			f.Covered = "Já existe uma autorização para o coordenador recomendar isso neste produto, de " + have.AuthorizedBy + "."
+		}
+	}
 	if cur, ok := s.Engine.CurrentCoordination(d); ok && other == "" && cur.ID == c.ID && cur.Status == core.CoordDone && cur.Outcome == nil && core.RiskOf(c.Answer.Recommendation.Action.Action) == core.RiskSafe {
 		if text := s.Engine.RecommendationOf(c, d); text != "" {
 			f.ApplyNow, f.ApplyText = c.ID, text
@@ -458,7 +473,7 @@ func (s *Server) savePolicy(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, engine.ErrNoPolicy):
 			problem(w, 404, err)
-		case errors.Is(err, engine.ErrPolicyRevoked):
+		case errors.Is(err, engine.ErrPolicyRevoked), errors.Is(err, engine.ErrPolicyExists):
 			problem(w, 409, err)
 		default:
 			problem(w, 400, err)
@@ -468,7 +483,9 @@ func (s *Server) savePolicy(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"policy": s.policyView(saved, s.productNames(), rights), "message": "Autorização salva. Vale a partir da próxima parada desta situação."}
 	if never := strings.TrimSpace(in.NeverAction); never != "" && never != saved.Action && p.ID == "" {
 		rule := core.Policy{Situation: saved.Situation, Action: never, Mode: core.PolicyNever, Scope: saved.Scope, Note: saved.Note}
-		if _, err := s.Engine.SavePolicy(rule, who(r).Name, ownerOf(r), origin); err != nil {
+		if _, err := s.Engine.SavePolicy(rule, who(r).Name, ownerOf(r), origin); errors.Is(err, engine.ErrPolicyExists) {
+			out["message"] = "Autorização salva. A que deixa de recomendar " + core.PlainAction(never) + " nesta situação já existia."
+		} else if err != nil {
 			out["message"] = "Autorização salva, mas a que deixa de recomendar " + core.PlainAction(never) + " não foi: " + lowerFirst(err.Error())
 		} else {
 			out["message"] = "Duas autorizações salvas: a escolhida e a que deixa de recomendar " + core.PlainAction(never) + " nesta situação. Valem a partir da próxima parada."
