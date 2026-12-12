@@ -154,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/demands/{id}/dossier", s.auth("", http.HandlerFunc(s.dossier)))
 	m.Handle("GET /api/v1/demands/{id}/coordination", s.auth("", http.HandlerFunc(s.demandCoordination)))
 	m.Handle("POST /api/v1/demands/{id}/coordination/apply", s.auth("", http.HandlerFunc(s.applyRecommendation)))
+	m.Handle("POST /api/v1/demands/{id}/coordination/accept", s.auth("", http.HandlerFunc(s.acceptRecommendation)))
 	m.Handle("POST /api/v1/demands/{id}/coordination/decline", s.auth("", http.HandlerFunc(s.declineRecommendation)))
 	m.Handle("GET /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.coordinator)))
 	m.Handle("PUT /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.saveCoordinator)))

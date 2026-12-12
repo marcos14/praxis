@@ -259,6 +259,27 @@ func (s *Server) applyRecommendation(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]any{"demand": d, "message": "Recomendação aplicada: " + lowerFirst(before) + "."})
 }
 
+// acceptRecommendation: POST /demands/{id}/coordination/accept applies the recommendation of the
+// coordination named as it was written, also one of the class judgment (the orientation, the cycles
+// or the choices of the coordinator): the menu of the tab Recomendações shows each one before the
+// person confirms. It asks the permission of the recommended action.
+func (s *Server) acceptRecommendation(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Coordination string `json:"coordination_id"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	id := r.PathValue("id")
+	before, _ := s.currentRecommendation(id)
+	d, err := s.Engine.AcceptRecommendation(context.WithoutCancel(r.Context()), id, in.Coordination, actor(r))
+	if err != nil {
+		coordinationProblem(w, err)
+		return
+	}
+	respond(w, 200, map[string]any{"demand": d, "message": "Recomendação aceita: " + lowerFirst(before) + "."})
+}
+
 // currentRecommendation is the sentence of the recommendation of the stop of now.
 func (s *Server) currentRecommendation(id string) (string, bool) {
 	var d core.Demand
@@ -281,6 +302,9 @@ func (s *Server) declineRecommendation(w http.ResponseWriter, r *http.Request) {
 		// Never: "Nunca recomendar isto nesta situação", an authorization of mode never in the
 		// product of the demand, for who may save one (policy.go).
 		Never bool `json:"never"`
+		// Suggest: the action the coordinator should have recommended, another one of the situation
+		// ("Rejeitar e sugerir outra ação"); empty when the person names none.
+		Suggest string `json:"suggest"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -297,7 +321,11 @@ func (s *Server) declineRecommendation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.Engine.DeclineRecommendation(id, in.Coordination, in.Reason, actor(r)); err != nil {
+	if err := s.Engine.DeclineSuggesting(id, in.Coordination, in.Reason, strings.TrimSpace(in.Suggest), actor(r)); err != nil {
+		if errors.Is(err, engine.ErrNotSuggestible) {
+			problem(w, 400, err)
+			return
+		}
 		coordinationProblem(w, err)
 		return
 	}
@@ -361,6 +389,39 @@ type coordinatorRecent struct {
 	Agreed         *bool  `json:"agreed,omitempty"`
 	Auto           bool   `json:"auto,omitempty"` // the coordinator applied it by itself
 	CreatedAt      string `json:"created_at"`
+	ProductID      string `json:"product_id,omitempty"`
+	// Menu is what a person may do with the recommendation from the row; nil when its stop does not
+	// wait for a decision with a recommendation any more.
+	Menu *recentMenu `json:"menu,omitempty"`
+}
+
+// recentMenu is the menu of a row of the tab Recomendações (decision 52): the recommendation of a
+// stop that still waits for a person, with what the confirmation shows before it is accepted.
+type recentMenu struct {
+	// Group joins the rows of the same recommendation: the situation and the action.
+	Group string `json:"group"`
+	// Permission is the one the recommended action asks of a person, to accept or to reject it.
+	Permission string `json:"permission"`
+	// Accept: the recommendation can still be applied (a proof asked for is not asked again).
+	Accept bool `json:"accept"`
+	// Authorize: the recommendation may become an authorization, and this person may save one in the
+	// product of the demand.
+	Authorize  bool   `json:"authorize"`
+	Diagnosis  string `json:"diagnosis"`
+	Confidence string `json:"confidence"`
+	Why        string `json:"why,omitempty"`
+	// Detail is what goes to the demand with the action, written by the coordinator: the
+	// orientation (guide, more cycles, the decision of the problems).
+	Detail string `json:"detail,omitempty"`
+	Effect string `json:"effect,omitempty"`
+	// Action names the recommended action in a sentence that goes on ("orientar e retomar").
+	Action string `json:"action"`
+	// Others are the other actions the coordinator may recommend in the situation.
+	Others []recentOption `json:"others"`
+}
+type recentOption struct {
+	Action string `json:"action"`
+	Label  string `json:"label"`
 }
 type coordinatorAgreement struct {
 	Situation string `json:"situation"`
@@ -458,6 +519,19 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 		}
 		return d
 	}
+	// The coordination of the stop each demand is in now: only it takes a decision from the row.
+	currents := map[string]string{}
+	current := func(d core.Demand) string {
+		id, ok := currents[d.ID]
+		if !ok {
+			if c, has := s.Engine.CurrentCoordination(d); has {
+				id = c.ID
+			}
+			currents[d.ID] = id
+		}
+		return id
+	}
+	rights := s.rightsOf(r)
 	recent := []coordinatorRecent{}
 	bySit := map[core.Situation]*coordinatorAgreement{}
 	issues := map[string]*coordinatorIssue{}
@@ -468,7 +542,15 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 		}
 		d := demand(c.DemandID)
 		if len(recent) < coordinatorRecentMax {
-			recent = append(recent, s.recentRow(c, d))
+			row := s.recentRow(c, d)
+			row.Menu = s.recentMenuOf(c, d, current, rights)
+			if c.Outcome == nil && c.Status == core.CoordDone && current(d) == c.ID {
+				// A proof asked for does not decide the stop, but the row says it is on its way.
+				if asked := proofAsked(d); asked != "" {
+					row.Decided = asked
+				}
+			}
+			recent = append(recent, row)
 		}
 		if c.Status != core.CoordDone || c.Answer == nil {
 			continue
@@ -554,7 +636,7 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 
 // recentRow is one coordination in the tab Recomendações.
 func (s *Server) recentRow(c core.CoordinationDoc, d core.Demand) coordinatorRecent {
-	row := coordinatorRecent{ID: c.ID, DemandID: c.DemandID, Title: d.Title, Ref: d.Ref, Product: d.Product.Name, Situation: core.SituationNames[c.Situation], Risk: core.RiskHuman, CreatedAt: c.CreatedAt}
+	row := coordinatorRecent{ID: c.ID, DemandID: c.DemandID, Title: d.Title, Ref: d.Ref, Product: d.Product.Name, ProductID: d.ProductID, Situation: core.SituationNames[c.Situation], Risk: core.RiskHuman, CreatedAt: c.CreatedAt}
 	if row.Title == "" {
 		row.Title = "Demanda removida"
 	}
@@ -591,6 +673,9 @@ func (s *Server) recentRow(c core.CoordinationDoc, d core.Demand) coordinatorRec
 			if o.Reason != "" {
 				row.Decided += ": “" + o.Reason + "”"
 			}
+			if o.Suggested != "" {
+				row.Decided += ". Sugeriu " + core.PlainAction(o.Suggested)
+			}
 		case o.Agreed != nil && *o.Agreed:
 			row.Decided = o.DecidedBy + " seguiu: " + what
 		case o.Agreed != nil:
@@ -602,6 +687,58 @@ func (s *Server) recentRow(c core.CoordinationDoc, d core.Demand) coordinatorRec
 		row.Decided = "A parada terminou sem passar pela decisão"
 	}
 	return row
+}
+
+// proofAsked says, for a demand at the stop of a preexisting problem, the proof in the target commit
+// of the first problem still undecided that has one: who asked for it and where it is.
+func proofAsked(d core.Demand) string {
+	if d.Preexisting == nil || !core.Stopped(d) {
+		return ""
+	}
+	for _, it := range d.Preexisting.Items {
+		if it.Decision == "" && it.Proof != nil {
+			return it.Proof.By + " pediu a prova. " + core.ProofText(it.Proof) + " A decisão continua com uma pessoa."
+		}
+	}
+	return ""
+}
+
+// recentMenuOf is the menu of the row of coordination c of d: only for the coordination of the stop
+// the demand is in now (current), answered with a recommendation, that nobody decided or declined
+// and that the coordinator is not taking by itself. With the coordinator off there is none.
+func (s *Server) recentMenuOf(c core.CoordinationDoc, d core.Demand, current func(core.Demand) string, rights policyRights) *recentMenu {
+	a := c.Answer
+	if c.Status != core.CoordDone || a == nil || c.Outcome != nil || c.Suppressed != "" || c.Situation.HumanOnly() || !s.coordinatorOn() {
+		return nil
+	}
+	rec := a.Recommendation.Action
+	if rec.Action == core.ActNone || core.RiskOf(rec.Action) == core.RiskHuman || current(d) != c.ID {
+		return nil
+	}
+	if au := c.Autonomy; au != nil && au.Status != core.AutonomySkipped {
+		return nil
+	}
+	m := &recentMenu{Group: string(c.Situation) + "/" + rec.Action, Permission: core.ActionPerm[rec.Action], Accept: true,
+		Diagnosis: a.Diagnosis, Confidence: core.ConfidenceNames[a.Confidence], Why: a.Recommendation.Why, Detail: rec.Text,
+		Effect: core.RecommendationEffect(rec, d.Stage), Action: core.PlainAction(rec.Action), Others: []recentOption{}}
+	if ok, _ := core.PolicyAccepts(c.Situation, rec.Action); ok {
+		m.Authorize = rights.onProduct(d.ProductID)
+	}
+	if rec.Action == core.ActProvePreexisting {
+		// A proof already asked for (or made) is not asked again from here.
+		m.Accept = false
+		if d.Preexisting != nil {
+			for _, it := range d.Preexisting.Items {
+				m.Accept = m.Accept || (it.Decision == "" && it.Proof == nil)
+			}
+		}
+	}
+	for _, other := range core.SituationActions(c.Situation) {
+		if other != rec.Action && other != core.ActNone {
+			m.Others = append(m.Others, recentOption{Action: other, Label: actionNames[other]})
+		}
+	}
+	return m
 }
 
 // saveCoordinator: PUT /coordinator changes the mode (off, shadow or auto: auto acts only under an

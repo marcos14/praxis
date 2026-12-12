@@ -634,3 +634,93 @@ func TestCoordinationReceivesTheApprovedScreens(t *testing.T) {
 		t.Fatalf("the demand of the request lost its screens: %+v", req.Demand.Proposal)
 	}
 }
+
+// From the tab Recomendações a person accepts a recommendation as the coordinator wrote it, also one
+// of the class judgment: the orientation goes to the demand in the name of the person, with the
+// permission the action asks. The coordination read must be named.
+func TestAcceptRecommendationTakesJudgment(t *testing.T) {
+	s := coordFixture(t)
+	s.run.answer = recommend(core.SitStageTimeout, core.CoordAction{Action: core.ActGuide, Text: "Use a base de homologação."})
+	tick(s.e)
+	c := coordinations(t, s.e, s.d.ID)[0]
+	ctx := context.Background()
+	if _, err := s.e.AcceptRecommendation(ctx, s.d.ID, "", ana()); !errors.Is(err, ErrStaleRecommendation) {
+		t.Fatalf("without the coordination: %v", err)
+	}
+	if _, err := s.e.AcceptRecommendation(ctx, s.d.ID, c.ID, ana(core.PermDemandsOperate)); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("without demands.decide: %v", err)
+	}
+	d, err := s.e.AcceptRecommendation(ctx, s.d.ID, c.ID, ana())
+	if err != nil || d.Status != "queued" || len(d.HumanNotes) != 1 || d.HumanNotes[0].Text != "Use a base de homologação." || d.HumanNotes[0].By != "Ana" {
+		t.Fatalf("%+v %v", d, err)
+	}
+	o := outcome(t, s.e, s.d.ID)
+	if o == nil || o.DecidedBy != "Ana" || o.Agreed == nil || !*o.Agreed || o.Action.Action != core.ActGuide || o.AppliedByPolicy != "" {
+		t.Fatalf("%+v", o)
+	}
+	if events := allEvents(t, s.e); !strings.Contains(events, "coordination_outcome Ana seguiu a recomendação do coordenador.") {
+		t.Fatal(events)
+	}
+	// The stop is over: nothing more to accept.
+	if _, err := s.e.AcceptRecommendation(ctx, s.d.ID, c.ID, ana()); !errors.Is(err, ErrNoRecommendation) {
+		t.Fatal(err)
+	}
+}
+
+// Declining may name the action the coordinator should have recommended: another action of the
+// situation, recorded in the outcome and in the history. The stop stays open.
+func TestDecliningMaySuggestAnotherAction(t *testing.T) {
+	s := coordFixture(t)
+	tick(s.e)
+	c := coordinations(t, s.e, s.d.ID)[0]
+	// The recommended one, none, an action of another situation and a decision of a person only.
+	for _, bad := range []string{core.ActApplyLimits, core.ActNone, core.ActMoreCycles, core.ActCancel} {
+		if err := s.e.DeclineSuggesting(s.d.ID, c.ID, "", bad, ana()); !errors.Is(err, ErrNotSuggestible) {
+			t.Fatalf("%s: %v", bad, err)
+		}
+	}
+	if outcome(t, s.e, s.d.ID) != nil {
+		t.Fatal("a refused suggestion left an outcome")
+	}
+	if err := s.e.DeclineSuggesting(s.d.ID, c.ID, "o limite já é o do cadastro", core.ActResume, ana()); err != nil {
+		t.Fatal(err)
+	}
+	o := outcome(t, s.e, s.d.ID)
+	if o == nil || !o.Declined || o.Suggested != core.ActResume || o.Reason != "o limite já é o do cadastro" || o.Agreed == nil || *o.Agreed {
+		t.Fatalf("%+v", o)
+	}
+	if d := load(t, s.e, s.d.ID); d.Status != "failed" {
+		t.Fatalf("%+v", d)
+	}
+	if events := allEvents(t, s.e); !strings.Contains(events, "não aplicou a recomendação do coordenador: “o limite já é o do cadastro”. Sugeriu no lugar: retomar a etapa como está.") {
+		t.Fatal(events)
+	}
+}
+
+// Accepting the recommendation of proving a preexisting problem asks for the proof in the name of
+// the person. The proof does not decide the stop: no outcome is recorded and the decision waits.
+func TestAcceptRecommendationAsksForTheProof(t *testing.T) {
+	s, _ := proofFixture(t)
+	s.run.answer = recommend(core.SitPreexisting, core.CoordAction{Action: core.ActProvePreexisting, N: 1})
+	tick(s.e)
+	d := load(t, s.e, s.d.ID)
+	c, ok := s.e.CurrentCoordination(d)
+	if !ok || c.Status != core.CoordDone || c.Answer.Recommendation.Action.Action != core.ActProvePreexisting {
+		t.Fatalf("%+v", c)
+	}
+	got, err := s.e.AcceptRecommendation(context.Background(), d.ID, c.ID, ana())
+	if err != nil || got.Preexisting.Items[0].Proof == nil || got.Preexisting.Items[0].Proof.Status != core.ProofQueued || got.Preexisting.Items[0].Proof.By != "Ana" {
+		t.Fatalf("%+v %v", got.Preexisting, err)
+	}
+	var after core.CoordinationDoc
+	if s.e.Store.Get(core.CoordinationKind, c.ID, &after); after.Outcome != nil {
+		t.Fatalf("the proof decided the stop: %+v", after.Outcome)
+	}
+	if got.Status != core.PreexistingPending {
+		t.Fatal(got.Status)
+	}
+	// The proof is on its way: accepting again has nothing to prove.
+	if _, err := s.e.AcceptRecommendation(context.Background(), d.ID, c.ID, ana()); !errors.Is(err, ErrNothingToProve) {
+		t.Fatal(err)
+	}
+}

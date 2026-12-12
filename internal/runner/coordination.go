@@ -52,6 +52,7 @@ REGRAS
 - Só recomende ações da lista AÇÕES POSSÍVEIS desta situação.
 - Nunca recomende aprovar proposta, aceitar regra de negócio, cancelar ou mover o card.
 - Não recomende "ignorar" um problema preexistente sem indício, no dossiê, de que ele acontece sem a demanda. Quando falta essa prova e o problema cita uma verificação, recomende prove_preexisting: o controlador roda a verificação duas vezes no commit de destino, sem a demanda, e a prova aparece em demanda.json (proof de cada problema).
+- As autorizações em vigor estão em politicas.json, com a observação de quem gravou cada uma. Quando uma delas vale para o produto desta demanda e diz o que o coordenador recomenda nesta situação, recomende essa ação, a menos que o dossiê mostre um motivo para outra: nesse caso diga o motivo em recommendation.why. Não recomende o que uma delas diz para não recomendar.
 - Se a mesma situação já se repetiu neste card, diga isso em history e recomende o que quebra o ciclo, não o que o repete.
 - Prefira explicar com números e trechos do dossiê (run, gate, linha). Não invente: cite em root_cause.evidence de onde tirou cada fato.
 - Escreva para quem não é técnico, em português, curto.

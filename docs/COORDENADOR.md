@@ -5,7 +5,10 @@ implementada (decisão 44), menos o item 5.4.3, que espera o aceite do propriet�
 implementada (decisão 45), desligada por padrão. Fase 1.5 implementada (decisões 46 e 47); falta o HTTPS da instalação
 para o aviso no aparelho funcionar, e a sessão de aparelho de 30 dias espera o aceite. Fase 3
 (conversa) implementada (decisão 48), sem turno com harness real. Fase 2 (autorizações e ação
-autônoma) implementada (decisão 49), desligada por padrão e sem execução real.
+autônoma) implementada (decisão 49), desligada por padrão e sem execução real. A tela
+Coordenador decide a recomendação pelo menu de cada linha e propõe a autorização em seguida
+(decisão 52; docs/REFERENCIA.md, "Decidir pela tela Coordenador"): por esse caminho a pessoa
+aplica também uma recomendação de julgamento como foi escrita, o que a seção 9.3 não previa.
 Este documento é a especificação para quem for construir. Ele é autossuficiente: traz o
 problema medido em produção, o desenho, os contratos (schemas, rotas, dados), os exemplos e o
 que ainda precisa ser decidido. Leia antes o AGENTS.md (invariantes e decisões 13, 15, 24, 33,

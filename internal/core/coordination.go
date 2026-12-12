@@ -88,6 +88,9 @@ type CoordinationOutcome struct {
 	AppliedByPolicy string `json:"applied_by_policy"`
 	// Never names the rule of mode never a person saved with "Não aplicar".
 	Never string `json:"never,omitempty"`
+	// Suggested is the action the person who declined said the coordinator should have recommended
+	// (Coordenador, Recomendações, "Rejeitar e sugerir outra ação"); empty when none was named.
+	Suggested string `json:"suggested,omitempty"`
 }
 
 // HeldNotice is the notice of a stop kept until its coordination ends, so it goes with the

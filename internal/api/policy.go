@@ -367,8 +367,23 @@ func (s *Server) policyFormFor(w http.ResponseWriter, r *http.Request) {
 		problem(w, 403, errPolicyForbidden)
 		return
 	}
-	f := s.form(r, core.DraftPolicy(c.Situation, c.Answer.Recommendation.Action, d), "coordination")
-	if cur, ok := s.Engine.CurrentCoordination(d); ok && cur.ID == c.ID && cur.Status == core.CoordDone && cur.Outcome == nil && core.RiskOf(c.Answer.Recommendation.Action.Action) == core.RiskSafe {
+	draft := core.DraftPolicy(c.Situation, c.Answer.Recommendation.Action, d)
+	// After "Rejeitar e sugerir outra ação" (decision 52) the rule is about the action the person
+	// named in place of the recommended one (action), and does not act by itself unless the person
+	// says so (mode: ask or never).
+	other := q.Get("action")
+	if other != "" && other != draft.Action {
+		if other == core.ActNone || !core.Contains(core.SituationActions(c.Situation), other) {
+			problem(w, 400, engine.ErrNotSuggestible)
+			return
+		}
+		draft = core.DraftPolicy(c.Situation, core.CoordAction{Action: other}, d)
+	}
+	if mode := q.Get("mode"); mode == core.PolicyAsk || mode == core.PolicyNever {
+		draft.Mode = mode
+	}
+	f := s.form(r, draft, "coordination")
+	if cur, ok := s.Engine.CurrentCoordination(d); ok && other == "" && cur.ID == c.ID && cur.Status == core.CoordDone && cur.Outcome == nil && core.RiskOf(c.Answer.Recommendation.Action.Action) == core.RiskSafe {
 		if text := s.Engine.RecommendationOf(c, d); text != "" {
 			f.ApplyNow, f.ApplyText = c.ID, text
 		}
@@ -401,6 +416,10 @@ type policyInput struct {
 	Origin       string      `json:"origin"`
 	Coordination string      `json:"coordination_id"`
 	ApplyNow     bool        `json:"apply_now"`
+	// NeverAction: besides the rule, the coordinator must not recommend this other action in the
+	// same situation and scope (the one a person rejected when naming the action of the rule): a
+	// second rule, of mode never.
+	NeverAction string `json:"never_action"`
 }
 
 // savePolicy: POST /policies (new) and PUT /policies/{id} (edit). The rule comes from the dialog the
@@ -447,6 +466,14 @@ func (s *Server) savePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"policy": s.policyView(saved, s.productNames(), rights), "message": "Autorização salva. Vale a partir da próxima parada desta situação."}
+	if never := strings.TrimSpace(in.NeverAction); never != "" && never != saved.Action && p.ID == "" {
+		rule := core.Policy{Situation: saved.Situation, Action: never, Mode: core.PolicyNever, Scope: saved.Scope, Note: saved.Note}
+		if _, err := s.Engine.SavePolicy(rule, who(r).Name, ownerOf(r), origin); err != nil {
+			out["message"] = "Autorização salva, mas a que deixa de recomendar " + core.PlainAction(never) + " não foi: " + lowerFirst(err.Error())
+		} else {
+			out["message"] = "Duas autorizações salvas: a escolhida e a que deixa de recomendar " + core.PlainAction(never) + " nesta situação. Valem a partir da próxima parada."
+		}
+	}
 	if in.ApplyNow && in.Coordination != "" {
 		var c core.CoordinationDoc
 		if s.Store.Get(core.CoordinationKind, in.Coordination, &c) == nil {

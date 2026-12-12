@@ -1560,4 +1560,42 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       A coordenação passa a receber as telas aprovadas em input/proposta-visual, como as etapas, e
       o prompt as lista. O dono escolheu entregar as telas em vez de rodar sem elas.
     Validado por teste (motor e API) e, até a confirmação, no ambiente local; a correção, por
-    teste (motor e executor). Não validado: a correção com harness real.
+    teste (motor e executor) e em produção no mesmo dia: as duas paradas que tinham falhado
+    foram analisadas de novo e responderam. Os agentes receberam as telas e não as abriram; a
+    leitura delas pelo coordenador segue sem exercício real.
+52. 2026-12-12: decidir a recomendação na própria tela Coordenador, pedido pelo dono depois da
+    primeira análise em produção (19 recomendações, todas "Sem decisão ainda"). Na aba
+    Recomendações, cada parada que ainda espera uma pessoa ganha o menu "Decidir", e toda decisão
+    tomada por ele abre em seguida o pedido de confirmação para virar autorização (decisão 49),
+    com os produtos em que ela vale.
+    - "Aceitar nesta demanda": a confirmação mostra o diagnóstico, a recomendação, o motivo, o
+      texto que vai para a demanda e a confiança; a ação roda pelo catálogo, no nome e com a
+      permissão de quem clica (POST …/coordination/accept). Desvio consciente da decisão 45: por
+      este caminho a pessoa aplica também uma recomendação de julgamento (orientar, mais ciclos,
+      provar ou decidir problema preexistente) como o coordenador a escreveu, sem editar. O
+      botão "Aplicar recomendação" da página da demanda continua só para a classe segura, e a
+      decisão só de pessoa nunca é aceita por aqui.
+      Aceitar "provar no commit de destino" só pede a prova: ela não decide a parada, e a linha
+      passa a dizer quem pediu e o estado dela.
+    - "Aceitar nas N paradas com esta recomendação": as outras linhas mostradas com a mesma
+      situação e a mesma ação. A pessoa confere a lista, desmarca o que não quer, e cada demanda
+      recebe a recomendação escrita para ela.
+    - "Sempre aplicar nesta situação": o diálogo da autorização, já preenchido.
+    - "Rejeitar e sugerir outra ação": registra a recusa, o motivo e a ação que deveria ter
+      vindo, entre as outras da mesma situação (outcome.suggested); a parada continua aberta. A
+      autorização proposta é de modo "Perguntar" para a ação sugerida e pode levar junto uma
+      segunda, de modo "Nunca", para a ação recusada (never_action). Sem sugestão, propõe só a
+      de modo "Nunca".
+    - O diálogo da autorização troca o produto único por uma caixa por produto e o botão
+      "Selecionar todos os produtos". Todos marcados por quem tem a permissão Coordenador vale
+      para todo produto, também os cadastrados depois; o responsável de produto marca só os
+      dele. Nada vira regra sem "Confirmar autorização"; "Agora não" deixa só a decisão.
+    - Para a regra orientar de fato a próxima análise, o prompt do coordenador passa a mandar
+      seguir a autorização em vigor para o produto e a situação (politicas.json), salvo motivo
+      contrário no dossiê, dito em recommendation.why. Antes ele só recebia as regras como
+      contexto. O que roda sozinho continua decidido pelo controlador (modo, condições, tetos).
+    - A linha traz do servidor tudo o que o menu e a confirmação mostram (menu em
+      GET /api/v1/coordinator); o painel não decide nada.
+    Validado por teste (motor, API e prompt) e num Chromium contra um controlador de teste com
+    dados de exemplo, em 1440 e 390 px. Não validado: com harness real, se o coordenador passa
+    a recomendar o que uma autorização "Perguntar" diz.

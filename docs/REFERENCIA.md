@@ -714,13 +714,14 @@ O que aparece, só com o modo ligado:
 - **No aviso do Google Chat:** a linha "Recomendação do coordenador: …". O aviso espera a análise
   por no máximo 2 minutos; depois sai sem a linha.
 - **Em Coordenador:** as recomendações recentes com o que a pessoa decidiu, a concordância por
-  tipo de parada e os problemas da plataforma que se repetem.
+  tipo de parada e os problemas da plataforma que se repetem. Cada recomendação que ainda espera
+  uma pessoa tem o menu "Decidir" (veja "Decidir pela tela Coordenador").
 
 Limites (em Coordenador, "Tetos e prazo"): 10 análises por demanda por dia, 30 por hora na
 instalação e 10 minutos por análise. Análise que falha ou passa do prazo só grava um evento.
 
-Na API: `GET /api/v1/demands/{id}/coordination`, `POST …/coordination/apply` e
-`POST …/coordination/decline`; `GET /api/v1/demands/{id}/dossier` (mesma regra de leitura da
+Na API: `GET /api/v1/demands/{id}/coordination`, `POST …/coordination/apply`,
+`POST …/coordination/accept` e `POST …/coordination/decline`; `GET /api/v1/demands/{id}/dossier` (mesma regra de leitura da
 demanda; sem credencial, valor de ambiente de teste nem URL de webhook); `GET` e
 `PUT /api/v1/coordinator` (`coordinator.manage`); `GET /board` traz por card
 `recommendation` e `risk`. Os eventos trazem `actor` e `via`.
@@ -795,6 +796,47 @@ dele, ou cuja análise não saiu, ficam sem diagnóstico até alguém pedir (dec
   `GET /api/v1/coordinator` traz `waiting`, a contagem.
 
 
+## Decidir pela tela Coordenador
+
+Na aba Recomendações, a coluna "Decidir daqui" traz o menu "Decidir" em cada parada que ainda
+espera uma pessoa e tem recomendação pronta (decisão 52). Linha já decidida, recusada, de decisão
+só de pessoa ou sem ação recomendada não tem menu.
+
+- **Aceitar nesta demanda:** mostra o diagnóstico, a recomendação, o motivo, o texto que vai para
+  a demanda e a confiança, e aplica no seu nome. Vale também para recomendação de julgamento
+  (orientar, mais ciclos, provar ou decidir problema preexistente), como o coordenador a
+  escreveu. Exige a permissão que a ação pede de uma pessoa. Aceitar "provar no commit de
+  destino" pede a prova no seu nome: ela não decide a parada, então a linha passa a dizer quem
+  pediu e em que pé a prova está, e o coordenador analisa de novo quando ela termina.
+- **Aceitar nas N paradas com esta recomendação:** as outras paradas da lista com o mesmo tipo de
+  parada e a mesma ação. Você confere a lista, desmarca o que não quer e confirma; cada demanda
+  recebe a recomendação escrita para ela. O que falhar aparece no aviso e continua esperando.
+- **Sempre aplicar nesta situação:** abre a autorização já preenchida (veja a próxima seção).
+- **Rejeitar e sugerir outra ação:** registra a recusa, o motivo e o que deveria ter sido
+  recomendado, entre as outras ações possíveis naquele tipo de parada. A parada continua aberta
+  para você decidir na demanda.
+
+Depois de cada decisão a tela pergunta se ela vira autorização, e para quais produtos:
+
+- Depois de aceitar, a autorização proposta é a de aplicar sozinho a mesma ação. O produto da
+  demanda vem marcado (os de todas as aceitas, quando foram várias).
+- Depois de rejeitar com sugestão, a proposta é o coordenador **recomendar** a ação sugerida
+  (modo "Perguntar": ele não age sozinho), com a opção, já marcada, de deixar de recomendar a
+  ação recusada. Sem sugestão, a proposta é só deixar de recomendar.
+- "Selecionar todos os produtos" marca todos. Com todos marcados por quem tem a permissão
+  "Coordenador", a autorização vale também para os produtos cadastrados depois.
+- Nada vale antes de "Confirmar autorização". "Agora não" fecha e mantém só a decisão tomada.
+
+O coordenador lê as autorizações em vigor a cada análise, com a observação de quem gravou, e
+recomenda o que elas dizem para o produto e o tipo de parada, salvo motivo contrário no dossiê.
+
+Na API: `POST /api/v1/demands/{id}/coordination/accept` com `{"coordination_id"}`; `decline`
+aceita `suggest`, a ação sugerida; `GET /api/v1/policies/form?coordination=ID` aceita `action`
+(outra ação do tipo de parada) e `mode` (`ask` ou `never`); `POST /api/v1/policies` aceita
+`never_action`, que grava junto a autorização de modo "Nunca" para essa ação. Cada linha de
+`recent` em `GET /api/v1/coordinator` traz `product_id` e, quando há o que decidir, `menu`.
+
+
 ## Autorizações do coordenador
 
 Com uma autorização, o coordenador aplica sozinho uma ação numa situação, sem esperar uma
@@ -809,7 +851,8 @@ esperando uma pessoa.
   o coordenador pode fazer nela e o produto, e defina os limites no passo seguinte. Dá para
   escrever as autorizações com o coordenador desligado; elas só valem em "Age com autorização".
 - **Como autorizar:** numa parada com recomendação, "Sempre nesta situação" abre a autorização já
-  preenchida para revisar: produto, tipo de demanda, vezes por demanda (padrão 1), vezes por dia
+  preenchida para revisar: produtos (uma caixa por produto e "Selecionar todos os produtos"),
+  tipo de demanda, vezes por demanda (padrão 1), vezes por dia
   (padrão 20), confiança mínima (padrão alta), horário opcional e os limites da ação. Também
   pela conversa, quando o Praxis sugere "Autorizar sempre". Dentro de "Não aplicar" há "Nunca
   recomendar isto nesta situação".

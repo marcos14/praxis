@@ -212,7 +212,7 @@ func (e *Engine) Decide(id string, actor Actor, act core.CoordAction, run func()
 	}
 	// A proof does not decide the stop: the decision is still to be taken, with it.
 	if hasReady && act.Action != core.ActProvePreexisting {
-		e.recordOutcome(ready.ID, actor, act, false, "")
+		e.recordOutcome(ready.ID, actor, act, false, "", "")
 	}
 	if asked {
 		e.answered(q.ID, actor, act)
@@ -251,12 +251,28 @@ func (e *Engine) readyRecommendation(id, coordID string) (core.CoordinationDoc, 
 // of the demand: only an action of the class safe, with the permission the action asks of a
 // person (Execute).
 func (e *Engine) ApplyRecommendation(ctx context.Context, id, coordID string, actor Actor) (core.Demand, error) {
+	return e.takeRecommendation(ctx, id, coordID, actor, false)
+}
+
+// AcceptRecommendation applies, as a person, the recommendation of the ready coordination coordID
+// of the demand as it was recommended, also one of the class judgment (the orientation, the cycles
+// and the choices the coordinator wrote): the person read them in the confirmation that names each
+// one (Coordenador, Recomendações, "Aceitar"). A decision of a person only is never recommended,
+// so never accepted. The coordination must be named: what was read is what is applied.
+func (e *Engine) AcceptRecommendation(ctx context.Context, id, coordID string, actor Actor) (core.Demand, error) {
+	if coordID == "" {
+		return core.Demand{}, ErrStaleRecommendation
+	}
+	return e.takeRecommendation(ctx, id, coordID, actor, true)
+}
+
+func (e *Engine) takeRecommendation(ctx context.Context, id, coordID string, actor Actor, judgment bool) (core.Demand, error) {
 	c, err := e.readyRecommendation(id, coordID)
 	if err != nil {
 		return core.Demand{}, err
 	}
 	rec := c.Answer.Recommendation.Action
-	if core.RiskOf(rec.Action) != core.RiskSafe {
+	if risk := core.RiskOf(rec.Action); risk != core.RiskSafe && !(judgment && risk == core.RiskJudgment) {
 		return core.Demand{}, ErrNotSafe
 	}
 	return e.Execute(ctx, Action{Kind: rec.Action, Demand: id, N: rec.N, Text: rec.Text, Choices: rec.Choices}, actor)
@@ -266,25 +282,42 @@ func (e *Engine) ApplyRecommendation(ctx context.Context, id, coordID string, ac
 // with an optional reason. Nothing else changes: the decision of the stop stays open. It needs
 // the permission the recommended action asks of a person.
 func (e *Engine) DeclineRecommendation(id, coordID, reason string, actor Actor) error {
+	return e.DeclineSuggesting(id, coordID, reason, "", actor)
+}
+
+// ErrNotSuggestible: the action named in place of the recommendation is not another action the
+// coordinator may recommend in the situation of the stop.
+var ErrNotSuggestible = errors.New("a ação sugerida não é outra ação possível nesta situação")
+
+// DeclineSuggesting is DeclineRecommendation naming the action the coordinator should have
+// recommended (suggested; empty: none): another action of the situation of the stop. It is only
+// recorded, in the outcome and in the history, which the next coordination of the demand reads;
+// what holds for other demands is an authorization, saved by a person.
+func (e *Engine) DeclineSuggesting(id, coordID, reason, suggested string, actor Actor) error {
 	c, err := e.readyRecommendation(id, coordID)
 	if err != nil {
 		return err
 	}
-	if !core.Contains(actor.Permissions, core.ActionPerm[c.Answer.Recommendation.Action.Action]) {
+	rec := c.Answer.Recommendation.Action.Action
+	if !core.Contains(actor.Permissions, core.ActionPerm[rec]) {
 		return ErrForbidden
+	}
+	if suggested != "" && (suggested == rec || suggested == core.ActNone || !core.Contains(core.SituationActions(c.Situation), suggested)) {
+		return ErrNotSuggestible
 	}
 	reason, err = core.CleanDecisionText(reason, false)
 	if err != nil {
 		return err
 	}
-	e.recordOutcome(c.ID, actor, core.CoordAction{}, true, reason)
+	e.recordOutcome(c.ID, actor, core.CoordAction{}, true, reason, suggested)
 	return nil
 }
 
 // recordOutcome records on a ready coordination what the person did with its stop: the action
 // taken (declined: "Não aplicar", with its reason) and whether it matched the recommendation, with
-// an event that the timeline shows under the line of the coordination.
-func (e *Engine) recordOutcome(id string, actor Actor, act core.CoordAction, declined bool, reason string) {
+// an event that the timeline shows under the line of the coordination. suggested is the action a
+// person who declined named in its place.
+func (e *Engine) recordOutcome(id string, actor Actor, act core.CoordAction, declined bool, reason, suggested string) {
 	e.coordMu.Lock()
 	defer e.coordMu.Unlock()
 	var c core.CoordinationDoc
@@ -302,7 +335,7 @@ func (e *Engine) recordOutcome(id string, actor Actor, act core.CoordAction, dec
 	rec := c.Answer.Recommendation.Action
 	rc := recommends(c)
 	if declined {
-		o.Declined, o.Reason, o.Action = true, reason, core.CoordAction{}
+		o.Declined, o.Reason, o.Suggested, o.Action = true, reason, suggested, core.CoordAction{}
 		agreed := false
 		o.Agreed = &agreed
 	} else {
@@ -333,6 +366,9 @@ func (e *Engine) recordOutcome(id string, actor Actor, act core.CoordAction, dec
 		message = actor.By() + " seguiu a recomendação do coordenador."
 	default:
 		message = fmt.Sprintf("%s decidiu diferente da recomendação do coordenador, que era: %s.", actor.By(), lowerFirst(text))
+	}
+	if declined && suggested != "" {
+		message += " Sugeriu no lugar: " + core.PlainAction(suggested) + "."
 	}
 	before, _ := e.Store.LastEventID(c.DemandID)
 	e.Store.Event(c.DemandID, "coordination_outcome", message)

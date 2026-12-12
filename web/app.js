@@ -760,6 +760,132 @@ function ownerPoliciesView(){
     `<section class="px detail-panel" id="coord-panel-policies">${policiesHTML(list)}</section></div>`;
   bindPolicies($('#coord-panel-policies'),list);
 }
+// Coordenador, Recomendações (decision 52): the menu of a recommendation whose stop still waits for
+// a person (r.menu, written by the server: api/coordination.go). Accepting applies it as the
+// coordinator wrote it, after a confirmation that shows the diagnosis and what goes to the demand;
+// rejecting records the refusal and the action that should have come. After either, the dialog of
+// an authorization opens for the person to say whether the coordinator does the same from now on,
+// and in which products. Nothing becomes a rule without that confirmation.
+const recSame=(v,r)=>v.recent.filter(x=>x.menu&&x.menu.accept&&x.menu.group===r.menu.group);
+const recName=r=>(r.ref?'#'+r.ref+' · ':'')+r.title;
+function recMenuHTML(v,r){
+  const m=r.menu;if(!m)return '';
+  const mine=can(m.permission),same=recSame(v,r);
+  const item=(k,l,t)=>`<button type="button" class="px-menu__item" role="menuitem" tabindex="-1" data-rec-act="${k}"><span>${esc(l)}<small>${esc(t)}</small></span></button>`;
+  const items=[mine&&m.accept?item('accept','Aceitar nesta demanda','Aplica a recomendação como o coordenador escreveu.'):'',
+    mine&&m.accept&&same.length>1?item('same',`Aceitar nas ${same.length} paradas com esta recomendação`,'Você confere a lista e marca em quais aplicar.'):'',
+    m.authorize?item('always','Sempre aplicar nesta situação','Vira uma autorização: o coordenador passa a aplicar sozinho, nos produtos que você marcar.'):'',
+    mine?item('reject','Rejeitar e sugerir outra ação','Registra a recusa e o que deveria ter sido recomendado.'):''].filter(Boolean);
+  if(!items.length)return '';
+  return `<div class="coord-act" data-rec="${esc(r.id)}"><button type="button" class="px-btn px-btn--sm" aria-haspopup="menu" aria-expanded="false" data-pop-btn>Decidir${icon('down')}</button><div class="px-menu coord-menu" role="menu" data-pop-menu hidden>${items.join('')}</div></div>`;
+}
+function bindRecMenus(root,v){
+  if(!root)return;
+  $$('[data-rec]',root).forEach(el=>{
+    const r=v.recent.find(x=>x.id===el.dataset.rec);if(!r)return;
+    bindPop(el,it=>({accept:recAccept,same:recAcceptSame,always:recAlways,reject:recReject})[it.dataset.recAct]?.(v,r));
+    // The table scrolls sideways and clips what leaves it: the menu is placed over the page, under
+    // its button (above it when there is no room below), and follows it while anything scrolls.
+    const b=$('[data-pop-btn]',el),m=$('[data-pop-menu]',el),toggle=b.onclick;
+    const place=()=>{
+      if(m.hidden||!m.isConnected){removeEventListener('scroll',place,true);removeEventListener('resize',place);return;}
+      const at=b.getBoundingClientRect(),h=m.offsetHeight,w=m.offsetWidth,gap=4;
+      m.style.top=(at.bottom+gap+h>innerHeight&&at.top-gap-h>0?at.top-gap-h:at.bottom+gap)+'px';
+      m.style.left=Math.max(8,Math.min(at.right-w,innerWidth-w-8))+'px';
+    };
+    b.onclick=()=>{toggle();if(m.hidden)return;place();addEventListener('scroll',place,true);addEventListener('resize',place);};
+  });
+}
+// The dialog of an authorization after a decision taken from the menu: prefilled from the
+// coordination of row r (the rule of its recommendation, or of the action named in its place), with
+// the products of the demands decided marked. o: action and mode (the rule of another action, that
+// does not act by itself), note, never (the rejected action, which the rule may stop recommending)
+// and lead (what was just done).
+async function recOfferPolicy(r,products,o={}){
+  if(!r.menu.authorize)return;
+  let f;
+  try{f=await request('/policies/form?coordination='+encodeURIComponent(r.id)+(o.action?'&action='+encodeURIComponent(o.action):'')+(o.mode?'&mode='+encodeURIComponent(o.mode):''));}
+  catch(err){toast(err.message);return;}
+  if(!f.accepts)return;
+  const known=products.filter((id,i)=>products.indexOf(id)===i&&f.products.some(x=>x.id===id));
+  if(known.length)f.policy.scope.product_ids=known;
+  if(o.note)f.policy.note=o.note;
+  f.apply_now='';f.lead=o.lead||'';f.never=o.never||null;
+  policyDialog(f);
+}
+async function recAccept(v,r){
+  const m=r.menu;
+  const ok=await confirmDialog({title:'Aceitar a recomendação nesta demanda?',name:recName(r),
+    text:[m.diagnosis,'Recomendação: '+lowerFirst(r.recommendation)+'.'+(m.why?' '+m.why:''),m.detail?'Texto que vai para a demanda: “'+m.detail+'”':'',m.effect,m.confidence?m.confidence+'.':''].filter(Boolean),
+    after:['A ação fica registrada no seu nome.'+(m.authorize?' Em seguida você decide se o coordenador passa a fazer o mesmo sozinho, e em quais produtos.':'')],button:'Aceitar'});
+  if(!ok)return;
+  try{const x=await send('/demands/'+encodeURIComponent(r.demand_id)+'/coordination/accept',{coordination_id:r.id});toast(x.message);}
+  catch(err){toast(err.message);await refresh();return;}
+  await refresh();
+  recOfferPolicy(r,[r.product_id],{lead:'Recomendação aceita em '+recName(r)+'. Para o coordenador fazer o mesmo sozinho nas próximas paradas como esta, confirme a autorização e os produtos em que ela vale.'});
+}
+// The same recommendation (situation and action) in every stop that waits: the list, each one
+// marked, with what goes to each demand; the marked ones are accepted one by one.
+function recAcceptSame(v,r){
+  const rows=recSame(v,r),opener=document.activeElement;
+  const option=x=>`<label class="px-option"><input type="checkbox" name="row" value="${esc(x.id)}" checked><span><span class="px-option__label">${esc(recName(x))}</span><span class="px-option__then">${esc(x.product)} · ${esc(x.recommendation)}${x.menu.confidence?' · '+esc(x.menu.confidence):''}</span>${x.menu.detail?`<span class="px-option__then">Texto que vai para a demanda: “${esc(x.menu.detail)}”</span>`:''}</span></label>`;
+  modal.className='px px-dialog px-dialog--wide';
+  modal.innerHTML=`<form id="modal-form"><header class="px-dialog__head"><div class="px-dialog__heading"><p class="px-overline">${esc(r.situation)}</p><h2 class="px-dialog__title" id="modal-title">Aceitar nas paradas com esta recomendação</h2><p class="px-dialog__sub">O coordenador recomendou ${esc(r.menu.action)} em ${esc(rows.length)} paradas que esperam uma pessoa. Cada demanda marcada recebe a recomendação escrita para ela.</p></div><button type="button" class="px-icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></header>`+
+    `<div class="px-dialog__body px-stack"><div class="px-row"><button type="button" class="px-btn px-btn--sm" data-rec-all>Desmarcar todas</button></div>${rows.map(option).join('')}</div>`+
+    `<footer class="px-dialog__foot"><p class="px-field__error" id="form-error" role="alert"></p><p class="px-dialog__note">Cada ação fica registrada no seu nome.</p><button class="px-btn" type="button" data-dismiss>Voltar</button><button class="px-btn px-btn--primary" type="submit">Aceitar nas marcadas</button></footer></form>`;
+  const form=$('#modal-form'),boxes=$$('[name=row]',form),all=$('[data-rec-all]',form);
+  const sync=()=>{all.textContent=boxes.every(x=>x.checked)?'Desmarcar todas':'Marcar todas';};
+  all.onclick=()=>{const on=!boxes.every(x=>x.checked);boxes.forEach(x=>x.checked=on);sync();};
+  boxes.forEach(x=>x.onchange=sync);
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  modal.addEventListener('close',()=>{if(!form.isConnected)return;modal.className='';if(opener?.isConnected)opener.focus({preventScroll:true});},{once:true});
+  if(!modal.open)modal.showModal();
+  form.onsubmit=async e=>{
+    e.preventDefault();const b=e.submitter,err=$('#form-error'),picked=rows.filter(x=>boxes.find(c=>c.value===x.id)?.checked);err.textContent='';
+    if(!picked.length){err.textContent='Marque pelo menos uma parada.';return;}
+    if(b)b.disabled=true;
+    const done=[],failed=[];
+    for(const x of picked){
+      try{await send('/demands/'+encodeURIComponent(x.demand_id)+'/coordination/accept',{coordination_id:x.id});done.push(x);}
+      catch(ex){failed.push(recName(x)+': '+ex.message);}
+    }
+    modal.close();
+    toast(count(done.length,'recomendação aceita','recomendações aceitas')+'.'+(failed.length?' '+count(failed.length,'não foi','não foram')+': '+failed[0]+(failed.length>1?' (e mais '+(failed.length-1)+')':''):''));
+    await refresh();
+    if(done.length)recOfferPolicy(done.find(x=>x.menu.authorize)||r,done.map(x=>x.product_id),{lead:count(done.length,'recomendação aceita','recomendações aceitas')+'. Para o coordenador fazer o mesmo sozinho nas próximas paradas como estas, confirme a autorização e os produtos em que ela vale.'});
+  };
+  all.focus({preventScroll:true});
+}
+// "Sempre aplicar nesta situação": the authorization of the recommendation, to review and confirm.
+const recAlways=(v,r)=>policyOpen('/policies/form?coordination='+encodeURIComponent(r.id));
+// "Rejeitar e sugerir outra ação": the refusal with its reason and, when the person names it, the
+// action that should have been recommended (another one of the situation). The stop stays open.
+function recReject(v,r){
+  const m=r.menu,opener=document.activeElement,rejected=m.group.split('/')[1];
+  modal.className='px px-dialog';
+  modal.innerHTML=`<form id="modal-form"><header class="px-dialog__head"><div class="px-dialog__heading"><p class="px-overline">${esc(r.situation)}</p><h2 class="px-dialog__title" id="modal-title">Rejeitar a recomendação</h2><p class="px-dialog__sub">${esc(recName(r))}</p></div><button type="button" class="px-icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></header>`+
+    `<div class="px-dialog__body px-stack">${pxText('O coordenador recomendou: '+lowerFirst(r.recommendation)+'.')}`+
+    pxField('O que deveria ter sido recomendado',id=>`<select class="px-select" id="${id}" name="suggest"><option value="">Nenhuma das outras ações</option>${m.others.map(o=>`<option value="${esc(o.action)}">${esc(o.label)}</option>`).join('')}</select>`,'As ações que o coordenador pode recomendar neste tipo de parada.')+
+    pxField('Por quê',id=>`<textarea class="px-textarea" id="${id}" name="reason" rows="3" placeholder="Ex.: o problema é do ambiente de teste, não da demanda."></textarea>`,'Fica no histórico da demanda, que o coordenador lê na próxima parada dela.',true)+
+    `</div><footer class="px-dialog__foot"><p class="px-field__error" id="form-error" role="alert"></p><p class="px-dialog__note">A recusa fica registrada no seu nome e a parada continua esperando a decisão${m.authorize?'. Em seguida você decide se isso vale para as próximas paradas, e em quais produtos':''}.</p><button class="px-btn" type="button" data-dismiss>Voltar</button><button class="px-btn px-btn--primary" type="submit">Rejeitar</button></footer></form>`;
+  const form=$('#modal-form');
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  modal.addEventListener('close',()=>{if(!form.isConnected)return;modal.className='';if(opener?.isConnected)opener.focus({preventScroll:true});},{once:true});
+  if(!modal.open)modal.showModal();
+  form.onsubmit=async e=>{
+    e.preventDefault();const fd=new FormData(form),b=e.submitter,err=$('#form-error'),suggest=String(fd.get('suggest')||''),reason=String(fd.get('reason')||'').trim();err.textContent='';
+    if(b)b.disabled=true;
+    try{await send('/demands/'+encodeURIComponent(r.demand_id)+'/coordination/decline',{coordination_id:r.id,reason,suggest});}
+    catch(x){err.textContent=x.message;if(b)b.disabled=false;return;}
+    modal.close();toast('Recusa registrada. A parada continua esperando a decisão.');
+    await refresh();
+    const label=m.others.find(o=>o.action===suggest)?.label;
+    recOfferPolicy(r,[r.product_id],suggest?
+      {action:suggest,mode:'ask',note:reason,never:{action:rejected,label:m.action},lead:'Recusa registrada em '+recName(r)+'. Para o coordenador recomendar “'+label+'” nas próximas paradas como esta, confirme a autorização e os produtos em que ela vale.'}:
+      {mode:'never',note:reason,lead:'Recusa registrada em '+recName(r)+'. Para o coordenador não recomendar mais isto nas próximas paradas como esta, confirme a autorização e os produtos em que ela vale.'});
+  };
+  $('[name=suggest]',form).focus({preventScroll:true});
+}
 function coordinatorView(){
   // #/coordenador/autorizacoes (the link of an action of the coordinator in a history) opens the tab.
   if(hashParts()[1]==='autorizacoes'){coordTab='policies';history.replaceState(null,'','#/coordenador');}
@@ -797,7 +923,7 @@ function coordinatorView(){
   // The stops that already waited when the coordinator was turned on get no analysis by themselves:
   // a person asks for them here.
   const waiting=shadow&&v.ready&&v.waiting?`<div class="policy-new"><p class="px-muted">${esc(count(v.waiting,'parada espera','paradas esperam'))} uma pessoa sem análise do coordenador: ${v.waiting===1?'parou':'pararam'} antes de ele ser ligado, ou a análise não saiu.</p><button type="button" class="px-btn" id="coord-waiting">${icon('compass')}${v.waiting===1?'Analisar esta parada':'Analisar as '+esc(v.waiting)+' paradas'}</button></div>`:'';
-  const recent=waiting+(v.recent.length?table(['Quando','Demanda','Tipo de parada','Recomendação','O que foi decidido'],v.recent.map(r=>`<tr${r.auto?' class="is-auto"':''}><td class="nowrap">${esc(date(r.created_at))}</td><th scope="row">${demandLink(r.demand_id,r.title,r.ref)}<span class="px-table__sub">${esc(r.product)}</span></th><td>${esc(r.situation)}</td><td>${esc(r.recommendation)}</td><td>${r.auto?pxMark(true)+' ':''}${esc(r.decided)}</td></tr>`).join('')):
+  const recent=waiting+(v.recent.length?table(['Quando','Demanda','Tipo de parada','Recomendação','O que foi decidido','Decidir daqui'],v.recent.map(r=>`<tr${r.auto?' class="is-auto"':''}><td class="nowrap">${esc(date(r.created_at))}</td><th scope="row">${demandLink(r.demand_id,r.title,r.ref)}<span class="px-table__sub">${esc(r.product)}</span></th><td>${esc(r.situation)}</td><td>${esc(r.recommendation)}</td><td>${r.auto?pxMark(true)+' ':''}${esc(r.decided)}</td><td class="nowrap">${recMenuHTML(v,r)}</td></tr>`).join('')):
     pxNotice(shadow?'Nenhuma parada analisada ainda. Cada parada que espera uma pessoa aparece aqui com o que o coordenador recomendou e o que foi decidido.':'O coordenador está desligado. Escolha “Só recomenda” para ver aqui o que ele recomenda a cada parada.'));
   const criterion='Para autorizar o coordenador a agir sozinho num tipo de parada, a referência é 90 % de concordância em pelo menos 20 casos decididos por pessoas. O que ele fez sozinho, com autorização, fica numa coluna à parte e não entra na conta. Aqui é só informação: nada muda sozinho.';
   const agreement=pxText(criterion)+(v.agreement.length?table(['Tipo de parada','Decididas por pessoas','Coincidiu','Concordância','Feitas pelo coordenador, com autorização'],v.agreement.map(a=>`<tr><th scope="row">${esc(a.situation)}</th><td>${esc(a.cases)}</td><td>${esc(a.agreed)}</td><td>${a.cases?esc(a.percent)+' %':'Sem casos'}${a.enough?' <span class="px-tag">Atende ao critério</span>':''}</td><td>${esc(a.auto)}</td></tr>`).join('')):
@@ -813,6 +939,7 @@ function coordinatorView(){
   $$('[role=tab]',nav).forEach(t=>t.onclick=()=>show(t.dataset.tab));
   nav.onkeydown=e=>{const ts=$$('[role=tab]',nav),i=ts.indexOf(document.activeElement),to={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:ts.length-1}[e.key];if(i<0||to==null)return;e.preventDefault();show(ts[(to+ts.length)%ts.length].dataset.tab,true);};
   bindPolicies($('#coord-panel-policies'),state.policies);
+  bindRecMenus($('#coord-panel-recent'),v);
   const saved={shadow:'Coordenador em “Só recomenda”: toda ação espera uma pessoa.',auto:'Coordenador em “Age com autorização”.',off:'Coordenador desligado.'};
   // "Parar as ações sozinho": back to "Só recomenda" in one click; only the mode changes.
   const stopBtn=$('#coord-stop');
@@ -1796,9 +1923,11 @@ async function policyOpen(path,done=refresh){
 // rule as a sentence, the closed conditions as fields, the fixed ones as facts, and what saving does.
 function policyDialog(f,done=refresh){
   const p=f.policy,c=p.conditions||{},opener=modal.open?null:document.activeElement,edit=!!p.id;
-  const ids=(p.scope?.product_ids||[]).join(',');
-  const products=[...(f.allow_all?[['','Todos os produtos']]:[]),...f.products.map(x=>[x.id,x.name])];
-  if(ids&&!products.some(([v])=>v===ids))products.unshift([ids,'Os produtos de hoje: '+(p.scope.product_ids.map(id=>f.products.find(x=>x.id===id)?.name||'produto').join(', '))]);
+  // The products the rule holds in, each one a checkbox. A scope without products is every product
+  // (only for who manages the coordinator): all marked, and saved as such again.
+  const picked=p.scope?.product_ids||[],every=!picked.length&&f.allow_all;
+  const productField=`<fieldset class="policy-products"><legend class="px-field__label">Produtos em que vale</legend><div class="policy-products__list">${f.products.map(x=>`<label class="policy-product"><input type="checkbox" name="product" value="${esc(x.id)}"${every||picked.includes(x.id)?' checked':''}><span>${esc(x.name)}</span></label>`).join('')}</div>`+
+    `<div class="px-row"><button type="button" class="px-btn px-btn--sm" data-policy-all>Selecionar todos os produtos</button></div><span class="px-field__hint">${f.allow_all?'Com todos marcados, a autorização vale também para os produtos cadastrados depois.':'Você autoriza só nos produtos de que é responsável.'}</span></fieldset>`;
   const kind=(p.scope?.kinds||[]).length===1?p.scope.kinds[0]:'';
   const sel=(id,name,opts,val)=>`<select class="px-select" id="${id}" name="${name}">${opts.map(([v,l])=>`<option value="${esc(v)}"${v===val?' selected':''}>${esc(l)}</option>`).join('')}</select>`;
   const num=(name,min,max,val)=>id=>`<input class="px-input" id="${id}" type="number" name="${name}" min="${min}" max="${max}" value="${esc(val??'')}" required>`;
@@ -1807,7 +1936,6 @@ function policyDialog(f,done=refresh){
   const acts=p.mode!=='never'&&p.mode!=='ask';
   const fields=`<div class="policy-grid">`+
     pxField('Modo',id=>sel(id,'mode',policyModes.map(([v,l])=>[v,l]),p.mode))+
-    pxField('Produto',id=>sel(id,'products',products,ids),f.allow_all?'':'Você autoriza só nos produtos de que é responsável.')+
     pxField('Tipo de demanda',id=>sel(id,'kind',[['','Correção e melhoria'],['bug','Só correção'],['improvement','Só melhoria']],kind))+
     `<div class="policy-acts px-stack"${acts?'':' hidden'} data-policy-acts>`+`<div class="policy-grid">`+
     pxField('Vezes por demanda',num('max_per_demand',1,10,c.max_per_demand||1))+
@@ -1819,15 +1947,18 @@ function policyDialog(f,done=refresh){
     (keys.includes('only_if_limit_below_product')?`<label class="px-option"><input type="checkbox" name="only_if_limit_below_product"${c.only_if_limit_below_product?' checked':''}><span><span class="px-option__label">Só quando o limite da demanda for menor que o do cadastro</span><span class="px-option__then">Se o cadastro já é o limite, aplicar não muda nada: a parada espera uma pessoa.</span></span></label>`:'')+
     (keys.includes('templates')?`<div class="px-stack"><p class="px-overline">Textos aprovados</p><p class="px-muted">O coordenador só orienta sozinho com um destes textos, idêntico. Outro texto vira recomendação comum.</p>${templates.map((t,i)=>pxField('Texto '+(i+1),id=>`<textarea class="px-textarea" id="${id}" name="template" rows="2">${esc(t)}</textarea>`,'',i>0)).join('')}</div>`:'')+
     `</div>`+
-    `</div>`+pxField('Observação',id=>`<textarea class="px-textarea" id="${id}" name="note" rows="2">${esc(p.note||'')}</textarea>`,'Fica junto da autorização, para quem ler depois.',true);
+    `</div>`+productField+
+    // After "Rejeitar e sugerir outra ação": the rejected action may stop being recommended too.
+    (f.never?`<label class="px-option"><input type="checkbox" name="never_action" checked><span><span class="px-option__label">Também deixar de recomendar ${esc(f.never.label)} nesta situação</span><span class="px-option__then">Uma segunda autorização, de modo “Nunca”, nos mesmos produtos. Pode ser revogada à parte.</span></span></label>`:'')+
+    pxField('Observação',id=>`<textarea class="px-textarea" id="${id}" name="note" rows="2">${esc(p.note||'')}</textarea>`,'Fica junto da autorização: o coordenador a lê ao analisar as próximas paradas.',true);
   const fixed=(f.fixed||[]).length?`<dl class="px-facts policy-fixed"><dt>Sempre vale</dt><dd>${pxList(f.fixed)}</dd></dl>`:'';
-  const body=f.accepts?`<section class="px-policy" aria-labelledby="policy-rule">`+
+  const body=(f.lead?pxText(f.lead):'')+(f.accepts?`<section class="px-policy" aria-labelledby="policy-rule">`+
       `<header class="px-policy__head">${pxMark()}${policyRule(f.rule,'policy-rule')}<span class="px-tag px-tag--strong" data-policy-tag>${esc(policyModeName(p.mode))}</span></header>`+
       `<div class="px-policy__body px-stack">${fields}${fixed}</div></section>`+
       `<p class="px-muted">${esc(f.effect)}${f.apply_now?' '+esc('“Confirmar e aplicar agora” também aplica nesta parada: '+lowerFirst(f.apply_text)+'.'):''}</p>`:
-    pxNotice(esc(f.why||'Esta ação não aceita autorização.'),'alert');
+    pxNotice(esc(f.why||'Esta ação não aceita autorização.'),'alert'));
   modal.className='px px-dialog px-dialog--wide';
-  modal.innerHTML=`<form id="modal-form"><header class="px-dialog__head"><div class="px-dialog__heading"><p class="px-overline">${edit?'Editar autorização':f.origin==='screen'?'Nova autorização: nada vale antes de “Confirmar autorização”':'Sugestão para conferir: nada vale antes de “Confirmar autorização”'}</p><h2 class="px-dialog__title" id="modal-title">${edit?'Editar a autorização':'Autorizar o coordenador'}</h2><p class="px-dialog__sub">${esc(f.situation||'')}</p></div><button type="button" class="px-icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></header>`+
+  modal.innerHTML=`<form id="modal-form"><header class="px-dialog__head"><div class="px-dialog__heading"><p class="px-overline">${edit?'Editar autorização':f.lead?'Transformar em autorização: nada vale antes de “Confirmar autorização”':f.origin==='screen'?'Nova autorização: nada vale antes de “Confirmar autorização”':'Sugestão para conferir: nada vale antes de “Confirmar autorização”'}</p><h2 class="px-dialog__title" id="modal-title">${edit?'Editar a autorização':'Autorizar o coordenador'}</h2><p class="px-dialog__sub">${esc(f.situation||'')}</p></div><button type="button" class="px-icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></header>`+
     `<div class="px-dialog__body px-stack">${body}</div>`+
     `<footer class="px-dialog__foot"><p class="px-field__error" id="form-error" role="alert"></p><p class="px-dialog__note">${f.accepts?esc(edit?'Salvar a alteração autoriza de novo, no seu nome.':'Fica registrada no seu nome e pode ser revogada a qualquer momento.'):''}</p><button class="px-btn" type="button" data-dismiss>Agora não</button>`+
     (f.accepts&&f.apply_now?'<button class="px-btn" type="submit" value="apply">Confirmar e aplicar agora</button>':'')+
@@ -1838,18 +1969,24 @@ function policyDialog(f,done=refresh){
   const modeSel=$('[name=mode]',form);
   if(modeSel)modeSel.onchange=()=>{const m=modeSel.value,a=m!=='never'&&m!=='ask';$('[data-policy-acts]',form).hidden=!a;$$('[data-policy-acts] input,[data-policy-acts] select,[data-policy-acts] textarea',form).forEach(x=>x.disabled=!a);$('[data-policy-tag]',form).textContent=policyModeName(m);const r=$('#policy-rule',form);if(r&&f.rules?.[m])r.outerHTML=policyRule(f.rules[m],'policy-rule');};
   modeSel?.onchange?.();
+  // "Selecionar todos os produtos" marks every product; with all marked it clears the choice.
+  const boxes=$$('[name=product]',form),allBtn=$('[data-policy-all]',form);
+  const syncAll=()=>{if(allBtn)allBtn.textContent=boxes.length&&boxes.every(x=>x.checked)?'Limpar a seleção':'Selecionar todos os produtos';};
+  if(allBtn)allBtn.onclick=()=>{const on=!boxes.every(x=>x.checked);boxes.forEach(x=>x.checked=on);syncAll();};
+  boxes.forEach(x=>x.onchange=syncAll);syncAll();
   if(!modal.open)modal.showModal();
   form.onsubmit=async e=>{
     e.preventDefault();const fd=new FormData(form),b=e.submitter,err=$('#form-error');err.textContent='';
     const from=String(fd.get('from')||''),to=String(fd.get('to')||'');
-    const products=String(fd.get('products')||'');
-    const pol={situation:p.situation,action:p.action,mode:fd.get('mode'),scope:{product_ids:products?products.split(','):[],kinds:fd.get('kind')?[fd.get('kind')]:[]},
+    const chosen=fd.getAll('product').map(String);
+    if(!chosen.length){err.textContent='Marque pelo menos um produto.';return;}
+    const pol={situation:p.situation,action:p.action,mode:fd.get('mode'),scope:{product_ids:f.allow_all&&chosen.length===f.products.length?[]:chosen,kinds:fd.get('kind')?[fd.get('kind')]:[]},
       conditions:{max_per_demand:Number(fd.get('max_per_demand'))||0,max_per_day:Number(fd.get('max_per_day'))||0,min_confidence:String(fd.get('min_confidence')||''),
         only_between:from||to?{from,to}:null,max_n:Number(fd.get('max_n'))||0,max_total_cycles:Number(fd.get('max_total_cycles'))||0,
         only_if_limit_below_product:fd.get('only_if_limit_below_product')==='on',templates:fd.getAll('template').map(String)},note:String(fd.get('note')||'')};
     if(b)b.disabled=true;
     try{
-      const r=await send(edit?'/policies/'+encodeURIComponent(p.id):'/policies',{policy:pol,origin:f.origin,coordination_id:f.apply_now||'',apply_now:b?.value==='apply'},edit?'PUT':'POST');
+      const r=await send(edit?'/policies/'+encodeURIComponent(p.id):'/policies',{policy:pol,origin:f.origin,coordination_id:f.apply_now||'',apply_now:b?.value==='apply',never_action:f.never&&fd.get('never_action')==='on'?f.never.action:''},edit?'PUT':'POST');
       modal.close();toast(r.message);await done();
     }catch(x){err.textContent=x.message}finally{if(b)b.disabled=false}
   };
@@ -4180,7 +4317,7 @@ setInterval(tick,1000);
 window.addEventListener('hashchange',()=>{if(ask.open)ask.close();if(!tabRoute()&&!listRoute())refresh();});
 // The page of a demand is not refreshed on a timer (see watch): it would redraw under the reader.
 // Neither is a page under a dialog: the board and the list would move the control it goes back to.
-setInterval(()=>{if(!modal.open&&!ask.open&&!refreshBusy&&!watching()&&state.user&&!state.user.must_change&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refresh()},5000);
+setInterval(()=>{if(!modal.open&&!ask.open&&!moreOpen()&&!refreshBusy&&!watching()&&state.user&&!state.user.must_change&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refresh()},5000);
 (async()=>{try{state.user=await request('/me');await refresh()}catch{loginView()}})();
 // The service worker of the notifications (web/sw.js) only where push can work: in a secure context
 // (HTTPS, or the controller on this machine). A notification opened while the panel is open brings

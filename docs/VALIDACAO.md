@@ -1175,7 +1175,26 @@ visual aprovada).
 | O pedido da coordenação leva a pasta das telas da análise que as produziu; sem proposta visual, nenhuma pasta | ok, por teste |
 | O executor copia as telas e o manifesto para a coordenação e recusa rodar sem a pasta; o prompt lista as telas com caminhos de Linux, também em produto Windows | ok, por teste |
 
-Não validado: a análise dessas duas paradas com harness real, depois da correção.
+Em produção, no mesmo dia: as duas paradas foram analisadas de novo depois da correção e
+responderam, sem o erro. Os agentes receberam as telas e não as abriram (as paradas eram de
+verificação, não de tela).
+
+
+## Decidir a recomendação na tela Coordenador (2026-12-12, decisão 52)
+
+| Verificação | Resultado |
+|---|---|
+| `go vet ./...`, `go build ./cmd/praxis`, `go test ./...` em Linux (golang:1.26) e `node --check web/app.js` | ok |
+| Aceitar aplica uma recomendação de julgamento no nome e com a permissão de quem clica, exige a coordenação lida e registra "seguiu"; "Aplicar recomendação" continua só para a classe segura | ok, por teste |
+| Aceitar "provar no commit de destino" pede a prova no nome da pessoa, não registra decisão e não pede duas vezes; a linha diz quem pediu e o estado da prova | ok, por teste |
+| Rejeitar aceita como sugestão só outra ação do mesmo tipo de parada; grava a sugestão no resultado e no histórico; a parada continua aberta | ok, por teste |
+| A linha de `recent` só traz `menu` com o coordenador ligado e a parada à espera de uma pessoa; some depois da decisão | ok, por teste |
+| O formulário da autorização para a ação sugerida (`action`, `mode`) e a gravação da segunda regra, de modo "Nunca", com o mesmo escopo e observação | ok, por teste |
+| O prompt da coordenação manda seguir as autorizações em vigor | ok, por teste |
+| Chromium contra um controlador de teste com 3 produtos e 13 paradas de exemplo: o menu inteiro dentro da janela (meio da lista, última linha, 1440 e 390 px); os quatro itens até o fim; "Selecionar todos os produtos" grava a autorização para todo produto; "Agora não" não grava nada; sem produto marcado é recusado; nenhum erro no console | ok |
+
+Não validado: com harness real, se o coordenador passa a recomendar o que uma autorização de modo
+"Perguntar" diz; a tela com os dados de produção.
 
 
 ## O que depende do cadastro real
