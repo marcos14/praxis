@@ -29,6 +29,12 @@ type Settings struct {
 	CoordinatorPerHour int `json:"coordinator_per_hour"`
 	// CoordinatorMinutes is the deadline of one coordination, from the stop.
 	CoordinatorMinutes int `json:"coordinator_minutes"`
+	// The ceilings of the actions the coordinator takes by itself under an authorization (phase 2,
+	// docs/COORDENADOR.md 9.6), above the conditions of each one: per demand, in all its life, and per
+	// day of the zone in the installation. Zero, as in the settings saved before they existed: the
+	// defaults.
+	CoordinatorActionsPerDemand int `json:"coordinator_actions_per_demand,omitempty"`
+	CoordinatorActionsPerDay    int `json:"coordinator_actions_per_day,omitempty"`
 	// Ladder are the times of the rungs of the questions of the products that set none
 	// (question.go). Nil, as in the settings saved before it existed: DefaultLadder. A save that
 	// does not send it keeps the saved one.
@@ -121,11 +127,13 @@ func (s Settings) Validate() error {
 	return s.validCoordinator()
 }
 
-// Modes of the coordinator. Off is also the empty mode of settings saved before it existed.
-// The mode in which it acts by itself (auto) comes in phase 2 and is refused until then.
+// Modes of the coordinator. Off is also the empty mode of settings saved before it existed. In
+// auto it diagnoses as in shadow and acts by itself only where an authorization allows (policy.go):
+// without one, auto is shadow.
 const (
 	CoordinatorOff    = "off"
 	CoordinatorShadow = "shadow"
+	CoordinatorAuto   = "auto"
 )
 
 // Default ceilings of the coordinator (docs/COORDENADOR.md 7.2).
@@ -133,14 +141,20 @@ const (
 	DefaultCoordinatorPerDemand = 10
 	DefaultCoordinatorPerHour   = 30
 	DefaultCoordinatorMinutes   = 10
+	// Of the actions by itself (docs/COORDENADOR.md 9.6).
+	DefaultCoordinatorActionsPerDemand = 5
+	DefaultCoordinatorActionsPerDay    = 50
 )
 
 func (s Settings) validCoordinator() error {
-	if s.CoordinatorMode == "auto" {
-		return errors.New("modo do coordenador: os valores aceitos são off (desligado) e shadow (modo sombra)")
+	if s.CoordinatorMode != "" && s.CoordinatorMode != CoordinatorOff && s.CoordinatorMode != CoordinatorShadow && s.CoordinatorMode != CoordinatorAuto {
+		return errors.New("modo do coordenador: use off, shadow ou auto")
 	}
-	if s.CoordinatorMode != "" && s.CoordinatorMode != CoordinatorOff && s.CoordinatorMode != CoordinatorShadow {
-		return errors.New("modo do coordenador: use off ou shadow")
+	if s.CoordinatorActionsPerDemand < 0 || s.CoordinatorActionsPerDemand > 20 {
+		return errors.New("ações do coordenador por demanda: informe de 1 a 20")
+	}
+	if s.CoordinatorActionsPerDay < 0 || s.CoordinatorActionsPerDay > 1000 {
+		return errors.New("ações do coordenador por dia: informe de 1 a 1000")
 	}
 	if s.CoordinatorPerDemand < 0 || s.CoordinatorPerDemand > 100 {
 		return errors.New("coordenações por demanda por dia: informe de 1 a 100")
@@ -195,8 +209,27 @@ func (s Settings) ChatLimits() ChatLimits {
 		HistoryKiB: pick(s.ChatHistoryKiB, DefaultChatHistoryKiB), RetentionDays: pick(s.ChatRetentionDays, DefaultChatRetentionDays)}
 }
 
-// Shadow reports whether the coordinator diagnoses the stops (it only recommends).
-func (s Settings) Shadow() bool { return s.CoordinatorMode == CoordinatorShadow }
+// Shadow reports whether the coordinator diagnoses the stops: in shadow it only recommends, in auto
+// it also acts where an authorization allows.
+func (s Settings) Shadow() bool {
+	return s.CoordinatorMode == CoordinatorShadow || s.CoordinatorMode == CoordinatorAuto
+}
+
+// Auto reports whether the coordinator may act by itself under an authorization.
+func (s Settings) Auto() bool { return s.CoordinatorMode == CoordinatorAuto }
+
+// CoordinatorActionCeilings are the ceilings of the actions by itself in force: per demand and per
+// day of the installation, each its default when not set.
+func (s Settings) CoordinatorActionCeilings() (perDemand, perDay int) {
+	perDemand, perDay = s.CoordinatorActionsPerDemand, s.CoordinatorActionsPerDay
+	if perDemand < 1 {
+		perDemand = DefaultCoordinatorActionsPerDemand
+	}
+	if perDay < 1 {
+		perDay = DefaultCoordinatorActionsPerDay
+	}
+	return
+}
 
 // Mode is the mode of the coordinator in force: off when not set.
 func (s Settings) Mode() string {

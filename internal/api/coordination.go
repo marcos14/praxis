@@ -52,9 +52,15 @@ type coordinationView struct {
 	Permission string `json:"permission,omitempty"`
 	// Mark tells the decision of the stop which option is the recommended one (judgment): act is
 	// the decision of the panel (cycles, guide, decide_preexisting), with its parameters.
-	Mark         *coordinationMark    `json:"mark,omitempty"`
-	Alternatives []coordinationAlt    `json:"alternatives,omitempty"`
-	Outcome      string               `json:"outcome,omitempty"`
+	Mark         *coordinationMark `json:"mark,omitempty"`
+	Alternatives []coordinationAlt `json:"alternatives,omitempty"`
+	Outcome      string            `json:"outcome,omitempty"`
+	// Phase 2 (policy.go). Authorizable: the recommendation may become an authorization ("Sempre
+	// nesta situação", for who may save one: the page says it in authorize). Autonomy says what the
+	// coordinator did, or will do, by itself, or why it did not.
+	Authorizable bool                 `json:"authorizable,omitempty"`
+	Autonomy     string               `json:"autonomy,omitempty"`
+	AutonomyTone string               `json:"autonomy_tone,omitempty"`
 	Doc          core.CoordinationDoc `json:"-"`
 }
 type coordinationMark struct {
@@ -165,7 +171,25 @@ func (s *Server) coordinationView(c core.CoordinationDoc, d core.Demand) coordin
 		if a.RootCause.Kind != "unknown" {
 			v.Title = "Diagnóstico do coordenador"
 		}
+		var never core.Policy
+		if c.Suppressed != "" && s.Store.Get(core.PolicyKind, c.Suppressed, &never) == nil {
+			v.Title = "Diagnóstico do coordenador"
+			v.Note = fmt.Sprintf("Sem recomendação: a autorização de %s diz para não recomendar %s nesta situação. A decisão é sua.", never.AuthorizedBy, core.PlainAction(never.Action))
+		}
 		return v
+	}
+	v.Authorizable, _ = core.PolicyAccepts(c.Situation, rec.Action)
+	if au := c.Autonomy; au != nil {
+		var p core.Policy
+		s.Store.Get(core.PolicyKind, au.PolicyID, &p)
+		switch au.Status {
+		case core.AutonomyPending:
+			v.Autonomy, v.AutonomyTone = "O coordenador vai aplicar sozinho, com autorização de "+p.AuthorizedBy+".", "auto"
+		case core.AutonomyActed:
+			v.Autonomy, v.AutonomyTone = "O coordenador aplicou sozinho, com autorização de "+p.AuthorizedBy+".", "auto"
+		case core.AutonomySkipped:
+			v.Autonomy, v.AutonomyTone = "O coordenador não aplicou sozinho: "+strings.TrimSuffix(au.Reason, ".")+". A recomendação espera você.", "human"
+		}
 	}
 	v.Title = "Diagnóstico do coordenador"
 	v.Risk, v.Why, v.Expected, v.RiskText = core.RiskOf(rec.Action), a.Recommendation.Why, a.Recommendation.Expected, a.Recommendation.Risk
@@ -183,8 +207,20 @@ func (s *Server) coordinationView(c core.CoordinationDoc, d core.Demand) coordin
 		case o.Declined:
 			v.Outcome = o.DecidedBy + " não aplicou a recomendação."
 		}
+		if o.Never != "" {
+			v.Outcome += " E pediu para o coordenador nunca recomendar isto nesta situação."
+		}
 	}
 	return v
+}
+
+// authorizedBy is who saved the authorization id ("" when it is gone).
+func (s *Server) authorizedBy(id string) string {
+	var p core.Policy
+	if id == "" || s.Store.Get(core.PolicyKind, id, &p) != nil {
+		return ""
+	}
+	return p.AuthorizedBy
 }
 
 // demandCoordination: GET /demands/{id}/coordination, the coordination of the stop of now (null
@@ -242,15 +278,38 @@ func (s *Server) declineRecommendation(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Coordination string `json:"coordination_id"`
 		Reason       string `json:"reason"`
+		// Never: "Nunca recomendar isto nesta situação", an authorization of mode never in the
+		// product of the demand, for who may save one (policy.go).
+		Never bool `json:"never"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	if err := s.Engine.DeclineRecommendation(r.PathValue("id"), in.Coordination, in.Reason, actor(r)); err != nil {
+	id := r.PathValue("id")
+	if in.Never {
+		var d core.Demand
+		if s.Store.Get("demand", id, &d) != nil {
+			problem(w, 404, errNoDemand)
+			return
+		}
+		if !s.rightsOf(r).onProduct(d.ProductID) {
+			problem(w, 403, errPolicyForbidden)
+			return
+		}
+	}
+	if err := s.Engine.DeclineRecommendation(id, in.Coordination, in.Reason, actor(r)); err != nil {
 		coordinationProblem(w, err)
 		return
 	}
-	respond(w, 200, map[string]bool{"ok": true})
+	out := map[string]any{"ok": true}
+	if in.Never {
+		if _, err := s.Engine.NeverRecommend(id, in.Coordination, who(r).Name, ownerOf(r)); err != nil {
+			out["message"] = "Recusa registrada, mas a autorização para não recomendar não foi salva: " + lowerFirst(err.Error())
+		} else {
+			out["message"] = "Recusa registrada. O coordenador não recomenda mais isto nesta situação, neste produto; a autorização está em Coordenador, Autorizações."
+		}
+	}
+	respond(w, 200, out)
 }
 
 func coordinationProblem(w http.ResponseWriter, err error) {
@@ -300,6 +359,7 @@ type coordinatorRecent struct {
 	Risk           string `json:"risk"`
 	Decided        string `json:"decided"`
 	Agreed         *bool  `json:"agreed,omitempty"`
+	Auto           bool   `json:"auto,omitempty"` // the coordinator applied it by itself
 	CreatedAt      string `json:"created_at"`
 }
 type coordinatorAgreement struct {
@@ -307,9 +367,11 @@ type coordinatorAgreement struct {
 	Cases     int    `json:"cases"`
 	Agreed    int    `json:"agreed"`
 	Percent   int    `json:"percent"`
-	// Enough: 20 cases or more with 90% or more (the criterion of the plan to let the coordinator
-	// act by itself in a later phase); only information here.
+	// Enough: 20 cases or more with 90% or more (the criterion of the plan to authorize the
+	// coordinator to act by itself); only information here.
 	Enough bool `json:"enough"`
+	// Auto: the stops the coordinator resolved by itself under an authorization, out of Cases.
+	Auto int `json:"auto"`
 }
 type coordinatorIssue struct {
 	Issue   string              `json:"issue"`
@@ -336,6 +398,19 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 	set := engine.LoadSettings(s.Store, s.Defaults)
 	perDemand, perHour, minutes := set.CoordinatorCeilings()
 	out := map[string]any{"mode": set.Mode(), "per_demand": perDemand, "per_hour": perHour, "minutes": minutes, "ready": s.Engine.CoordinatorReady()}
+	// Phase 2: the ceilings of the actions by itself, the modes in words and how many authorizations
+	// act by itself now (the confirmation of "Age com autorização" says it).
+	out["actions_per_demand"], out["actions_per_day"] = set.CoordinatorActionCeilings()
+	out["modes"] = modeWords()
+	acting := 0
+	if list, err := s.Engine.Policies(); err == nil {
+		for _, p := range list {
+			if p.Acts() && p.Active() {
+				acting++
+			}
+		}
+	}
+	out["policies_acting"] = acting
 	// The ladder of the installation (the products that set none) and the notifications on the
 	// devices: what is saved, and the defaults of the plan that an empty field keeps.
 	out["ladder"], out["ladder_default"] = set.Ladder, core.DefaultLadder
@@ -383,9 +458,31 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 				a = &coordinatorAgreement{Situation: core.SituationNames[c.Situation]}
 				bySit[c.Situation] = a
 			}
-			a.Cases++
-			if *o.Agreed {
-				a.Agreed++
+			// What the coordinator did by itself is apart: the agreement measures the people.
+			if o.AppliedByPolicy != "" {
+				a.Auto++
+			} else {
+				a.Cases++
+				if *o.Agreed {
+					a.Agreed++
+				}
+			}
+		}
+		if c.Loop && c.CreatedAt >= since {
+			issue := "A mesma situação (" + strings.ToLower(core.SituationNames[c.Situation]) + ") se repetiu 3 vezes no mesmo commit da demanda; o coordenador parou de agir sozinho nela."
+			key := strings.ToLower(issue)
+			g := issues[key]
+			if g == nil {
+				g = &coordinatorIssue{Issue: issue, Demands: []coordinatorDemand{}, Last: c.CreatedAt}
+				issues[key] = g
+			}
+			g.Count++
+			seen := false
+			for _, x := range g.Demands {
+				seen = seen || x.ID == d.ID
+			}
+			if !seen && d.ID != "" {
+				g.Demands = append(g.Demands, coordinatorDemand{ID: d.ID, Title: d.Title, Ref: d.Ref})
 			}
 		}
 		if issue := strings.TrimSpace(c.Answer.PlatformIssue); issue != "" && c.CreatedAt >= since {
@@ -407,7 +504,9 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 	}
 	agreement := []coordinatorAgreement{}
 	for _, a := range bySit {
-		a.Percent = a.Agreed * 100 / a.Cases
+		if a.Cases > 0 {
+			a.Percent = a.Agreed * 100 / a.Cases
+		}
 		a.Enough = a.Cases >= 20 && a.Agreed*100 >= 90*a.Cases
 		agreement = append(agreement, *a)
 	}
@@ -463,6 +562,9 @@ func (s *Server) recentRow(c core.CoordinationDoc, d core.Demand) coordinatorRec
 		row.Agreed = o.Agreed
 		what := decidedNames[o.Action.Action]
 		switch {
+		case o.AppliedByPolicy != "":
+			row.Decided = "Coordenador, com autorização de " + s.authorizedBy(o.AppliedByPolicy) + ", aplicou sozinho: " + what
+			row.Auto = true
 		case o.Declined && o.Action.Action == "":
 			row.Decided = o.DecidedBy + " não aplicou"
 			if o.Reason != "" {
@@ -481,14 +583,17 @@ func (s *Server) recentRow(c core.CoordinationDoc, d core.Demand) coordinatorRec
 	return row
 }
 
-// saveCoordinator: PUT /coordinator changes the mode (off or shadow; the automatic one is of a
-// later phase) and the ceilings. The other limits are kept as they are.
+// saveCoordinator: PUT /coordinator changes the mode (off, shadow or auto: auto acts only under an
+// authorization, engine/policy.go) and the ceilings. The other limits are kept as they are.
 func (s *Server) saveCoordinator(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Mode      string `json:"mode"`
 		PerDemand int    `json:"per_demand"`
 		PerHour   int    `json:"per_hour"`
 		Minutes   int    `json:"minutes"`
+		// The ceilings of the actions by itself (phase 2); zero keeps the saved ones.
+		ActionsPerDemand int `json:"actions_per_demand"`
+		ActionsPerDay    int `json:"actions_per_day"`
 		// The ladder of the installation: sent, it replaces the saved one; ladder_default goes back to
 		// the times of the plan. Neither: the saved one stays.
 		Ladder        *core.Ladder `json:"ladder"`
@@ -534,8 +639,14 @@ func (s *Server) saveCoordinator(w http.ResponseWriter, r *http.Request) {
 	if in.Minutes != 0 {
 		set.CoordinatorMinutes = in.Minutes
 	}
+	if in.ActionsPerDemand != 0 {
+		set.CoordinatorActionsPerDemand = in.ActionsPerDemand
+	}
+	if in.ActionsPerDay != 0 {
+		set.CoordinatorActionsPerDay = in.ActionsPerDay
+	}
 	if set.CoordinatorMode == "" {
-		problem(w, 400, errors.New("modo do coordenador: use off ou shadow"))
+		problem(w, 400, errors.New("modo do coordenador: use off, shadow ou auto"))
 		return
 	}
 	if err := set.Validate(); err != nil {
@@ -547,17 +658,18 @@ func (s *Server) saveCoordinator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	perDemand, perHour, minutes := set.CoordinatorCeilings()
-	mode := map[string]string{core.CoordinatorOff: "desligado", core.CoordinatorShadow: "modo sombra"}[set.Mode()]
-	msg := fmt.Sprintf("%s · coordenador %s, até %d coordenação(ões) por demanda por dia e %d por hora, prazo de %d min; avisos no aparelho: no máximo 1 a cada %d min por pessoa, resumo da manhã às %s", who(r).Name, mode, perDemand, perHour, minutes, int(set.PushInterval()/time.Minute), set.Morning())
+	mode := map[string]string{core.CoordinatorOff: "desligado", core.CoordinatorShadow: "só recomenda", core.CoordinatorAuto: "age com autorização"}[set.Mode()]
+	perAct, perDay := set.CoordinatorActionCeilings()
+	msg := fmt.Sprintf("%s · coordenador %s, até %d coordenação(ões) por demanda por dia e %d por hora, prazo de %d min, até %d ação(ões) sozinho por demanda e %d por dia; avisos no aparelho: no máximo 1 a cada %d min por pessoa, resumo da manhã às %s", who(r).Name, mode, perDemand, perHour, minutes, perAct, perDay, int(set.PushInterval()/time.Minute), set.Morning())
 	if in.Chat != nil {
 		l := set.ChatLimits()
 		msg += fmt.Sprintf("; conversa: até %d perguntas por pessoa e %d na instalação por hora, prazo de %d min, histórico de %d KiB, guardada por %d dias", l.PerUser, l.PerHour, l.Minutes, l.HistoryKiB, l.RetentionDays)
 	}
 	if core.JSON(set.Ladder) != ladderBefore {
-		msg += "; escada padrão " + map[bool]string{true: "voltou aos tempos do plano", false: "alterada"}[set.Ladder == nil]
+		msg += "; escada padrão " + map[bool]string{true: "voltou aos tempos padrão", false: "alterada"}[set.Ladder == nil]
 	}
 	s.Store.Event("", "settings_saved", msg)
-	respond(w, 200, map[string]any{"mode": set.Mode(), "per_demand": perDemand, "per_hour": perHour, "minutes": minutes, "ladder": set.Ladder, "push_every": int(set.PushInterval() / time.Minute), "push_morning": set.Morning(), "chat": chatSettingsOf(set)})
+	respond(w, 200, map[string]any{"mode": set.Mode(), "per_demand": perDemand, "per_hour": perHour, "minutes": minutes, "actions_per_demand": perAct, "actions_per_day": perDay, "ladder": set.Ladder, "push_every": int(set.PushInterval() / time.Minute), "push_morning": set.Morning(), "chat": chatSettingsOf(set)})
 }
 
 // keepCoordinator keeps in settings saved by PUT /settings what only PUT /coordinator changes:
@@ -572,6 +684,12 @@ func keepCoordinator(in *core.Settings, saved core.Settings) {
 	}
 	if in.CoordinatorMinutes == 0 {
 		in.CoordinatorMinutes = saved.CoordinatorMinutes
+	}
+	if in.CoordinatorActionsPerDemand == 0 {
+		in.CoordinatorActionsPerDemand = saved.CoordinatorActionsPerDemand
+	}
+	if in.CoordinatorActionsPerDay == 0 {
+		in.CoordinatorActionsPerDay = saved.CoordinatorActionsPerDay
 	}
 	// The notifications on the devices are set on the screen "Coordenador" too.
 	if in.PushEvery == 0 {

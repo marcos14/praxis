@@ -600,14 +600,20 @@ func (e *Engine) answered(qid string, actor Actor, act core.CoordAction) {
 	}
 	way := map[string]string{core.ViaNotification: " pela notificação", core.ViaChat: " pelo chat"}[via]
 	msg := fmt.Sprintf("%s respondeu%s em %s.", actor.Name, way, core.Elapsed(elapsed))
-	if holder.UserID != "" && holder.UserID != actor.UserID {
+	closed := fmt.Sprintf("Respondida por %s às %s.", actor.Name, core.InZone(now).Format("15:04"))
+	switch {
+	case actor.Kind == ActorCoordinator:
+		// The coordinator resolved it under an authorization: nobody answered (phase 2).
+		msg = fmt.Sprintf("Resolvida pelo coordenador, com autorização de %s, %s depois da parada.", actor.AuthorizedBy, core.Elapsed(elapsed))
+		closed = fmt.Sprintf("Resolvida pelo coordenador, com autorização de %s, às %s.", actor.AuthorizedBy, core.InZone(now).Format("15:04"))
+	case holder.UserID != "" && holder.UserID != actor.UserID:
 		msg = fmt.Sprintf("%s respondeu%s no lugar de %s, %s depois.", actor.Name, way, holder.Name, core.Elapsed(elapsed))
 	}
 	if eid, err := e.Store.EventID(q.DemandID, "question_answered", msg); err == nil {
 		e.Store.MarkEvents(q.DemandID, eid-1, []string{"question_answered"}, actor.Name, via)
 	}
 	p := e.currentProduct(d)
-	e.pushClosed(q, d, p, fmt.Sprintf("Respondida por %s às %s.", actor.Name, core.InZone(now).Format("15:04")))
+	e.pushClosed(q, d, p, closed)
 }
 
 // questionEvent writes an event of the ladder of a question.

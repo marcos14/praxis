@@ -60,7 +60,7 @@ CONTEXTO (input/dossie): a conversa é sobre a demanda %s (%s, %s).
 - execucoes.jsonl: uma linha por execução, com o parecer completo e as verificações.
 - runs/<id>/log.txt e runs/<id>/atividade.jsonl: o fim do log e da atividade das últimas execuções.
 - paradas.json: cada parada, a situação, quanto durou e o que a destravou.
-- contas.json, fila.json, produto.json e politicas.json: contas, fila, cadastro do produto e autorizações (vazio nesta fase).
+- contas.json, fila.json, produto.json e politicas.json: contas, fila, cadastro do produto e as autorizações ativas do coordenador, em palavras (o que ele pode aplicar sozinho, com que limites, e o que não deve recomendar).
 - input/change.patch: a mudança da demanda em relação à branch de destino (limitada).
 `, d.ID, d.Title, d.Product.Name)
 		if len(t.Sources) > 0 {
@@ -80,7 +80,7 @@ CONTEXTO (input/dossie): a conversa é geral, sobre o quadro.
 - contas.json: as contas de agente, os papéis, quem está em pausa, em quarentena ou trabalhando.
 - fila.json: as demandas na fila e em execução, e os recursos compartilhados em uso.
 - paradas.json: as paradas dos últimos 7 dias, de todas as demandas.
-- politicas.json: as autorizações do coordenador (vazio nesta fase).
+- politicas.json: as autorizações ativas do coordenador, em palavras: o que ele pode aplicar sozinho, com que limites, e o que não deve recomendar.
 `
 	}
 	if len(t.Mentions) > 0 {

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/marcos14/praxis/internal/core"
-	"github.com/marcos14/praxis/internal/notify"
 	"github.com/marcos14/praxis/internal/runner"
 	"github.com/marcos14/praxis/internal/security"
 	"github.com/marcos14/praxis/internal/store"
@@ -89,7 +88,7 @@ func (e *Engine) coordinate(d core.Demand, eventKind, noticeKind, reason string,
 		e.closeCoordination(&c, core.CoordSuperseded, "")
 	}
 	c := core.CoordinationDoc{ID: core.ID(), DemandID: d.ID, StopEventID: eventID, StopKind: eventKind, Situation: sit, Pending: pending,
-		Status: core.CoordQueued, CreatedAt: core.Now()}
+		CandidateSHA: d.CandidateSHA, Status: core.CoordQueued, CreatedAt: core.Now()}
 	// Without a notice kind the stop is a question (questions.go): its ladder sends the notice.
 	if noticeKind != "" {
 		c.Notice = &core.HeldNotice{Kind: noticeKind, Reason: reason}
@@ -257,7 +256,11 @@ func (e *Engine) coordTick(ctx context.Context, agents []core.Agent) {
 			defer e.wg.Done()
 			defer cancel()
 			answer, err := e.runCoordination(runCtx, c, d, a, minutes)
-			e.finishCoordination(ctx, runCtx, c.ID, a, answer, err, minutes)
+			if e.finishCoordination(ctx, runCtx, c.ID, a, answer, err, minutes) {
+				// An authorization allows the recommendation: it runs now, out of the engine lock,
+				// checked again inside the decision lock of the demand (policy.go).
+				e.actByPolicy(ctx, c.ID)
+			}
 		}(c, d, agent)
 	}
 }
@@ -409,42 +412,53 @@ func (e *Engine) coordinationSources(ctx context.Context, d core.Demand) []runne
 
 // finishCoordination records the end of a coordination: its answer, or why there is none. A
 // coordination superseded meanwhile leaves its result unused. parent is the context of the
-// engine: when it is done the controller is stopping and recoverCoordinations takes over.
-func (e *Engine) finishCoordination(parent, ctx context.Context, id string, a core.Agent, answer *core.CoordinationAnswer, err error, minutes int) {
+// engine: when it is done the controller is stopping and recoverCoordinations takes over. It
+// reports whether an authorization allows the coordinator to take the recommendation by itself
+// (autonomy): the caller then runs it (actByPolicy) once the locks are released, and the notice and
+// the push of the stop wait for it.
+func (e *Engine) finishCoordination(parent, ctx context.Context, id string, a core.Agent, answer *core.CoordinationAnswer, err error, minutes int) (act bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	defer delete(e.active, id)
 
 	if parent.Err() != nil {
-		return
+		return false
 	}
 	e.coordMu.Lock()
 	defer e.coordMu.Unlock()
 	var c core.CoordinationDoc
 	if e.Store.Get(core.CoordinationKind, id, &c) != nil || c.Status != core.CoordRunning {
-		return
+		return false
 	}
 	var d core.Demand
 	e.Store.Get("demand", c.DemandID, &d)
 	switch {
 	case err == nil:
 		c.Status, c.Answer, c.Findings, c.FinishedAt, c.Error = core.CoordDone, answer, answer.Findings, core.Now(), ""
+		// Phase 2: the authorizations of mode never take the recommendation out, and one that
+		// allows it makes the action pending (policy.go).
+		act = e.autonomy(&c, d)
 		// The sentence is kept as it was at the stop: applying the limits changes what it would say.
 		c.Text = e.recommendation(c, d)
-		line := ""
-		if r := c.Text; r != "" {
-			line = "Recomendação do coordenador: " + lowerFirst(r)
-			if why := notify.Plain(answer.Recommendation.Why); why != "" {
-				line += ". Motivo: " + notify.Clip(why, 300)
-			}
+		line := noticeLine(c)
+		if !act {
+			e.releaseNotice(&c, d, line)
 		}
-		e.releaseNotice(&c, d, line)
 		if err := e.Store.Put(core.CoordinationKind, c.ID, c); err != nil {
 			slog.Error("persistência de coordenação", "id", c.ID, "erro", err)
+			return false
 		}
-		e.Store.Event(c.DemandID, "coordination", coordinationMessage(c, c.Text))
-		// The question of the stop, when there is one, gets the recommendation (questions.go).
-		e.questionCoordinated(c, line)
+		e.Store.Event(c.DemandID, "coordination", e.coordinationMessage(c, c.Text))
+		if c.Loop && e.repeats(c) == loopRepeats {
+			e.Store.Event(c.DemandID, "coordination_loop", fmt.Sprintf("A mesma situação se repetiu %d vezes no mesmo commit da demanda. O coordenador não age mais sozinho nesta demanda até o código mudar; uma pessoa precisa olhar. Fica registrado como problema da plataforma.", loopRepeats))
+		}
+		if c.Autonomy != nil && c.Autonomy.Status == core.AutonomySkipped {
+			e.Store.Event(c.DemandID, "autonomy_skipped", skippedMessage(c.Autonomy.Reason))
+		}
+		if !act {
+			// The question of the stop, when there is one, gets the recommendation (questions.go).
+			e.questionCoordinated(c, line)
+		}
 	case credentialRefused(err) && ctx.Err() == nil:
 		// The account leaves the draw until a person renews it; the coordination waits for another.
 		reason, _ := credentialInvalid(security.Redact(err.Error()))
@@ -472,6 +486,7 @@ func (e *Engine) finishCoordination(parent, ctx context.Context, id string, a co
 		e.releaseNotice(&c, d, "")
 		e.failCoordination(&c, strings.TrimSuffix(reason, "."))
 	}
+	return act
 }
 
 // recommendation is the recommendation of a coordination in one sentence; empty in a situation of
@@ -480,7 +495,7 @@ func (e *Engine) recommendation(c core.CoordinationDoc, d core.Demand) string {
 	if c.Text != "" {
 		return c.Text
 	}
-	if c.Answer == nil || c.Situation.HumanOnly() {
+	if c.Answer == nil || c.Situation.HumanOnly() || c.Suppressed != "" {
 		return ""
 	}
 	var limits []string
@@ -500,15 +515,19 @@ func (e *Engine) RecommendationOf(c core.CoordinationDoc, d core.Demand) string 
 }
 
 // coordinationMessage is the event of a coordination that answered.
-func coordinationMessage(c core.CoordinationDoc, rec string) string {
+func (e *Engine) coordinationMessage(c core.CoordinationDoc, rec string) string {
 	a := c.Answer
 	if c.Situation.HumanOnly() {
 		return "Resumo do coordenador: " + a.Diagnosis
 	}
 	msg := "Coordenador: " + strings.TrimRight(a.Diagnosis, ".") + "."
-	if rec != "" {
+	var never core.Policy
+	switch {
+	case rec != "":
 		msg += " Recomendação: " + lowerFirst(rec) + "."
-	} else {
+	case c.Suppressed != "" && e.Store.Get(core.PolicyKind, c.Suppressed, &never) == nil:
+		msg += fmt.Sprintf(" Sem recomendação: a autorização de %s diz para não recomendar %s nesta situação. A decisão fica com quem decide.", never.AuthorizedBy, core.PlainAction(never.Action))
+	default:
 		msg += " Sem recomendação: a decisão fica com quem decide."
 	}
 	return msg + " " + core.ConfidenceNames[a.Confidence] + "."
@@ -517,6 +536,8 @@ func coordinationMessage(c core.CoordinationDoc, rec string) string {
 // recoverCoordinations, at the start, leaves no coordination running: the ones the restart cut go
 // back to the queue while their deadline lasts and fail after it.
 func (e *Engine) recoverCoordinations() error {
+	// An action an authorization allowed before the restart is not taken after it (policy.go).
+	e.recoverAutonomy()
 	list, err := e.Store.Coordinations("", core.CoordRunning)
 	if err != nil {
 		return err

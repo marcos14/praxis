@@ -33,6 +33,9 @@ type active struct {
 	coordination bool
 	// chat: the work is a turn of the chat (chat.go), keyed by the id of the message of the turn.
 	chat bool
+	// proof: the work is the proof of a preexisting problem at the target commit (proof.go), keyed by
+	// the id of its document; no agent.
+	proof bool
 	// resources are the shared resources the stage holds while it runs (core.ResourceKey).
 	resources []string
 	cancel    context.CancelFunc
@@ -90,6 +93,10 @@ type Engine struct {
 	// Coordination of the stops (coordinator.go). coordMu guards the read-modify-write of the
 	// documents of the coordinations; it is taken after mu, never before it.
 	coordMu sync.Mutex
+	// policyMu guards the authorizations (policy.go): their saves and revocations, and the check of
+	// one with the action it allows. It is taken inside the decision lock of a demand and before mu;
+	// never while mu is held.
+	policyMu sync.Mutex
 
 	// Questions of the stops of the products with an owner (questions.go). Push delivers a question
 	// to the devices of a person; nil, the panel is the only way. questionMu guards the documents of
@@ -174,7 +181,7 @@ func (e *Engine) Live() (map[string]string, []LiveGate) {
 	defer e.mu.Unlock()
 	demands := map[string]string{}
 	for id, a := range e.active {
-		if !a.triage && !a.coordination && !a.chat {
+		if !a.triage && !a.coordination && !a.chat && !a.proof {
 			demands[id] = a.agent
 		}
 	}
@@ -374,6 +381,10 @@ func (e *Engine) Recover(ctx context.Context) error {
 	}
 	// No coordination stays running across a restart (coordinator.go).
 	if err = e.recoverCoordinations(); err != nil {
+		return err
+	}
+	// Nor a proof of a preexisting problem (proof.go).
+	if err = e.recoverProofs(); err != nil {
 		return err
 	}
 	// No turn of the chat stays running either (chat.go).
@@ -674,6 +685,8 @@ func (e *Engine) Tick(ctx context.Context) {
 	e.triageTick(ctx, agents)
 	// The coordinations of the stops, in a place left (coordinator.go).
 	e.coordTick(ctx, agents)
+	// The proofs of preexisting problems at the target commit, in a place left (proof.go).
+	e.proofTick(ctx)
 	// The turns of the chat, in a place left (chat.go).
 	e.chatTick(ctx, agents)
 	// The notices of the triage, grouped by product (triagenotice.go).

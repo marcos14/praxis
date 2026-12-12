@@ -324,7 +324,7 @@ func TestCoordinatorSetsTheDefaultLadderAndTheNotifications(t *testing.T) {
 		t.Fatal(code, body)
 	}
 	events, _ := s.Events("", 0)
-	if e := core.JSON(events); !strings.Contains(e, "escada padrão voltou aos tempos do plano") || !strings.Contains(e, "resumo da manhã às 07:30") {
+	if e := core.JSON(events); !strings.Contains(e, "escada padrão voltou aos tempos padrão") || !strings.Contains(e, "resumo da manhã às 07:30") {
 		t.Fatal(e)
 	}
 }

@@ -251,6 +251,10 @@ func preexistingSection(d core.Demand) string {
 		if it.Text != "" {
 			b += ": " + strings.Join(strings.Fields(it.Text), " ")
 		}
+		// The proof at the target commit (phase 2 of the coordinator), when one ended.
+		if p := it.Proof; p != nil && !it.ProofOpen() {
+			b += ". " + core.ProofText(p)
+		}
 	}
 	return b
 }

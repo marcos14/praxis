@@ -42,8 +42,11 @@ type Actor struct {
 	Name        string
 	Via         string
 	Permissions []string
-	// Policy names the policy a coordinator acts under (phase 2).
-	Policy string
+	// Policy names the authorization a coordinator acts under (phase 2), AuthorizedBy the person who
+	// saved it and Coordination the coordination whose recommendation it takes (policy.go).
+	Policy       string
+	AuthorizedBy string
+	Coordination string
 	// UserID is the user of the session (empty for an access key): the question of the stop
 	// records who answered and whether the ladder had reached the person (questions.go).
 	UserID string
@@ -60,6 +63,8 @@ func (a Actor) By() string {
 		return a.Name + ", pelo chat"
 	case core.ViaNotification:
 		return a.Name + ", pela notificação"
+	case core.ViaAuthorization:
+		return a.Name + ", com autorização de " + a.AuthorizedBy
 	}
 	return a.Name
 }
@@ -69,7 +74,8 @@ var (
 	ErrForbidden = errors.New("sem permissão para esta ação")
 	// ErrUnknownAction: the action is not in the catalog.
 	ErrUnknownAction = errors.New("ação fora do catálogo")
-	// ErrCoordinatorActs: in shadow mode the coordinator only recommends.
+	// ErrCoordinatorActs: the coordinator acts only under an authorization, and never on a decision
+	// of a person; otherwise it only recommends.
 	ErrCoordinatorActs = errors.New("o coordenador só recomenda: uma pessoa aplica a ação")
 )
 
@@ -79,6 +85,7 @@ var actionEvents = map[string][]string{
 	core.ActPrioritize: {"priority"}, core.ActDeprioritize: {"priority"},
 	core.ActApplyLimits: {"limits"}, core.ActMoreCycles: {"cycles"}, core.ActGuide: {"guided"},
 	core.ActDecidePreexisting: {"preexisting_decided"}, core.ActRefreshSources: {"sources"}, core.ActIncludeSource: {"source_included"},
+	core.ActProvePreexisting: {"proof_requested"},
 	core.ActMove: {"moved"}, core.ActApproveProposal: {"proposal_approved"}, core.ActReturnProposal: {"proposal_returned"},
 	core.ActAcceptRule: {"rule_accepted"}, core.ActConvertRule: {"converted"}, core.ActCreateLink: {"link_created"}, core.ActSkipLink: {"link_skipped"},
 }
@@ -98,50 +105,75 @@ func ControlAction(control string) string {
 }
 
 // Execute runs an action of the catalog as actor. A person needs the permission the route of the
-// action needs; the coordinator does not act in this phase. The errors are the ones of the
-// function of the engine that runs it, as they are.
+// action needs; the coordinator acts only under an authorization (policy.go), checked again inside
+// the decision lock right before the action, and never on a decision of a person. The errors are
+// the ones of the function of the engine that runs it, as they are.
 func (e *Engine) Execute(ctx context.Context, a Action, actor Actor) (core.Demand, error) {
 	perm, ok := core.ActionPerm[a.Kind]
 	if !ok || actionEvents[a.Kind] == nil {
 		return core.Demand{}, ErrUnknownAction
 	}
 	if actor.Kind == ActorCoordinator {
-		return core.Demand{}, ErrCoordinatorActs
-	}
-	if !core.Contains(actor.Permissions, perm) {
+		if actor.Policy == "" || actor.Coordination == "" || actor.Via != core.ViaAuthorization || core.RiskOf(a.Kind) == core.RiskHuman {
+			return core.Demand{}, ErrCoordinatorActs
+		}
+	} else if !core.Contains(actor.Permissions, perm) {
 		return core.Demand{}, ErrForbidden
 	}
 	var d core.Demand
 	err := e.Decide(a.Demand, actor, core.Decision(a.Kind, a.Demand, a.N, a.Text, a.Choices), func() error {
+		if actor.Kind != ActorCoordinator {
+			return e.run(ctx, a, actor, &d)
+		}
+		// The authorization is checked and the action taken under policyMu: a revocation waits for
+		// it, or comes first and is seen.
+		e.policyMu.Lock()
+		defer e.policyMu.Unlock()
+		c, p, err := e.authorize(a, actor)
+		if err != nil {
+			return err
+		}
+		if err = e.run(ctx, a, actor, &d); err == nil {
+			e.actedByPolicy(c, p, a)
+		}
+		return err
+	})
+	return d, err
+}
+
+// run runs action a as actor, the result in d.
+func (e *Engine) run(ctx context.Context, a Action, actor Actor, d *core.Demand) error {
+	{
 		var err error
 		by := actor.By()
 		switch a.Kind {
 		case core.ActResume, core.ActPause, core.ActCancel, core.ActPrioritize, core.ActDeprioritize:
 			if err = e.Control(a.Demand, controlActions[a.Kind], by); err == nil {
-				err = e.Store.Get("demand", a.Demand, &d)
+				err = e.Store.Get("demand", a.Demand, d)
 			}
 		case core.ActApplyLimits:
-			d, err = e.ApplyLimits(a.Demand, by)
+			*d, err = e.ApplyLimits(a.Demand, by)
 		case core.ActMoreCycles:
-			d, err = e.MoreCycles(a.Demand, a.N, a.Text, by)
+			*d, err = e.MoreCycles(a.Demand, a.N, a.Text, by)
 		case core.ActGuide:
-			d, err = e.Guide(a.Demand, a.Text, by)
+			*d, err = e.Guide(a.Demand, a.Text, by)
 		case core.ActDecidePreexisting:
-			d, err = e.DecidePreexisting(a.Demand, a.Choices, a.Text, by)
+			*d, err = e.DecidePreexisting(a.Demand, a.Choices, a.Text, by)
 		case core.ActRefreshSources:
-			d, err = e.RefreshSources(ctx, a.Demand, by)
+			*d, err = e.RefreshSources(ctx, a.Demand, by)
 		case core.ActIncludeSource:
-			d, err = e.IncludeSource(ctx, a.Demand, a.Product, by)
+			*d, err = e.IncludeSource(ctx, a.Demand, a.Product, by)
 		case core.ActMove:
-			d, err = e.Move(a.Demand, a.To, a.Text, by)
+			*d, err = e.Move(a.Demand, a.To, a.Text, by)
+		case core.ActProvePreexisting:
+			*d, err = e.RequestProof(a.Demand, a.N, by)
 		default:
 			// The decisions of a person only (proposal, rule, link) keep their own routes, which
 			// call Decide around them.
 			err = ErrUnknownAction
 		}
 		return err
-	})
-	return d, err
+	}
 }
 
 // Decide runs a decision of actor on the demand id (run) and, once it succeeded, records who
@@ -178,7 +210,8 @@ func (e *Engine) Decide(id string, actor Actor, act core.CoordAction, run func()
 	if kinds := actionEvents[act.Action]; len(kinds) > 0 && actor.Via != "" {
 		e.Store.MarkEvents(id, before, kinds, actor.Name, actor.Via)
 	}
-	if hasReady {
+	// A proof does not decide the stop: the decision is still to be taken, with it.
+	if hasReady && act.Action != core.ActProvePreexisting {
 		e.recordOutcome(ready.ID, actor, act, false, "")
 	}
 	if asked {
@@ -205,7 +238,7 @@ func (e *Engine) readyRecommendation(id, coordID string) (core.CoordinationDoc, 
 		return core.CoordinationDoc{}, err
 	}
 	c, ok := e.CurrentCoordination(d)
-	if !ok || c.Status != core.CoordDone || c.Answer == nil || c.Situation.HumanOnly() || c.Answer.Recommendation.Action.Action == core.ActNone {
+	if !ok || c.Status != core.CoordDone || !recommends(c) {
 		return c, ErrNoRecommendation
 	}
 	if coordID != "" && coordID != c.ID {
@@ -263,15 +296,18 @@ func (e *Engine) recordOutcome(id string, actor Actor, act core.CoordAction, dec
 		o = &core.CoordinationOutcome{}
 	}
 	o.DecidedBy, o.Via, o.DecidedAt = actor.Name, actor.Via, core.Now()
+	if actor.Kind == ActorCoordinator {
+		o.AppliedByPolicy = actor.Policy
+	}
 	rec := c.Answer.Recommendation.Action
-	recommends := !c.Situation.HumanOnly() && rec.Action != core.ActNone
+	rc := recommends(c)
 	if declined {
 		o.Declined, o.Reason, o.Action = true, reason, core.CoordAction{}
 		agreed := false
 		o.Agreed = &agreed
 	} else {
 		o.Action, o.Agreed = act, nil
-		if recommends {
+		if rc {
 			agreed := core.Agrees(rec, act)
 			o.Agreed = &agreed
 		}
@@ -280,7 +316,8 @@ func (e *Engine) recordOutcome(id string, actor Actor, act core.CoordAction, dec
 	if err := e.Store.Put(core.CoordinationKind, c.ID, c); err != nil {
 		return
 	}
-	if !recommends {
+	if !rc || actor.Kind == ActorCoordinator {
+		// The coordinator's own action is in its event coordinated (policy.go).
 		return
 	}
 	var d core.Demand
@@ -302,6 +339,12 @@ func (e *Engine) recordOutcome(id string, actor Actor, act core.CoordAction, dec
 	if actor.Via != "" {
 		e.Store.MarkEvents(c.DemandID, before, []string{"coordination_outcome"}, actor.Name, actor.Via)
 	}
+}
+
+// recommends reports whether a done coordination recommends an action: not in a situation of a
+// person only, not none, and not one an authorization of mode never took out.
+func recommends(c core.CoordinationDoc) bool {
+	return c.Answer != nil && !c.Situation.HumanOnly() && c.Answer.Recommendation.Action.Action != core.ActNone && c.Suppressed == ""
 }
 
 // lowerFirst is a sentence that goes on after a colon.

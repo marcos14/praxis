@@ -136,8 +136,8 @@ func (e *Engine) Dossier(ctx context.Context, id string) (Dossier, error) {
 	put("contas.json", e.dossierAccounts(agents))
 	put("fila.json", e.dossierQueue())
 	put("produto.json", dossierProduct(p))
-	// The policies of the coordinator come in phase 2.
-	put("politicas.json", []any{})
+	// The authorizations of the coordinator in force, in words (policy.go).
+	put("politicas.json", e.PolicyWords())
 
 	if e.Git != nil {
 		patch, cut, err := e.Git.Diff(ctx, d, dossierPatchMax)

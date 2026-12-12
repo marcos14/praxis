@@ -99,7 +99,7 @@ func TestValidateCoordination(t *testing.T) {
 		{"other situation", answer(SitOther, CoordAction{Action: ActResume, DemandID: "d1"}), SitStageTimeout, 0, ""},
 		{"other demand", answer(SitStageTimeout, CoordAction{Action: ActResume, DemandID: "d2"}), SitStageTimeout, 0, ""},
 		{"action out of the situation", answer(SitStageTimeout, CoordAction{Action: ActMoreCycles, DemandID: "d1", N: 1, Text: "x"}), SitStageTimeout, 0, ""},
-		{"prove is of phase 2", answer(SitPreexisting, CoordAction{Action: ActProvePreexisting, DemandID: "d1"}), SitPreexisting, 1, ""},
+		{"prove without a pending problem", answer(SitPreexisting, CoordAction{Action: ActProvePreexisting, DemandID: "d1"}), SitPreexisting, 0, ""},
 		{"human only recommends nothing", answer(SitAwaitingApproval, CoordAction{Action: ActApproveProposal, DemandID: "d1"}), SitAwaitingApproval, 0, ""},
 		{"cycles without text", answer(SitCycleLimit, CoordAction{Action: ActMoreCycles, DemandID: "d1", N: 1}), SitCycleLimit, 0, ""},
 		{"cycles out of range", answer(SitCycleLimit, CoordAction{Action: ActMoreCycles, DemandID: "d1", N: 4, Text: "x"}), SitCycleLimit, 0, ""},
@@ -149,14 +149,24 @@ func TestAgrees(t *testing.T) {
 	}
 }
 
-func TestSettingsRefuseTheAutomaticCoordinator(t *testing.T) {
+// Phase 2 accepts auto: it diagnoses as shadow does and acts only under an authorization.
+func TestSettingsOfTheCoordinatorModes(t *testing.T) {
 	s := DefaultSettings
-	s.CoordinatorMode = "auto"
-	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "valores aceitos") {
-		t.Fatalf("auto accepted: %v", err)
+	s.CoordinatorMode = "sozinho"
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "use off, shadow ou auto") {
+		t.Fatalf("unknown mode accepted: %v", err)
 	}
+	s.CoordinatorMode = CoordinatorAuto
+	if err := s.Validate(); err != nil || !s.Shadow() || !s.Auto() {
+		t.Fatalf("auto refused: %v", err)
+	}
+	s.CoordinatorActionsPerDemand = 21
+	if err := s.Validate(); err == nil {
+		t.Fatal("ceiling of actions per demand above 20")
+	}
+	s.CoordinatorActionsPerDemand = 0
 	s.CoordinatorMode = CoordinatorShadow
-	if err := s.Validate(); err != nil || !s.Shadow() {
+	if err := s.Validate(); err != nil || !s.Shadow() || s.Auto() {
 		t.Fatalf("shadow refused: %v", err)
 	}
 	var zero Settings
@@ -166,5 +176,8 @@ func TestSettingsRefuseTheAutomaticCoordinator(t *testing.T) {
 	d, h, m := zero.CoordinatorCeilings()
 	if d != 10 || h != 30 || m != 10 {
 		t.Fatalf("default ceilings %d %d %d", d, h, m)
+	}
+	if pd, pday := zero.CoordinatorActionCeilings(); pd != 5 || pday != 50 || zero.Auto() {
+		t.Fatalf("default ceilings of the actions %d %d", pd, pday)
 	}
 }

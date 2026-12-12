@@ -572,8 +572,9 @@ func TestDossierLeavesSecretsOut(t *testing.T) {
 			t.Fatalf("missing %s", name)
 		}
 	}
-	if string(dossier.Files["politicas.json"]) != "[]" {
-		t.Fatalf("%s", dossier.Files["politicas.json"])
+	// Without an authorization, the mode and the ceilings in words and an empty list.
+	if pol := string(dossier.Files["politicas.json"]); !strings.Contains(pol, `"autorizacoes": []`) || !strings.Contains(pol, "Só recomenda") {
+		t.Fatalf("%s", pol)
 	}
 	for name, b := range dossier.Files {
 		for _, secret := range []string{"chave-secreta-de-teste", "token-secreto-de-teste", "test-secret-not-real", s.a.CredentialID} {

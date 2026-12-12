@@ -1114,6 +1114,31 @@ andamento" foi escrito direto no banco do ambiente local. Os caminhos "credencia
 virtual do celular não foi exercitado.
 
 
+## Fase 2 do coordenador: autorizações e ação autônoma (2026-12-12, decisão 49)
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `node --check web/app.js` | ok |
+| `go vet` e `go test` no Windows: cmd/praxis, web, core, api, store, gitops, security, notify | ok |
+| `go vet` e `go test` em Linux (praxis-runner:local): engine, runner, forge | ok (engine 51 s, runner 110 s) |
+| "Só recomenda" nunca executa, mesmo com autorização; "Age com autorização" sem autorização não executa | ok, por teste |
+| Casa tudo: executa, grava a autoria e a autorização, fecha a pergunta, não manda push | ok, por teste |
+| Cada condição que não casa deixa a recomendação esperando: produto, tipo, confiança, vezes por demanda, por dia, teto da instalação, horário, limite do cadastro, ciclos, erro repetido | ok, por teste |
+| Autorização de uma vez é consumida; "nunca" tira a recomendação; revogada entre o diagnóstico e a execução não executa; parada que mudou ou já decidida não executa | ok, por teste |
+| Decisão só de pessoa recusada ao salvar e ao executar; responsável só grava no produto dele; sem direito, 403; o autor vem da sessão | ok, por teste |
+| Três repetições com o mesmo commit param o coordenador; orientar só com texto idêntico a um aprovado | ok, por teste |
+| Prova: provado, não provado, instável, inconclusivo, sem prova possível; ignorar por autorização só com prova | ok, por teste |
+| Nada do que o modelo escreve cria, altera ou amplia autorização | ok, por teste |
+| Só o motor constrói o ator "coordenador"; nenhuma rota o aceita | conferido por leitura |
+| Ambiente local: ação do coordenador pelo caminho do motor, com os eventos "O coordenador aplicou sozinho…" e "Resolvida pelo coordenador, com autorização de Ana" | ok |
+| Telas a 1280 × 720 e 390 × 844: Autorizações, o diálogo, a confirmação do modo, o histórico, as provas, o cartão na conversa, a visão de quem não pode gravar | conferidas por captura |
+
+Não validado: nenhuma coordenação, ação autônoma nem prova rodou com harness, verificação, Docker
+de verificação ou VM reais; no ambiente local os resultados de prova foram gravados direto. A
+prova disputando o recurso compartilhado com uma etapa real não foi exercitada. "Confirmar e
+aplicar agora" e "Nunca recomendar" não foram capturados em tela (têm teste).
+
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

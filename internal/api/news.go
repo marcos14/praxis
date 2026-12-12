@@ -80,7 +80,9 @@ func (s *Server) newsItems(r *http.Request) ([]newsItem, string) {
 		parts = append(parts, strings.TrimSpace(d.Title), names[d.ProductID])
 		return strings.Join(parts, " · ")
 	}
-	events, _ := s.Store.EventsOf([]string{"pr_open", core.Closed, "owner_gone"}, since, 300)
+	// coordinated: the coordinator acted by itself under an authorization (engine/policy.go), as
+	// progress of the demand; the question it closed is not a news of its own.
+	events, _ := s.Store.EventsOf([]string{"pr_open", core.Closed, "owner_gone", "coordinated"}, since, 300)
 	for _, e := range events {
 		item := newsItem{ID: "e" + strconv.FormatInt(e.ID, 10), At: e.CreatedAt, Kind: e.Kind, DemandID: e.DemandID}
 		switch e.Kind {
@@ -98,8 +100,11 @@ func (s *Server) newsItems(r *http.Request) ([]newsItem, string) {
 				continue
 			}
 			item.Tone, item.What, item.Detail = "ok", "PR aberto", label(d)
-			if e.Kind == core.Closed {
+			switch e.Kind {
+			case core.Closed:
 				item.What = "Concluída sem PR"
+			case "coordinated":
+				item.Tone, item.What = "auto", "O coordenador resolveu uma parada com autorização"
 			}
 		}
 		out = append(out, item)
@@ -111,6 +116,7 @@ func (s *Server) newsItems(r *http.Request) ([]newsItem, string) {
 			continue
 		}
 		switch {
+		case q.Status == core.QuestionAnswered && q.AnsweredVia == core.ViaAuthorization:
 		case q.Status == core.QuestionAnswered && q.Reached(me) && q.AnsweredByID != me:
 			out = append(out, newsItem{ID: "q" + q.ID, At: q.AnsweredAt, Kind: "question_answered", Tone: "human", What: q.AnsweredBy + " respondeu no seu lugar", Detail: label(d), DemandID: d.ID})
 		case q.Status == core.QuestionExpired:

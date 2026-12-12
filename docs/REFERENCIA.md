@@ -757,6 +757,46 @@ Na API: `GET /api/v1/questions?mine=1`, `GET /questions/{id}`, `POST /questions/
 `GET /board` responde por usuário, com `question` em cada card e `counts`.
 
 
+## Autorizações do coordenador
+
+Com uma autorização, o coordenador aplica sozinho uma ação numa situação, sem esperar uma
+pessoa (decisão 49). Ele só age quando as duas coisas são verdade: o modo em Coordenador é **"Age
+com autorização"** e existe uma autorização ativa que casa com a parada. Sem isso, tudo continua
+esperando uma pessoa.
+
+- **Modos** (Coordenador): "Desligado", "Só recomenda" e "Age com autorização". Passar para o
+  terceiro pede confirmação; "Parar as ações sozinho" volta para "Só recomenda" num clique e
+  guarda as autorizações.
+- **Como autorizar:** numa parada com recomendação, "Sempre nesta situação" abre a autorização já
+  preenchida para revisar: produto, tipo de demanda, vezes por demanda (padrão 1), vezes por dia
+  (padrão 20), confiança mínima (padrão alta), horário opcional e os limites da ação. Também
+  pela conversa, quando o Praxis sugere "Autorizar sempre". Dentro de "Não aplicar" há "Nunca
+  recomendar isto nesta situação".
+- **Quem autoriza e revoga:** quem tem a permissão "Coordenador", ou o responsável pelo produto,
+  só nos produtos dele. Fica registrado no nome de quem confirmou.
+- **O que pode ser autorizado:** retomar, aplicar os limites do cadastro, atualizar fontes, mais
+  ciclos (com teto), orientar (só com um dos textos aprovados na autorização) e ignorar problema
+  preexistente **provado**. Aprovar ou devolver proposta, regra de negócio, demanda ligada,
+  cancelar, mover, triagem e merge são sempre de uma pessoa.
+- **Quando ele age:** o histórico mostra "O coordenador agiu com autorização", com o diagnóstico
+  e quem autorizou; a pergunta é fechada e ninguém é avisado para decidir.
+- **Proteções:** até 5 ações por demanda e 50 por dia na instalação (Coordenador, "Tetos e
+  prazo"); a mesma parada três vezes no mesmo commit faz o coordenador parar naquele card e pedir
+  uma pessoa; com confiança baixa ele nunca age.
+
+**Prova de problema preexistente.** No bloco "Problemas preexistentes", "Provar no destino" roda a
+verificação que falhou duas vezes no commit de destino, sem a demanda: falhou nas duas, está
+provado que já existia; passou nas duas, a falha é da demanda; uma de cada, é instável e uma
+pessoa decide. Verificação da VM Windows e problema que não cita uma verificação obrigatória não
+têm prova possível. A prova vai para o texto do PR.
+
+Na API: `GET|POST /api/v1/policies`, `PUT /api/v1/policies/{id}`, `POST
+/api/v1/policies/{id}/revoke`, `GET /api/v1/policies/form`, `GET
+/api/v1/chat/{id}/policy/{msg}`, `POST /api/v1/demands/{id}/preexisting/prove`. Configurações:
+`coordinator_mode` (`off`, `shadow`, `auto`), `coordinator_actions_per_demand`,
+`coordinator_actions_per_day`.
+
+
 ## Conversa com o Praxis
 
 A conversa ajuda a entender uma demanda ou o quadro antes de decidir (decisão 48). O Praxis **só

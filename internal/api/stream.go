@@ -51,6 +51,10 @@ func (s *Server) demandView(id string, after int64) (map[string]any, error) {
 	if c := s.coordinationOf(d); c != nil {
 		view["coordination"] = c
 	}
+	// The proofs of the preexisting problems at the target commit (engine/proof.go), by problem.
+	if p := proofsOf(d); p != nil {
+		view["proofs"] = p
+	}
 	// Who answers for the demand (questions.go): its own responsible person or, without one, the
 	// owner of the product; nothing in a product without an owner.
 	var p core.Product

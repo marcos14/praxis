@@ -514,8 +514,8 @@ func (e *Engine) chatBoard(owner string, out *chatContext) {
 	put("quadro.json", board)
 	put("contas.json", e.dossierAccounts(agents))
 	put("fila.json", e.dossierQueue())
-	// The policies of the coordinator come in phase 2.
-	put("politicas.json", []any{})
+	// The authorizations of the coordinator in force, in words (policy.go).
+	put("politicas.json", e.PolicyWords())
 	stops := []map[string]any{}
 	if evs, err := e.Store.EventsSince(now.Add(-7*24*time.Hour).UTC().Format(time.RFC3339Nano), 2000, core.StopKinds...); err == nil {
 		for _, ev := range evs {

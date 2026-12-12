@@ -128,6 +128,9 @@ type chatMessageView struct {
 	Cites   []chatCite          `json:"cites,omitempty"`
 	Actions []engine.ChatAction `json:"actions,omitempty"`
 	Retry   bool                `json:"retry,omitempty"`
+	// Policy is the card "Autorizar sempre" of a suggestion of the answer (policy.go), for who may
+	// save an authorization; the dialog opens from GET /chat/{id}/policy/{msg}.
+	Policy *chatPolicyCard `json:"policy,omitempty"`
 }
 
 type chatView struct {
@@ -224,6 +227,7 @@ func (s *Server) chatView(r *http.Request, c core.ChatDoc, after string, mine bo
 					mv.Answer = m.Answer.Answer
 					mv.Cites = s.chatCites(m.Answer.Cites, c.Owner)
 					mv.Actions = s.Engine.ChatActionsOf(m, perms)
+					mv.Policy = s.chatPolicyCardOf(r, m, mine)
 					if !mine {
 						for i := range mv.Actions {
 							if mv.Actions[i].Done == "" {

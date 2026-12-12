@@ -172,7 +172,7 @@ func TestChatContextIsBuiltByTheController(t *testing.T) {
 			t.Fatalf("%s missing", f)
 		}
 	}
-	if strings.TrimSpace(string(req.Dossier["politicas.json"])) != "[]" || !strings.Contains(string(req.Dossier["paradas.json"]), other.ID) || strings.Contains(string(req.Dossier["paradas.json"]), hidden.ID) {
+	if !strings.Contains(string(req.Dossier["politicas.json"]), `"autorizacoes": []`) || !strings.Contains(string(req.Dossier["paradas.json"]), other.ID) || strings.Contains(string(req.Dossier["paradas.json"]), hidden.ID) {
 		t.Fatal(string(req.Dossier["paradas.json"]))
 	}
 	if _, ok := req.Dossier["demanda.json"]; ok || !strings.Contains(req.Prompt, "a conversa é geral") {

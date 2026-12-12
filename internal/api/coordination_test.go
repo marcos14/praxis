@@ -64,7 +64,7 @@ func TestCoordinationReachesThePanelOnlyInShadowMode(t *testing.T) {
 		t.Fatal("off:", body)
 	}
 
-	if code, body := req(t, ts, "PUT", "/coordinator", "admin", `{"mode":"auto"}`, nil); code != 400 || !strings.Contains(body, "valores aceitos") {
+	if code, body := req(t, ts, "PUT", "/coordinator", "admin", `{"mode":"sempre"}`, nil); code != 400 || !strings.Contains(body, "use off, shadow ou auto") {
 		t.Fatal(code, body)
 	}
 	if code, body := req(t, ts, "PUT", "/coordinator", "admin", `{"mode":"shadow"}`, nil); code != 200 {
@@ -140,7 +140,7 @@ func TestDossierRoute(t *testing.T) {
 	ts, s := apiFixture(t)
 	d, _ := stoppedWithCoordination(t, s, core.CoordAction{Action: core.ActApplyLimits})
 	code, body := req(t, ts, "GET", "/demands/"+d.ID+"/dossier", "viewer", "", nil)
-	if code != 200 || !strings.Contains(body, `"demanda.json"`) || !strings.Contains(body, `"politicas.json":"[]"`) {
+	if code != 200 || !strings.Contains(body, `"demanda.json"`) || !strings.Contains(body, `"politicas.json":`) || !strings.Contains(body, `autorizacoes`) {
 		t.Fatal(code, body)
 	}
 	if code, _ := req(t, ts, "GET", "/demands/nao-existe/dossier", "viewer", "", nil); code != 404 {

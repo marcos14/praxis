@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -68,6 +69,157 @@ type PreexistingItem struct {
 	By       string `json:"by,omitempty"`
 	At       string `json:"at,omitempty"`
 	Text     string `json:"text,omitempty"`
+	// Proof is the proof in the target commit (phase 2, docs/COORDENADOR.md 9.5); nil when nobody
+	// asked one. Only a proven problem may be ignored under an authorization; a person may still
+	// ignore one without it.
+	Proof *Proof `json:"proof,omitempty"`
+}
+
+// Proof of a preexisting problem: the controller runs the gates the problem cites at the target
+// commit, without the demand, in the same environment, twice, with no agent. The same failure in
+// both runs proves the problem older than the demand.
+type Proof struct {
+	ID          string     `json:"id"`
+	Status      string     `json:"status"`
+	TargetSHA   string     `json:"target_sha,omitempty"`
+	Runs        []ProofRun `json:"runs,omitempty"`
+	Reason      string     `json:"reason,omitempty"` // why it is inconclusive or unavailable
+	By          string     `json:"by"`
+	RequestedAt string     `json:"requested_at"`
+	At          string     `json:"at,omitempty"`
+}
+
+// ProofRun is one gate in one of the two runs of a proof.
+type ProofRun struct {
+	Attempt int    `json:"attempt"`
+	Check   string `json:"check"`
+	Result  string `json:"result"` // passed, same (the failure of the problem), other (another failure), inconclusive
+	Detail  string `json:"detail,omitempty"`
+	Seconds int    `json:"seconds,omitempty"`
+}
+
+// Statuses of a proof.
+const (
+	ProofQueued       = "queued"
+	ProofRunning      = "running"
+	ProofProven       = "proven"       // the same failure in both runs: older than the demand
+	ProofNotProven    = "not_proven"   // passed in both: the failure is of the demand
+	ProofUnstable     = "unstable"     // failed in one run and passed in the other
+	ProofInconclusive = "inconclusive" // time, infrastructure or another failure: a person decides
+	ProofUnavailable  = "unavailable"  // nothing to run at the target
+)
+
+// Results of a ProofRun.
+const (
+	ProofPassed = "passed"
+	ProofSame   = "same"
+	ProofOther  = "other"
+	ProofNone   = "inconclusive"
+)
+
+// ProofAttempts is how many times the gates run at the target.
+const ProofAttempts = 2
+
+// ProofKind is the kind of the documents of the proofs that wait or run (engine/proof.go); the
+// result goes to each item (PreexistingItem.Proof).
+const ProofKind = "proof"
+
+// ProofDoc is one proof of one or more problems of a demand (Items: their indexes in
+// Preexisting.Items), asked at the stop StopEventID.
+type ProofDoc struct {
+	ID          string `json:"id"`
+	DemandID    string `json:"demand_id"`
+	Items       []int  `json:"items"`
+	Status      string `json:"status"` // queued, running, done
+	By          string `json:"by"`
+	TargetSHA   string `json:"target_sha"`
+	StopEventID int64  `json:"stop_event_id"`
+	RequestedAt string `json:"requested_at"`
+	StartedAt   string `json:"started_at,omitempty"`
+	FinishedAt  string `json:"finished_at,omitempty"`
+}
+
+// ProofDone marks a ProofDoc that ended (its result is in the items).
+const ProofDone = "done"
+
+// Proven reports whether the item has a proof that it happens without the demand.
+func (it PreexistingItem) Proven() bool { return it.Proof != nil && it.Proof.Status == ProofProven }
+
+// ProofOpen reports whether a proof of the item waits or runs.
+func (it PreexistingItem) ProofOpen() bool {
+	return it.Proof != nil && (it.Proof.Status == ProofQueued || it.Proof.Status == ProofRunning)
+}
+
+// ClassifyProof gives the status of a proof from its runs: each attempt is inconclusive when a gate
+// did not finish, passed when every gate passed, the same failure when a gate failed with it, and
+// another failure otherwise. Two same → proven; two passed → not proven; one same and one passed →
+// unstable; anything else → inconclusive, with why.
+func ClassifyProof(runs []ProofRun) (status, reason string) {
+	attempts := map[int]string{}
+	for _, r := range runs {
+		now := attempts[r.Attempt]
+		switch {
+		case r.Result == ProofNone || now == ProofNone:
+			attempts[r.Attempt] = ProofNone
+		case r.Result == ProofOther || now == ProofOther:
+			attempts[r.Attempt] = ProofOther
+		case r.Result == ProofSame || now == ProofSame:
+			attempts[r.Attempt] = ProofSame
+		default:
+			attempts[r.Attempt] = ProofPassed
+		}
+	}
+	if len(attempts) != ProofAttempts {
+		return ProofInconclusive, "a verificação não rodou as duas vezes"
+	}
+	count := map[string]int{}
+	for _, a := range attempts {
+		count[a]++
+	}
+	switch {
+	case count[ProofNone] > 0:
+		return ProofInconclusive, "a verificação não terminou no commit de destino (tempo ou infraestrutura)"
+	case count[ProofSame] == ProofAttempts:
+		return ProofProven, ""
+	case count[ProofPassed] == ProofAttempts:
+		return ProofNotProven, ""
+	case count[ProofSame] == 1 && count[ProofPassed] == 1:
+		return ProofUnstable, ""
+	}
+	return ProofInconclusive, "a verificação falhou no commit de destino, mas não pelo problema declarado"
+}
+
+// ProofText is the proof of an item in words, for the block of the problem, the dossier and the
+// text of the PR.
+func ProofText(p *Proof) string {
+	if p == nil {
+		return ""
+	}
+	short := p.TargetSHA
+	if len(short) > 7 {
+		short = short[:7]
+	}
+	at := ""
+	if short != "" {
+		at = " no commit de destino " + short
+	}
+	switch p.Status {
+	case ProofQueued:
+		return "Prova na fila: a verificação vai rodar duas vezes no commit de destino, sem a demanda."
+	case ProofRunning:
+		return "Provando: a verificação roda duas vezes no commit de destino, sem a demanda."
+	case ProofProven:
+		return "Provado: acontece sem a demanda (2 de 2 execuções" + at + ")."
+	case ProofNotProven:
+		return "Não provado: passou sem a demanda (2 de 2 execuções" + at + "), a falha é desta demanda."
+	case ProofUnstable:
+		return "Instável (1 de 2): falhou numa execução" + at + " e passou na outra. Uma pessoa decide."
+	case ProofInconclusive:
+		return "Inconclusivo: " + p.Reason + ". Uma pessoa decide."
+	case ProofUnavailable:
+		return "Não é possível provar: " + p.Reason + "."
+	}
+	return ""
 }
 
 // PreexistingBlock is the declaration of the latest approved analysis of the demand, with the
@@ -226,4 +378,18 @@ func firstSentence(s string) string {
 		return string(r[:160]) + "…"
 	}
 	return s
+}
+
+// ProofDetail is ProofText without its leading label, for a screen that already shows the result
+// as a tag beside it: "Acontece sem a demanda (2 de 2 execuções no commit de destino e7cc838)."
+func ProofDetail(p *Proof) string {
+	t := ProofText(p)
+	if i := strings.Index(t, ": "); i >= 0 {
+		t = t[i+2:]
+	}
+	r, n := utf8.DecodeRuneInString(t)
+	if n == 0 {
+		return t
+	}
+	return string(unicode.ToUpper(r)) + t[n:]
 }

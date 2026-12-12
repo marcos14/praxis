@@ -84,8 +84,10 @@ type CoordinationOutcome struct {
 	// recorded over it and keeps the refusal.
 	Declined bool   `json:"declined,omitempty"`
 	Reason   string `json:"reason,omitempty"`
-	// AppliedByPolicy names the policy that applied it (phase 2); empty in shadow mode.
+	// AppliedByPolicy names the policy that applied it (phase 2); empty when a person did.
 	AppliedByPolicy string `json:"applied_by_policy"`
+	// Never names the rule of mode never a person saved with "Não aplicar".
+	Never string `json:"never,omitempty"`
 }
 
 // HeldNotice is the notice of a stop kept until its coordination ends, so it goes with the
@@ -94,6 +96,22 @@ type HeldNotice struct {
 	Kind   string `json:"kind"`
 	Reason string `json:"reason"`
 }
+
+// Autonomy is the action by itself of a coordination: the rule that matched when the answer came,
+// and how it ended.
+type Autonomy struct {
+	PolicyID string `json:"policy_id"`
+	Status   string `json:"status"` // pending, acted, skipped
+	Reason   string `json:"reason,omitempty"`
+	At       string `json:"at,omitempty"`
+}
+
+// Statuses of an Autonomy.
+const (
+	AutonomyPending = "pending"
+	AutonomyActed   = "acted"
+	AutonomySkipped = "skipped"
+)
 
 // CoordinationDoc is the document of one coordination, tied to the demand and to the event of
 // its stop (docs/COORDENADOR.md 7.6).
@@ -114,12 +132,21 @@ type CoordinationDoc struct {
 	Findings []string            `json:"findings,omitempty"` // of the report: the points of attention of a summary
 	// Text is the recommendation in one sentence as it was when the coordination answered: applying
 	// the limits changes what it would say later.
-	Text       string               `json:"text,omitempty"`
-	Outcome    *CoordinationOutcome `json:"outcome,omitempty"`
-	Notice     *HeldNotice          `json:"notice,omitempty"`
-	CreatedAt  string               `json:"created_at"`
-	StartedAt  string               `json:"started_at,omitempty"`
-	FinishedAt string               `json:"finished_at,omitempty"`
+	Text    string               `json:"text,omitempty"`
+	Outcome *CoordinationOutcome `json:"outcome,omitempty"`
+	Notice  *HeldNotice          `json:"notice,omitempty"`
+	// Phase 2 (engine/policy.go). CandidateSHA is the commit of the demand at the stop, to see the
+	// same situation repeat on the same code. Autonomy is what the coordinator did with an
+	// authorization: pending between the answer and the action, then acted or skipped, with the rule
+	// and why. Suppressed names the rule of mode never that took the recommendation out. Loop: the
+	// same situation repeated on the same commit, so the coordinator no longer acts by itself on it.
+	CandidateSHA string    `json:"candidate_sha,omitempty"`
+	Autonomy     *Autonomy `json:"autonomy,omitempty"`
+	Suppressed   string    `json:"suppressed,omitempty"`
+	Loop         bool      `json:"loop,omitempty"`
+	CreatedAt    string    `json:"created_at"`
+	StartedAt    string    `json:"started_at,omitempty"`
+	FinishedAt   string    `json:"finished_at,omitempty"`
 }
 
 // Ways an action reaches the engine (Event.Via, CoordinationOutcome.Via).
@@ -207,9 +234,6 @@ func ValidateCoordination(a *CoordinationAnswer, sit Situation, demandID string,
 	if act.DemandID != demandID {
 		return fmt.Errorf("a recomendação aponta para a demanda %q, e a parada é da %q", act.DemandID, demandID)
 	}
-	if act.Action == ActProvePreexisting {
-		return errors.New("a prova de problema preexistente ainda não está disponível: recomende outra ação")
-	}
 	if sit.HumanOnly() && act.Action != ActNone {
 		return errors.New("nesta situação só uma pessoa decide: a ação recomendada deve ser none")
 	}
@@ -246,6 +270,12 @@ func ValidateCoordination(a *CoordinationAnswer, sit Situation, demandID string,
 			return fmt.Errorf("decide_preexisting: %w", err)
 		}
 		act.Text, act.N = text, 0
+	case ActProvePreexisting:
+		// The proof runs every pending problem that cites a gate (engine/proof.go).
+		if pending == 0 {
+			return errors.New("prove_preexisting: nenhum problema preexistente pendente")
+		}
+		act.N, act.Text, act.Choices = 0, "", nil
 	default:
 		act.N, act.Text, act.Choices = 0, "", nil
 	}
@@ -332,6 +362,8 @@ func RecommendationText(a CoordAction, limits []string) string {
 			return fmt.Sprintf("Resolver os %d problemas preexistentes nesta demanda", resolve)
 		}
 		return fmt.Sprintf("Ignorar %d e resolver %d dos problemas preexistentes", ignore, resolve)
+	case ActProvePreexisting:
+		return "Provar no commit de destino se o problema já existia"
 	}
 	return ""
 }
@@ -349,6 +381,8 @@ func RecommendationEffect(a CoordAction, stage Stage) string {
 		return "As fontes de consulta passam aos commits atuais do cadastro; a demanda segue parada até alguém retomá-la."
 	case ActPause:
 		return "Nenhum agente começa a etapa até alguém liberar a demanda."
+	case ActProvePreexisting:
+		return "O controlador roda a verificação duas vezes no commit de destino, sem a demanda; a decisão continua com uma pessoa."
 	}
 	return ""
 }

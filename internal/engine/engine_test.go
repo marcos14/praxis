@@ -19,6 +19,8 @@ import (
 type fakeRunner struct {
 	failCheck, modifyProduction bool
 	prompts                     map[core.Stage]string
+	// check, when set, answers the gates (the proofs of policy_test.go).
+	check func(core.Check) (core.CheckResult, error)
 }
 
 func stageAgent(a core.Agent, s core.Stage) core.Agent {
@@ -53,6 +55,9 @@ func (f *fakeRunner) Execute(_ context.Context, r runner.Request) (runner.Result
 func (f *fakeRunner) Check(_ context.Context, _ core.Demand, _ string, c core.Check, live io.Writer) (core.CheckResult, error) {
 	if live != nil {
 		io.WriteString(live, "fake gate output\n")
+	}
+	if f.check != nil {
+		return f.check(c)
 	}
 	if f.failCheck {
 		return core.CheckResult{Name: c.Name, Command: c.Command, Passed: false, Output: "regression"}, errors.New("failed")

@@ -219,6 +219,8 @@ const can = perm => !!state.user?.permissions?.includes(perm);
 // Pages that need a permission; without it, the hash falls back to "Sua vez", the home page.
 // A triage is a run without a demand: its name stays out of stageNames, which lists the stages of a demand.
 const stageLabel = s => stageNames[s]||(s==='triage'?'Triagem de card':s||'');
+// The owner of a product sees the page Coordenador only for the authorizations of their products.
+const ownsProduct=()=>state.user?.kind==='user'&&(state.products||[]).some(p=>p.owner===state.user.id);
 const pagePerms = {products:'products.manage',agents:'agents.manage',coordenador:'coordinator.manage',integrations:'integrations.manage',users:'users.manage'};
 function brand(){return `<div class="brand"><span class="brandmark">${icon('layers')}</span><span>Praxis 2</span></div>`;}
 // The menu (Praxis 2 DS, MenuLateral): [page, icon, name, group] in its fixed order. An item shows only
@@ -264,7 +266,7 @@ function passwordForm(){
 async function logout(){try{await request('/session',{method:'DELETE'})}catch{}state.user=null;chatHide();Object.assign(chat,{view:null,list:null,drafts:{},openFor:{},pendingRun:null});loginView();}
 function route(){
   const parts=hashParts();state.page=sideItems.some(([p])=>p===parts[0])?parts[0]:'sua-vez';
-  if(pagePerms[state.page]&&!can(pagePerms[state.page])){state.page='sua-vez';parts.length=0;history.replaceState(null,'','#/sua-vez');}
+  if(pagePerms[state.page]&&!can(pagePerms[state.page])&&!(state.page==='coordenador'&&(!state.products||ownsProduct()))){state.page='sua-vez';parts.length=0;history.replaceState(null,'','#/sua-vez');}
   return parts;
 }
 async function refresh(){
@@ -277,13 +279,13 @@ async function refresh(){
     const parts=route(),onBoard=state.page==='board',onList=state.page==='demands'&&!parts[1],onYou=state.page==='sua-vez',onOverview=state.page==='overview',onUsers=state.page==='users',onKeys=state.page==='integrations',onTriage=state.page==='triage';
     // The board is the one source of whose move it is (cardOf) on every page. Off the board page a
     // board that does not load leaves the statuses without a family instead of failing the page.
-    const paths=['/products','/demands','/board',can('agents.manage')?'/agents':null,onUsers?'/users':null,onUsers||onKeys?'/roles':null,onKeys?'/tokens':null,onTriage?'/intakes':null,state.page==='coordenador'&&can('coordinator.manage')?'/coordinator':null,state.page==='coordenador'&&can('coordinator.manage')&&can('users.manage')?'/chat/audit':null,
+    const paths=['/products','/demands','/board',can('agents.manage')?'/agents':null,onUsers?'/users':null,onUsers||onKeys?'/roles':null,onKeys?'/tokens':null,onTriage?'/intakes':null,state.page==='coordenador'&&can('coordinator.manage')?'/coordinator':null,state.page==='coordenador'&&can('coordinator.manage')&&can('users.manage')?'/chat/audit':null,state.page==='coordenador'?'/policies':null,
       // The bells of the person and who answers for each product: on the products and on a demand.
       state.user.kind==='user'&&(state.page==='products'||(parts[0]==='demands'&&parts[1]))?'/me/subscriptions':null,state.page==='products'&&can('products.manage')?'/products/owners':null].filter(Boolean);
-    const values=Object.fromEntries(await Promise.all(paths.map(async p=>[p,p==='/board'&&!onBoard||p==='/me/subscriptions'||p==='/products/owners'||p==='/chat/audit'?await request(p).catch(()=>null):await request(p)])));
+    const values=Object.fromEntries(await Promise.all(paths.map(async p=>[p,p==='/board'&&!onBoard||p==='/me/subscriptions'||p==='/products/owners'||p==='/chat/audit'||p==='/policies'?await request(p).catch(()=>null):await request(p)])));
     if(values['/me/subscriptions'])state.subs=values['/me/subscriptions'];
     if(values['/products/owners'])state.owners=values['/products/owners'];
-    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];state.board=values['/board'];if(onTriage)state.triage=values['/intakes'];state.coordinator=values['/coordinator']||null;state.chatAudit=values['/chat/audit']||null;
+    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];state.board=values['/board'];if(onTriage)state.triage=values['/intakes'];state.coordinator=values['/coordinator']||null;state.chatAudit=values['/chat/audit']||null;state.policies=values['/policies']||null;
     state.users=values['/users']||[];state.roles=values['/roles']||null;state.tokens=values['/tokens']||[];
     // A demand that does not load says so on its page, with a new attempt; the same page already on
     // screen stays as it was (the toast says what failed).
@@ -313,7 +315,7 @@ function render(){
   if(!$('#side'))$('#app').innerHTML='<div class="shell"><nav class="px px-side side" id="side" aria-label="Principal"></nav><main class="main" id="main"></main><aside class="chat-rail" id="chat-rail" aria-label="Conversa com o Praxis" hidden></aside></div>';
   drawSide();
   $('#main').innerHTML=`<header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content" id="content"></div>`;
-  const allowed=p=>state.page===p&&can(pagePerms[p]);
+  const allowed=p=>state.page===p&&(can(pagePerms[p])||p==='coordenador'&&ownsProduct());
   if(state.detail)detailView();else if(state.detailError)detailErrorView();else if(state.page==='board')boardView();else if(state.page==='triage')triageView();else if(state.page==='team')teamView();else if(state.page==='resources')resourcesView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('coordenador'))coordinatorView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else if(state.page==='overview')overviewView();else youView();
 }
 // The menu is drawn again only when its links change (permissions, triage, the user), so a link keeps
@@ -324,7 +326,7 @@ const setText=(el,t)=>{if(el&&el.textContent!==String(t))el.textContent=t;};
 function drawSide(){
   const nav=$('#side'),u=state.user;if(!nav||!u)return;
   let group='';
-  const links=sideItems.filter(([p])=>(!pagePerms[p]||can(pagePerms[p]))&&(p!=='triage'||state.page==='triage'||state.products.some(triageOn))).map(([p,i,n,g])=>{
+  const links=sideItems.filter(([p])=>(!pagePerms[p]||can(pagePerms[p])||p==='coordenador'&&ownsProduct())&&(p!=='triage'||state.page==='triage'||state.products.some(triageOn))).map(([p,i,n,g])=>{
     const label=g!==group?`<p class="px-side__label">${esc(g)}</p>`:'';group=g;
     return label+`<a class="px-side__link" href="#/${p}" data-side="${p}">${icon(i)}${esc(n)}${p==='sua-vez'?'<span class="px-side__badge" data-badge hidden></span>':''}</a>`;
   }).join('');
@@ -715,10 +717,11 @@ function agentsView(){
   (state.agents.length?`<div class="cards">${state.agents.map(a=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('bot')}</span><div><h3>${esc(a.name)}</h3><span class="small muted">${a.harness==='claude'?'Claude Code':'Codex'} · ${esc(a.model||'Modelo padrão')}</span></div><button class="btn small" data-edit-agent="${a.id}" ${a.busy?'disabled':''}>Editar</button></div><div class="chips">${a.roles.map(r=>`<span class="chip">${roleNames[r]||esc(r)}</span>`).join('')}</div><div class="resource-data"><div><span>Disponibilidade</span><strong>${a.busy?'Em execução':!a.enabled?'Inativo':a.quarantine?'Credencial inválida':a.wait?esc(a.wait):'Disponível'}</strong></div><div><span>Credencial</span><strong>${a.credential_id?'Cadastrada no cofre':'Pendente'}</strong></div></div>${a.last_error?`<p>${esc(a.last_error)}</p>`:''}</article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('bot')}</div><h3>Monte seu time de execução.</h3><p>Conecte suas contas Claude Code e Codex. As credenciais ficam no cofre e são entregues apenas ao executor escolhido.</p></div></section>`);
   $('#new-agent').onclick=()=>agentForm();$$('[data-edit-agent]').forEach(b=>b.onclick=()=>agentForm(state.agents.find(a=>a.id===b.dataset.editAgent)));
 }
-// Coordinator (decision 41, phase 1; coordinator.manage): the switch (off or shadow) with its
-// ceilings, and what it recommended, how often the people agreed, per situation, and the problems
-// of the platform it saw. Every phrase comes from GET /coordinator.
-const coordTabs=[['recent','Recomendações'],['agreement','Concordância'],['platform','Problemas da plataforma'],['response','Tempo de resposta']];
+// Coordinator (decision 41, phases 1 and 2; coordinator.manage): the switch (Desligado, Só recomenda,
+// Age com autorização) with its ceilings, the authorizations, and what it recommended, how often the
+// people agreed, per situation, and the problems of the platform it saw. Every phrase comes from
+// GET /coordinator and GET /policies. The owner of a product sees only the authorizations of it.
+const coordTabs=[['recent','Recomendações'],['policies','Autorizações'],['agreement','Concordância'],['platform','Problemas da plataforma'],['response','Tempo de resposta']];
 let coordTab='recent';
 // Tempo de resposta (decision 41, phase 1.5): how long the questions took to be answered in the last
 // days, by rung of the ladder, by person and by product (GET /coordinator, response).
@@ -747,24 +750,36 @@ function chatSettingsHTML(v){
 // executed; the text opens read only.
 const chatAuditHTML=(a,table)=>`<p class="px-muted">Conversas com o Praxis guardadas nos últimos ${esc(a.retention_days)} dias. Só quem administra usuários vê esta lista; o texto abre só para leitura.</p>`+
   (a.chats.length?table(['Última mensagem','Quem','Conversa','Demanda','Perguntas','Ações executadas',''],a.chats.map(c=>`<tr><td class="nowrap">${esc(date(c.updated_at))}</td><td>${esc(c.owner_name)}</td><th scope="row">${esc(c.title)}</th><td>${c.demand_id?`<a href="${esc(demandHref(c.demand_id))}">${c.demand_ref?'#'+esc(c.demand_ref)+' · ':''}${esc(c.demand)}</a>`:'Conversa geral'}</td><td>${esc(c.turns)}</td><td>${esc(c.actions)}</td><td><button type="button" class="px-btn px-btn--sm" data-chat-audit="${esc(c.id)}">Ler</button></td></tr>`).join('')):pxNotice('Nenhuma conversa guardada.'));
+// The page of the owner of a product without coordinator.manage: the authorizations of their products.
+function ownerPoliciesView(){
+  const list=state.policies;
+  $('#content').innerHTML=`<div class="px px-stack">`+head('Coordenador','As autorizações dos produtos de que você é responsável: o que o coordenador pode fazer sozinho neles. Quem administra o coordenador decide se ele age.')+
+    (list?pxNotice(esc(list.mode_words?.then||''),'info','',`<span class="px-tag">${esc(list.mode_words?.label||'')}</span>`):'')+
+    `<section class="px detail-panel" id="coord-panel-policies">${policiesHTML(list)}</section></div>`;
+  bindPolicies($('#coord-panel-policies'),list);
+}
 function coordinatorView(){
+  // #/coordenador/autorizacoes (the link of an action of the coordinator in a history) opens the tab.
+  if(hashParts()[1]==='autorizacoes'){coordTab='policies';history.replaceState(null,'','#/coordenador');}
+  if(!can('coordinator.manage'))return ownerPoliciesView();
   const v=state.coordinator;
   if(!v){$('#content').innerHTML=head('Coordenador','')+pxNotice('Não foi possível carregar o coordenador agora.','alert',' px-banner--fail');return;}
-  const shadow=v.mode==='shadow';
-  // The two modes side by side and the ceilings folded: the tabs stay in view at 1280x720.
+  const shadow=v.mode==='shadow'||v.mode==='auto',words=v.modes||{};
+  const opt=m=>pxOption('mode',m,esc(words[m]?.label||m),esc((words[m]?.then||'')+(m==='auto'?' '+(v.policies_acting?count(v.policies_acting,'autorização ativa age sozinha hoje.','autorizações ativas agem sozinhas hoje.'):'Sem autorização ativa: na prática, só recomenda.'):'')),v.mode===m?'checked':'');
+  // The three modes side by side and the ceilings folded: the tabs stay in view at 1280x720.
   const mode=`<form id="coord-form" class="px-stack">`+
-    `<div class="coord-modes" role="radiogroup" aria-label="Modo do coordenador">`+
-      pxOption('mode','off','Desligado',esc('Nenhuma parada é analisada e nada do coordenador aparece nas telas. As decisões seguem como sempre.'),shadow?'':'checked')+
-      pxOption('mode','shadow','Modo sombra',esc('A cada parada que espera uma pessoa, o coordenador lê a demanda e recomenda o que fazer. Nada é aplicado sozinho: quem decide continua decidindo.'),shadow?'checked':'')+`</div>`+
+    `<div class="coord-modes coord-modes--3" role="radiogroup" aria-label="Modo do coordenador">${opt('off')}${opt('shadow')}${opt('auto')}</div>`+
     (v.ready?'':pxNotice(esc(v.missing),'alert'))+
-    `<details class="px-more" data-more="coord-limits"><summary>${icon('chev')}Tetos e prazo: ${esc(v.per_demand)} por demanda por dia, ${esc(v.per_hour)} por hora, ${esc(v.minutes)} min por análise</summary><div class="coord-limits">`+
+    `<details class="px-more" data-more="coord-limits"><summary>${icon('chev')}Tetos e prazo: ${esc(v.per_demand)} por demanda por dia, ${esc(v.per_hour)} por hora, ${esc(v.minutes)} min por análise; sozinho, até ${esc(v.actions_per_demand)} ações por demanda e ${esc(v.actions_per_day)} por dia</summary><div class="coord-limits">`+
       pxField('Coordenações por demanda por dia',id=>`<input class="px-input" id="${id}" type="number" name="per_demand" min="1" max="100" value="${esc(v.per_demand)}" required>`,'Passado o teto, a parada segue sem diagnóstico.')+
       pxField('Coordenações por hora, em toda a instalação',id=>`<input class="px-input" id="${id}" type="number" name="per_hour" min="1" max="1000" value="${esc(v.per_hour)}" required>`,'')+
       pxField('Prazo de cada análise (min)',id=>`<input class="px-input" id="${id}" type="number" name="minutes" min="1" max="120" value="${esc(v.minutes)}" required>`,'Contado da parada. O aviso da parada espera o diagnóstico até este prazo.')+
+      pxField('Ações sozinho por demanda',id=>`<input class="px-input" id="${id}" type="number" name="actions_per_demand" min="1" max="20" value="${esc(v.actions_per_demand)}" required>`,'Somando todas as autorizações. Passado o teto, a demanda espera uma pessoa.')+
+      pxField('Ações sozinho por dia, em toda a instalação',id=>`<input class="px-input" id="${id}" type="number" name="actions_per_day" min="1" max="1000" value="${esc(v.actions_per_day)}" required>`,'')+
     `</div></details>`+
     // The ladder of the installation (Settings.Ladder): the products that set none use it; and the
     // notifications on the devices, which follow the ladder.
-    `<details class="px-more" data-more="coord-ladder"><summary>${icon('chev')}Escada padrão e avisos no aparelho: ${v.ladder?'escada própria':'tempos do plano'}, no máximo 1 aviso a cada ${esc(v.push_every)} min por pessoa, resumo às ${esc(v.push_morning)}</summary><div class="px-stack coord-ladder">`+
+    `<details class="px-more" data-more="coord-ladder"><summary>${icon('chev')}Escada padrão e avisos no aparelho: ${v.ladder?'escada própria':'tempos padrão'}, no máximo 1 aviso a cada ${esc(v.push_every)} min por pessoa, resumo às ${esc(v.push_morning)}</summary><div class="px-stack coord-ladder">`+
       `<p class="px-muted">Quando cada degrau da escada é chamado nos produtos que não definem tempos próprios (Produtos, Editar, Quem responde). Vazio: o tempo do plano, em cinza. 0: sem esse degrau.</p>`+
       `<div class="coord-ladder__table">${ladderTable(v.ladder,v.ladder_default,'Minutos depois da parada em que cada degrau é chamado.')}</div>`+
       `<div class="coord-limits">`+
@@ -773,29 +788,46 @@ function coordinatorView(){
     `</div></div></details>`+chatSettingsHTML(v)+`<div class="px-row"><p class="px-field__error" id="coord-error" role="alert"></p><button type="submit" class="px-btn px-btn--primary">Salvar</button></div></form>`;
   const audit=state.chatAudit&&(v.chat_ready||state.chatAudit.chats.length)?state.chatAudit:null,tabList=audit?[...coordTabs,['chats','Conversas']]:coordTabs;
   if(!tabList.some(([k])=>k===coordTab))coordTab='recent';
-  const tabs=`<div class="px px-tabs" id="coord-tabs" role="tablist" aria-label="O que o coordenador fez">${tabList.map(([k,n])=>`<button type="button" class="px-tab" role="tab" id="coord-tab-${k}" data-tab="${k}" aria-controls="coord-panel-${k}" aria-selected="${k===coordTab}" tabindex="${k===coordTab?0:-1}">${esc(n)}<span class="px-tab__count">${esc(k==='response'?(v.response?.by_step||[]).reduce((n,r)=>n+r.answered,0):k==='chats'?audit.chats.length:(v[k]||[]).length)}</span></button>`).join('')}</div>`;
+  const tabs=`<div class="px px-tabs" id="coord-tabs" role="tablist" aria-label="O que o coordenador fez">${tabList.map(([k,n])=>`<button type="button" class="px-tab" role="tab" id="coord-tab-${k}" data-tab="${k}" aria-controls="coord-panel-${k}" aria-selected="${k===coordTab}" tabindex="${k===coordTab?0:-1}">${esc(n)}<span class="px-tab__count">${esc(k==='response'?(v.response?.by_step||[]).reduce((n,r)=>n+r.answered,0):k==='chats'?audit.chats.length:k==='policies'?(state.policies?.items.length??0):(v[k]||[]).length)}</span></button>`).join('')}</div>`;
   const panel=(k,html)=>`<section class="px detail-panel" role="tabpanel" id="coord-panel-${k}" aria-labelledby="coord-tab-${k}"${k===coordTab?'':' hidden'}>${html}</section>`;
   const demandLink=(id,title,ref)=>`<a href="${esc(demandHref(id))}">${ref?'#'+esc(ref)+' · ':''}${esc(title)}</a>`;
   const table=(cols,rows)=>`<div class="list-scroll"><table class="px-table"><thead><tr>${cols.map(c=>`<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
-  const recent=v.recent.length?table(['Quando','Demanda','Tipo de parada','Recomendação','O que a pessoa decidiu'],v.recent.map(r=>`<tr><td class="nowrap">${esc(date(r.created_at))}</td><th scope="row">${demandLink(r.demand_id,r.title,r.ref)}<span class="px-table__sub">${esc(r.product)}</span></th><td>${esc(r.situation)}</td><td>${esc(r.recommendation)}</td><td>${esc(r.decided)}</td></tr>`).join('')):
-    pxNotice(shadow?'Nenhuma parada analisada ainda. Cada parada que espera uma pessoa aparece aqui com o que o coordenador recomendou e o que foi decidido.':'O coordenador está desligado. Ligue o modo sombra para ver aqui o que ele recomenda a cada parada.');
-  const criterion='Para o coordenador poder agir sozinho num tipo de parada, a referência é 90 % de concordância em pelo menos 20 casos. Aqui é só informação: nada muda sozinho.';
-  const agreement=pxText(criterion)+(v.agreement.length?table(['Tipo de parada','Casos','Coincidiu','Concordância'],v.agreement.map(a=>`<tr><th scope="row">${esc(a.situation)}</th><td>${esc(a.cases)}</td><td>${esc(a.agreed)}</td><td>${esc(a.percent)} %${a.enough?' <span class="px-tag">Atende ao critério</span>':''}</td></tr>`).join('')):
+  const recent=v.recent.length?table(['Quando','Demanda','Tipo de parada','Recomendação','O que foi decidido'],v.recent.map(r=>`<tr${r.auto?' class="is-auto"':''}><td class="nowrap">${esc(date(r.created_at))}</td><th scope="row">${demandLink(r.demand_id,r.title,r.ref)}<span class="px-table__sub">${esc(r.product)}</span></th><td>${esc(r.situation)}</td><td>${esc(r.recommendation)}</td><td>${r.auto?pxMark(true)+' ':''}${esc(r.decided)}</td></tr>`).join('')):
+    pxNotice(shadow?'Nenhuma parada analisada ainda. Cada parada que espera uma pessoa aparece aqui com o que o coordenador recomendou e o que foi decidido.':'O coordenador está desligado. Escolha “Só recomenda” para ver aqui o que ele recomenda a cada parada.');
+  const criterion='Para autorizar o coordenador a agir sozinho num tipo de parada, a referência é 90 % de concordância em pelo menos 20 casos decididos por pessoas. O que ele fez sozinho, com autorização, fica numa coluna à parte e não entra na conta. Aqui é só informação: nada muda sozinho.';
+  const agreement=pxText(criterion)+(v.agreement.length?table(['Tipo de parada','Decididas por pessoas','Coincidiu','Concordância','Feitas pelo coordenador, com autorização'],v.agreement.map(a=>`<tr><th scope="row">${esc(a.situation)}</th><td>${esc(a.cases)}</td><td>${esc(a.agreed)}</td><td>${a.cases?esc(a.percent)+' %':'Sem casos'}${a.enough?' <span class="px-tag">Atende ao critério</span>':''}</td><td>${esc(a.auto)}</td></tr>`).join('')):
     pxNotice('Nenhuma decisão registrada depois de uma recomendação ainda. A concordância conta cada parada decidida com um diagnóstico pronto.'));
   const platform=v.platform.length?`<p class="px-muted">Problemas que o coordenador atribuiu à plataforma (conta, ambiente, cadastro) nos últimos 30 dias, agrupados pelo texto.</p>`+table(['Problema','Vezes','Demandas'],v.platform.map(p=>`<tr><th scope="row">${esc(p.issue)}<span class="px-table__sub">Último: ${esc(date(p.last))}</span></th><td>${esc(p.count)}</td><td>${p.demands.map(d=>demandLink(d.id,d.title,d.ref)).join('<br>')}</td></tr>`).join('')):
     pxNotice('Nenhum problema da plataforma apontado nos últimos 30 dias.');
-  $('#content').innerHTML=`<div class="px">`+head('Coordenador','Analisa as paradas que esperam uma pessoa e recomenda o que fazer. Ele só recomenda: quem decide continua decidindo.')+
-    pxPanel('coord-mode-panel','Modo','',`<span class="px-tag">${shadow?'Modo sombra':'Desligado'}</span>`,mode)+tabs+
-    panel('recent',recent)+panel('agreement',agreement)+panel('platform',platform)+panel('response',responseHTML(v.response,table))+(audit?panel('chats',chatAuditHTML(audit,table)):'')+`</div>`;
+  const stop=v.mode==='auto'?'<button type="button" class="px-btn px-btn--sm px-btn--danger" id="coord-stop">Parar as ações sozinho</button>':'';
+  $('#content').innerHTML=`<div class="px">`+head('Coordenador',v.mode==='auto'?'Analisa as paradas que esperam uma pessoa e recomenda o que fazer. Aplica sozinho só o que tem uma autorização gravada por uma pessoa; o resto espera quem decide.':'Analisa as paradas que esperam uma pessoa e recomenda o que fazer. Ele só recomenda: quem decide continua decidindo.')+
+    pxPanel('coord-mode-panel','Modo','',`<span class="px-tag${v.mode==='auto'?' px-tag--strong':''}">${esc(words[v.mode]?.label||'')}</span>${stop}`,mode)+tabs+
+    panel('recent',recent)+panel('policies',policiesHTML(state.policies))+panel('agreement',agreement)+panel('platform',platform)+panel('response',responseHTML(v.response,table))+(audit?panel('chats',chatAuditHTML(audit,table)):'')+`</div>`;
   $$('[data-chat-audit]').forEach(b=>b.onclick=()=>chatAuditDialog(b.dataset.chatAudit));
   const nav=$('#coord-tabs'),show=(k,focus)=>{coordTab=k;$$('[role=tab]',nav).forEach(t=>{const on=t.dataset.tab===k;t.setAttribute('aria-selected',on);t.tabIndex=on?0:-1;if(on&&focus)t.focus();});tabList.forEach(([x])=>$('#coord-panel-'+x).hidden=x!==k);};
   $$('[role=tab]',nav).forEach(t=>t.onclick=()=>show(t.dataset.tab));
   nav.onkeydown=e=>{const ts=$$('[role=tab]',nav),i=ts.indexOf(document.activeElement),to={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:ts.length-1}[e.key];if(i<0||to==null)return;e.preventDefault();show(ts[(to+ts.length)%ts.length].dataset.tab,true);};
+  bindPolicies($('#coord-panel-policies'),state.policies);
+  const saved={shadow:'Coordenador em “Só recomenda”: toda ação espera uma pessoa.',auto:'Coordenador em “Age com autorização”.',off:'Coordenador desligado.'};
+  // "Parar as ações sozinho": back to "Só recomenda" in one click; only the mode changes.
+  const stopBtn=$('#coord-stop');
+  if(stopBtn)stopBtn.onclick=async()=>{stopBtn.disabled=true;try{await send('/coordinator',{mode:'shadow'},'PUT');toast('O coordenador parou de agir sozinho. As autorizações ficam guardadas; ele só recomenda.');await refresh();}catch(x){toast(x.message)}finally{stopBtn.disabled=false}};
   $('#coord-form').onsubmit=async e=>{
-    e.preventDefault();const f=e.target,fd=new FormData(f),b=$('[type=submit]',f),err=$('#coord-error');err.textContent='';b.disabled=true;
+    e.preventDefault();const f=e.target,fd=new FormData(f),b=$('[type=submit]',f),err=$('#coord-error');err.textContent='';
+    // Turning on "Age com autorização" says what changes and how many authorizations act by now.
+    if(fd.get('mode')==='auto'&&v.mode!=='auto'){
+      const n=v.policies_acting;
+      const ok=await confirmDialog({title:'Deixar o coordenador agir com autorização?',
+        text:['A partir de agora, numa parada que casa com uma autorização gravada por uma pessoa, o coordenador aplica a ação sozinho, sem esperar, e registra no histórico da demanda quem autorizou.',
+          n?`Hoje ${n===1?'1 autorização ativa age sozinha':n+' autorizações ativas agem sozinhas'}. As outras paradas continuam esperando uma pessoa, como hoje.`:'Hoje nenhuma autorização ativa age sozinha: na prática nada muda até alguém gravar uma.',
+          'Aprovar ou devolver proposta, regra de negócio, demanda ligada, cancelar, mover e triagem continuam sempre com uma pessoa. Para voltar atrás, “Parar as ações sozinho” volta para “Só recomenda” num clique.'],
+        button:'Agir com autorização'});
+      if(!ok)return;
+    }
+    b.disabled=true;
     const ladder=ladderData(f);
-    try{const r=await send('/coordinator',{mode:fd.get('mode'),per_demand:Number(fd.get('per_demand')),per_hour:Number(fd.get('per_hour')),minutes:Number(fd.get('minutes')),...(ladder?{ladder}:{ladder_default:true}),push_every:Number(fd.get('push_every')),push_morning:String(fd.get('push_morning')||''),chat:{per_user:Number(fd.get('chat_per_user')),per_hour:Number(fd.get('chat_per_hour')),minutes:Number(fd.get('chat_minutes')),history_kib:Number(fd.get('chat_history_kib')),retention_days:Number(fd.get('chat_retention_days'))}},'PUT');
-      toast(r.mode==='shadow'?'Coordenador em modo sombra.':'Coordenador desligado.');await refresh();}
+    try{const r=await send('/coordinator',{mode:fd.get('mode'),per_demand:Number(fd.get('per_demand')),per_hour:Number(fd.get('per_hour')),minutes:Number(fd.get('minutes')),actions_per_demand:Number(fd.get('actions_per_demand')),actions_per_day:Number(fd.get('actions_per_day')),...(ladder?{ladder}:{ladder_default:true}),push_every:Number(fd.get('push_every')),push_morning:String(fd.get('push_morning')||''),chat:{per_user:Number(fd.get('chat_per_user')),per_hour:Number(fd.get('chat_per_hour')),minutes:Number(fd.get('chat_minutes')),history_kib:Number(fd.get('chat_history_kib')),retention_days:Number(fd.get('chat_retention_days'))}},'PUT');
+      toast(saved[r.mode]||saved.off);await refresh();}
     catch(x){err.textContent=x.message}finally{b.disabled=false}
   };
 }
@@ -1372,8 +1404,8 @@ function bindRunsTab(d,runs){
 const historyHuman=['coordination_outcome','question_answered','owner','guided','moved','control','priority','edited','cycles','limits','sources','source_included','proposal_approved','proposal_returned','rule_accepted','converted','link_created','link_skipped','preexisting_decided','card_link_retry','card_refine_retry'];
 const historyFail=['error','agent_invalid','cycle_limit','impasse','vm_retry','card_link_failed','card_refine_failed','link_cancelled','target_conflict'];
 // The lines of the coordinator carry the mark of Praxis (is-auto); a failure of it is neutral.
-const historyAuto=['coordination','coordination_failed'];
-const historyKey=['coordination','question_sent','question_expired','created','pr_open','closed','awaiting_approval','rule_blocked','link_pending','preexisting_pending',...historyHuman,...historyFail];
+const historyAuto=['coordination','coordination_failed','coordinated','autonomy_skipped','coordination_loop','proof'];
+const historyKey=['coordination','coordinated','coordination_loop','proof','question_sent','question_expired','created','pr_open','closed','awaiting_approval','rule_blocked','link_pending','preexisting_pending',...historyHuman,...historyFail];
 const historyAll={};
 function historyItems(data){
   const runs=data.runs,runErrors=new Set(runs.map(r=>r.error).filter(Boolean)),items=[];
@@ -1409,8 +1441,14 @@ function historyEntry(d,it){
     return `<li class="${cls}${key?' is-key':''}"><span class="px-timeline__icon">${icon(stageIcons[r.stage]||'info')}</span><div class="px-timeline__what">${esc(stageLabel(r.stage))} · ciclo ${esc(r.iteration)}: ${esc(s.label.toLowerCase())}<span>${esc(agentName(r.agent_id)||'Conta removida')} · ${esc(took)} · <a href="${esc(demandHref(d.id,'execucoes'))}" data-open-run="${esc(r.id)}">Ver a execução</a></span></div><time datetime="${esc(r.started_at)}">${esc(date(r.started_at))}</time></li>`;
   }
   const e=it.e,t=eventText(e),human=historyHuman.includes(e.kind),fail=t.fail||historyFail.includes(e.kind);
-  const cls=historyAuto.includes(e.kind)?'is-auto':human?'is-human':fail?'is-fail':t.ok?'is-ok':'',key=fail||historyKey.includes(e.kind);
-  return `<li class="${cls}${key?' is-key':''}"><span class="px-timeline__icon">${icon(eventIcons[e.kind]||'info')}</span><div class="px-timeline__what">${esc(eventTitles[e.kind]||e.kind)}${t.text?`<span>${t.text}</span>`:''}${t.more||''}</div><time datetime="${esc(e.created_at)}">${esc(date(e.created_at))}</time></li>`;
+  // An action the coordinator took by itself (via authorization) is a line of the coordinator; the
+  // event coordinated names the authorization that allowed it, a link for who may see it.
+  const auto=historyAuto.includes(e.kind)||e.via==='authorization';
+  const cls=auto?'is-auto':human?'is-human':fail?'is-fail':t.ok?'is-ok':'',key=fail||historyKey.includes(e.kind);
+  const use=e.kind==='coordinated'&&state.detail?.demand.id===d.id?state.detail.policy_uses?.[e.id]:null;
+  // The message already says the rule; the line links to it, for who may see the authorizations.
+  const by=use?.policy_id?`<span><a href="#/coordenador/autorizacoes" title="${esc(use.summary)}">Ver a autorização (${esc(lowerFirst(use.text))})</a></span>`:'';
+  return `<li class="${cls}${key?' is-key':''}"><span class="px-timeline__icon">${icon(eventIcons[e.kind]||'info')}</span><div class="px-timeline__what">${esc(eventTitles[e.kind]||e.kind)}${t.text?`<span>${t.text}</span>`:''}${by}${t.more||''}</div><time datetime="${esc(e.created_at)}">${esc(date(e.created_at))}</time></li>`;
 }
 const historyIsKey=it=>it.r?['changes_requested','blocked','failed','interrupted'].includes(it.r.status):historyKey.includes(it.e.kind)||(it.e.kind==='check'&&/: false$/.test(it.e.message||''));
 function historyHTML(d,items){
@@ -1657,14 +1695,18 @@ function adviceHTML(v,d,inDialog=false){
   let rec='';
   if(v.recommendation){
     const mine=can(v.permission),mark=v.mark;
+    // "Sempre nesta situação" (phase 2): for who may save an authorization in the product of the
+    // demand (the page says it), when the recommendation may become one.
+    const always=v.authorizable&&adviceAuthorize(d)&&!v.outcome&&v.autonomy_tone!=='auto'?'<button type="button" class="px-btn" data-advice="always">Sempre nesta situação</button>':'';
     const acts=v.outcome?`<p class="px-advice__done px-muted">${esc(v.outcome)}</p>`:
-      v.risk==='safe'?(mine?'<button type="button" class="px-btn px-btn--primary" data-advice="apply">Aplicar recomendação</button><button type="button" class="px-btn" data-advice="decline">Não aplicar</button>':'<p class="px-advice__done px-muted">Aplicar pede uma permissão que a sua conta não tem.</p>'):
-      (inDialog?'':'<button type="button" class="px-btn" data-advice="go">Ir para a decisão</button>')+(mark?.text?'<button type="button" class="px-btn" data-advice="text">Usar este texto</button>':'');
+      v.risk==='safe'?(mine?'<button type="button" class="px-btn px-btn--primary" data-advice="apply">Aplicar recomendação</button>'+always+'<button type="button" class="px-btn" data-advice="decline">Não aplicar</button>':'<p class="px-advice__done px-muted">Aplicar pede uma permissão que a sua conta não tem.</p>'):
+      (inDialog?'':'<button type="button" class="px-btn" data-advice="go">Ir para a decisão</button>')+(mark?.text?'<button type="button" class="px-btn" data-advice="text">Usar este texto</button>':'')+always;
     rec=`<div class="px-advice__rec"><div class="px-advice__rec-main"><p class="px-overline">Recomendação</p><p class="px-advice__rec-title">${esc(v.recommendation)}</p>`+
       (v.why?`<p class="px-advice__rec-why">${esc(v.why)}</p>`:'')+(v.effect?`<p class="px-advice__rec-why">${esc(v.effect)}</p>`:'')+
       (mark?.text?`<p class="px-advice__rec-why">Texto sugerido: “${esc(mark.text)}”</p>`:'')+(v.risk_text?`<p class="px-advice__rec-why">Risco: ${esc(v.risk_text)}</p>`:'')+
+      (v.autonomy?`<p class="px-advice__auto${v.autonomy_tone==='auto'?' is-auto':''}">${pxMark(true)}<span>${esc(v.autonomy)}</span></p>`:'')+
       `</div>${acts?`<div class="px-advice__actions">${acts}</div>`:''}</div>`;
-  }
+  }else if(v.note)rec=pxText(v.note);
   const alts=v.alternatives?.length?`<details class="px-more"><summary>${icon('chev')}${v.alternatives.length===1?'1 alternativa descartada':v.alternatives.length+' alternativas descartadas'}</summary><dl class="px-facts">${v.alternatives.map(a=>`<dt>${esc(a.action)}</dt><dd>${esc(a.why_not)}</dd>`).join('')}</dl></details>`:'';
   return open()+head(tags)+`<div class="px-advice__body">${pxText(v.diagnosis)}${facts?`<dl class="px-facts">${facts}</dl>`:''}${v.ask_human?`<p class="px-advice__ask">${esc(v.ask_human)}</p>`:''}${rec}${alts}</div></section>`;
 }
@@ -1693,8 +1735,12 @@ function bindAdvice(root,v,d,form,done=refresh){
     if(a==='go'){const f=$('#decision');if(f){scrollUnder(f);f.focus({preventScroll:true});}return;}
     if(a==='decline')return declineAdvice(v,d,done);
     if(a==='apply')return applyAdvice(v,d,b,done);
+    if(a==='always')return policyOpen('/policies/form?coordination='+encodeURIComponent(v.id),done);
   });
 }
+// Whether the person may save an authorization for the product of the demand d: the page of the
+// demand says it (GET /demands/{id}, authorize); elsewhere nothing is offered.
+const adviceAuthorize=d=>state.detail?.demand.id===d.id&&!!state.detail.authorize;
 async function applyAdvice(v,d,b,done=refresh){
   if(b)b.disabled=true;
   try{
@@ -1707,10 +1753,117 @@ async function applyAdvice(v,d,b,done=refresh){
 // "Não aplicar", with an optional reason: recorded with the name of the person; the stop stays open.
 function declineAdvice(v,d,done=refresh){
   const back=modal.open?null:document.activeElement;
+  // "Nunca recomendar isto nesta situação" (phase 2): an authorization of mode never in the product of
+  // the demand, for who may save one.
+  const never=v.authorizable&&adviceAuthorize(d)?`<label class="checkbox-label"><input type="checkbox" name="never">Nunca recomendar isto nesta situação, neste produto</label><p class="form-hint">Vira uma autorização no seu nome, em Coordenador, Autorizações: o coordenador continua diagnosticando, mas não recomenda mais esta ação. Pode ser revogada a qualquer momento.</p>`:'';
   formDialog('Não aplicar a recomendação',esc('A recomendação fica registrada como não aplicada, com o seu nome. A parada continua esperando a sua decisão.'),
-    area('Por quê (opcional)','reason','','Ex.: vou ajustar o cadastro do produto antes de retomar.'),
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/coordination/decline',{coordination_id:v.id,reason:fd.get('reason')||''});toast('Registrado: a recomendação não foi aplicada.');if(done!==refresh)setTimeout(done,0);},'Registrar');
+    area('Por quê (opcional)','reason','','Ex.: vou ajustar o cadastro do produto antes de retomar.')+never,
+    async fd=>{const r=await send('/demands/'+encodeURIComponent(d.id)+'/coordination/decline',{coordination_id:v.id,reason:fd.get('reason')||'',never:fd.get('never')==='on'});toast(r.message||'Registrado: a recomendação não foi aplicada.');if(done!==refresh)setTimeout(done,0);},'Registrar');
   modal.addEventListener('close',()=>{if(back?.isConnected)back.focus({preventScroll:true});},{once:true});
+}
+// Autorizacao (Praxis 2 DS; decision 41, phase 2): the rules by which a person lets the coordinator act
+// by itself. The server writes every phrase (api/policy.go) and saves only from the click of a person
+// who may save it; the coordinator and the chat only suggest, and a suggestion is this dialog,
+// prefilled, to review. Nothing here is "política" on the screen.
+const policyRule=(parts,id)=>`<p class="px-policy__rule"${id?` id="${id}"`:''}>${(parts||[]).map(p=>p.strong?`<strong>${esc(p.text)}</strong>`:esc(p.text)).join('')}</p>`;
+const policyModes=[['always','Sempre','Age sozinho toda vez que tudo casar.'],['once','Uma vez','Age sozinho uma vez; depois a autorização se encerra.'],['ask','Perguntar','Só recomenda; toda ação espera uma pessoa.'],['never','Nunca','Não recomenda esta ação nesta situação.']];
+const lowerFirst=s=>s?s[0].toLowerCase()+s.slice(1):s;
+const policyModeName=m=>(policyModes.find(x=>x[0]===m)||[])[1]||'';
+async function policyOpen(path,done=refresh){
+  let f;try{f=await request(path);}catch(err){toast(err.message);return;}
+  policyDialog(f,done);
+}
+// The dialog of a rule (new from a recommendation or from the chat, or the edit of a saved one): the
+// rule as a sentence, the closed conditions as fields, the fixed ones as facts, and what saving does.
+function policyDialog(f,done=refresh){
+  const p=f.policy,c=p.conditions||{},opener=modal.open?null:document.activeElement,edit=!!p.id;
+  const ids=(p.scope?.product_ids||[]).join(',');
+  const products=[...(f.allow_all?[['','Todos os produtos']]:[]),...f.products.map(x=>[x.id,x.name])];
+  if(ids&&!products.some(([v])=>v===ids))products.unshift([ids,'Os produtos de hoje: '+(p.scope.product_ids.map(id=>f.products.find(x=>x.id===id)?.name||'produto').join(', '))]);
+  const kind=(p.scope?.kinds||[]).length===1?p.scope.kinds[0]:'';
+  const sel=(id,name,opts,val)=>`<select class="px-select" id="${id}" name="${name}">${opts.map(([v,l])=>`<option value="${esc(v)}"${v===val?' selected':''}>${esc(l)}</option>`).join('')}</select>`;
+  const num=(name,min,max,val)=>id=>`<input class="px-input" id="${id}" type="number" name="${name}" min="${min}" max="${max}" value="${esc(val??'')}" required>`;
+  const keys=f.keys||[],templates=[...(c.templates||[])];
+  while(templates.length<Math.min(5,(c.templates||[]).length+1))templates.push('');
+  const acts=p.mode!=='never'&&p.mode!=='ask';
+  const fields=`<div class="policy-grid">`+
+    pxField('Modo',id=>sel(id,'mode',policyModes.map(([v,l])=>[v,l]),p.mode))+
+    pxField('Produto',id=>sel(id,'products',products,ids),f.allow_all?'':'Você autoriza só nos produtos de que é responsável.')+
+    pxField('Tipo de demanda',id=>sel(id,'kind',[['','Correção e melhoria'],['bug','Só correção'],['improvement','Só melhoria']],kind))+
+    `<div class="policy-acts px-stack"${acts?'':' hidden'} data-policy-acts>`+`<div class="policy-grid">`+
+    pxField('Vezes por demanda',num('max_per_demand',1,10,c.max_per_demand||1))+
+    pxField('Vezes por dia',num('max_per_day',1,200,c.max_per_day||20))+
+    pxField('Confiança mínima',id=>sel(id,'min_confidence',[['high','Alta'],['medium','Média']],c.min_confidence||'high'),'Com confiança baixa o coordenador nunca age.')+
+    pxField('Horário',id=>`<span class="policy-hours"><input class="px-input" id="${id}" type="time" name="from" value="${esc(c.only_between?.from||'')}" aria-label="Das"><span>às</span><input class="px-input" type="time" name="to" value="${esc(c.only_between?.to||'')}" aria-label="Às"></span>`,'Vazio: a qualquer hora. No fuso da instalação.',true)+
+    (keys.includes('max_n')?pxField('Ciclos de cada vez',num('max_n',1,3,c.max_n||1))+pxField('Até o total de ciclos',num('max_total_cycles',2,20,c.max_total_cycles||5)):'')+
+    `</div>`+
+    (keys.includes('only_if_limit_below_product')?`<label class="px-option"><input type="checkbox" name="only_if_limit_below_product"${c.only_if_limit_below_product?' checked':''}><span><span class="px-option__label">Só quando o limite da demanda for menor que o do cadastro</span><span class="px-option__then">Se o cadastro já é o limite, aplicar não muda nada: a parada espera uma pessoa.</span></span></label>`:'')+
+    (keys.includes('templates')?`<div class="px-stack"><p class="px-overline">Textos aprovados</p><p class="px-muted">O coordenador só orienta sozinho com um destes textos, idêntico. Outro texto vira recomendação comum.</p>${templates.map((t,i)=>pxField('Texto '+(i+1),id=>`<textarea class="px-textarea" id="${id}" name="template" rows="2">${esc(t)}</textarea>`,'',i>0)).join('')}</div>`:'')+
+    `</div>`+
+    `</div>`+pxField('Observação',id=>`<textarea class="px-textarea" id="${id}" name="note" rows="2">${esc(p.note||'')}</textarea>`,'Fica junto da autorização, para quem ler depois.',true);
+  const fixed=(f.fixed||[]).length?`<dl class="px-facts policy-fixed"><dt>Sempre vale</dt><dd>${pxList(f.fixed)}</dd></dl>`:'';
+  const body=f.accepts?`<section class="px-policy" aria-labelledby="policy-rule">`+
+      `<header class="px-policy__head">${pxMark()}${policyRule(f.rule,'policy-rule')}<span class="px-tag px-tag--strong" data-policy-tag>${esc(policyModeName(p.mode))}</span></header>`+
+      `<div class="px-policy__body px-stack">${fields}${fixed}</div></section>`+
+      `<p class="px-muted">${esc(f.effect)}${f.apply_now?' '+esc('“Confirmar e aplicar agora” também aplica nesta parada: '+lowerFirst(f.apply_text)+'.'):''}</p>`:
+    pxNotice(esc(f.why||'Esta ação não aceita autorização.'),'alert');
+  modal.className='px px-dialog px-dialog--wide';
+  modal.innerHTML=`<form id="modal-form"><header class="px-dialog__head"><div class="px-dialog__heading"><p class="px-overline">${edit?'Editar autorização':'Sugestão para conferir: nada vale antes de “Confirmar autorização”'}</p><h2 class="px-dialog__title" id="modal-title">${edit?'Editar a autorização':'Autorizar o coordenador'}</h2><p class="px-dialog__sub">${esc(f.situation||'')}</p></div><button type="button" class="px-icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></header>`+
+    `<div class="px-dialog__body px-stack">${body}</div>`+
+    `<footer class="px-dialog__foot"><p class="px-field__error" id="form-error" role="alert"></p><p class="px-dialog__note">${f.accepts?esc(edit?'Salvar a alteração autoriza de novo, no seu nome.':'Fica registrada no seu nome e pode ser revogada a qualquer momento.'):''}</p><button class="px-btn" type="button" data-dismiss>Agora não</button>`+
+    (f.accepts&&f.apply_now?'<button class="px-btn" type="submit" value="apply">Confirmar e aplicar agora</button>':'')+
+    (f.accepts?`<button class="px-btn px-btn--primary" type="submit" value="save">${edit?'Salvar alteração':'Confirmar autorização'}</button>`:'')+`</footer></form>`;
+  const form=$('#modal-form');
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  modal.addEventListener('close',()=>{if(!form.isConnected)return;modal.className='';if(opener?.isConnected)opener.focus({preventScroll:true});},{once:true});
+  const modeSel=$('[name=mode]',form);
+  if(modeSel)modeSel.onchange=()=>{const m=modeSel.value,a=m!=='never'&&m!=='ask';$('[data-policy-acts]',form).hidden=!a;$$('[data-policy-acts] input,[data-policy-acts] select,[data-policy-acts] textarea',form).forEach(x=>x.disabled=!a);$('[data-policy-tag]',form).textContent=policyModeName(m);const r=$('#policy-rule',form);if(r&&f.rules?.[m])r.outerHTML=policyRule(f.rules[m],'policy-rule');};
+  modeSel?.onchange?.();
+  if(!modal.open)modal.showModal();
+  form.onsubmit=async e=>{
+    e.preventDefault();const fd=new FormData(form),b=e.submitter,err=$('#form-error');err.textContent='';
+    const from=String(fd.get('from')||''),to=String(fd.get('to')||'');
+    const products=String(fd.get('products')||'');
+    const pol={situation:p.situation,action:p.action,mode:fd.get('mode'),scope:{product_ids:products?products.split(','):[],kinds:fd.get('kind')?[fd.get('kind')]:[]},
+      conditions:{max_per_demand:Number(fd.get('max_per_demand'))||0,max_per_day:Number(fd.get('max_per_day'))||0,min_confidence:String(fd.get('min_confidence')||''),
+        only_between:from||to?{from,to}:null,max_n:Number(fd.get('max_n'))||0,max_total_cycles:Number(fd.get('max_total_cycles'))||0,
+        only_if_limit_below_product:fd.get('only_if_limit_below_product')==='on',templates:fd.getAll('template').map(String)},note:String(fd.get('note')||'')};
+    if(b)b.disabled=true;
+    try{
+      const r=await send(edit?'/policies/'+encodeURIComponent(p.id):'/policies',{policy:pol,origin:f.origin,coordination_id:f.apply_now||'',apply_now:b?.value==='apply'},edit?'PUT':'POST');
+      modal.close();toast(r.message);await done();
+    }catch(x){err.textContent=x.message}finally{if(b)b.disabled=false}
+  };
+  ($('select,input,textarea',form)||$('[data-dismiss]',form))?.focus({preventScroll:true});
+}
+// An authorization in the list (Coordenador, Autorizações; the product of its owner): the rule, the
+// scope and the conditions, who authorized, the use with the latest actions, and Editar and Revogar.
+function policyCard(v,i){
+  const id='policy-'+i;
+  const facts=[...v.facts.map(x=>`<dt>${esc(x.label)}</dt><dd>${esc(x.text)}</dd>`),v.note?`<dt>Observação</dt><dd>${esc(v.note)}</dd>`:'',
+    `<dt>Uso</dt><dd>${esc(v.used)}${v.recent.length?`<ul class="px-list policy-uses">${v.recent.map(u=>`<li><a href="${esc(demandHref(u.demand_id,'historico'))}">${u.ref?'#'+esc(u.ref)+' · ':''}${esc(u.title)}</a><span class="px-muted"> · ${esc(u.when)} · ${esc(u.text)}</span></li>`).join('')}</ul>`:''}</dd>`].join('');
+  const who=[v.authorized,v.changed,v.revoked].filter(Boolean).join(' · ');
+  return `<section class="px-policy"${v.revoked?' data-revoked="true"':''} id="${esc('autorizacao-'+v.id)}" aria-labelledby="${id}"><header class="px-policy__head">${policyRule(v.rule,id)}<span class="px-tag${v.strong?' px-tag--strong':''}">${esc(v.tag)}</span></header>`+
+    `<div class="px-policy__body"><dl class="px-facts">${facts}</dl></div>`+
+    `<footer class="px-policy__foot"><p>${esc(who)}</p>${v.can_edit?`<button type="button" class="px-btn px-btn--sm" data-policy-edit="${esc(v.id)}">Editar</button><button type="button" class="px-btn px-btn--sm px-btn--danger" data-policy-revoke="${esc(v.id)}">Revogar</button>`:''}</footer></section>`;
+}
+// The list of authorizations: the active ones and, folded, the ended ones (revoked or used up).
+function policiesHTML(list){
+  if(!list)return pxNotice('Não foi possível carregar as autorizações agora.','alert');
+  const ended=list.ended.length?`<details class="px-more" data-more="policies-ended"><summary>${icon('chev')}${esc(count(list.ended.length,'autorização encerrada','autorizações encerradas'))}: revogadas ou já usadas</summary><div class="px-stack">${list.ended.map((v,i)=>policyCard(v,'e'+i)).join('')}</div></details>`:'';
+  return `<div class="px-stack">`+(list.items.length?list.items.map((v,i)=>policyCard(v,'a'+i)).join(''):pxNotice('Nenhuma autorização ativa. Elas nascem de uma recomendação do coordenador, em “Sempre nesta situação”, ou de uma sugestão na conversa com o Praxis, sempre conferidas por uma pessoa.'))+ended+`</div>`;
+}
+function bindPolicies(root,list,done=refresh){
+  if(!root||!list)return;
+  const all=[...list.items,...list.ended];
+  $$('[data-policy-edit]',root).forEach(b=>b.onclick=()=>policyOpen('/policies/form?policy='+encodeURIComponent(b.dataset.policyEdit),done));
+  $$('[data-policy-revoke]',root).forEach(b=>b.onclick=async()=>{
+    const v=all.find(x=>x.id===b.dataset.policyRevoke);if(!v)return;
+    const ok=await confirmDialog({title:'Revogar esta autorização?',name:v.summary,text:['O coordenador para de agir sozinho com ela a partir de agora; uma ação já feita não é desfeita.','Ela continua na lista, como revogada, com o seu nome.'],button:'Revogar',danger:true});
+    if(!ok)return;
+    b.disabled=true;
+    try{const r=await send('/policies/'+encodeURIComponent(v.id)+'/revoke',{});toast(r.message);await done();}catch(err){toast(err.message)}finally{b.disabled=false}
+  });
 }
 // Conversa (Praxis 2 DS, Conversa; phase 3 of the coordinator): the Praxis answers questions about a
 // demand or the board in the side rail. It only reads: an action of an answer is a button that runs
@@ -1822,7 +1975,10 @@ function chatMsgHTML(v,m){
   if(m.status==='done'){
     const first=(m.actions||[]).findIndex(a=>a.enabled&&!a.done);
     return `<div class="px-msg"><p class="px-msg__who">${pxMark(true)}Praxis</p>${chatProse(m.answer||'','chat-'+m.id)}`+
-      (m.cites?.length?`<div class="px-msg__cites">${m.cites.map(chatCite).join('')}</div>`:'')+(m.actions||[]).map((a,k)=>chatActHTML(v,m,a,k===first)).join('')+'</div>';
+      (m.cites?.length?`<div class="px-msg__cites">${m.cites.map(chatCite).join('')}</div>`:'')+(m.actions||[]).map((a,k)=>chatActHTML(v,m,a,k===first)).join('')+
+      // The suggestion of an authorization (phase 2): a card that opens the dialog to review; the chat
+      // never saves one.
+      (m.policy?`<div class="px-msg__policy"><p class="px-overline">Sugestão de autorização</p><p class="px-msg__text">${esc(m.policy.text)}</p><div class="px-msg__actions"><button type="button" class="px-btn px-btn--sm" data-chat-policy="${esc(m.id)}">Autorizar sempre</button></div><p class="px-msg__why">Abre a autorização para você conferir. Nada vale antes de “Confirmar autorização”.</p></div>`:'')+'</div>';
   }
   return m.error?`<p class="px-chat__wait chat-system">${icon('info')}<span>${esc(m.error)}</span></p>`:'';
 }
@@ -1892,6 +2048,7 @@ function chatBind(rail){
     const b=e.target.closest('button,a');if(!b||!rail.contains(b))return;
     if(b.dataset.chatSuggest)return chatSend(b.dataset.chatSuggest);
     if(b.dataset.chatAct)return chatAct(b);
+    if(b.dataset.chatPolicy)return policyOpen(chatPath(chat.view.id,'policy',b.dataset.chatPolicy),async()=>{await refresh();});
     if(b.dataset.chatOpen!==undefined)return chatPick(b.dataset.chatOpen,b.dataset.chatDemand);
     if(b.matches('a.px-cite'))return chatCiteClick(e,b);
     const what=b.dataset.chat;if(!what)return;
@@ -2345,14 +2502,29 @@ function preBlock(d,actions){
   const items=d.preexisting.items,pending=preUndecided(d).length;
   const situation=!pending?'':d.status==='preexisting_pending'?`<div class="banner">${preWho(d)} encontrou problema anterior à demanda que impede a entrega. Decida cada um: ignorar e focar no objetivo (tratado fora do Praxis) ou resolver nesta demanda. ${preNext(d)}</div>`:
     d.status==='awaiting_approval'?'<div class="banner">Cada problema é decidido ao aprovar a proposta.</div>':d.status==='rule_blocked'?'<div class="banner">Cada problema é decidido ao aceitar a mudança de regra.</div>':'';
-  const item=it=>`<li>${preFields(it)}${it.decision?`<div class="small"><strong>${esc(preNames[it.decision]||it.decision)}</strong> · ${esc(it.by)} · ${esc(date(it.at))}</div>${it.text?`<div class="prose">${esc(it.text)}</div>`:''}`:'<div class="small muted">Aguardando decisão.</div>'}</li>`;
+  const item=(it,k)=>`<li>${preFields(it)}${preProof(d,k)}${it.decision?`<div class="small"><strong>${esc(preNames[it.decision]||it.decision)}</strong> · ${esc(it.by)} · ${esc(date(it.at))}</div>${it.text?`<div class="prose">${esc(it.text)}</div>`:''}`:'<div class="small muted">Aguardando decisão.</div>'}</li>`;
   return situation+`<ol class="proposal-returns">${items.map(item).join('')}</ol>`+
     (actions?`<div class="actions proposal-actions"><button type="button" class="btn primary" data-pre="decide">${icon('check')}Decidir</button></div>`:'');
+}
+// The proof at the target commit of the problem k (phase 2 of the coordinator; api/policy.go,
+// proofsOf): its result in words, the runs folded, and "Provar no destino" while it may be proven,
+// for who conducts demands. Only the page of the demand has it.
+const proofTags={queued:'Prova na fila',running:'Provando',proven:'Provado',not_proven:'Não provado',unstable:'Instável',inconclusive:'Inconclusivo',unavailable:'Sem prova possível'};
+function preProof(d,k){
+  const p=state.detail?.demand.id===d.id?state.detail.proofs?.[k]:null;if(!p)return '';
+  const head=p.status?`<div class="small pre-proof" data-proof="${esc(p.status)}"><span class="px-tag${p.status==='proven'?' px-tag--strong':''}">${esc(proofTags[p.status]||p.status)}</span> ${esc(p.text)}</div>`+
+    (p.runs?.length?`<details><summary>As execuções da prova</summary><ul class="px-list">${p.runs.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></details>`:''):'';
+  const btn=p.provable&&can('demands.operate')?`<div class="actions pre-prove"><button type="button" class="btn small" data-prove="${k+1}">${icon('shield')}${p.status?'Provar de novo no destino':'Provar no destino'}</button><span class="small muted">Roda a verificação que falhou duas vezes no commit de destino, sem a demanda.</span></div>`:'';
+  return head+(p.why&&!p.status?`<div class="small muted">${esc(p.why)}</div>`:'')+btn;
 }
 const prePill=d=>preUndecided(d).length?'AGUARDANDO DECISÃO':'DECIDIDOS';
 function bindPre(root,d,runs){
   if(!root)return;
   $$('[data-pre]',root).forEach(b=>b.onclick=()=>demandAction('decide_preexisting',d,runs,{button:b}));
+  $$('[data-prove]',root).forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
+    try{const r=await send('/demands/'+encodeURIComponent(d.id)+'/preexisting/prove',{n:Number(b.dataset.prove)});toast(r.message);await refresh();}catch(err){toast(err.message)}finally{b.disabled=false}
+  });
 }
 // One choice per undecided problem, named pre0, pre1... in the order shown: the server receives
 // them in that order.
@@ -3130,8 +3302,8 @@ function fitBand(){
 }
 let fitFrame=0;
 window.addEventListener('resize',()=>{cancelAnimationFrame(fitFrame);fitFrame=requestAnimationFrame(fitBand);});
-const eventTitles={question_sent:'Pergunta enviada',question_answered:'Pergunta respondida',question_expired:'Pergunta encerrada',owner:'Responsável da demanda',coordination:'Diagnóstico do coordenador',coordination_failed:'Coordenador sem diagnóstico',coordination_outcome:'Decisão sobre a recomendação do coordenador',account_limit:'Conta sem cota',agent_invalid:'Credencial da conta recusada',infra_retry:'Falha de infraestrutura: nova tentativa',waiting_resource:'Aguardando base compartilhada',agent_quarantined:'Conta fora do sorteio',agent_reactivated:'Conta reativada',awaiting_approval:'Proposta aguardando aprovação',preexisting_pending:'Aguardando decisão sobre problema preexistente',preexisting_decided:'Problemas preexistentes decididos',preexisting:'Parecer com problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',link_pending:'Aguardando decisão sobre demanda ligada',link_created:'Demanda ligada criada',link_skipped:'Seguiu sem a demanda ligada',link_followed:'Fonte no commit da demanda ligada',card_linked:'PR vinculado ao card',card_link_failed:'PR não vinculado ao card',card_link_retry:'Nova tentativa de vínculo com o card',card_refined:'Refinamento escrito no card',card_refine_failed:'Refinamento não escrito no card',card_refine_retry:'Nova tentativa de escrever o refinamento',triage_returned:'Card de volta à triagem',link_cancelled:'Demanda ligada cancelada',link_ignored:'Declaração de demanda ligada ignorada',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta',ref:'ID do card preenchido',guided:'Orientação humana e retomada',moved:'Card movido por um humano',closed:'Concluída sem PR',target_conflict:'Conflito com a branch de destino'};
-const eventIcons={question_sent:'bell',question_answered:'user',question_expired:'check',owner:'user',coordination:'arrow',coordination_failed:'arrow',coordination_outcome:'user',account_limit:'clock',agent_invalid:'alert',infra_retry:'info',waiting_resource:'gauge',agent_quarantined:'alert',agent_reactivated:'check',preexisting_pending:'shield',preexisting_decided:'check',preexisting:'info',link_pending:'layers',link_created:'layers',link_skipped:'layers',link_followed:'layers',card_linked:'branch',card_link_failed:'info',card_link_retry:'branch',card_refined:'edit',card_refine_failed:'info',card_refine_retry:'edit',triage_returned:'back',link_cancelled:'alert',link_ignored:'info',guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message',ref:'branch',guided:'message',moved:'team',closed:'check',target_conflict:'branch'};
+const eventTitles={coordinated:'O coordenador agiu com autorização',autonomy_skipped:'O coordenador não agiu sozinho',coordination_loop:'O coordenador parou de agir sozinho nesta demanda',proof_requested:'Prova no commit de destino pedida',proof:'Prova no commit de destino',policy_saved:'Autorização gravada',policy_revoked:'Autorização revogada',question_sent:'Pergunta enviada',question_answered:'Pergunta respondida',question_expired:'Pergunta encerrada',owner:'Responsável da demanda',coordination:'Diagnóstico do coordenador',coordination_failed:'Coordenador sem diagnóstico',coordination_outcome:'Decisão sobre a recomendação do coordenador',account_limit:'Conta sem cota',agent_invalid:'Credencial da conta recusada',infra_retry:'Falha de infraestrutura: nova tentativa',waiting_resource:'Aguardando base compartilhada',agent_quarantined:'Conta fora do sorteio',agent_reactivated:'Conta reativada',awaiting_approval:'Proposta aguardando aprovação',preexisting_pending:'Aguardando decisão sobre problema preexistente',preexisting_decided:'Problemas preexistentes decididos',preexisting:'Parecer com problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',link_pending:'Aguardando decisão sobre demanda ligada',link_created:'Demanda ligada criada',link_skipped:'Seguiu sem a demanda ligada',link_followed:'Fonte no commit da demanda ligada',card_linked:'PR vinculado ao card',card_link_failed:'PR não vinculado ao card',card_link_retry:'Nova tentativa de vínculo com o card',card_refined:'Refinamento escrito no card',card_refine_failed:'Refinamento não escrito no card',card_refine_retry:'Nova tentativa de escrever o refinamento',triage_returned:'Card de volta à triagem',link_cancelled:'Demanda ligada cancelada',link_ignored:'Declaração de demanda ligada ignorada',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta',ref:'ID do card preenchido',guided:'Orientação humana e retomada',moved:'Card movido por um humano',closed:'Concluída sem PR',target_conflict:'Conflito com a branch de destino'};
+const eventIcons={coordinated:'arrow',autonomy_skipped:'arrow',coordination_loop:'alert',proof_requested:'shield',proof:'shield',policy_saved:'check',policy_revoked:'close',question_sent:'bell',question_answered:'user',question_expired:'check',owner:'user',coordination:'arrow',coordination_failed:'arrow',coordination_outcome:'user',account_limit:'clock',agent_invalid:'alert',infra_retry:'info',waiting_resource:'gauge',agent_quarantined:'alert',agent_reactivated:'check',preexisting_pending:'shield',preexisting_decided:'check',preexisting:'info',link_pending:'layers',link_created:'layers',link_skipped:'layers',link_followed:'layers',card_linked:'branch',card_link_failed:'info',card_link_retry:'branch',card_refined:'edit',card_refine_failed:'info',card_refine_retry:'edit',triage_returned:'back',link_cancelled:'alert',link_ignored:'info',guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message',ref:'branch',guided:'message',moved:'team',closed:'check',target_conflict:'branch'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 // The report of a run in Execuções: its summary and findings (findingsHTML), then the checks, each
 // with how it went; the output of a failed one is folded under the list (all, with the command).

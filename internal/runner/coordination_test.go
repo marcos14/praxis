@@ -45,7 +45,11 @@ func TestCoordinationSchemaIsStrict(t *testing.T) {
 		}
 	}
 	walk("report", schema)
-	for _, later := range []string{core.ActProvePreexisting, core.ActIncludeSource, core.ActApproveProposal, core.ActCancel} {
+	// prove_preexisting entered in phase 2; the decisions of a person never enter.
+	if !strings.Contains(CoordinationSchema, `"`+core.ActProvePreexisting+`"`) {
+		t.Fatal("the schema lacks prove_preexisting")
+	}
+	for _, later := range []string{core.ActIncludeSource, core.ActApproveProposal, core.ActCancel} {
 		if strings.Contains(CoordinationSchema, `"`+later+`"`) {
 			t.Fatal("the schema offers", later)
 		}

@@ -157,6 +157,15 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/coordination/decline", s.auth("", http.HandlerFunc(s.declineRecommendation)))
 	m.Handle("GET /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.coordinator)))
 	m.Handle("PUT /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.saveCoordinator)))
+	// The authorizations of the coordinator (policy.go): coordinator.manage for any product, the
+	// owner of a product only for it; checked by the handlers. The proof of a preexisting problem asks
+	// to conduct the demand, checked by the engine (Execute).
+	m.Handle("GET /api/v1/policies", s.auth("", http.HandlerFunc(s.policies)))
+	m.Handle("GET /api/v1/policies/form", s.auth("", http.HandlerFunc(s.policyFormFor)))
+	m.Handle("POST /api/v1/policies", s.auth("", http.HandlerFunc(s.savePolicy)))
+	m.Handle("PUT /api/v1/policies/{id}", s.auth("", http.HandlerFunc(s.savePolicy)))
+	m.Handle("POST /api/v1/policies/{id}/revoke", s.auth("", http.HandlerFunc(s.revokePolicy)))
+	m.Handle("POST /api/v1/demands/{id}/preexisting/prove", s.auth("", http.HandlerFunc(s.provePreexisting)))
 	// The chat (chat.go): the conversations of a person with chat.use; an action of an answer asks
 	// the permission of the action itself, checked by the engine (Execute). The audit reads them all.
 	m.Handle("POST /api/v1/chat", s.auth(core.PermChat, http.HandlerFunc(s.openChat)))
@@ -168,6 +177,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/chat/{id}/cancel", s.auth(core.PermChat, http.HandlerFunc(s.cancelTurn)))
 	m.Handle("POST /api/v1/chat/{id}/retry", s.auth(core.PermChat, http.HandlerFunc(s.retryTurn)))
 	m.Handle("POST /api/v1/chat/{id}/actions/{msg}/{n}", s.auth("", http.HandlerFunc(s.chatAction)))
+	m.Handle("GET /api/v1/chat/{id}/policy/{msg}", s.auth(core.PermChat, http.HandlerFunc(s.chatPolicyForm)))
 	// Questions, owners, bells, availability and news (questions.go, news.go). Answering a
 	// question asks the permission of the action and a place in the product, checked by the engine.
 	m.Handle("GET /api/v1/questions", s.auth("", http.HandlerFunc(s.questions)))
@@ -1081,6 +1091,16 @@ func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
 	if err == nil && view["owner"] != nil {
 		if list, _ := s.Store.Questions(r.PathValue("id")); len(list) > 0 {
 			view["question"] = s.Engine.QuestionView(list[len(list)-1], viewer(r), time.Now())
+		}
+	}
+	// The authorizations (policy.go): whether the person may save one for the product of the demand,
+	// and the actions the coordinator took by itself, by event, with the rule that allowed each.
+	if d, ok := view["demand"].(core.Demand); err == nil && ok {
+		if s.coordinatorOn() {
+			view["authorize"] = s.rightsOf(r).onProduct(d.ProductID)
+		}
+		if uses := s.policyUsesOfDemand(r, d); uses != nil {
+			view["policy_uses"] = uses
 		}
 	}
 	switch {

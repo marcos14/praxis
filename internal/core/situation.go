@@ -103,7 +103,7 @@ var situationActions = map[Situation][]string{
 	SitStageTimeout:   {ActApplyLimits, ActResume, ActGuide},
 	SitCheckTimeout:   {ActResume, ActGuide, ActApplyLimits},
 	SitCycleLimit:     {ActMoreCycles},
-	SitPreexisting:    {ActDecidePreexisting},
+	SitPreexisting:    {ActDecidePreexisting, ActProvePreexisting},
 	SitReportRejected: {ActResume, ActGuide},
 	SitNotProven:      {ActResume, ActGuide},
 	SitInfra:          {ActResume, ActGuide},

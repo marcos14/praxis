@@ -1477,3 +1477,48 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Validado (docs/VALIDACAO.md) com harness falso e no ambiente local, incluindo uma ação
     segura executada pela conversa. Não validado: nenhum turno com harness real (qualidade das
     respostas e das citações, tempo de resposta, o schema nos CLIs reais).
+49. 2026-12-12: Fase 2 do coordenador (decisão 41, seção 9 do plano): autorizações e ação
+    autônoma. As escolhas abaixo foram tomadas com o dono do projeto fora e ficam para a
+    conferência dele.
+    - Regra que não se negocia: o coordenador só age quando o modo geral é "Age com autorização"
+      (coordinator_mode auto) E existe uma autorização gravada pelo clique de uma pessoa que casa
+      com a situação, a ação, o escopo e todas as condições, conferida de novo na hora de
+      executar, dentro da trava de decisão da demanda. Em qualquer dúvida ele não age e a parada
+      segue como antes. O padrão continua off; auto sem autorização se comporta como shadow.
+    - Autorização (documento policy): situação, ação, modo (nunca, perguntar, uma vez, sempre),
+      escopo (produtos e tipos) e uma lista fechada de condições conhecidas pelo código (vezes
+      por demanda, vezes por dia, confiança mínima, horário, e as próprias de cada ação). Nenhum
+      texto livre é interpretado pelo modelo. Padrões: o produto da demanda, 1 vez por demanda,
+      20 por dia, confiança alta; com confiança baixa o coordenador nunca age.
+    - O que aceita autorização: só ações das classes segura e de julgamento. Decisão só de pessoa
+      (proposta, regra de negócio, demanda ligada, cancelar, mover, triagem, merge) é recusada ao
+      salvar e de novo ao executar. Orientar só com texto idêntico a um dos textos aprovados.
+      Ignorar problema preexistente só com prova.
+    - Quem grava e revoga: quem tem coordinator.manage, ou o responsável pelo produto, só no
+      produto dele (que passa a ver o menu Coordenador com as autorizações dos seus produtos). O
+      autor vem da sessão. O coordenador e a conversa só sugerem: abrem o mesmo diálogo para a
+      pessoa revisar. Editar reautoriza no nome de quem editou. Tudo vira evento.
+    - Quando age: evento coordinated com a autorização, o diagnóstico e quem autorizou; autoria
+      "Coordenador, com autorização de Ana"; a pergunta é fechada como resolvida pelo coordenador,
+      o aviso de parada e o push não saem, e a ação entra em Novidades como andamento.
+    - Proteções: até 5 ações do coordenador por demanda e 50 por dia na instalação
+      (configuráveis); a mesma situação 3 vezes no mesmo card com o mesmo commit faz o
+      coordenador parar de agir naquele card e vira problema da plataforma; retomar não se repete
+      com o mesmo erro; reinício com ação pendente não age; coordenação que falhou nunca executa.
+    - Horário: condição opcional em cada autorização (no fuso da instalação). A regra geral "nada
+      de ação autônoma à noite" (questão 3 do plano) fica para o dono.
+    - Prova de problema preexistente (opção adiada na decisão 35): a verificação que falhou roda
+      duas vezes no commit de destino, sem a demanda. Falhou igual nas duas: provado. Passou nas
+      duas: não provado, a falha é da demanda. Divergiu: instável, uma pessoa decide. Disparada
+      pelo botão "Provar no destino" (quem conduz demandas) ou pelo coordenador com autorização.
+      A pessoa continua podendo ignorar sem prova. O texto do PR lista a prova. Verificação em VM
+      Windows e problema sem verificação obrigatória citada não têm prova possível, e a tela diz.
+    - Tela: "Sempre nesta situação" ao lado de "Aplicar recomendação"; "Nunca recomendar" dentro
+      de "Não aplicar"; aba Autorizações em Coordenador, com o uso de cada uma, e "Parar as ações
+      sozinho" num clique; passar para "Age com autorização" pede confirmação.
+    - Afastamento do plano: as mensagens do coordenador na conversa geral (10.6) não foram
+      feitas, porque a pergunta e a escada (decisão 46) já entregam o pedido a quem responde.
+    Validado (docs/VALIDACAO.md) por teste com harness e verificações falsos e no ambiente
+    local. Não validado: nenhuma coordenação, ação autônoma ou prova com harness, verificação ou
+    VM reais. Antes de ligar "Age com autorização" em produção, rodar em "Só recomenda" e
+    conferir a concordância (questão 6 do plano).
