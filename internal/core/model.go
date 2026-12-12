@@ -530,6 +530,9 @@ type Report struct {
 	Preexisting []Preexisting `json:"preexisting,omitempty"`
 	// Triage, only in the run of a triage of a card (triage.go), is its answer; null elsewhere.
 	Triage *TriageReport `json:"triage,omitempty"`
+	// Coordination, only in the run of a coordination (coordination.go), is its answer; null
+	// elsewhere.
+	Coordination *CoordinationAnswer `json:"coordination,omitempty"`
 }
 type CheckResult struct {
 	Name       string `json:"name"`
@@ -579,6 +582,11 @@ type Event struct {
 	Kind      string `json:"kind"`
 	Message   string `json:"message"`
 	CreatedAt string `json:"created_at"`
+	// Actor and Via say who ran an action of the catalog and by which way (ActionVia), apart from
+	// the message, which already names the person: the timeline can say "Ana, pelo chat" without
+	// reading the text. Empty in the other events and in the ones written before them.
+	Actor string `json:"actor,omitempty"`
+	Via   string `json:"via,omitempty"`
 }
 
 func Contains(xs []string, s string) bool {
@@ -731,7 +739,7 @@ func ValidateAgent(a Agent) error {
 		return errors.New("selecione ao menos uma função")
 	}
 	for _, r := range a.Roles {
-		if !IsStage(r) {
+		if !IsRole(r) {
 			return errors.New("função inválida")
 		}
 	}
@@ -747,6 +755,17 @@ func ValidateAgent(a Agent) error {
 func ValidateReport(kind string, s Stage, r Report) error {
 	if !Contains([]string{"passed", "changes_requested", "blocked"}, r.Verdict) || strings.TrimSpace(r.Summary) == "" {
 		return errors.New("parecer ausente ou inválido")
+	}
+	if s == Coordination {
+		// A coordination answers (passed) or says why it cannot (blocked); the controller checks
+		// the answer against the stop (ValidateCoordination).
+		if r.Verdict == "changes_requested" {
+			return errors.New("coordenação não pede correções: responda (passed) ou explique o impedimento (blocked)")
+		}
+		if r.Verdict == "passed" && r.Coordination == nil {
+			return errors.New("coordenação aprovada sem resposta")
+		}
+		return nil
 	}
 	if s == Triage {
 		// A triage answers the card (passed) or says why it cannot be triaged (blocked).

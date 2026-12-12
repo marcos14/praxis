@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/engine"
 	"github.com/marcos14/praxis/internal/store"
 )
 
@@ -51,7 +52,7 @@ func (s *Server) guide(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	d, err := s.Engine.Guide(r.PathValue("id"), in.Text, who(r).Name)
+	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActGuide, Demand: r.PathValue("id"), Text: in.Text}, actor(r))
 	decided(w, d, err)
 }
 
@@ -72,7 +73,7 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	d, err := s.Engine.Move(r.PathValue("id"), in.To, in.Text, who(r).Name)
+	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActMove, Demand: r.PathValue("id"), To: in.To, Text: in.Text}, actor(r))
 	decided(w, d, err)
 }
 

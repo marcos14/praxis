@@ -1,0 +1,198 @@
+package core
+
+import "strings"
+
+// Situations and actions of the coordinator (decision 41, phase 1; docs/COORDENADOR.md 6.2 and
+// 6.3). Every stop that calls a human is classified, by code and never by the model, in one
+// situation; the coordinator argues inside it and may only recommend an action that the
+// situation allows. Each action has a risk class, which tells the panel how to offer it: safe
+// (a button applies it), judgment (the person marks the recommended option) or human (nothing
+// is recommended). The panel receives the class and the phrases ready; it derives nothing.
+
+// Coordination is the read-only run that diagnoses a stop (engine/coordinator.go). It is no
+// stage of a demand: it never enters AgentStages, and an account takes it only with this role.
+const Coordination Stage = "coordination"
+
+// IsRole reports whether s is a role an account may have: a stage of the demands or the
+// coordination.
+func IsRole(s Stage) bool { return IsStage(s) || s == Coordination }
+
+type Situation string
+
+const (
+	SitUsageLimit       Situation = "usage_limit"        // account without use left (phase 0 solves it)
+	SitCredential       Situation = "credential_invalid" // credential refused (phase 0 solves it)
+	SitInfra            Situation = "infra_failure"      // harness died on the network or the provider (phase 0 repeats it once)
+	SitStageTimeout     Situation = "stage_timeout"      // time limit of the stage
+	SitCheckTimeout     Situation = "check_timeout"      // time limit of a check
+	SitCycleLimit       Situation = "cycle_limit"        // cycle limit or impasse
+	SitPreexisting      Situation = "preexisting"        // preexisting_pending
+	SitReportRejected   Situation = "report_rejected"    // report invalid or refused
+	SitNotProven        Situation = "not_proven"         // the agent did not prove the delivery
+	SitTargetConflict   Situation = "target_conflict"    // conflict with the target branch
+	SitAwaitingApproval Situation = "awaiting_approval"  // human only
+	SitRuleBlocked      Situation = "rule_blocked"       // human only
+	SitLinkPending      Situation = "link_pending"       // human only
+	SitOther            Situation = "other"
+)
+
+// Actions of the catalog (engine/actions.go). The coordinator recommends only those its
+// situation allows; a person runs any of them with the permission of its route.
+const (
+	ActNone              = "none"
+	ActResume            = "resume"
+	ActPause             = "pause"
+	ActApplyLimits       = "apply_limits"
+	ActMoreCycles        = "more_cycles"
+	ActGuide             = "guide"
+	ActDecidePreexisting = "decide_preexisting"
+	ActProvePreexisting  = "prove_preexisting"
+	ActRefreshSources    = "refresh_sources"
+	ActIncludeSource     = "include_source"
+	ActPrioritize        = "prioritize"
+	ActDeprioritize      = "deprioritize"
+	ActCancel            = "cancel"
+	ActMove              = "move"
+	// The decisions that only a person takes: never recommended, never by a policy.
+	ActApproveProposal = "approve_proposal"
+	ActReturnProposal  = "return_proposal"
+	ActAcceptRule      = "accept_rule"
+	ActConvertRule     = "convert_rule"
+	ActCreateLink      = "create_link"
+	ActSkipLink        = "skip_link"
+)
+
+// Risk classes (docs/COORDENADOR.md 4.1).
+const (
+	RiskSafe     = "safe"
+	RiskJudgment = "judgment"
+	RiskHuman    = "human"
+)
+
+// ActionRisk is the class of each action a coordinator may recommend. An action outside it is
+// of a person only (RiskHuman).
+var ActionRisk = map[string]string{
+	ActApplyLimits: RiskSafe, ActResume: RiskSafe, ActRefreshSources: RiskSafe, ActPause: RiskSafe,
+	ActDecidePreexisting: RiskJudgment, ActMoreCycles: RiskJudgment, ActGuide: RiskJudgment, ActProvePreexisting: RiskJudgment, ActIncludeSource: RiskJudgment,
+}
+
+// RiskOf is the class of an action; none and the decisions of a person are human.
+func RiskOf(action string) string {
+	if r := ActionRisk[action]; r != "" {
+		return r
+	}
+	return RiskHuman
+}
+
+// ActionPerm is the permission a person needs for each action: the one of its route.
+var ActionPerm = map[string]string{
+	ActResume: PermDemandsOperate, ActPause: PermDemandsOperate, ActApplyLimits: PermDemandsOperate, ActMoreCycles: PermDemandsOperate,
+	ActProvePreexisting: PermDemandsOperate, ActRefreshSources: PermDemandsOperate, ActIncludeSource: PermDemandsOperate,
+	ActPrioritize: PermDemandsOperate, ActDeprioritize: PermDemandsOperate, ActCancel: PermDemandsOperate,
+	ActGuide: PermDemandsDecide, ActDecidePreexisting: PermDemandsDecide, ActMove: PermDemandsDecide,
+	ActApproveProposal: PermDemandsDecide, ActReturnProposal: PermDemandsDecide, ActAcceptRule: PermDemandsDecide,
+	ActConvertRule: PermDemandsDecide, ActCreateLink: PermDemandsDecide, ActSkipLink: PermDemandsDecide,
+}
+
+// situationActions are the actions the coordinator may recommend in each situation, besides
+// none (docs/COORDENADOR.md 6.2). Pausing is in the catalog but in no stop: the engine pauses only
+// a demand in the queue or running. Proving a preexisting problem is of phase 2, and including a
+// source needs a product the schema of the answer does not carry. A situation without an entry
+// is answered with none only.
+var situationActions = map[Situation][]string{
+	SitStageTimeout:   {ActApplyLimits, ActResume, ActGuide},
+	SitCheckTimeout:   {ActResume, ActGuide, ActApplyLimits},
+	SitCycleLimit:     {ActMoreCycles},
+	SitPreexisting:    {ActDecidePreexisting},
+	SitReportRejected: {ActResume, ActGuide},
+	SitNotProven:      {ActResume, ActGuide},
+	SitInfra:          {ActResume, ActGuide},
+	SitOther:          {ActResume, ActGuide, ActRefreshSources},
+}
+
+// SituationActions are the actions possible in s, none last.
+func SituationActions(s Situation) []string {
+	return append(append([]string{}, situationActions[s]...), ActNone)
+}
+
+// HumanOnly reports a situation in which the coordinator only summarizes: a person decides.
+func (s Situation) HumanOnly() bool {
+	return s == SitAwaitingApproval || s == SitRuleBlocked || s == SitLinkPending
+}
+
+// Coordinated reports whether a stop in s calls the coordinator: phase 0 already settles an
+// account without use left and a refused credential, with no human.
+func (s Situation) Coordinated() bool { return s != SitUsageLimit && s != SitCredential && s != "" }
+
+// Classify gives the situation of a stopped demand from its status and the error that stopped
+// it (lastErr, or the error of lastRun when empty). It reads the texts the engine and the runner
+// write (runner/limit.go, engine.go); a stop it cannot tell is other.
+func Classify(d Demand, lastErr string, lastRun *Run) Situation {
+	switch d.Status {
+	case AwaitingApproval:
+		return SitAwaitingApproval
+	case RuleBlocked:
+		return SitRuleBlocked
+	case LinkPending:
+		return SitLinkPending
+	case PreexistingPending:
+		return SitPreexisting
+	}
+	if CycleLimitReached(d) {
+		return SitCycleLimit
+	}
+	text := lastErr
+	if text == "" {
+		text = d.Error
+	}
+	if text == "" && lastRun != nil {
+		text = lastRun.Error
+	}
+	lower := strings.ToLower(text)
+	switch {
+	case strings.Contains(lower, "limite de tempo da verificação"):
+		return SitCheckTimeout
+	case strings.Contains(lower, "limite de tempo da etapa"):
+		return SitStageTimeout
+	case strings.Contains(lower, "não conseguiu comprovar a entrega"):
+		return SitNotProven
+	case strings.Contains(lower, "parecer inválido") || strings.Contains(lower, "parecer ausente"):
+		return SitReportRejected
+	case strings.Contains(lower, "marcadores de conflito") || strings.Contains(lower, "conflito com a branch de destino"):
+		return SitTargetConflict
+	case accountText(lower, usageWords):
+		return SitUsageLimit
+	case accountText(lower, credentialWords):
+		return SitCredential
+	case strings.Contains(lower, "terminou com erro"):
+		// The harness died: phase 0 tries once more by itself, so a person sees it the second time.
+		return SitInfra
+	}
+	return SitOther
+}
+
+// The words of a usage limit and of a refused credential, the ones the detection of phase 0
+// (engine/accounts.go) starts from. A stop with them is rare (the stage goes to another account),
+// but it is never coordinated.
+var (
+	usageWords      = []string{"usage limit", "usage_limit_reached", "hit your limit", "hit your usage limit", "rate limit", "rate_limit", "insufficient_quota", "quota exceeded", "hour limit reached", "weekly limit reached"}
+	credentialWords = []string{"invalidated oauth token", "oauth token has expired", "invalid api key", "invalid x-api-key", "invalid_api_key", "authentication_error", "unexpected status 401", "api error: 401"}
+)
+
+func accountText(lower string, words []string) bool {
+	for _, w := range words {
+		if strings.Contains(lower, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// StopKinds are the kinds of the events of a stop that calls the coordinator (docs/COORDENADOR.md
+// 7.2): a failure, the cycle limit, the impasse and the waits of a person.
+var StopKinds = []string{"error", "cycle_limit", "impasse", AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending}
+
+// Stopped reports a demand in a stop the coordinator diagnoses: the status a stop event leaves.
+func Stopped(d Demand) bool {
+	return d.Status == "failed" || d.Status == AwaitingApproval || d.Status == RuleBlocked || d.Status == LinkPending || d.Status == PreexistingPending
+}

@@ -22,7 +22,11 @@ func (s *Server) createLinked(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	d, _, err := s.Engine.CreateLinked(r.PathValue("id"), in.Kind, who(r).Name)
+	var d core.Demand
+	err := s.decideAround(r, core.ActCreateLink, func() (err error) {
+		d, _, err = s.Engine.CreateLinked(r.PathValue("id"), in.Kind, who(r).Name)
+		return err
+	})
 	linkResult(w, d, err)
 }
 
@@ -39,7 +43,11 @@ func (s *Server) skipLinked(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	d, err := s.Engine.SkipLinked(r.PathValue("id"), text, who(r).Name)
+	var d core.Demand
+	err = s.decideAround(r, core.ActSkipLink, func() (err error) {
+		d, err = s.Engine.SkipLinked(r.PathValue("id"), text, who(r).Name)
+		return err
+	})
 	linkResult(w, d, err)
 }
 

@@ -8,6 +8,7 @@ import (
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 )
 
@@ -54,6 +55,9 @@ PRAGMA user_version=1;`)
 	if err == nil {
 		err = migrateRefs(db)
 	}
+	if err == nil {
+		err = migrateEventActor(db)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -98,12 +102,60 @@ func List[T any](s *Store, kind string) ([]T, error) {
 	return items, rows.Err()
 }
 func (s *Store) Event(id, kind, message string) error {
-	_, err := s.DB.Exec("INSERT INTO events(demand_id,kind,message,created) VALUES(?,?,?,?)", id, kind, message, core.Now())
+	_, err := s.EventID(id, kind, message)
+	return err
+}
+
+// EventID records an event and returns its id: a stop is tied to its coordination by it.
+// A message never reaches the database as broken UTF-8: whatever cut it upstream (a tool output
+// at a byte limit), the invalid bytes become the replacement character, so the dossier, the
+// panel and the notices read it whole.
+func (s *Store) EventID(id, kind, message string) (int64, error) {
+	res, err := s.DB.Exec("INSERT INTO events(demand_id,kind,message,created) VALUES(?,?,?,?)", id, kind, strings.ToValidUTF8(message, "�"), core.Now())
+	s.changes.Add(1)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// MarkEvents records who ran an action and by which way (core.Event Actor and Via) in the events
+// of the given kinds that the action wrote for the demand after the event after.
+func (s *Store) MarkEvents(id string, after int64, kinds []string, actor, via string) error {
+	if len(kinds) == 0 {
+		return nil
+	}
+	args := []any{actor, via, id, after}
+	marks := make([]string, len(kinds))
+	for i, k := range kinds {
+		marks[i] = "?"
+		args = append(args, k)
+	}
+	_, err := s.DB.Exec("UPDATE events SET actor=?,via=? WHERE demand_id=? AND id>? AND kind IN ("+strings.Join(marks, ",")+")", args...)
 	s.changes.Add(1)
 	return err
 }
-func (s *Store) Events(id string, after int64) ([]core.Event, error) {
-	rows, err := s.DB.Query("SELECT id,demand_id,kind,message,created FROM events WHERE demand_id=? AND id>? ORDER BY id LIMIT 1000", id, after)
+
+// LastEventID is the id of the latest event of the demand (0 without one); with kinds, of the
+// latest one of those kinds.
+func (s *Store) LastEventID(id string, kinds ...string) (int64, error) {
+	q, args := "SELECT COALESCE(MAX(id),0) FROM events WHERE demand_id=?", []any{id}
+	if len(kinds) > 0 {
+		marks := make([]string, len(kinds))
+		for i, k := range kinds {
+			marks[i] = "?"
+			args = append(args, k)
+		}
+		q += " AND kind IN (" + strings.Join(marks, ",") + ")"
+	}
+	var n int64
+	err := s.DB.QueryRow(q, args...).Scan(&n)
+	return n, err
+}
+
+// LastEvents returns the latest n events of the demand, oldest first.
+func (s *Store) LastEvents(id string, n int) ([]core.Event, error) {
+	rows, err := s.DB.Query("SELECT id,demand_id,kind,message,created,actor,via FROM (SELECT * FROM events WHERE demand_id=? ORDER BY id DESC LIMIT ?) ORDER BY id", id, n)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +163,23 @@ func (s *Store) Events(id string, after int64) ([]core.Event, error) {
 	out := []core.Event{}
 	for rows.Next() {
 		var e core.Event
-		if err = rows.Scan(&e.ID, &e.DemandID, &e.Kind, &e.Message, &e.CreatedAt); err != nil {
+		if err = rows.Scan(&e.ID, &e.DemandID, &e.Kind, &e.Message, &e.CreatedAt, &e.Actor, &e.Via); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+func (s *Store) Events(id string, after int64) ([]core.Event, error) {
+	rows, err := s.DB.Query("SELECT id,demand_id,kind,message,created,actor,via FROM events WHERE demand_id=? AND id>? ORDER BY id LIMIT 1000", id, after)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []core.Event{}
+	for rows.Next() {
+		var e core.Event
+		if err = rows.Scan(&e.ID, &e.DemandID, &e.Kind, &e.Message, &e.CreatedAt, &e.Actor, &e.Via); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

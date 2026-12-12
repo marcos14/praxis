@@ -153,3 +153,39 @@ func migrateRefs(db *sql.DB) error {
 	}
 	return tx.Commit()
 }
+
+// migrateEventActor adds to the events who ran an action of the catalog and by which way
+// (core.Event Actor and Via, decision 41). Older events keep both empty. Idempotent: the
+// columns are added only when missing.
+func migrateEventActor(db *sql.DB) error {
+	rows, err := db.Query("PRAGMA table_info(events)")
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var (
+			cid          int
+			name, typ    string
+			notNull, pk  int
+			defaultValue sql.NullString
+		)
+		if err = rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		have[name] = true
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, column := range []string{"actor", "via"} {
+		if !have[column] {
+			if _, err = db.Exec("ALTER TABLE events ADD COLUMN " + column + " TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

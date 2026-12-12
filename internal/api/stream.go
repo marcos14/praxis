@@ -45,7 +45,13 @@ func (s *Server) demandView(id string, after int64) (map[string]any, error) {
 		return nil, err
 	}
 	// link: the other demand of a link (decision 31, phase 5), so the page follows it too.
-	return map[string]any{"demand": d, "column": core.Column(d), "runs": runs, "events": events, "screen": s.Screens.ForDemand(d.ID), "link": s.linkFor(d)}, nil
+	view := map[string]any{"demand": d, "column": core.Column(d), "runs": runs, "events": events, "screen": s.Screens.ForDemand(d.ID), "link": s.linkFor(d)}
+	// The coordination of the stop of now (coordination.go): only with the coordinator on and one
+	// for this stop, so with the mode off the page is the one of before.
+	if c := s.coordinationOf(d); c != nil {
+		view["coordination"] = c
+	}
+	return view, nil
 }
 
 var errNoDemand = errors.New("demanda não encontrada")

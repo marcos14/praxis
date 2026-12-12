@@ -283,6 +283,8 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/sources", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/sources/include", `{"product_id":"x"}`},
 	{core.PermSettings, "PUT", "/settings", "{}"},
+	{core.PermCoordinator, "GET", "/coordinator", ""},
+	{core.PermCoordinator, "PUT", "/coordinator", "{}"},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/pause", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/prioritize", ""},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/proposal/approve", ""},

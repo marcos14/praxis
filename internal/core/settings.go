@@ -15,6 +15,16 @@ type Settings struct {
 	// Timezone is the IANA name of the zone of the hours the server writes (zone.go). Empty, as in
 	// the settings saved before it existed: DefaultTimezone.
 	Timezone string `json:"timezone"`
+	// The coordinator (decision 41; coordination.go): its mode and its ceilings. Zero, as in the
+	// settings saved before it existed: off, and the default ceilings. The mode changes only by
+	// PUT /coordinator (coordinator.manage); PUT /settings keeps the saved one.
+	CoordinatorMode string `json:"coordinator_mode"`
+	// CoordinatorPerDemand is the most coordinations of one demand in one day of the zone.
+	CoordinatorPerDemand int `json:"coordinator_per_demand"`
+	// CoordinatorPerHour is the most coordinations of the installation in the latest hour.
+	CoordinatorPerHour int `json:"coordinator_per_hour"`
+	// CoordinatorMinutes is the deadline of one coordination, from the stop.
+	CoordinatorMinutes int `json:"coordinator_minutes"`
 }
 
 // DefaultStaleDays is the age of an old stop when the settings do not say.
@@ -43,7 +53,67 @@ func (s Settings) Validate() error {
 			return err
 		}
 	}
+	return s.validCoordinator()
+}
+
+// Modes of the coordinator. Off is also the empty mode of settings saved before it existed.
+// The mode in which it acts by itself (auto) comes in phase 2 and is refused until then.
+const (
+	CoordinatorOff    = "off"
+	CoordinatorShadow = "shadow"
+)
+
+// Default ceilings of the coordinator (docs/COORDENADOR.md 7.2).
+const (
+	DefaultCoordinatorPerDemand = 10
+	DefaultCoordinatorPerHour   = 30
+	DefaultCoordinatorMinutes   = 10
+)
+
+func (s Settings) validCoordinator() error {
+	if s.CoordinatorMode == "auto" {
+		return errors.New("modo do coordenador: os valores aceitos são off (desligado) e shadow (modo sombra)")
+	}
+	if s.CoordinatorMode != "" && s.CoordinatorMode != CoordinatorOff && s.CoordinatorMode != CoordinatorShadow {
+		return errors.New("modo do coordenador: use off ou shadow")
+	}
+	if s.CoordinatorPerDemand < 0 || s.CoordinatorPerDemand > 100 {
+		return errors.New("coordenações por demanda por dia: informe de 1 a 100")
+	}
+	if s.CoordinatorPerHour < 0 || s.CoordinatorPerHour > 1000 {
+		return errors.New("coordenações por hora: informe de 1 a 1000")
+	}
+	if s.CoordinatorMinutes < 0 || s.CoordinatorMinutes > 120 {
+		return errors.New("prazo da coordenação: informe de 1 a 120 minutos")
+	}
 	return nil
+}
+
+// Shadow reports whether the coordinator diagnoses the stops (it only recommends).
+func (s Settings) Shadow() bool { return s.CoordinatorMode == CoordinatorShadow }
+
+// Mode is the mode of the coordinator in force: off when not set.
+func (s Settings) Mode() string {
+	if s.CoordinatorMode == "" {
+		return CoordinatorOff
+	}
+	return s.CoordinatorMode
+}
+
+// CoordinatorCeilings are the ceilings in force: per demand per day, per hour and the deadline
+// in minutes, each its default when not set.
+func (s Settings) CoordinatorCeilings() (perDemand, perHour, minutes int) {
+	perDemand, perHour, minutes = s.CoordinatorPerDemand, s.CoordinatorPerHour, s.CoordinatorMinutes
+	if perDemand < 1 {
+		perDemand = DefaultCoordinatorPerDemand
+	}
+	if perHour < 1 {
+		perHour = DefaultCoordinatorPerHour
+	}
+	if minutes < 1 {
+		minutes = DefaultCoordinatorMinutes
+	}
+	return
 }
 
 // Stale is the age, in days, of an old stop in force (DefaultStaleDays when not set).

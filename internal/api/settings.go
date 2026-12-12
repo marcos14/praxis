@@ -33,6 +33,8 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	in.StaleDays, in.Timezone = in.Stale(), in.TZ()
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
+	// The coordinator keeps its mode, which only PUT /coordinator changes (coordination.go).
+	keepCoordinator(&in, engine.LoadSettings(s.Store, s.Defaults))
 	if err := s.Store.Put(core.SettingsKind, core.SettingsID, in); err != nil {
 		problem(w, 500, err)
 		return

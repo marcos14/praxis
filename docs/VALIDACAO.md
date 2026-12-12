@@ -1028,6 +1028,32 @@ dispensados na VM Windows (só o comando gerado); as mensagens reais dos provedo
 usam textos conhecidos); o webhook real dos dois avisos novos; as suítes test/*.sh.
 
 
+## Fase 1 do coordenador: modo sombra (2026-12-12, decisão 45)
+
+Implementada por um agente e conferida pelo coordenador da implementação, sem chamada paga: o
+agente de coordenação foi sempre um harness falso.
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `node --check web/app.js` | ok |
+| `go vet` e `go test` no Windows: cmd/praxis, web, core, api, store, gitops, security, notify | ok |
+| `go vet` e `go test` em Linux (praxis-runner:local): engine, runner | ok (engine 44 s, runner 110 s) |
+| Telas a 1280 × 720 no ambiente local de exemplo, modo sombra: Sua vez, quadro, aba Agora e diálogo de decisão de uma parada de cada classe, em preparo e falha, histórico, tela Coordenador nas três abas, Agentes | conferidas por captura, sem erro de página |
+| As mesmas telas com o modo desligado | sem nenhum elemento do assistente; `/board` sem `recommendation` |
+| Aplicar de verdade uma recomendação da classe safe no ambiente local | limites aplicados, aviso de confirmação, eventos com autor e via, concordância atualizada |
+
+O que os testes cobrem: modo desligado não enfileira nem mostra; sem conta com o papel não roda;
+substituição por parada nova; tetos por demanda e por hora; falha, resposta fora das regras e
+prazo estourado não mudam a demanda; reinício; aviso retido por no máximo 2 minutos (chega antes,
+chega depois, reinício); concordância (seguiu, decidiu diferente, não aplicou); a rota de aplicar
+recusa as classes judgment e human e quem não tem a permissão da ação; o dossiê sem segredo,
+inclusive escapado em JSON; `/board` com a frase e a classe.
+
+Não validado: coordenação com harness real em contêiner (custo, tempo e qualidade da
+recomendação); a linha da recomendação num webhook real; produto Windows; larguras abaixo de
+1280 px; o clique em "Salvar" da tela Coordenador por roteiro (o modo foi trocado pela API).
+
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

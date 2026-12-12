@@ -22,6 +22,9 @@ func schemaFor(stage core.Stage) string {
 	if stage == core.Triage {
 		return TriageSchema
 	}
+	if stage == core.Coordination {
+		return CoordinationSchema
+	}
 	return ReportSchema
 }
 

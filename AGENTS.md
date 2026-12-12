@@ -1320,3 +1320,50 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     (Python) e navegar (Node), e as telas por captura no ambiente local de exemplo. Não validado:
     Robot Framework e Playwright reais excluindo casos, VM Windows, mensagens reais dos
     provedores, webhook real e as suítes test/*.sh.
+45. 2026-12-12: Fase 1 do coordenador (decisão 41, seções 6 e 7 do plano), implementada: a
+    camada comum e o coordenador em modo sombra. Vem desligada (settings.coordinator_mode = off);
+    com ela desligada nada roda e nada do assistente aparece. As escolhas abaixo foram tomadas
+    com o dono do projeto fora e ficam para a conferência dele.
+    - Interruptor: off (padrão) e shadow, na tela "Coordenador" (#/coordenador, permissão nova
+      coordinator.manage, do administrador). auto é recusado até a Fase 2. Tetos: 10 coordenações
+      por demanda por dia, 30 por hora na instalação, 10 min por análise, configuráveis.
+    - Contas: papel novo coordination em Agent.Roles. A coordenação só roda em conta habilitada
+      com o papel, fora de quarentena e de pausa; nunca tira conta de etapa. Sempre contêiner
+      Linux só leitura, sem as variáveis de ambiente de teste do produto.
+    - Situações (core/situation.go): core.Classify é determinístico; o modelo recebe a situação
+      classificada. O que a decisão 44 resolve sozinha não dispara coordenação.
+    - Classe de risco no servidor (core.RiskOf): safe (apply_limits, resume, pause,
+      refresh_sources), judgment (decide_preexisting, more_cycles, guide, include_source) e human
+      (proposta, regra de negócio, demanda ligada). prove_preexisting e include_source não são
+      aceitos na resposta do agente nesta fase.
+    - Dossiê (engine/dossier.go, GET /api/v1/demands/{id}/dossier com a regra de leitura da
+      demanda): o retrato mascarado que vai em input/dossie/. Fica fora auth/, credencial, valor
+      de ambiente de teste e URL de webhook; tudo passa de novo por security.Redact, inclusive a
+      forma do segredo escapada em JSON.
+    - Ações (engine/actions.go): Engine.Execute com Actor é o caminho de "Aplicar recomendação" e
+      será o do chat e das autorizações. Passam por ele as rotas de mais ciclos, problema
+      preexistente, aplicar limites, atualizar e incluir fonte, orientar, mover e os controles.
+      Aprovar e devolver proposta, aceitar e converter regra e a demanda ligada continuam
+      chamando o motor direto, envolvidas num registro de autoria. Os eventos ganharam as colunas
+      actor e via (screen agora; chat, notification e authorization depois), com migração
+      automática. O ator coordenador é recusado nesta fase.
+    - Coordenação (engine/coordinator.go, runner/coordination.go, documento coordination): uma em
+      andamento por demanda; parada nova substitui a anterior; falha ou prazo estourado só grava
+      evento e nunca muda a demanda; reinício não deixa coordenação presa.
+    - Aviso: o aviso da parada espera a recomendação por no máximo 2 minutos (NoticeHold) e então
+      sai como sempre saiu; se a resposta chega antes, sai na hora com a linha da recomendação.
+      Nunca sai um segundo aviso.
+    - Concordância: quando uma pessoa decide uma parada com recomendação pronta, outcome guarda
+      quem decidiu, o quê e se coincidiu; "Não aplicar" também fica registrado. A tela mostra o
+      critério do plano (90 % em 20 casos) só como informação.
+    - Painel: bloco Recomendação na aba Agora e no diálogo de decisão; "Aplicar recomendação" só
+      na classe safe; na judgment a opção ganha a etiqueta "Recomendada", nunca pré-marcada, e
+      "Usar este texto" leva a orientação ao campo; na human o bloco é "Resumo do coordenador". A
+      recomendação em uma linha aparece no card, na lista, em Sua vez e na faixa do próximo passo
+      (GET /board entrega recommendation e risk por card). O histórico mantém os eventos de
+      coordenação depois de desligar o modo, porque é registro.
+    Validado (docs/VALIDACAO.md): go vet e go test no Windows e em Linux, com harness falso, e as
+    telas por captura no ambiente local de exemplo, nos modos shadow e off; a recomendação safe
+    foi aplicada de verdade nesse ambiente. Não validado: nenhuma coordenação com harness real
+    (nem custo, nem qualidade da recomendação), o aviso num webhook real, produto Windows,
+    larguras abaixo de 1280 px.

@@ -43,6 +43,9 @@ type Request struct {
 	// Sources are the sources of the demand (sources.go), mounted read-only outside the
 	// workspace; the gates receive only the ones of compilation (WithBuildSources).
 	Sources []SourceCopy
+	// Dossier are the files of the dossier of a coordination (engine.Dossier), by their path
+	// under input/dossie; empty for any other run.
+	Dossier map[string][]byte
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv TestEnv
 }
@@ -185,8 +188,8 @@ func (d *Docker) container(ctx context.Context, name, image string, labels []str
 }
 func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	r.testEnv = TestEnvFrom(ctx)
-	if r.Run.Stage != core.Triage {
-		// A triage only reads: it tests no screen.
+	if r.Run.Stage != core.Triage && r.Run.Stage != core.Coordination {
+		// A triage and a coordination only read: they test no screen.
 		r.Prompt += navegadorNote
 	}
 	root := filepath.Join(d.Root, "runs", r.Run.ID)

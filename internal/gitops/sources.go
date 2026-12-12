@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -243,4 +244,30 @@ func (g *Git) CleanSources(inUse func() (map[string]bool, error)) ([]string, err
 		removed = append(removed, entry.Name())
 	}
 	return removed, failed
+}
+
+// Diff is the change of the demand against its target branch (the commit of the target it
+// last merged, or its base): the text diff up to the candidate commit, at most max bytes, cut
+// at a line, with cut true when it was. Read from the clone of the product, which holds the
+// commits of the worktree of the demand. Without a candidate there is nothing to show.
+func (g *Git) Diff(ctx context.Context, d core.Demand, max int) (patch []byte, cut bool, err error) {
+	from := d.TargetSHA
+	if from == "" {
+		from = d.BaseSHA
+	}
+	if from == "" || d.CandidateSHA == "" || from == d.CandidateSHA {
+		return nil, false, nil
+	}
+	b, err := Run(ctx, g.repo(d.Product), "", "", nil, "diff", "--no-color", "--no-ext-diff", from, d.CandidateSHA)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(b) <= max {
+		return b, false, nil
+	}
+	b = b[:max]
+	if i := bytes.LastIndexByte(b, '\n'); i > 0 {
+		b = b[:i+1]
+	}
+	return b, true, nil
 }

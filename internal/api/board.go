@@ -76,6 +76,11 @@ type boardCard struct {
 	WaitUntil string `json:"wait_until,omitempty"`
 	// Stale marks a demand failed or paused without activity for the days of the settings or more.
 	Stale bool `json:"stale,omitempty"`
+	// Recommendation is the recommendation of the coordinator for the stop of now, in one sentence,
+	// and Risk its class (safe, judgment): only with the coordinator on and its coordination ready
+	// (coordination.go). The card shows it and does not apply it.
+	Recommendation string `json:"recommendation,omitempty"`
+	Risk           string `json:"risk,omitempty"`
 }
 type boardFile struct {
 	Name  string `json:"name"`
@@ -133,6 +138,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(demands, func(i, j int) bool { return engine.Before(demands[i], demands[j]) })
 	now, resourceWaits := time.Now(), s.Engine.Waits()
 	staleDays := engine.LoadSettings(s.Store, s.Defaults).Stale()
+	coordinated := s.boardCoordinations()
 	cards := []boardCard{}
 	for _, d := range demands {
 		list := byDemand[d.ID]
@@ -220,6 +226,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			moments = append(moments, run.FinishedAt)
 		}
 		c.Stale = core.Stale(d, core.LastActivity(moments...), staleDays, now)
+		c.Recommendation, c.Risk = coordinated.line(d)
 		cards = append(cards, c)
 	}
 	respond(w, 200, map[string]any{"now": time.Now().UTC().Format(time.RFC3339Nano), "columns": core.BoardColumns, "lanes": core.BoardLanes, "cards": cards, "agents": names})

@@ -1,0 +1,615 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/engine"
+)
+
+// Coordinator (decision 41, phase 1; docs/COORDENADOR.md 7): the coordination of the stop of a
+// demand as the panel shows it, the routes that apply or decline its recommendation, the dossier,
+// and the screen "Coordenador" of the administration. Every phrase comes ready from here: the
+// panel shows them and decides nothing (docs/COORDENADOR.md 4.1). With the mode off nothing of it
+// reaches a screen.
+
+// coordinationView is the coordination of the stop of a demand for the panel.
+type coordinationView struct {
+	ID string `json:"id"`
+	// State: preparing (queued or running), ready, failed or superseded.
+	State     string `json:"state"`
+	CreatedAt string `json:"created_at"`
+	// Risk is the class of the recommendation: safe (a button applies it), judgment (the person
+	// marks the recommended option) or human (only a summary).
+	Risk  string `json:"risk"`
+	Title string `json:"title"`
+	// Note is the text of a state without an answer (preparing, failed, superseded).
+	Note        string             `json:"note,omitempty"`
+	Cause       string             `json:"cause,omitempty"`
+	Confidence  string             `json:"confidence,omitempty"`
+	Level       int                `json:"level,omitempty"` // 1 to 3, the marks of the confidence
+	Diagnosis   string             `json:"diagnosis,omitempty"`
+	History     string             `json:"history,omitempty"`
+	Evidence    []coordinationCite `json:"evidence,omitempty"`
+	Points      []string           `json:"points,omitempty"` // human: the points of attention
+	AskHuman    string             `json:"ask_human,omitempty"`
+	Recommended string             `json:"recommendation,omitempty"`
+	Why         string             `json:"why,omitempty"`
+	Expected    string             `json:"expected,omitempty"`
+	RiskText    string             `json:"risk_text,omitempty"`
+	// Effect says, before applying a safe recommendation, what happens once applied.
+	Effect string `json:"effect,omitempty"`
+	// Permission is the one the recommended action asks of a person: without it the panel offers
+	// neither "Aplicar recomendação" nor "Não aplicar".
+	Permission string `json:"permission,omitempty"`
+	// Mark tells the decision of the stop which option is the recommended one (judgment): act is
+	// the decision of the panel (cycles, guide, decide_preexisting), with its parameters.
+	Mark         *coordinationMark    `json:"mark,omitempty"`
+	Alternatives []coordinationAlt    `json:"alternatives,omitempty"`
+	Outcome      string               `json:"outcome,omitempty"`
+	Doc          core.CoordinationDoc `json:"-"`
+}
+type coordinationMark struct {
+	Act     string   `json:"act"`
+	N       int      `json:"n,omitempty"`
+	Text    string   `json:"text,omitempty"`
+	Choices []string `json:"choices,omitempty"`
+}
+type coordinationAlt struct {
+	Action string `json:"action"`
+	WhyNot string `json:"why_not"`
+}
+
+// panelActs are the decisions of the panel that take a recommendation of the class judgment.
+var panelActs = map[string]string{core.ActMoreCycles: "cycles", core.ActGuide: "guide", core.ActDecidePreexisting: "decide_preexisting"}
+
+// actionNames name the actions an alternative may cite, for the person.
+var actionNames = map[string]string{
+	core.ActNone: "Não fazer nada agora", core.ActResume: "Retomar como está", core.ActPause: "Pausar", core.ActApplyLimits: "Aplicar os limites do cadastro",
+	core.ActMoreCycles: "Permitir mais ciclos", core.ActGuide: "Orientar e retomar", core.ActDecidePreexisting: "Decidir os problemas preexistentes",
+	core.ActProvePreexisting: "Provar que o problema já existia", core.ActRefreshSources: "Atualizar as fontes", core.ActIncludeSource: "Incluir uma fonte",
+	core.ActCancel: "Cancelar a demanda", core.ActMove: "Mover o card", core.ActApproveProposal: "Aprovar a proposta",
+}
+
+// decidedNames say what a person did, in the past.
+var decidedNames = map[string]string{
+	core.ActResume: "retomou", core.ActPause: "pausou", core.ActCancel: "cancelou a demanda", core.ActPrioritize: "priorizou", core.ActDeprioritize: "removeu a prioridade",
+	core.ActApplyLimits: "aplicou os limites do cadastro", core.ActMoreCycles: "permitiu mais ciclos", core.ActGuide: "orientou e retomou",
+	core.ActDecidePreexisting: "decidiu os problemas preexistentes", core.ActRefreshSources: "atualizou as fontes", core.ActIncludeSource: "incluiu uma fonte",
+	core.ActMove: "moveu o card", core.ActApproveProposal: "aprovou a proposta", core.ActReturnProposal: "devolveu a proposta",
+	core.ActAcceptRule: "aceitou a mudança de regra", core.ActConvertRule: "converteu em melhoria", core.ActCreateLink: "criou a demanda ligada", core.ActSkipLink: "seguiu sem a demanda ligada",
+}
+
+var levels = map[string]int{"low": 1, "medium": 2, "high": 3}
+
+// coordinatorOn reads the mode in force.
+func (s *Server) coordinatorOn() bool {
+	return engine.LoadSettings(s.Store, s.Defaults).Shadow()
+}
+
+// coordinationOf is the view of the coordination of the stop the demand is in, when the mode is
+// on and there is one.
+func (s *Server) coordinationOf(d core.Demand) *coordinationView {
+	if s.Engine == nil || !s.coordinatorOn() {
+		return nil
+	}
+	c, ok := s.Engine.CurrentCoordination(d)
+	if !ok {
+		return nil
+	}
+	v := s.coordinationView(c, d)
+	return &v
+}
+
+func (s *Server) coordinationView(c core.CoordinationDoc, d core.Demand) coordinationView {
+	v := coordinationView{ID: c.ID, CreatedAt: c.CreatedAt, Risk: core.RiskHuman, Doc: c}
+	switch c.Status {
+	case core.CoordQueued, core.CoordRunning:
+		v.State, v.Title = "preparing", "Diagnóstico em preparo"
+		v.Note = "O coordenador está lendo a demanda. O motivo da parada já está abaixo e as opções funcionam sem esperar por ele."
+		return v
+	case core.CoordFailed:
+		v.State, v.Title = "failed", "O coordenador não conseguiu analisar esta parada"
+		v.Note = "A decisão segue com você, como antes: o motivo da parada e as opções estão abaixo."
+		if c.Error != "" {
+			v.Note = "Motivo: " + c.Error + ". " + v.Note
+		}
+		return v
+	case core.CoordSuperseded:
+		v.State, v.Title = "superseded", "Diagnóstico interrompido"
+		v.Note = "A análise desta parada parou antes do fim (o coordenador foi desligado ou a parada mudou). A decisão segue com você, como antes."
+		return v
+	}
+	a := c.Answer
+	if a == nil {
+		v.State, v.Title = "failed", "O coordenador não conseguiu analisar esta parada"
+		return v
+	}
+	v.State, v.Diagnosis, v.History, v.AskHuman = "ready", a.Diagnosis, a.History, a.AskHuman
+	v.Confidence, v.Level = core.ConfidenceNames[a.Confidence], levels[a.Confidence]
+	if c.Situation.HumanOnly() {
+		v.Title, v.Points = "Resumo do coordenador", c.Findings
+		if len(v.Points) == 0 && a.Recommendation.Risk != "" {
+			v.Points = []string{a.Recommendation.Risk}
+		}
+		v.Diagnosis, v.History, v.Confidence, v.Level = a.Diagnosis, "", "", 0
+		v.Cause = "A decisão é sua"
+		if c.Situation == core.SitAwaitingApproval {
+			v.Cause = "A aprovação é sua"
+		}
+		return v
+	}
+	if name := core.CauseNames[a.RootCause.Kind]; name != "" {
+		v.Cause = "Causa: " + name
+	}
+	v.Evidence = s.citations(a.RootCause.Evidence, d.ID)
+	for _, alt := range a.Alternatives {
+		name := actionNames[alt.Action]
+		if name == "" {
+			name = alt.Action
+		}
+		v.Alternatives = append(v.Alternatives, coordinationAlt{Action: name, WhyNot: alt.WhyNot})
+	}
+	rec := a.Recommendation.Action
+	v.Recommended = s.Engine.RecommendationOf(c, d)
+	if v.Recommended == "" {
+		v.Title = "Não encontrei a causa"
+		if a.RootCause.Kind != "unknown" {
+			v.Title = "Diagnóstico do coordenador"
+		}
+		return v
+	}
+	v.Title = "Diagnóstico do coordenador"
+	v.Risk, v.Why, v.Expected, v.RiskText = core.RiskOf(rec.Action), a.Recommendation.Why, a.Recommendation.Expected, a.Recommendation.Risk
+	v.Permission = core.ActionPerm[rec.Action]
+	if v.Risk == core.RiskSafe {
+		v.Effect = "Ao aplicar, " + lowerFirst(core.RecommendationEffect(rec, d.Stage))
+	}
+	if act := panelActs[rec.Action]; act != "" {
+		v.Mark = &coordinationMark{Act: act, N: rec.N, Text: rec.Text, Choices: rec.Choices}
+	}
+	if o := c.Outcome; o != nil {
+		switch {
+		case o.Declined && o.Reason != "":
+			v.Outcome = fmt.Sprintf("%s não aplicou: “%s”.", o.DecidedBy, o.Reason)
+		case o.Declined:
+			v.Outcome = o.DecidedBy + " não aplicou a recomendação."
+		}
+	}
+	return v
+}
+
+// demandCoordination: GET /demands/{id}/coordination, the coordination of the stop of now (null
+// without one, and always with the mode off).
+func (s *Server) demandCoordination(w http.ResponseWriter, r *http.Request) {
+	var d core.Demand
+	if err := s.Store.Get("demand", r.PathValue("id"), &d); err != nil {
+		problem(w, 404, errors.New("demanda não encontrada"))
+		return
+	}
+	respond(w, 200, map[string]any{"coordination": s.coordinationOf(d)})
+}
+
+// actor is the person of the request as the engine records who acted: from the screen.
+func actor(r *http.Request) engine.Actor {
+	a := who(r)
+	return engine.Actor{Kind: engine.ActorHuman, Name: a.Name, Via: core.ViaScreen, Permissions: a.Permissions}
+}
+
+// applyRecommendation: POST /demands/{id}/coordination/apply applies the recommendation of the
+// class safe of the coordination named, with the permission the action asks of the person.
+func (s *Server) applyRecommendation(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Coordination string `json:"coordination_id"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	id := r.PathValue("id")
+	before, _ := s.currentRecommendation(id)
+	d, err := s.Engine.ApplyRecommendation(context.WithoutCancel(r.Context()), id, in.Coordination, actor(r))
+	if err != nil {
+		coordinationProblem(w, err)
+		return
+	}
+	respond(w, 200, map[string]any{"demand": d, "message": "Recomendação aplicada: " + lowerFirst(before) + "."})
+}
+
+// currentRecommendation is the sentence of the recommendation of the stop of now.
+func (s *Server) currentRecommendation(id string) (string, bool) {
+	var d core.Demand
+	if s.Store.Get("demand", id, &d) != nil {
+		return "a recomendação", false
+	}
+	v := s.coordinationOf(d)
+	if v == nil || v.Recommended == "" {
+		return "a recomendação", false
+	}
+	return v.Recommended, true
+}
+
+// declineRecommendation: POST /demands/{id}/coordination/decline records "Não aplicar", with an
+// optional reason; the decision of the stop stays open.
+func (s *Server) declineRecommendation(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Coordination string `json:"coordination_id"`
+		Reason       string `json:"reason"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if err := s.Engine.DeclineRecommendation(r.PathValue("id"), in.Coordination, in.Reason, actor(r)); err != nil {
+		coordinationProblem(w, err)
+		return
+	}
+	respond(w, 200, map[string]bool{"ok": true})
+}
+
+func coordinationProblem(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		problem(w, 404, errors.New("demanda não encontrada"))
+	case errors.Is(err, engine.ErrForbidden):
+		problem(w, 403, errors.New("sem permissão para aplicar esta recomendação: ela pede a permissão da própria ação"))
+	case errors.Is(err, engine.ErrNotSafe):
+		problem(w, 400, err)
+	default:
+		problem(w, 409, err)
+	}
+}
+
+// dossier: GET /demands/{id}/dossier, the dossier the coordinator reads (engine.Dossier), with the
+// same rule of reading as the demand. Already masked.
+func (s *Server) dossier(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	d, err := s.Engine.Dossier(ctx, r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		problem(w, 404, errors.New("demanda não encontrada"))
+		return
+	}
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	files := map[string]string{}
+	for name, b := range d.Files {
+		files[name] = string(b)
+	}
+	respond(w, 200, map[string]any{"files": files, "change_patch": string(d.Patch), "change_patch_cut": d.PatchCut})
+}
+
+// The screen "Coordenador" (coordinator.manage).
+
+type coordinatorRecent struct {
+	ID             string `json:"id"`
+	DemandID       string `json:"demand_id"`
+	Title          string `json:"title"`
+	Ref            string `json:"ref,omitempty"`
+	Product        string `json:"product"`
+	Situation      string `json:"situation"`
+	Recommendation string `json:"recommendation"`
+	Risk           string `json:"risk"`
+	Decided        string `json:"decided"`
+	Agreed         *bool  `json:"agreed,omitempty"`
+	CreatedAt      string `json:"created_at"`
+}
+type coordinatorAgreement struct {
+	Situation string `json:"situation"`
+	Cases     int    `json:"cases"`
+	Agreed    int    `json:"agreed"`
+	Percent   int    `json:"percent"`
+	// Enough: 20 cases or more with 90% or more (the criterion of the plan to let the coordinator
+	// act by itself in a later phase); only information here.
+	Enough bool `json:"enough"`
+}
+type coordinatorIssue struct {
+	Issue   string              `json:"issue"`
+	Count   int                 `json:"count"`
+	Demands []coordinatorDemand `json:"demands"`
+	Last    string              `json:"last"`
+}
+type coordinatorDemand struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Ref   string `json:"ref,omitempty"`
+}
+
+const (
+	coordinatorRecentMax = 50
+	issueDays            = 30
+)
+
+var spaces = regexp.MustCompile(`\s+`)
+
+// coordinator: GET /coordinator, the mode, the ceilings, whether an account can coordinate, and
+// the three tabs of the screen.
+func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
+	set := engine.LoadSettings(s.Store, s.Defaults)
+	perDemand, perHour, minutes := set.CoordinatorCeilings()
+	out := map[string]any{"mode": set.Mode(), "per_demand": perDemand, "per_hour": perHour, "minutes": minutes, "ready": s.Engine.CoordinatorReady()}
+	if !s.Engine.CoordinatorReady() {
+		out["missing"] = "Nenhuma conta ativa tem o papel Coordenação. Sem ela, o coordenador não analisa nenhuma parada, mesmo no modo sombra: marque o papel no cadastro de uma conta, em Agentes."
+	}
+	list, err := s.Store.Coordinations("")
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	demands := map[string]core.Demand{}
+	demand := func(id string) core.Demand {
+		d, ok := demands[id]
+		if !ok {
+			s.Store.Get("demand", id, &d)
+			demands[id] = d
+		}
+		return d
+	}
+	recent := []coordinatorRecent{}
+	bySit := map[core.Situation]*coordinatorAgreement{}
+	issues := map[string]*coordinatorIssue{}
+	since := time.Now().AddDate(0, 0, -issueDays).UTC().Format(time.RFC3339Nano)
+	for _, c := range list {
+		if c.Status == core.CoordSuperseded && c.RunID == "" {
+			continue
+		}
+		d := demand(c.DemandID)
+		if len(recent) < coordinatorRecentMax {
+			recent = append(recent, s.recentRow(c, d))
+		}
+		if c.Status != core.CoordDone || c.Answer == nil {
+			continue
+		}
+		if o := c.Outcome; o != nil && o.Agreed != nil {
+			a := bySit[c.Situation]
+			if a == nil {
+				a = &coordinatorAgreement{Situation: core.SituationNames[c.Situation]}
+				bySit[c.Situation] = a
+			}
+			a.Cases++
+			if *o.Agreed {
+				a.Agreed++
+			}
+		}
+		if issue := strings.TrimSpace(c.Answer.PlatformIssue); issue != "" && c.CreatedAt >= since {
+			key := strings.ToLower(spaces.ReplaceAllString(issue, " "))
+			g := issues[key]
+			if g == nil {
+				g = &coordinatorIssue{Issue: issue, Demands: []coordinatorDemand{}, Last: c.CreatedAt}
+				issues[key] = g
+			}
+			g.Count++
+			seen := false
+			for _, x := range g.Demands {
+				seen = seen || x.ID == d.ID
+			}
+			if !seen && d.ID != "" {
+				g.Demands = append(g.Demands, coordinatorDemand{ID: d.ID, Title: d.Title, Ref: d.Ref})
+			}
+		}
+	}
+	agreement := []coordinatorAgreement{}
+	for _, a := range bySit {
+		a.Percent = a.Agreed * 100 / a.Cases
+		a.Enough = a.Cases >= 20 && a.Agreed*100 >= 90*a.Cases
+		agreement = append(agreement, *a)
+	}
+	sort.Slice(agreement, func(i, j int) bool {
+		if agreement[i].Cases != agreement[j].Cases {
+			return agreement[i].Cases > agreement[j].Cases
+		}
+		return agreement[i].Situation < agreement[j].Situation
+	})
+	platform := []coordinatorIssue{}
+	for _, g := range issues {
+		platform = append(platform, *g)
+	}
+	sort.Slice(platform, func(i, j int) bool {
+		if platform[i].Count != platform[j].Count {
+			return platform[i].Count > platform[j].Count
+		}
+		return platform[i].Last > platform[j].Last
+	})
+	out["recent"], out["agreement"], out["platform"] = recent, agreement, platform
+	respond(w, 200, out)
+}
+
+// recentRow is one coordination in the tab Recomendações.
+func (s *Server) recentRow(c core.CoordinationDoc, d core.Demand) coordinatorRecent {
+	row := coordinatorRecent{ID: c.ID, DemandID: c.DemandID, Title: d.Title, Ref: d.Ref, Product: d.Product.Name, Situation: core.SituationNames[c.Situation], Risk: core.RiskHuman, CreatedAt: c.CreatedAt}
+	if row.Title == "" {
+		row.Title = "Demanda removida"
+	}
+	switch c.Status {
+	case core.CoordQueued, core.CoordRunning:
+		row.Recommendation = "Diagnóstico em preparo"
+	case core.CoordFailed:
+		row.Recommendation = "Não analisou a parada"
+		if c.Error != "" {
+			row.Recommendation += ": " + c.Error
+		}
+	case core.CoordSuperseded:
+		row.Recommendation = "Interrompido antes do fim"
+	default:
+		switch rec := s.Engine.RecommendationOf(c, d); {
+		case c.Situation.HumanOnly():
+			row.Recommendation = "Só resumo: a decisão é de uma pessoa"
+		case rec == "":
+			row.Recommendation = "Sem recomendação"
+		default:
+			row.Recommendation, row.Risk = rec, core.RiskOf(c.Answer.Recommendation.Action.Action)
+		}
+	}
+	row.Decided = "Sem decisão ainda"
+	if o := c.Outcome; o != nil {
+		row.Agreed = o.Agreed
+		what := decidedNames[o.Action.Action]
+		switch {
+		case o.Declined && o.Action.Action == "":
+			row.Decided = o.DecidedBy + " não aplicou"
+			if o.Reason != "" {
+				row.Decided += ": “" + o.Reason + "”"
+			}
+		case o.Agreed != nil && *o.Agreed:
+			row.Decided = o.DecidedBy + " seguiu: " + what
+		case o.Agreed != nil:
+			row.Decided = o.DecidedBy + " decidiu diferente: " + what
+		default:
+			row.Decided = o.DecidedBy + " " + what
+		}
+	} else if c.Status == core.CoordDone && !core.Stopped(d) {
+		row.Decided = "A parada terminou sem passar pela decisão"
+	}
+	return row
+}
+
+// saveCoordinator: PUT /coordinator changes the mode (off or shadow; the automatic one is of a
+// later phase) and the ceilings. The other limits are kept as they are.
+func (s *Server) saveCoordinator(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Mode      string `json:"mode"`
+		PerDemand int    `json:"per_demand"`
+		PerHour   int    `json:"per_hour"`
+		Minutes   int    `json:"minutes"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	set := engine.LoadSettings(s.Store, s.Defaults)
+	set.CoordinatorMode = strings.TrimSpace(in.Mode)
+	if in.PerDemand != 0 {
+		set.CoordinatorPerDemand = in.PerDemand
+	}
+	if in.PerHour != 0 {
+		set.CoordinatorPerHour = in.PerHour
+	}
+	if in.Minutes != 0 {
+		set.CoordinatorMinutes = in.Minutes
+	}
+	if set.CoordinatorMode == "" {
+		problem(w, 400, errors.New("modo do coordenador: use off ou shadow"))
+		return
+	}
+	if err := set.Validate(); err != nil {
+		problem(w, 400, err)
+		return
+	}
+	if err := s.Store.Put(core.SettingsKind, core.SettingsID, set); err != nil {
+		problem(w, 500, err)
+		return
+	}
+	perDemand, perHour, minutes := set.CoordinatorCeilings()
+	mode := map[string]string{core.CoordinatorOff: "desligado", core.CoordinatorShadow: "modo sombra"}[set.Mode()]
+	s.Store.Event("", "settings_saved", fmt.Sprintf("%s · coordenador %s, até %d coordenação(ões) por demanda por dia e %d por hora, prazo de %d min", who(r).Name, mode, perDemand, perHour, minutes))
+	respond(w, 200, map[string]any{"mode": set.Mode(), "per_demand": perDemand, "per_hour": perHour, "minutes": minutes})
+}
+
+// keepCoordinator keeps in settings saved by PUT /settings what only PUT /coordinator changes:
+// the mode, always, and the ceilings a client that does not know them sent as zero.
+func keepCoordinator(in *core.Settings, saved core.Settings) {
+	in.CoordinatorMode = saved.CoordinatorMode
+	if in.CoordinatorPerDemand == 0 {
+		in.CoordinatorPerDemand = saved.CoordinatorPerDemand
+	}
+	if in.CoordinatorPerHour == 0 {
+		in.CoordinatorPerHour = saved.CoordinatorPerHour
+	}
+	if in.CoordinatorMinutes == 0 {
+		in.CoordinatorMinutes = saved.CoordinatorMinutes
+	}
+}
+
+// decideAround runs a decision of a person only (proposal, rule, linked demand) through the engine,
+// which records the actor and, at a stop with a ready coordination, its outcome.
+func (s *Server) decideAround(r *http.Request, action string, run func() error) error {
+	id := r.PathValue("id")
+	return s.Engine.Decide(id, actor(r), core.Decision(action, id, 0, "", nil), run)
+}
+
+// lowerFirst is a sentence that goes on after a colon.
+func lowerFirst(s string) string {
+	r := []rune(s)
+	if len(r) == 0 {
+		return s
+	}
+	return strings.ToLower(string(r[0])) + string(r[1:])
+}
+
+// boardCoordinations are the coordinations the board needs: none with the coordinator off; the
+// ready ones by demand, newest first, otherwise.
+type boardCoordination struct {
+	s     *Server
+	ready map[string][]core.CoordinationDoc
+}
+
+func (s *Server) boardCoordinations() boardCoordination {
+	b := boardCoordination{s: s}
+	if s.Engine == nil || !s.coordinatorOn() {
+		return b
+	}
+	list, err := s.Store.Coordinations("", core.CoordDone)
+	if err != nil {
+		return b
+	}
+	b.ready = map[string][]core.CoordinationDoc{}
+	for _, c := range list {
+		b.ready[c.DemandID] = append(b.ready[c.DemandID], c)
+	}
+	return b
+}
+
+// line is the recommendation of the stop of now of a card as the card and the next step write it
+// ("Recomendação: aplicar ..."), and its class; empty
+// without a ready coordination with a recommendation for this stop.
+func (b boardCoordination) line(d core.Demand) (string, string) {
+	list := b.ready[d.ID]
+	if len(list) == 0 || !core.Stopped(d) {
+		return "", ""
+	}
+	stop, _ := b.s.Store.LastEventID(d.ID, core.StopKinds...)
+	for _, c := range list {
+		if c.StopEventID != stop || c.Answer == nil || c.Situation.HumanOnly() {
+			continue
+		}
+		if rec := b.s.Engine.RecommendationOf(c, d); rec != "" {
+			return "Recomendação: " + lowerFirst(rec) + ".", core.RiskOf(c.Answer.Recommendation.Action.Action)
+		}
+	}
+	return "", ""
+}
+
+// coordinationCite is one evidence of a diagnosis; RunID, when the text names a run of the demand
+// (its id, or the first 8 characters of it), lets the panel open that run.
+type coordinationCite struct {
+	Text  string `json:"text"`
+	RunID string `json:"run_id,omitempty"`
+}
+
+func (s *Server) citations(evidence []string, demandID string) []coordinationCite {
+	if len(evidence) == 0 {
+		return nil
+	}
+	runs, _ := s.Store.Runs(demandID)
+	out := make([]coordinationCite, 0, len(evidence))
+	for _, e := range evidence {
+		c := coordinationCite{Text: e}
+		for _, r := range runs {
+			if len(r.ID) >= 8 && strings.Contains(e, r.ID[:8]) {
+				c.RunID = r.ID
+				break
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}

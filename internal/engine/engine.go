@@ -28,6 +28,9 @@ type active struct {
 	windows        bool
 	// triage: the work is the triage of a card (triage.go), keyed by its intake, not a demand.
 	triage bool
+	// coordination: the work is the coordination of a stop (coordinator.go), keyed by the id of
+	// its document, not a demand: the demand stays free for a person to decide.
+	coordination bool
 	// resources are the shared resources the stage holds while it runs (core.ResourceKey).
 	resources []string
 	cancel    context.CancelFunc
@@ -81,6 +84,10 @@ type Engine struct {
 	noticeStop    bool
 	noticeCtx     context.Context
 	noticeCancel  context.CancelFunc
+
+	// Coordination of the stops (coordinator.go). coordMu guards the read-modify-write of the
+	// documents of the coordinations; it is taken after mu, never before it.
+	coordMu sync.Mutex
 }
 
 type gate struct {
@@ -142,7 +149,7 @@ func (e *Engine) Live() (map[string]string, []LiveGate) {
 	defer e.mu.Unlock()
 	demands := map[string]string{}
 	for id, a := range e.active {
-		if !a.triage {
+		if !a.triage && !a.coordination {
 			demands[id] = a.agent
 		}
 	}
@@ -338,6 +345,10 @@ func (e *Engine) Recover(ctx context.Context) error {
 		}
 	}
 	if err = e.recoverTriage(); err != nil {
+		return err
+	}
+	// No coordination stays running across a restart (coordinator.go).
+	if err = e.recoverCoordinations(); err != nil {
 		return err
 	}
 	// Copies of sources of consultation that no unfinished demand uses, and copies left half
@@ -630,6 +641,8 @@ func (e *Engine) Tick(ctx context.Context) {
 	}
 	// The cards of the boards: capture and, in a place no demand took, one triage (triage.go).
 	e.triageTick(ctx, agents)
+	// The coordinations of the stops, in a place left (coordinator.go).
+	e.coordTick(ctx, agents)
 	// The notices of the triage, grouped by product (triagenotice.go).
 	e.triageNoticeTick()
 	// What is still to be written in the cards of the boards (writeback.go).
@@ -943,7 +956,12 @@ func (e *Engine) ApplyLimits(id, by string) (core.Demand, error) {
 // failure or an open PR/MR. Every such transition passes here, once, and sends its notice
 // (notify.go) in the background: this may run under the engine lock or not.
 func (e *Engine) waitHuman(d core.Demand, kind, message string) {
-	e.Store.Event(d.ID, kind, message)
+	id, _ := e.Store.EventID(d.ID, kind, message)
+	// In shadow mode the stop gets a coordination (coordinator.go), which sends the notice when it
+	// ends, with the recommendation in it.
+	if e.coordinate(d, kind, kind, message, id) {
+		return
+	}
 	e.notice(d, kind, message)
 }
 
@@ -1279,8 +1297,10 @@ func (e *Engine) impasse(d *core.Demand, conflict string, feedback []string) {
 	d.TestedSHA, d.ReviewedSHA = "", ""
 	d.Status, d.Impasse = "failed", true
 	d.Error = "Impasse entre etapas. " + conflict
-	e.Store.Event(d.ID, "impasse", fmt.Sprintf("A etapa de %s parou a demanda sem gastar ciclo: %s", stageLabels[d.Stage], conflict))
-	e.notice(*d, "cycle_limit", d.Error)
+	id, _ := e.Store.EventID(d.ID, "impasse", fmt.Sprintf("A etapa de %s parou a demanda sem gastar ciclo: %s", stageLabels[d.Stage], conflict))
+	if !e.coordinate(*d, "impasse", "cycle_limit", d.Error, id) {
+		e.notice(*d, "cycle_limit", d.Error)
+	}
 }
 
 // restartDevelopment sends the demand back to development with d.Feedback.

@@ -146,6 +146,14 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/settings", s.auth("", http.HandlerFunc(s.settings)))
 	m.Handle("PUT /api/v1/settings", s.auth(core.PermSettings, http.HandlerFunc(s.saveSettings)))
 	m.Handle("GET /api/v1/screens/{id}/frame", s.auth(core.PermScreen, http.HandlerFunc(s.screenFrame)))
+	// The coordinator (coordination.go): applying or declining a recommendation asks the permission
+	// of the recommended action, checked by the engine (Execute).
+	m.Handle("GET /api/v1/demands/{id}/dossier", s.auth("", http.HandlerFunc(s.dossier)))
+	m.Handle("GET /api/v1/demands/{id}/coordination", s.auth("", http.HandlerFunc(s.demandCoordination)))
+	m.Handle("POST /api/v1/demands/{id}/coordination/apply", s.auth("", http.HandlerFunc(s.applyRecommendation)))
+	m.Handle("POST /api/v1/demands/{id}/coordination/decline", s.auth("", http.HandlerFunc(s.declineRecommendation)))
+	m.Handle("GET /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.coordinator)))
+	m.Handle("PUT /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.saveCoordinator)))
 	m.Handle("POST /api/v1/demands/{id}/{action}", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.control)))
 	m.Handle("GET /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.tokens)))
 	m.Handle("POST /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.createToken)))
@@ -811,7 +819,7 @@ func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	d, err := s.Engine.MoreCycles(r.PathValue("id"), in.Additional, in.Text, who(r).Name)
+	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActMoreCycles, Demand: r.PathValue("id"), N: in.Additional, Text: in.Text}, actor(r))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			problem(w, 404, errors.New("demanda não encontrada"))
@@ -835,7 +843,11 @@ func (s *Server) approveProposal(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, errors.New("JSON inválido"))
 		return
 	}
-	d, err := s.Engine.ApproveProposal(r.PathValue("id"), who(r).Name, in.Preexisting)
+	var d core.Demand
+	err := s.decideAround(r, core.ActApproveProposal, func() (err error) {
+		d, err = s.Engine.ApproveProposal(r.PathValue("id"), who(r).Name, in.Preexisting)
+		return err
+	})
 	proposalResult(w, d, err)
 }
 
@@ -853,7 +865,11 @@ func (s *Server) acceptRule(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	d, err := s.Engine.AcceptRule(r.PathValue("id"), text, who(r).Name, in.Preexisting)
+	var d core.Demand
+	err = s.decideAround(r, core.ActAcceptRule, func() (err error) {
+		d, err = s.Engine.AcceptRule(r.PathValue("id"), text, who(r).Name, in.Preexisting)
+		return err
+	})
 	proposalResult(w, d, err)
 }
 
@@ -872,7 +888,7 @@ func (s *Server) decidePreexisting(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	d, err := s.Engine.DecidePreexisting(r.PathValue("id"), in.Preexisting, text, who(r).Name)
+	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActDecidePreexisting, Demand: r.PathValue("id"), Choices: in.Preexisting, Text: text}, actor(r))
 	proposalResult(w, d, err)
 }
 
@@ -891,7 +907,11 @@ func (s *Server) convertRule(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	d, err := s.Engine.ConvertRule(r.PathValue("id"), in.Keep, text, who(r).Name)
+	var d core.Demand
+	err = s.decideAround(r, core.ActConvertRule, func() (err error) {
+		d, err = s.Engine.ConvertRule(r.PathValue("id"), in.Keep, text, who(r).Name)
+		return err
+	})
 	if errors.Is(err, engine.ErrKeepRequired) {
 		problem(w, 400, err)
 		return
@@ -913,7 +933,7 @@ func proposalResult(w http.ResponseWriter, d core.Demand, err error) {
 
 // applyLimits brings the time limits of the current product registration to one demand.
 func (s *Server) applyLimits(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Engine.ApplyLimits(r.PathValue("id"), who(r).Name)
+	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActApplyLimits, Demand: r.PathValue("id")}, actor(r))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			problem(w, 404, errors.New("demanda não encontrada"))
@@ -930,7 +950,7 @@ func (s *Server) applyLimits(w http.ResponseWriter, r *http.Request) {
 func (s *Server) refreshSources(w http.ResponseWriter, r *http.Request) {
 	// Not tied to the request: the fetch is not cut halfway by a client that leaves, and the
 	// result reaches the timeline even when it outlasts the response deadline.
-	d, err := s.Engine.RefreshSources(context.WithoutCancel(r.Context()), r.PathValue("id"), who(r).Name)
+	d, err := s.Engine.Execute(context.WithoutCancel(r.Context()), engine.Action{Kind: core.ActRefreshSources, Demand: r.PathValue("id")}, actor(r))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			problem(w, 404, errors.New("demanda não encontrada"))
@@ -974,7 +994,7 @@ func (s *Server) includeSource(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, errors.New("informe a fonte a incluir: product_id ou slug"))
 		return
 	}
-	d, err := s.Engine.IncludeSource(context.WithoutCancel(r.Context()), r.PathValue("id"), id, who(r).Name)
+	d, err := s.Engine.Execute(context.WithoutCancel(r.Context()), engine.Action{Kind: core.ActIncludeSource, Demand: r.PathValue("id"), Product: id}, actor(r))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			problem(w, 404, errors.New("demanda não encontrada"))
@@ -998,7 +1018,16 @@ func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func (s *Server) control(w http.ResponseWriter, r *http.Request) {
-	if err := s.Engine.Control(r.PathValue("id"), r.PathValue("action"), who(r).Name); err != nil {
+	// The controls of the catalog go through the engine (Execute), which records who acted and the
+	// outcome of a coordination; any other name gets the answer of Control, as before.
+	run := func() error { return s.Engine.Control(r.PathValue("id"), r.PathValue("action"), who(r).Name) }
+	if act := engine.ControlAction(r.PathValue("action")); act != "" {
+		run = func() error {
+			_, err := s.Engine.Execute(r.Context(), engine.Action{Kind: act, Demand: r.PathValue("id")}, actor(r))
+			return err
+		}
+	}
+	if err := run(); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			problem(w, 404, errors.New("demanda não encontrada"))
 		} else {

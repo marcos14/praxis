@@ -50,6 +50,12 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	if err = stageReturns(in, r); err != nil {
 		return
 	}
+	// The dossier of a coordination (engine/dossier.go), already masked.
+	for rel, data := range r.Dossier {
+		if err = writeInput(filepath.Join(in, DossierDir), rel, data); err != nil {
+			return
+		}
+	}
 	err = stageConfig(in, r)
 	return
 }
@@ -152,6 +158,10 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	// Nor is the answer of a triage: only the triage of a card gives one.
 	if r.Run.Stage != core.Triage {
 		result.Report.Triage = nil
+	}
+	// Nor is the answer of a coordination: only the coordination of a stop gives one.
+	if r.Run.Stage != core.Coordination {
+		result.Report.Coordination = nil
 	}
 	if err = core.ValidateReport(r.Demand.Kind, r.Run.Stage, result.Report); err != nil || result.Report.Verdict != "passed" {
 		return result, err

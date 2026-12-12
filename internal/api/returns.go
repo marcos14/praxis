@@ -92,7 +92,11 @@ func (s *Server) returnProposal(w http.ResponseWriter, r *http.Request) {
 			ret.Images = append(ret.Images, img.meta)
 		}
 	}
-	d, err := s.Engine.ReturnProposal(id, ret, in.Visual)
+	var d core.Demand
+	err = s.decideAround(r, core.ActReturnProposal, func() (err error) {
+		d, err = s.Engine.ReturnProposal(id, ret, in.Visual)
+		return err
+	})
 	if err != nil && dir != "" {
 		os.RemoveAll(dir) // the return was not recorded
 	}

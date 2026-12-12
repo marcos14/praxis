@@ -685,6 +685,46 @@ deixado por outro teste. Testes que usam uma base compartilhada não alteram cad
 quando precisarem, criam uma cópia própria.
 
 
+## Coordenador (modo sombra)
+
+O coordenador é um agente só de leitura que, a cada parada que espera uma pessoa, lê o dossiê da
+demanda e devolve um diagnóstico e uma recomendação (decisão 45). Ele não executa nada: quem
+decide continua decidindo. Vem desligado.
+
+Para ligar: em **Agentes**, marque o papel "Coordenação" em pelo menos uma conta; em
+**Coordenador** (menu, Configuração; permissão `coordinator.manage`), escolha "Modo sombra" e
+salve. Sem conta com o papel, nada roda e a tela diz o que falta. A coordenação nunca tira conta
+de uma etapa em andamento e conta no limite de execuções simultâneas.
+
+O que aparece, só com o modo ligado:
+
+- **Na demanda (aba Agora) e no diálogo de decisão:** o bloco "Diagnóstico do coordenador", com o
+  que aconteceu, a relação com as paradas anteriores, a causa, as evidências, a recomendação, o
+  risco e a confiança. Enquanto a análise roda, "Diagnóstico em preparo"; a decisão não espera.
+- **Ação segura e reversível** (aplicar os limites do cadastro, retomar, pausar, atualizar as
+  fontes): botão "Aplicar recomendação", que executa com o nome e as permissões de quem clica, e
+  "Não aplicar".
+- **Decisão de julgamento** (problema preexistente, mais ciclos, orientação): sem botão de
+  aplicar. A opção recomendada ganha a etiqueta "Recomendada", sem vir marcada, e "Usar este
+  texto" leva a orientação sugerida ao campo, para a pessoa editar.
+- **Decisão só de pessoa** (proposta, regra de negócio, demanda ligada): "Resumo do coordenador",
+  sem recomendação.
+- **No quadro, na lista, em Sua vez e na faixa do próximo passo:** a recomendação em uma linha.
+- **No aviso do Google Chat:** a linha "Recomendação do coordenador: …". O aviso espera a análise
+  por no máximo 2 minutos; depois sai sem a linha.
+- **Em Coordenador:** as recomendações recentes com o que a pessoa decidiu, a concordância por
+  tipo de parada e os problemas da plataforma que se repetem.
+
+Limites (em Coordenador, "Tetos e prazo"): 10 análises por demanda por dia, 30 por hora na
+instalação e 10 minutos por análise. Análise que falha ou passa do prazo só grava um evento.
+
+Na API: `GET /api/v1/demands/{id}/coordination`, `POST …/coordination/apply` e
+`POST …/coordination/decline`; `GET /api/v1/demands/{id}/dossier` (mesma regra de leitura da
+demanda; sem credencial, valor de ambiente de teste nem URL de webhook); `GET` e
+`PUT /api/v1/coordinator` (`coordinator.manage`); `GET /board` traz por card
+`recommendation` e `risk`. Os eventos trazem `actor` e `via`.
+
+
 ## Avisos no Google Chat
 
 Quando uma demanda passa a esperar um humano, o controlador avisa um espaço do Google Chat

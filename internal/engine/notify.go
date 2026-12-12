@@ -54,6 +54,12 @@ func (e *Engine) webhook(p core.Product) (hook string, own bool, err error) {
 // the engine lock and with its own time limit, and its result is a timeline event. A failed
 // notice never changes the demand.
 func (e *Engine) notice(d core.Demand, kind, reason string) {
+	e.noticeWith(d, kind, reason, "")
+}
+
+// noticeWith sends the notice of a stop with one more line under its reason: the recommendation of
+// the coordinator (coordinator.go), when there is one.
+func (e *Engine) noticeWith(d core.Demand, kind, reason, line string) {
 	p := e.currentProduct(d)
 	if len(p.NotifyStates) > 0 && !core.Contains(p.NotifyStates, kind) {
 		return
@@ -71,7 +77,7 @@ func (e *Engine) notice(d core.Demand, kind, reason string) {
 	if env, err := e.testEnv(&d); err == nil {
 		secrets = append(secrets, env.Values()...)
 	}
-	text := security.Redact(noticeText(d, p.Name, kind, reason, e.PublicURL), secrets...)
+	text := security.Redact(noticeTextWith(d, p.Name, kind, reason, line, e.PublicURL), secrets...)
 	e.deliver([]string{d.ID}, label, notify.GoogleChat{URL: hook, Client: e.NotifyClient}, text, secrets)
 }
 
@@ -160,6 +166,11 @@ func (e *Engine) TestNotice(ctx context.Context, productID, by string) (string, 
 // noticeText is the plain text of a notice: state, title, product, kind, stage, reason and the
 // link to the demand page (its ID when PRAXIS_PUBLIC_URL is not set).
 func noticeText(d core.Demand, product, kind, reason, public string) string {
+	return noticeTextWith(d, product, kind, reason, "", public)
+}
+
+// noticeTextWith is noticeText with one more line under the reason (empty: none).
+func noticeTextWith(d core.Demand, product, kind, reason, line, public string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "*%s*: %s\n", core.NoticeNames[kind], notify.Plain(d.Title))
 	b.WriteString("Produto: " + notify.Plain(product))
@@ -174,6 +185,9 @@ func noticeText(d core.Demand, product, kind, reason, public string) string {
 		b.WriteString("\nPR/MR: " + reason)
 	} else if reason != "" {
 		b.WriteString("\nMotivo: " + reason)
+	}
+	if line = strings.TrimSpace(line); line != "" {
+		b.WriteString("\n" + line)
 	}
 	if public = strings.TrimRight(public, "/"); public != "" {
 		fmt.Fprintf(&b, "\n<%s/#/demands/%s|Abrir a demanda>", public, d.ID)
