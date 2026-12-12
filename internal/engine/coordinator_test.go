@@ -587,3 +587,24 @@ func TestDossierLeavesSecretsOut(t *testing.T) {
 		t.Fatalf("%+v", dossier.Stops)
 	}
 }
+
+// The account of the coordination runs with the model of the role when it has one (a stronger model
+// to analyse and decide); the account keeps its own model, which its other roles use.
+func TestCoordinationUsesTheModelOfTheRole(t *testing.T) {
+	s := coordFixture(t)
+	s.coord.Model, s.coord.RoleModels = "modelo-da-conta", map[core.Stage]string{core.Coordination: "modelo-forte"}
+	if err := s.e.Store.Put("agent", s.coord.ID, s.coord); err != nil {
+		t.Fatal(err)
+	}
+	tick(s.e)
+	if s.run.calls() != 1 {
+		t.Fatal(s.run.calls())
+	}
+	if req := s.run.requests[0]; req.Agent.ID != s.coord.ID || req.Agent.Model != "modelo-forte" || req.Run.Stage != core.Coordination {
+		t.Fatalf("%+v %+v", req.Agent, req.Run)
+	}
+	var saved core.Agent
+	if err := s.e.Store.Get("agent", s.coord.ID, &saved); err != nil || saved.Model != "modelo-da-conta" || saved.ModelFor(core.Development) != "modelo-da-conta" {
+		t.Fatalf("%+v %v", saved, err)
+	}
+}

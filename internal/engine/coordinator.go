@@ -348,7 +348,7 @@ func (e *Engine) runCoordination(ctx context.Context, c core.CoordinationDoc, d 
 	reader.Product.Platform, reader.Product.VMImage, reader.Product.SetupCommand, reader.Product.Checks = "linux", "", "", nil
 	reader.Attachment, reader.Workspace = nil, ""
 	prompt := runner.CoordinationPrompt(d, c.Situation, core.SituationActions(c.Situation), stopsSummary(dossier.Stops), copies)
-	req := runner.Request{Demand: reader, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Sources: copies, Patch: dossier.Patch, Dossier: dossier.Files}
+	req := runner.Request{Demand: reader, Run: r, Agent: a.ForRole(r.Stage), Credential: credential, Workspace: workspace, Prompt: prompt, Sources: copies, Patch: dossier.Patch, Dossier: dossier.Files}
 	res, err := e.Runner.Execute(ctx, req)
 	if res.RefreshedCredential != "" {
 		if _, saveErr := e.Vault.Put(a.CredentialID, res.RefreshedCredential); saveErr != nil {

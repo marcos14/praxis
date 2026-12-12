@@ -1588,7 +1588,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		d.Triage = e.triageOrigin(*d)
 	}
 	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.PreexistingSection(*d, d.Stage) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
-	req := runner.Request{Demand: *d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
+	req := runner.Request{Demand: *d, Run: r, Agent: a.ForRole(r.Stage), Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
 	if d.Proposal != nil && len(d.Proposal.Screens) > 0 {
 		// The screens stay in the artifacts of the analysis that produced them (no copy in the data).
 		req.Screens = filepath.Join(e.Root, "runs", d.Proposal.RunID, "output")

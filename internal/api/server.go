@@ -461,6 +461,8 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 	if !existing {
 		a.ID = core.ID()
 	}
+	a.Model = strings.TrimSpace(a.Model)
+	a.RoleModels = core.CleanRoleModels(a)
 	if err := core.ValidateAgent(a); err != nil {
 		problem(w, 400, err)
 		return

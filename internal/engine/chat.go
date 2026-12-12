@@ -630,7 +630,7 @@ func (e *Engine) runChat(ctx context.Context, t core.ChatMessage, a core.Agent, 
 	os.Chmod(workspace, 0777)
 	prompt := runner.ChatPrompt(runner.ChatTurn{Demand: cc.demand, Asker: c.OwnerName, History: chatHistory(msgs, question.ID, l.HistoryKiB<<10), Question: question.Text,
 		Mentions: cc.mentions, Sources: cc.sources, Stops: cc.stops})
-	req := runner.Request{Demand: reader, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: prompt, Sources: cc.sources, Patch: cc.patch, Dossier: cc.files}
+	req := runner.Request{Demand: reader, Run: r, Agent: a.ForRole(r.Stage), Credential: credential, Workspace: workspace, Prompt: prompt, Sources: cc.sources, Patch: cc.patch, Dossier: cc.files}
 	res, err := e.Runner.Execute(ctx, req)
 	if res.RefreshedCredential != "" {
 		if _, saveErr := e.Vault.Put(a.CredentialID, res.RefreshedCredential); saveErr != nil {

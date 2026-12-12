@@ -659,7 +659,7 @@ func (e *Engine) triage(parent context.Context, in core.Intake, p core.Product, 
 	reader := p
 	reader.Platform, reader.VMImage, reader.SetupCommand, reader.Checks = "linux", "", "", nil
 	d := core.Demand{ID: in.ID, ProductID: p.ID, Product: reader, Title: in.Card.Title, Kind: core.Improvement, Stage: core.Analysis}
-	req := runner.Request{Demand: d, Run: r, Agent: a, Credential: credential, Workspace: workspace, Prompt: runner.TriagePrompt(in, p, p.Triage.Criteria, copies, guide), Sources: copies}
+	req := runner.Request{Demand: d, Run: r, Agent: a.ForRole(r.Stage), Credential: credential, Workspace: workspace, Prompt: runner.TriagePrompt(in, p, p.Triage.Criteria, copies, guide), Sources: copies}
 	res, err := e.Runner.Execute(ctx, req)
 	if res.RefreshedCredential != "" {
 		if _, saveErr := e.Vault.Put(a.CredentialID, res.RefreshedCredential); saveErr != nil {

@@ -197,7 +197,7 @@ func (s *Server) policies(w http.ResponseWriter, r *http.Request) {
 	}
 	set := engine.LoadSettings(s.Store, s.Defaults)
 	respond(w, 200, map[string]any{"items": active, "ended": ended, "acting": count, "mode": set.Mode(), "mode_words": modeWords()[set.Mode()],
-		"manage": rights.manage, "products": s.productOptions(rights)})
+		"manage": rights.manage, "products": s.productOptions(rights), "choices": core.PolicyChoices()})
 }
 
 // modeWords are the modes of the coordinator for the switch: the label and what it does.
@@ -330,6 +330,27 @@ func (s *Server) policyFormFor(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, 200, s.form(r, p, p.Origin))
+		return
+	}
+	if sit := core.Situation(q.Get("situation")); sit != "" {
+		// A rule written ahead of any stop: the situation and the action come from the closed list
+		// (PolicyChoices), the product from what the person may use.
+		action, product := q.Get("action"), q.Get("product")
+		if ok, why := core.PolicyAccepts(sit, action); !ok {
+			problem(w, 400, errors.New(why))
+			return
+		}
+		if product != "" && !rights.onProduct(product) || product == "" && !rights.manage {
+			problem(w, 403, errPolicyForbidden)
+			return
+		}
+		p := core.DraftPolicy(sit, core.CoordAction{Action: action}, core.Demand{ProductID: product})
+		if product == "" {
+			p.Scope.ProductIDs = nil
+		}
+		f := s.form(r, p, "screen")
+		f.Effect = "Vale a partir da próxima parada que casar, e só com o coordenador em “Age com autorização”."
+		respond(w, 200, f)
 		return
 	}
 	var c core.CoordinationDoc

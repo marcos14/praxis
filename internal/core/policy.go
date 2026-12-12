@@ -584,3 +584,38 @@ func PlainAction(action string) string {
 	}
 	return ActionDo[action]
 }
+
+// PolicyChoice is a situation a rule may be written for ahead of any stop (Coordenador,
+// Autorizações, "Nova autorização"), with the actions it accepts there, in the words of the rule.
+type PolicyChoice struct {
+	Situation Situation            `json:"situation"`
+	When      string               `json:"when"`
+	Actions   []PolicyChoiceAction `json:"actions"`
+}
+
+// PolicyChoiceAction is an action a rule may take in a situation.
+type PolicyChoiceAction struct {
+	Action string `json:"action"`
+	Do     string `json:"do"`
+}
+
+// policySituations is the order the situations are offered in: the ones that stop demands the most first.
+var policySituations = []Situation{SitStageTimeout, SitCheckTimeout, SitCycleLimit, SitPreexisting, SitReportRejected, SitNotProven, SitInfra, SitOther}
+
+// PolicyChoices are the situations and actions a rule accepts (PolicyAccepts): the closed list a
+// person chooses from. A decision of a person only is never in it.
+func PolicyChoices() []PolicyChoice {
+	out := []PolicyChoice{}
+	for _, sit := range policySituations {
+		c := PolicyChoice{Situation: sit, When: "Quando " + SituationWhen[sit], Actions: []PolicyChoiceAction{}}
+		for _, a := range situationActions[sit] {
+			if ok, _ := PolicyAccepts(sit, a); ok && ActionDo[a] != "" {
+				c.Actions = append(c.Actions, PolicyChoiceAction{Action: a, Do: Capitalize(ActionDo[a])})
+			}
+		}
+		if len(c.Actions) > 0 {
+			out = append(out, c)
+		}
+	}
+	return out
+}

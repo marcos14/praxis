@@ -1522,3 +1522,20 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     local. Não validado: nenhuma coordenação, ação autônoma ou prova com harness, verificação ou
     VM reais. Antes de ligar "Age com autorização" em produção, rodar em "Só recomenda" e
     conferir a concordância (questão 6 do plano).
+50. 2026-12-12: dois ajustes pedidos pelo dono depois de ligar o coordenador (decisões 45 e 49).
+    - Autorização de antemão: a aba Autorizações ganhou "Nova autorização". A pessoa escolhe a
+      situação, a ação e o produto numa lista fechada que o servidor dá (core.PolicyChoices: só
+      os pares que PolicyAccepts aceita; decisão só de pessoa nunca aparece) e cai no mesmo
+      diálogo de autorização, com os mesmos padrões e as mesmas regras de quem grava. Antes, uma
+      autorização só nascia de uma parada com recomendação ou de uma sugestão da conversa. As
+      autorizações podem ser escritas com o coordenador desligado; só valem em "Age com
+      autorização".
+    - Modelo por função: a conta de agente aceita um modelo para cada função (role_models), além
+      do modelo da conta. Serve para a coordenação (analisar e decidir) usar um modelo mais forte
+      que o das etapas, na mesma conta. Função sem modelo próprio usa o da conta; conta sem
+      modelo usa o padrão do harness. O nome vai para a linha de comando do harness (--model),
+      então é uma palavra só, sem espaços e sem começar por hífen, e só de função marcada na
+      conta. O controlador não confere se o harness ou a assinatura aceitam o modelo: um nome
+      errado aparece como falha da execução.
+    Validado por teste (núcleo, API e motor) e no ambiente local. Não validado: nenhuma execução
+    com harness real usando um modelo por função.

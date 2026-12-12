@@ -1139,6 +1139,19 @@ prova disputando o recurso compartilhado com uma etapa real não foi exercitada.
 aplicar agora" e "Nunca recomendar" não foram capturados em tela (têm teste).
 
 
+## Autorização de antemão e modelo por função (2026-12-12, decisão 50)
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `node --check web/app.js`, `go vet` e `go test` no Windows e em Linux (engine, runner, forge) | ok |
+| A lista de escolhas só traz pares que a gravação aceita e nenhuma decisão só de pessoa | ok, por teste |
+| O formulário em branco abre com os padrões; par inválido responde 400; responsável só no produto dele; sem direito, 403; abrir não grava nada | ok, por teste |
+| Modelo por função: a coordenação roda com o modelo da função e a conta mantém o dela; nome com espaço, começando por hífen ou de função não marcada é recusado | ok, por teste |
+| Ambiente local: "Nova autorização" do botão até a autorização na lista; modelo de Coordenação salvo e mostrado em Agentes e Equipe | ok |
+
+Não validado: nenhuma execução com harness real usando um modelo por função.
+
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

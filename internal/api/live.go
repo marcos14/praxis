@@ -50,6 +50,7 @@ type teamAgent struct {
 	Name          string       `json:"name"`
 	Harness       string       `json:"harness"`
 	Model         string       `json:"model"`
+	RoleModels    map[core.Stage]string `json:"role_models,omitempty"`
 	Roles         []core.Stage `json:"roles"`
 	State         string       `json:"state"` // working, preparing, idle, quarantined, paused, disabled
 	CooldownUntil string       `json:"cooldown_until,omitempty"`
@@ -121,7 +122,7 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	out := []teamAgent{}
 	for _, a := range agents {
-		t := teamAgent{ID: a.ID, Name: a.Name, Harness: a.Harness, Model: a.Model, Roles: a.Roles, State: "idle", Note: a.LastError}
+		t := teamAgent{ID: a.ID, Name: a.Name, Harness: a.Harness, Model: a.Model, RoleModels: a.RoleModels, Roles: a.Roles, State: "idle", Note: a.LastError}
 		if until, err := time.Parse(time.RFC3339Nano, a.CooldownUntil); err == nil && until.After(now) {
 			t.State, t.CooldownUntil, t.Wait = "paused", a.CooldownUntil, core.NoQuota(until, now)
 		}

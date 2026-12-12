@@ -7,6 +7,8 @@ const stageNames = {analysis:'Análise',development:'Desenvolvimento',testing:'T
 // The roles of an account: the stages, the coordination of the stops (decision 41) and the answers
 // of the chat (phase 3 of the coordinator), the last two taken by no new account unless marked.
 const roleNames = {...stageNames,coordination:'Coordenação',chat:'Conversa'};
+// The models an account uses in a role when they differ from its own (Agentes, Equipe): " · Coordenação: modelo".
+const roleModelsText=a=>Object.entries(a.role_models||{}).map(([s,m])=>' · '+esc(roleNames[s]||s)+': '+esc(m)).join('');
 const statusNames = {queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: regra de negócio',link_pending:'Aguardando decisão: demanda ligada',preexisting_pending:'Aguardando decisão: problema preexistente',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR aberto',closed:'Concluída sem PR',passed:'Aprovado',changes_requested:'Reprovado',blocked:'Bloqueado',interrupted:'Interrompida'};
 const icons = {
  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -714,7 +716,7 @@ function productsView(){
 function agentsView(){
   $('#content').innerHTML=head('Agentes','Contas independentes, escolhidas conforme a função e a disponibilidade.',`<button class="btn primary" id="new-agent">${icon('plus')}Cadastrar agente</button>`)+
   `<div class="form-hint">Cadastre pelo menos três identidades para separar desenvolvimento, testes e revisão. O padrão sorteia primeiro o harness elegível e depois uma conta disponível. Cada conta executa uma etapa por vez.</div>`+
-  (state.agents.length?`<div class="cards">${state.agents.map(a=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('bot')}</span><div><h3>${esc(a.name)}</h3><span class="small muted">${a.harness==='claude'?'Claude Code':'Codex'} · ${esc(a.model||'Modelo padrão')}</span></div><button class="btn small" data-edit-agent="${a.id}" ${a.busy?'disabled':''}>Editar</button></div><div class="chips">${a.roles.map(r=>`<span class="chip">${roleNames[r]||esc(r)}</span>`).join('')}</div><div class="resource-data"><div><span>Disponibilidade</span><strong>${a.busy?'Em execução':!a.enabled?'Inativo':a.quarantine?'Credencial inválida':a.wait?esc(a.wait):'Disponível'}</strong></div><div><span>Credencial</span><strong>${a.credential_id?'Cadastrada no cofre':'Pendente'}</strong></div></div>${a.last_error?`<p>${esc(a.last_error)}</p>`:''}</article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('bot')}</div><h3>Monte seu time de execução.</h3><p>Conecte suas contas Claude Code e Codex. As credenciais ficam no cofre e são entregues apenas ao executor escolhido.</p></div></section>`);
+  (state.agents.length?`<div class="cards">${state.agents.map(a=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('bot')}</span><div><h3>${esc(a.name)}</h3><span class="small muted">${a.harness==='claude'?'Claude Code':'Codex'} · ${esc(a.model||'Modelo padrão')}${roleModelsText(a)}</span></div><button class="btn small" data-edit-agent="${a.id}" ${a.busy?'disabled':''}>Editar</button></div><div class="chips">${a.roles.map(r=>`<span class="chip">${roleNames[r]||esc(r)}</span>`).join('')}</div><div class="resource-data"><div><span>Disponibilidade</span><strong>${a.busy?'Em execução':!a.enabled?'Inativo':a.quarantine?'Credencial inválida':a.wait?esc(a.wait):'Disponível'}</strong></div><div><span>Credencial</span><strong>${a.credential_id?'Cadastrada no cofre':'Pendente'}</strong></div></div>${a.last_error?`<p>${esc(a.last_error)}</p>`:''}</article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('bot')}</div><h3>Monte seu time de execução.</h3><p>Conecte suas contas Claude Code e Codex. As credenciais ficam no cofre e são entregues apenas ao executor escolhido.</p></div></section>`);
   $('#new-agent').onclick=()=>agentForm();$$('[data-edit-agent]').forEach(b=>b.onclick=()=>agentForm(state.agents.find(a=>a.id===b.dataset.editAgent)));
 }
 // Coordinator (decision 41, phases 1 and 2; coordinator.manage): the switch (Desligado, Só recomenda,
@@ -1808,7 +1810,7 @@ function policyDialog(f,done=refresh){
       `<p class="px-muted">${esc(f.effect)}${f.apply_now?' '+esc('“Confirmar e aplicar agora” também aplica nesta parada: '+lowerFirst(f.apply_text)+'.'):''}</p>`:
     pxNotice(esc(f.why||'Esta ação não aceita autorização.'),'alert');
   modal.className='px px-dialog px-dialog--wide';
-  modal.innerHTML=`<form id="modal-form"><header class="px-dialog__head"><div class="px-dialog__heading"><p class="px-overline">${edit?'Editar autorização':'Sugestão para conferir: nada vale antes de “Confirmar autorização”'}</p><h2 class="px-dialog__title" id="modal-title">${edit?'Editar a autorização':'Autorizar o coordenador'}</h2><p class="px-dialog__sub">${esc(f.situation||'')}</p></div><button type="button" class="px-icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></header>`+
+  modal.innerHTML=`<form id="modal-form"><header class="px-dialog__head"><div class="px-dialog__heading"><p class="px-overline">${edit?'Editar autorização':f.origin==='screen'?'Nova autorização: nada vale antes de “Confirmar autorização”':'Sugestão para conferir: nada vale antes de “Confirmar autorização”'}</p><h2 class="px-dialog__title" id="modal-title">${edit?'Editar a autorização':'Autorizar o coordenador'}</h2><p class="px-dialog__sub">${esc(f.situation||'')}</p></div><button type="button" class="px-icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></header>`+
     `<div class="px-dialog__body px-stack">${body}</div>`+
     `<footer class="px-dialog__foot"><p class="px-field__error" id="form-error" role="alert"></p><p class="px-dialog__note">${f.accepts?esc(edit?'Salvar a alteração autoriza de novo, no seu nome.':'Fica registrada no seu nome e pode ser revogada a qualquer momento.'):''}</p><button class="px-btn" type="button" data-dismiss>Agora não</button>`+
     (f.accepts&&f.apply_now?'<button class="px-btn" type="submit" value="apply">Confirmar e aplicar agora</button>':'')+
@@ -1851,11 +1853,44 @@ function policyCard(v,i){
 function policiesHTML(list){
   if(!list)return pxNotice('Não foi possível carregar as autorizações agora.','alert');
   const ended=list.ended.length?`<details class="px-more" data-more="policies-ended"><summary>${icon('chev')}${esc(count(list.ended.length,'autorização encerrada','autorizações encerradas'))}: revogadas ou já usadas</summary><div class="px-stack">${list.ended.map((v,i)=>policyCard(v,'e'+i)).join('')}</div></details>`:'';
-  return `<div class="px-stack">`+(list.items.length?list.items.map((v,i)=>policyCard(v,'a'+i)).join(''):pxNotice('Nenhuma autorização ativa. Elas nascem de uma recomendação do coordenador, em “Sempre nesta situação”, ou de uma sugestão na conversa com o Praxis, sempre conferidas por uma pessoa.'))+ended+`</div>`;
+  const canNew=list.choices?.length&&(list.manage||list.products?.length);
+  const head=canNew?`<div class="policy-new"><p class="px-muted">Diga de antemão o que o coordenador pode fazer sozinho em cada tipo de parada. Só vale com o modo em “Age com autorização”.</p><button type="button" class="px-btn px-btn--primary" data-policy-new>${icon('plus')}Nova autorização</button></div>`:'';
+  const none=canNew?'Nenhuma autorização ativa. Crie uma em “Nova autorização”, ou a partir de uma recomendação do coordenador, em “Sempre nesta situação”. Toda autorização é conferida e confirmada por uma pessoa.':'Nenhuma autorização ativa. Elas nascem de uma recomendação do coordenador, em “Sempre nesta situação”, ou de uma sugestão na conversa com o Praxis, sempre conferidas por uma pessoa.';
+  return `<div class="px-stack">`+head+(list.items.length?list.items.map((v,i)=>policyCard(v,'a'+i)).join(''):pxNotice(none))+ended+`</div>`;
+}
+// A rule written ahead of any stop (Coordenador, Autorizações): the situation, what the coordinator
+// may do in it and the product, from the closed list of the server (core.PolicyChoices); then the
+// same dialog of a rule, to set the limits and confirm. Nothing is saved in this first step.
+function policyNew(list,done=refresh){
+  const opener=document.activeElement,ch=list.choices||[];
+  const products=[...(list.products||[]).map(x=>[x.id,x.name]),...(list.manage?[['','Todos os produtos']]:[])];
+  const opts=o=>o.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('');
+  modal.className='px px-dialog';
+  modal.innerHTML=`<form id="modal-form"><header class="px-dialog__head"><div class="px-dialog__heading"><p class="px-overline">Nova autorização</p><h2 class="px-dialog__title" id="modal-title">O que o coordenador pode fazer sozinho</h2><p class="px-dialog__sub">Escolha a parada e a ação. No passo seguinte você define os limites e confirma.</p></div><button type="button" class="px-icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></header>`+
+    `<div class="px-dialog__body px-stack">`+
+    pxField('Situação',id=>`<select class="px-select" id="${id}" name="situation">${opts(ch.map(c=>[c.situation,c.when]))}</select>`)+
+    pxField('O coordenador pode',id=>`<select class="px-select" id="${id}" name="action"></select>`)+
+    pxField('Produto',id=>`<select class="px-select" id="${id}" name="product">${opts(products)}</select>`,list.manage?'':'Você autoriza só nos produtos de que é responsável.')+
+    `<p class="px-muted">Aprovar ou devolver proposta, regra de negócio, demanda ligada, cancelar e mover não aparecem aqui: são sempre de uma pessoa.</p></div>`+
+    `<footer class="px-dialog__foot"><p class="px-field__error" id="form-error" role="alert"></p><button class="px-btn" type="button" data-dismiss>Cancelar</button><button class="px-btn px-btn--primary" type="submit">Continuar</button></footer></form>`;
+  const form=$('#modal-form'),sit=$('[name=situation]',form),act=$('[name=action]',form);
+  const fill=()=>{act.innerHTML=opts((ch.find(c=>c.situation===sit.value)?.actions||[]).map(a=>[a.action,a.do]));};
+  sit.onchange=fill;fill();
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  modal.addEventListener('close',()=>{modal.className='';if(opener?.isConnected)opener.focus({preventScroll:true});},{once:true});
+  if(!modal.open)modal.showModal();
+  form.onsubmit=async e=>{
+    e.preventDefault();const fd=new FormData(form),b=e.submitter,err=$('#form-error');err.textContent='';
+    if(b)b.disabled=true;
+    try{policyDialog(await request('/policies/form?situation='+encodeURIComponent(fd.get('situation'))+'&action='+encodeURIComponent(fd.get('action'))+'&product='+encodeURIComponent(fd.get('product'))),done);}
+    catch(x){err.textContent=x.message;if(b)b.disabled=false}
+  };
+  sit.focus({preventScroll:true});
 }
 function bindPolicies(root,list,done=refresh){
   if(!root||!list)return;
   const all=[...list.items,...list.ended];
+  const add=$('[data-policy-new]',root);if(add)add.onclick=()=>policyNew(list,done);
   $$('[data-policy-edit]',root).forEach(b=>b.onclick=()=>policyOpen('/policies/form?policy='+encodeURIComponent(b.dataset.policyEdit),done));
   $$('[data-policy-revoke]',root).forEach(b=>b.onclick=async()=>{
     const v=all.find(x=>x.id===b.dataset.policyRevoke);if(!v)return;
@@ -2889,14 +2924,17 @@ function productForm(p={}){
     try{const r=await send('/products/'+encodeURIComponent(p.id)+'/notify/test',{});out.textContent=`Aviso de teste enviado pelo webhook ${r.destination==='produto'?'do produto':'da instalação'}.`}catch(err){out.textContent=err.message}finally{test.disabled=false}};
 }
 function agentForm(a={}){
+  const roleKeys=Object.keys(roleNames).filter(s=>s!=='publish');
   formDialog(a.id?'Configurar agente':'Cadastrar agente','Cada cadastro representa uma conta independente do seu time.',
     field('Nome da conta','name',a.name,'Ex.: Claude · Conta 2')+
     '<div class="form-grid">'+select('Harness','harness',[['claude','Claude Code'],['codex','Codex']],a.harness||'claude')+field('Modelo (opcional)','model',a.model,'Padrão do harness')+'</div>'+
     '<label class="field"><span>Funções disponíveis</span></label><div class="role-checks">'+Object.keys(roleNames).filter(s=>s!=='publish').map(s=>`<label class="checkbox-label"><input type="checkbox" name="role" value="${s}" ${(a.roles?a.roles.includes(s):s!=='coordination'&&s!=='chat')?'checked':''}>${roleNames[s]}</label>`).join('')+'</div>'+
     '<p class="form-hint">Coordenação: a conta lê as paradas das demandas e recomenda o que fazer, sem mudar nada. Só trabalha com o coordenador ligado (tela Coordenador).</p>'+
+    '<div class="form-section"><h3>Modelo por função (opcional)</h3></div><div class="form-grid">'+roleKeys.map(s=>field('Modelo em '+roleNames[s],'role_model_'+s,a.role_models?.[s]||'','O modelo da conta')).join('')+'</div>'+
+    '<p class="form-hint">Vazio: a função usa o modelo da conta. Preencha para uma função usar outro modelo, com o nome que o harness aceita. Só vale para função marcada acima.</p>'+
     '<div class="form-section"><h3>Autenticação da conta</h3></div><div id="auth-fields"></div>'+
     `<label class="checkbox-label"><input type="checkbox" name="enabled" ${a.enabled!==false?'checked':''}>Agente ativo</label>`,
-    async fd=>{await send('/agents'+(a.id?'/'+a.id:''),{name:fd.get('name'),harness:fd.get('harness'),model:fd.get('model'),roles:fd.getAll('role'),auth_mode:fd.get('auth_mode'),credential:fd.get('credential'),enabled:fd.has('enabled')},a.id?'PUT':'POST');toast('Agente salvo.');});
+    async fd=>{await send('/agents'+(a.id?'/'+a.id:''),{name:fd.get('name'),harness:fd.get('harness'),model:fd.get('model'),roles:fd.getAll('role'),role_models:Object.fromEntries(roleKeys.map(s=>[s,String(fd.get('role_model_'+s)||'').trim()]).filter(([s,m])=>m&&fd.getAll('role').includes(s))),auth_mode:fd.get('auth_mode'),credential:fd.get('credential'),enabled:fd.has('enabled')},a.id?'PUT':'POST');toast('Agente salvo.');});
   const authFields=()=>{
     const h=$('[name=harness]',modal).value;
     $('#auth-fields').innerHTML=select('Tipo de credencial','auth_mode',h==='claude'?[['claude_oauth','Token OAuth da assinatura'],['api_key','Chave de API']]:[['codex_auth_json','Sessão da assinatura (auth.json)'],['api_key','Chave de API']],a.harness===h?a.auth_mode:undefined)+
@@ -3645,7 +3683,7 @@ function agentCard(a){
   // An account without use left waits (a.wait, from the server); a refused credential is a failure: the
   // card itself says why and holds what solves it, for whoever scrolls straight to it.
   const rest=a.state==='paused'?`${esc(a.wait||'Sem cota')}. Volta ao sorteio sozinha.`:a.state==='quarantined'?quarantineText(a):a.state==='disabled'?'Conta inativa no cadastro.':`Pronto para: ${(a.roles||[]).map(r=>roleNames[r]||r).join(', ')}.`;
-  return `<article class="team-card ${esc(a.state)}" id="agent-${esc(a.id)}"${open}><div class="team-top"><span class="team-avatar ${esc(a.harness)}">${esc(initials(a.name))}</span><div class="team-who"><strong>${esc(a.name)}</strong><span>${esc(harnessNames[a.harness]||a.harness)} · ${esc(a.model||'modelo padrão')}</span></div><span class="team-state"><i class="live-dot"></i>${label}</span></div>`+
+  return `<article class="team-card ${esc(a.state)}" id="agent-${esc(a.id)}"${open}><div class="team-top"><span class="team-avatar ${esc(a.harness)}">${esc(initials(a.name))}</span><div class="team-who"><strong>${esc(a.name)}</strong><span>${esc(harnessNames[a.harness]||a.harness)} · ${esc(a.model||'modelo padrão')}${roleModelsText(a)}</span></div><span class="team-state"><i class="live-dot"></i>${label}</span></div>`+
     (busy?`<div class="team-demand">${esc(a.demand?.title||'Demanda')}</div><div class="team-meta">${esc(stageLabel(a.stage))} · ${esc(a.demand?.product||'')} · há <span data-since="${esc(a.started_at)}"></span></div>${subs}<div class="team-action ${esc(last?.kind||'')} ${last?.state==='started'?'running':''}"><span class="act-icon">${icon(last?.name==='Agent'?'team':kindIcons[last?.kind]||'clock')}</span><p>${esc(action)}</p>${a.last&&!gate?`<time data-ago="${esc(a.last.ts)}"></time>`:''}</div>${screenButton(a.screen,`${a.name} · ${gate?`verificação “${gate.name}”`:stageLabel(a.stage)} · ${a.demand?.title||''}`)}${a.run_id?'<span class="team-open">Acompanhar ao vivo →</span>':''}`
       :`<p class="team-rest">${rest}</p>${a.state==='quarantined'?quarantineActions(a):''}${a.note&&!['idle','paused','quarantined'].includes(a.state)?`<p class="team-rest muted">${esc(a.note)}</p>`:''}`)+`</article>`;
 }

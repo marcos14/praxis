@@ -757,6 +757,23 @@ Na API: `GET /api/v1/questions?mine=1`, `GET /questions/{id}`, `POST /questions/
 `GET /board` responde por usuário, com `question` em cada card e `counts`.
 
 
+## Modelo por função
+
+Uma conta de agente tem um modelo ("Modelo", opcional; vazio usa o padrão do harness) e pode ter
+um modelo diferente para cada função, em Agentes, "Modelo por função" (decisão 50). O uso típico é
+a coordenação, que analisa as paradas e recomenda, rodar num modelo mais forte que o das etapas,
+na mesma conta: preencha "Modelo em Coordenação" com o nome que o harness aceita (no Claude Code,
+o mesmo valor de `--model`).
+
+- Vazio: a função usa o modelo da conta.
+- Só vale para função marcada na conta.
+- O nome é uma palavra só (letras, números, ponto, hífen, dois-pontos, barra, colchetes).
+- O controlador não confere se o modelo existe nem se a assinatura da conta o inclui: um nome
+  errado aparece como falha da execução daquela função.
+- Agentes e Equipe mostram o modelo de cada função ao lado do modelo da conta. Na API, o campo é
+  `role_models` (`{"coordination": "…"}`) em `POST|PUT /api/v1/agents`.
+
+
 ## Autorizações do coordenador
 
 Com uma autorização, o coordenador aplica sozinho uma ação numa situação, sem esperar uma
@@ -767,6 +784,9 @@ esperando uma pessoa.
 - **Modos** (Coordenador): "Desligado", "Só recomenda" e "Age com autorização". Passar para o
   terceiro pede confirmação; "Parar as ações sozinho" volta para "Só recomenda" num clique e
   guarda as autorizações.
+- **De antemão:** em Coordenador, aba Autorizações, "Nova autorização": escolha a situação, o que
+  o coordenador pode fazer nela e o produto, e defina os limites no passo seguinte. Dá para
+  escrever as autorizações com o coordenador desligado; elas só valem em "Age com autorização".
 - **Como autorizar:** numa parada com recomendação, "Sempre nesta situação" abre a autorização já
   preenchida para revisar: produto, tipo de demanda, vezes por demanda (padrão 1), vezes por dia
   (padrão 20), confiança mínima (padrão alta), horário opcional e os limites da ação. Também

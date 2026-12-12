@@ -28,7 +28,7 @@ var vmImageName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 // Windows reports whether stages and gates of this product run inside a Windows VM.
 func (p Product) Windows() bool { return p.Platform == "windows" }
 
-var AgentStages =[]Stage{Analysis, Development, Testing, Review}
+var AgentStages = []Stage{Analysis, Development, Testing, Review}
 
 func ID() string {
 	b := make([]byte, 12)
@@ -69,23 +69,24 @@ func (c Check) Applies(files []string) bool {
 	}
 	return false
 }
+
 type Product struct {
-	ID                  string           `json:"id"`
-	Name                string           `json:"name"`
-	Description         string           `json:"description"`
-	RepoURL             string           `json:"repo_url"`
-	BaseBranch          string           `json:"base_branch"`
-	TargetBranch        string           `json:"target_branch"`
-	Provider            string           `json:"provider"`
-	ForgeURL            string           `json:"forge_url"`
-	Repository          string           `json:"repository"`
-	CredentialID        string           `json:"credential_id,omitempty"`
-	RunnerImage         string           `json:"runner_image"`
-	Platform            string           `json:"platform"`
-	VMImage             string           `json:"vm_image"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	RepoURL      string `json:"repo_url"`
+	BaseBranch   string `json:"base_branch"`
+	TargetBranch string `json:"target_branch"`
+	Provider     string `json:"provider"`
+	ForgeURL     string `json:"forge_url"`
+	Repository   string `json:"repository"`
+	CredentialID string `json:"credential_id,omitempty"`
+	RunnerImage  string `json:"runner_image"`
+	Platform     string `json:"platform"`
+	VMImage      string `json:"vm_image"`
 	// SetupCommand prepares the Windows VM of every stage and gate (network credentials,
 	// drive mappings) before the work starts; it runs with the test environment loaded.
-	SetupCommand string `json:"setup_command"`
+	SetupCommand        string           `json:"setup_command"`
 	Instructions        string           `json:"instructions"`
 	StageHarness        map[Stage]string `json:"stage_harness"`
 	Checks              []Check          `json:"checks"`
@@ -152,18 +153,22 @@ var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, Preexisti
 
 // NoticeNames are the NoticeKinds in business language, in notices and in the panel.
 var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas"}
+
 type Agent struct {
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	Harness       string  `json:"harness"`
-	Model         string  `json:"model"`
-	Roles         []Stage `json:"roles"`
-	AuthMode      string  `json:"auth_mode"`
-	CredentialID  string  `json:"credential_id,omitempty"`
-	Enabled       bool    `json:"enabled"`
-	CooldownUntil string  `json:"cooldown_until,omitempty"`
-	LastError     string  `json:"last_error,omitempty"`
-	CreatedAt     string  `json:"created_at"`
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Harness string  `json:"harness"`
+	Model   string  `json:"model"`
+	Roles   []Stage `json:"roles"`
+	// RoleModels is the model of the harness for a role, when it differs from Model: an account may
+	// coordinate with one model and develop with another. A role without an entry uses Model.
+	RoleModels    map[Stage]string `json:"role_models,omitempty"`
+	AuthMode      string           `json:"auth_mode"`
+	CredentialID  string           `json:"credential_id,omitempty"`
+	Enabled       bool             `json:"enabled"`
+	CooldownUntil string           `json:"cooldown_until,omitempty"`
+	LastError     string           `json:"last_error,omitempty"`
+	CreatedAt     string           `json:"created_at"`
 	// Quarantine takes the account out of the draw because its credential was refused. Unlike
 	// CooldownUntil it never ends by itself: a person saves the credential again or reactivates it.
 	Quarantine *AgentQuarantine `json:"quarantine,omitempty"`
@@ -515,6 +520,7 @@ func ValidateKind(kind string, visual bool) error {
 	}
 	return nil
 }
+
 type Evidence struct {
 	Criterion string `json:"criterion"`
 	Action    string `json:"action"`
@@ -557,12 +563,12 @@ type Report struct {
 	Chat *ChatAnswer `json:"chat,omitempty"`
 }
 type CheckResult struct {
-	Name       string `json:"name"`
-	Kind       string `json:"kind"`
-	Command    string `json:"command"`
-	Passed     bool   `json:"passed"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Command string `json:"command"`
+	Passed  bool   `json:"passed"`
 	// Skipped marks a gate that did not run because the demand changed no file of its paths.
-	Skipped    bool   `json:"skipped,omitempty"`
+	Skipped bool `json:"skipped,omitempty"`
 	// Waived marks a gate that failed but that a human waived in the demand by ignoring a
 	// preexisting problem (preexisting.go): the failure is recorded and does not hold it.
 	Waived     bool   `json:"waived,omitempty"`
@@ -577,6 +583,7 @@ type CheckResult struct {
 // receives the absolute path in PRAXIS_EVIDENCE; the controller moves the folder to the run's
 // artifacts after each gate, so it never counts as a change to the product.
 const EvidenceDir = ".praxis-evidencias"
+
 type Run struct {
 	ID         string        `json:"id"`
 	DemandID   string        `json:"demand_id"`
@@ -762,6 +769,50 @@ func ValidateProduct(p *Product) error {
 	}
 	return Routing(p.StageHarness)
 }
+
+// modelName is a model as a harness takes it in its command line: one word.
+var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}$`)
+
+// hasRole reports whether the account takes the role.
+func (a Agent) hasRole(role Stage) bool {
+	for _, r := range a.Roles {
+		if r == role {
+			return true
+		}
+	}
+	return false
+}
+
+// ModelFor is the model the account uses in a role: the one of the role or, without it, the one of
+// the account (empty: the default of the harness).
+func (a Agent) ModelFor(role Stage) string {
+	if m := a.RoleModels[role]; m != "" {
+		return m
+	}
+	return a.Model
+}
+
+// ForRole is the account as a run of the role sees it: Model is the model of that role.
+func (a Agent) ForRole(role Stage) Agent {
+	a.Model = a.ModelFor(role)
+	return a
+}
+
+// CleanRoleModels trims the models by role and drops the empty ones and the ones of a role the
+// account does not have, as the form sends them.
+func CleanRoleModels(a Agent) map[Stage]string {
+	out := map[Stage]string{}
+	for role, model := range a.RoleModels {
+		if model = strings.TrimSpace(model); model != "" && a.hasRole(role) {
+			out[role] = model
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func ValidateAgent(a Agent) error {
 	if strings.TrimSpace(a.Name) == "" || !Contains([]string{"claude", "codex"}, a.Harness) {
 		return errors.New("nome e harness válidos são obrigatórios")
@@ -774,6 +825,14 @@ func ValidateAgent(a Agent) error {
 			return errors.New("função inválida")
 		}
 	}
+	for role, model := range a.RoleModels {
+		if !IsRole(role) || !a.hasRole(role) {
+			return errors.New("modelo por função: a função não está marcada nesta conta")
+		}
+		if !modelName.MatchString(model) {
+			return errors.New("modelo por função: use o nome do modelo como o harness o aceita, sem espaços (até 100 caracteres)")
+		}
+	}
 	if a.Harness == "claude" && !Contains([]string{"claude_oauth", "api_key"}, a.AuthMode) {
 		return errors.New("Claude requer token OAuth ou chave API")
 	}
@@ -782,6 +841,7 @@ func ValidateAgent(a Agent) error {
 	}
 	return nil
 }
+
 // ValidateReport checks the report of a stage of a demand of the given kind.
 func ValidateReport(kind string, s Stage, r Report) error {
 	if !Contains([]string{"passed", "changes_requested", "blocked"}, r.Verdict) || strings.TrimSpace(r.Summary) == "" {
@@ -857,6 +917,7 @@ func ValidateReport(kind string, s Stage, r Report) error {
 	}
 	return nil
 }
+
 // testLabel names a test of a report in an error: its name, or the start of its command.
 func testLabel(t TestEvidence) string {
 	label := strings.TrimSpace(t.Name)
