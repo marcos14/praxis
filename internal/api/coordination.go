@@ -421,7 +421,7 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 		out["chat_missing"] = "Nenhuma conta ativa tem o papel Conversa. Sem ela, o Praxis não responde perguntas e nada da conversa aparece no painel: marque o papel no cadastro de uma conta, em Agentes."
 	}
 	if !s.Engine.CoordinatorReady() {
-		out["missing"] = "Nenhuma conta ativa tem o papel Coordenação. Sem ela, o coordenador não analisa nenhuma parada, mesmo no modo sombra: marque o papel no cadastro de uma conta, em Agentes."
+		out["missing"] = "Nenhuma conta ativa tem o papel Coordenação. Sem ela, o coordenador não analisa nenhuma parada, nem para só recomendar: marque o papel no cadastro de uma conta, em Agentes."
 	}
 	list, err := s.Store.Coordinations("")
 	if err != nil {
