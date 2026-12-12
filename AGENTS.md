@@ -1244,3 +1244,29 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     cards de um Azure DevOps real (só o simulado da suíte); conversão de regra com descarte
     até o fim; leitor de tela real; larguras de celular além da Visão geral. Os prints do README foram refeitos só para o quadro e a página da
     demanda, com dados fictícios.
+43. 2026-12-11: desenho de tela do coordenador e do chat no design system "Praxis 2 DS", pedido
+    pelo dono do projeto antes de implementar a decisão 41. O plano (docs/COORDENADOR.md) tinha
+    sido escrito para o painel antigo; a seção 4.1 dele passou a ser a referência de tela de todas
+    as fases. Decidido:
+    - O coordenador não é uma família de estado: continuam as cinco da decisão 42. Enquanto só
+      recomenda, a demanda segue com uma pessoa; quando age com autorização, volta a `run` ou
+      `idle` e a autoria fica no histórico.
+    - A espera humana tem dono com nome: "Sua vez" (sólido) é só o que já chegou a quem está
+      vendo; para os demais, "Com Ana há 12 min". Sem responsável cadastrado, vale o de hoje. A
+      contagem de "Sua vez" continua uma só, calculada no servidor por usuário.
+    - Três classes de risco por ação, definidas no servidor: `safe` (botão "Aplicar
+      recomendação"), `judgment` (opção com a etiqueta "Recomendada", nunca pré-marcada) e
+      `human` (só "Resumo do coordenador", sem recomendação). A mesma classe decide o botão na
+      tela, no chat e na notificação.
+    - O sino ("Novidades") não é uma segunda fila: mostra só andamento; o que pede uma pessoa
+      continua em "Sua vez".
+    - Vocabulário da tela: "Coordenador", "Praxis" (no chat), "autorização" (a política da
+      Fase 2), "Recomendação", "Confiança alta/média/baixa". As frases chegam prontas do
+      servidor; nome interno de situação ou de ação não vai para a tela.
+    - Com o coordenador desligado, o painel é exatamente o da decisão 42.
+    Componentes novos do design system: Recomendacao, Escada, Conversa, Autorizacao, Notificacao
+    e Novidades; ajustados: Situacao, ProximoPasso, CartaoQuadro, MenuLateral, LinhaDoTempo e
+    Decisao. As classes `px-*` correspondentes entram em web/app.css na fase que as usa
+    (TestPanelNamesOnlyDefinedDSClasses continua valendo). Não validado: nada disto foi
+    implementado nesta decisão; as prévias do design system foram conferidas só renderizadas, a
+    980 px e a 420 px.

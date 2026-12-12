@@ -6,6 +6,10 @@ problema medido em produção, o desenho, os contratos (schemas, rotas, dados), 
 que ainda precisa ser decidido. Leia antes o AGENTS.md (invariantes e decisões 13, 15, 24, 33,
 35, 36 e 40), docs/ARQUITETURA.md e docs/REFERENCIA.md.
 
+O desenho de tela de todas as fases segue o design system Praxis 2 DS (decisões 42 e 43): a
+seção 4.1 resume onde cada peça aparece no painel e as regras que valem para qualquer tela nova.
+Onde uma seção de fase descrever a tela de outro jeito, vale a 4.1.
+
 Sumário:
 
 1. [Problema](#1-problema)
@@ -181,6 +185,64 @@ Ordem recomendada: Fase 0 → Fase 1 → Fase 1.5 → Fase 3 (chat de leitura) �
 PWA (8.2 e 8.3) podem começar em paralelo desde já. A Fase 1.5 acelera a resposta humana sem
 risco; o chat de leitura entrega valor cedo; a autonomia só vem depois de medir a concordância
 da Fase 1 e o tempo de resposta da Fase 1.5.
+
+### 4.1 Painel: desenho de referência (Praxis 2 DS)
+
+O painel já responde, em toda tela, com quem está a bola e qual é o próximo passo (decisão 42).
+O assistente entra nesse modelo sem criar outro. Regras que valem para todas as fases:
+
+1. **O coordenador não é uma família de estado.** Continuam as cinco (`you`, `run`, `idle`,
+   `fail`, `done`). Enquanto ele só recomenda, a demanda segue em `you` ou `fail`, com uma
+   pessoa. Quando age com autorização, a demanda volta a `run` ou `idle` e a autoria fica no
+   histórico. Espera que se resolve sozinha (conta sem cota, recurso compartilhado ocupado) é
+   `idle` e diz a hora em que volta ("Aguardando conta até 21:46").
+2. **A espera humana tem dono com nome (Fase 1.5).** "Sua vez" (preenchimento sólido) é só o que
+   já chegou a quem está vendo na escada; para os demais a mesma demanda mostra "Com Ana há 12
+   min" (classe `px-status--them`). Produto sem responsável cadastrado continua como hoje: toda
+   espera humana é "Sua vez" de quem tem a permissão. A contagem do menu, da faixa do quadro, da
+   aba da lista e da Visão geral continua uma só e sai do servidor, por usuário.
+3. **Três classes de risco, definidas no servidor ao lado do catálogo de ações (6.3):**
+
+   | Classe | Ações | Tela | Chat | Notificação | Política |
+   |---|---|---|---|---|---|
+   | `safe` | `apply_limits`, `resume`, `refresh_sources` | botão "Aplicar recomendação" | botão que executa | "Aplicar recomendação" e "Abrir" | aceita |
+   | `judgment` | `decide_preexisting`, `more_cycles`, `guide`, `prove_preexisting`, `include_source` | opção com a etiqueta "Recomendada", marcada pela pessoa | botão que abre a decisão | só "Abrir" | aceita, com tetos (e prova, no preexistente) |
+   | `human` | proposta, regra de negócio, demanda ligada, triagem, cancelar, mover, merge | "Resumo do coordenador", sem recomendação nem botão | link para a tela | só "Abrir", só ao responsável | não aceita |
+
+   A opção recomendada nunca vem pré-marcada. "Aplicar recomendação" só aparece ao lado da frase
+   que diz o que será aplicado. Recusar ("Não aplicar") custa o mesmo clique e fica registrado.
+4. **O sino não é uma segunda fila.** O que pede uma pessoa está em "Sua vez" (`#/sua-vez`); a
+   lista do sino ("Novidades") mostra só andamento: PR aberto, concluída, falha que se resolveu,
+   pergunta respondida por outra pessoa, ação do coordenador com autorização. Quando há
+   perguntas, a primeira linha do sino leva a "Sua vez". O sino mostra um ponto, sem número.
+5. **Toda ação diz quem agiu e por onde:** "Ana", "Ana, pelo chat", "Carla, pela notificação",
+   "Coordenador, com autorização de Ana". Nunca "Sistema".
+6. **Vocabulário da tela:** "Coordenador" (diagnostica e age), "Praxis" (responde no chat),
+   "autorização" (a política da seção 9), "Recomendação", "Confiança alta/média/baixa". Nomes
+   internos de situação e de ação não vão para a tela; as frases chegam prontas do servidor.
+7. **Com `coordinator_mode` em `off`, o painel é exatamente o de hoje:** nenhum bloco, linha ou
+   botão do assistente aparece, e nada fica vazio no lugar.
+
+Onde cada peça aparece:
+
+| Peça | Fase | Onde no painel | Componente do DS |
+|---|---|---|---|
+| Espera com hora, conta em quarentena, retomada automática, "há 3 d" em destaque | 0 | card do quadro, próximo passo, Equipe, histórico | Situacao, CartaoQuadro, LinhaDoTempo, Aviso |
+| Diagnóstico do coordenador | 1 | aba Agora, acima do bloco de decisão; topo da coluna de evidência do diálogo de decisão | Recomendacao |
+| Recomendação em uma linha | 1 | card do quadro (`px-card__rec`, sem botão de aplicar), item de Sua vez, frase do próximo passo | CartaoQuadro, ProximoPasso |
+| Tela "Coordenador" | 1 e 2 | menu, grupo Configuração; abas Autorizações, Recomendações, Concordância, Problemas da plataforma | Abas, Tabela, Autorizacao |
+| Dono da espera e escada | 1.5 | situação "Com Ana há 12 min"; "Quem responde" no trilho lateral da demanda; faixa Sua vez com o grupo "Com outras pessoas" | Situacao, Escada |
+| Novidades (sino), Perguntar e a pessoa | 1.5 e 3 | rodapé do menu lateral | MenuLateral, Novidades |
+| Meus aparelhos e disponibilidade | 1.5 | botão da pessoa no rodapé do menu | Tabela, Campo, Aviso |
+| Notificação no aparelho | 1.5 | sistema do aparelho; o toque abre a aba Agora da demanda | Notificacao |
+| Conversa | 3 | trilho lateral: na demanda, no lugar dos dados ("Perguntar"); geral, pelo menu | Conversa |
+| Autorização e interruptor geral | 2 | tela Coordenador; cartão de conferência no chat e em Sua vez | Autorizacao |
+| Ação do coordenador no histórico | 2 | linha com a marca do Praxis e o nome de quem autorizou | LinhaDoTempo |
+
+O que o `/board` precisa passar a entregar, por card, para o painel não decidir nada sozinho:
+a espera em palavras e a hora de volta (Fase 0); a recomendação em uma frase e a classe de risco
+(Fase 1); com quem está, desde quando, se a vez é de quem pede e se ele já pode responder
+(Fase 1.5).
 
 ## 5. Fase 0: regras determinísticas e causas-raiz
 
@@ -499,10 +561,17 @@ Seção específica por situação, curta, com o que olhar. Exemplos:
   limite de tempo ou defeito real do produto; se já foi decidido antes neste card ou em outros.
 
 ### 7.5 Painel
-- Card: bloco "Diagnóstico do coordenador" com `diagnosis`, `history`, causa (`root_cause.kind`
-  com rótulo em português), recomendação com o botão, confiança, risco e as alternativas
-  descartadas (recolhidas).
-- Quadro: um ícone no card quando há recomendação aguardando decisão.
+Segue a seção 4.1.
+- Página da demanda (aba Agora) e diálogo de decisão: bloco "Diagnóstico do coordenador" com
+  `diagnosis`, `history`, causa (`root_cause.kind` com rótulo em português), evidências,
+  recomendação, confiança em palavras, risco e as alternativas descartadas (recolhidas). O botão
+  "Aplicar recomendação" só existe para ação da classe `safe`; na classe `judgment` a opção
+  recomendada ganha a etiqueta "Recomendada" e a pessoa marca; na classe `human` o bloco se
+  chama "Resumo do coordenador" e não recomenda.
+- Enquanto a coordenação não chega, o bloco mostra "Diagnóstico em preparo"; a decisão não
+  espera por ele.
+- Quadro e Sua vez: a recomendação em uma linha no card e no item. O card não aplica: abre a
+  decisão.
 - Tela "Coordenador" (administração): lista de coordenações recentes, concordância por situação,
   `platform_issue` agrupados (ex.: "DESENV50 com resíduos de execuções: 14 demandas na semana").
 
@@ -1022,7 +1091,13 @@ Dados: documento `chat` (id, dono, demanda opcional, criado) e `chat_message` (i
 data). Guardar por 90 dias (configurável).
 
 ### 10.6 Painel
-- Botão "Perguntar" em cada card (abre conversa vinculada) e um painel lateral de chat geral.
+Segue a seção 4.1.
+- Botão "Perguntar" no cabeçalho da página da demanda (a conversa abre no trilho lateral, no
+  lugar dos dados, já vinculada) e "Perguntar ao Praxis" no rodapé do menu, para a conversa geral.
+- A pergunta pendente da demanda fica fixa no topo da conversa. Enquanto o turno roda, a
+  conversa diz o que está sendo lido e há quanto tempo; o campo guarda o rascunho.
+- Cada afirmação sobre execução, gate, arquivo ou evento vira uma citação clicável (`cites`).
+- Botão de ação sem permissão aparece inativo, com o motivo ao lado.
 - Mensagens com Markdown sanitizado (sem HTML do agente, mesma regra da proposta visual).
 - Ações como botões; políticas sugeridas como um cartão "Autorizar sempre" para quem tem a
   permissão.
