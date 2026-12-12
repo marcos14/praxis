@@ -210,7 +210,8 @@ func TestStageDeliversScreensAndReturnImages(t *testing.T) {
 		in, _, _, err := stage(root, Request{Demand: d, Run: core.Run{ID: "r", Stage: s}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Screens: screens, Returns: returns})
 		return in, err
 	}
-	for _, s := range []core.Stage{core.Development, core.Testing, core.Review} {
+	// The coordination of a stop reads the approved screens as the stages do.
+	for _, s := range []core.Stage{core.Development, core.Testing, core.Review, core.Coordination} {
 		in, err := run(d, s, screens, returns)
 		if err != nil {
 			t.Fatal(s, err)
@@ -258,6 +259,7 @@ func TestStageDeliversScreensAndReturnImages(t *testing.T) {
 		screens, returns string
 	}{
 		"no screens folder": {d, core.Testing, "", returns},
+		"coord. no screens": {d, core.Coordination, "", returns},
 		"screen missing":    {d, core.Review, t.TempDir(), returns},
 		"no returns folder": {pending, core.Analysis, screens, ""},
 		"return image gone": {pending, core.Analysis, screens, t.TempDir()},

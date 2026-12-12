@@ -66,6 +66,13 @@ DOSSIÊ (input/dossie)
 - contas.json, fila.json, produto.json e politicas.json: contas, fila, cadastro do produto e as autorizações ativas do coordenador, em palavras (o que ele pode aplicar sozinho, com que limites, e o que não deve recomendar).
 - input/change.patch: a mudança da demanda em relação à branch de destino (limitada).
 `
+	// The coordination runs in a Linux container, also for a Windows product: its paths are the
+	// ones of Linux.
+	reader := d
+	reader.Product.Platform = "linux"
+	if screens := deliveredScreens(reader, core.Coordination); len(screens) > 0 {
+		b += "- " + stagePath(reader, "input", core.VisualDir) + ": as telas aprovadas da proposta visual, com o manifesto " + core.VisualManifest + ". Fazem parte do pedido; abra as imagens quando a parada falar de tela:\n" + screensList(reader, screens)
+	}
 	if len(sources) > 0 {
 		b += "\nCÓDIGO\nO produto está montado somente leitura, no commit candidato da demanda:\n"
 		for _, s := range sources {

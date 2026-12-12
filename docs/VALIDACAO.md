@@ -1165,6 +1165,18 @@ Não validado: nenhuma execução com harness real usando um modelo por função
 Não validado: a confirmação até o fim com harness real (no ambiente local o clique final não foi
 dado, para não iniciar execuções de agente).
 
+Correção das telas aprovadas (2026-12-12): no primeiro pedido em produção, 2 das 19 análises
+falharam com "telas da proposta sem a pasta da execução que as produziu" (melhorias com proposta
+visual aprovada).
+
+| Verificação | Resultado |
+|---|---|
+| `go vet ./...`, `go build ./cmd/praxis` e `go test ./...` em Linux (golang:1.26) | ok |
+| O pedido da coordenação leva a pasta das telas da análise que as produziu; sem proposta visual, nenhuma pasta | ok, por teste |
+| O executor copia as telas e o manifesto para a coordenação e recusa rodar sem a pasta; o prompt lista as telas com caminhos de Linux, também em produto Windows | ok, por teste |
+
+Não validado: a análise dessas duas paradas com harness real, depois da correção.
+
 
 ## O que depende do cadastro real
 

@@ -376,12 +376,13 @@ func (e *Engine) runCoordination(ctx context.Context, c core.CoordinationDoc, d 
 	}
 	os.Chmod(workspace, 0777)
 	// Always a Linux container, also for a Windows product: the coordination only reads. It gets
-	// no test environment, no gate and no attachment.
+	// no test environment, no gate and no attachment; the approved screens of the proposal go, as
+	// to a stage (the executor refuses to run without them).
 	reader := d
 	reader.Product.Platform, reader.Product.VMImage, reader.Product.SetupCommand, reader.Product.Checks = "linux", "", "", nil
 	reader.Attachment, reader.Workspace = nil, ""
 	prompt := runner.CoordinationPrompt(d, c.Situation, core.SituationActions(c.Situation), stopsSummary(dossier.Stops), copies)
-	req := runner.Request{Demand: reader, Run: r, Agent: a.ForRole(r.Stage), Credential: credential, Workspace: workspace, Prompt: prompt, Sources: copies, Patch: dossier.Patch, Dossier: dossier.Files}
+	req := runner.Request{Demand: reader, Run: r, Agent: a.ForRole(r.Stage), Credential: credential, Workspace: workspace, Prompt: prompt, Sources: copies, Patch: dossier.Patch, Dossier: dossier.Files, Screens: e.proposalScreens(d)}
 	res, err := e.Runner.Execute(ctx, req)
 	if res.RefreshedCredential != "" {
 		if _, saveErr := e.Vault.Put(a.CredentialID, res.RefreshedCredential); saveErr != nil {
@@ -441,6 +442,15 @@ func (e *Engine) coordinationSources(ctx context.Context, d core.Demand) []runne
 		return nil
 	}
 	return []runner.SourceCopy{{DemandSource: s, Dir: dir}}
+}
+
+// proposalScreens is the folder the screens of the proposal of d are read from: they stay in the
+// artifacts of the analysis that produced them (no copy in the data). Empty when it has none.
+func (e *Engine) proposalScreens(d core.Demand) string {
+	if d.Proposal == nil || len(d.Proposal.Screens) == 0 {
+		return ""
+	}
+	return filepath.Join(e.Root, "runs", d.Proposal.RunID, "output")
 }
 
 // finishCoordination records the end of a coordination: its answer, or why there is none. A

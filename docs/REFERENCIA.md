@@ -689,7 +689,8 @@ quando precisarem, criam uma cópia própria.
 
 O coordenador é um agente só de leitura que, a cada parada que espera uma pessoa, lê o dossiê da
 demanda e devolve um diagnóstico e uma recomendação (decisão 45). Ele não executa nada: quem
-decide continua decidindo. Vem desligado.
+decide continua decidindo. Vem desligado. Numa melhoria com proposta visual aprovada, ele recebe
+também as telas aprovadas (`/input/proposta-visual`), como as etapas recebem.
 
 Para ligar: em **Agentes**, marque o papel "Coordenação" em pelo menos uma conta; em
 **Coordenador** (menu, Configuração; permissão `coordinator.manage`), escolha "Modo sombra" e

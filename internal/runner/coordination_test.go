@@ -80,6 +80,22 @@ func TestCoordinationPrompt(t *testing.T) {
 			t.Fatal(want, "\n", p)
 		}
 	}
+	if strings.Contains(p, core.VisualDir) {
+		t.Fatal("screens named without a visual proposal\n", p)
+	}
+	// The approved screens of the proposal are named where the container sees them: Linux paths,
+	// also for a Windows product.
+	v := approvedVisual()
+	v.ID, v.Product = "d3", core.Product{Name: "Produto W", Platform: "windows"}
+	s := CoordinationPrompt(v, core.SitPreexisting, core.SituationActions(core.SitPreexisting), "", nil)
+	for _, want := range []string{"/input/proposta-visual: as telas aprovadas", "antes: /input/proposta-visual/antes-1.png", "depois: /input/proposta-visual/nova.png", "marcação 1 (impacto 1): Exportar"} {
+		if !strings.Contains(s, want) {
+			t.Fatal(want, "\n", s)
+		}
+	}
+	if strings.Contains(s, `C:\w`) {
+		t.Fatal("Windows path in the prompt of a coordination\n", s)
+	}
 	h := CoordinationPrompt(core.Demand{ID: "d2", Status: core.AwaitingApproval}, core.SitAwaitingApproval, core.SituationActions(core.SitAwaitingApproval), "", nil)
 	if !strings.Contains(h, "só uma pessoa decide") || !strings.Contains(h, "AÇÕES POSSÍVEIS: none") {
 		t.Fatal(h)

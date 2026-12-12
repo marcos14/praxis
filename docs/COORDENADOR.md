@@ -351,6 +351,8 @@ Regras:
 - O código do produto vai como fonte só de leitura (`/fontes/<slug>`, como na triagem) no commit
   candidato da demanda, para o agente conseguir explicar uma falha apontando o arquivo.
 - O diff da demanda (`change.patch` em relação ao `TargetSHA`) vai junto, limitado a 512 KiB.
+- As telas aprovadas de uma proposta visual vão em `input/proposta-visual`, como nas etapas: a
+  demanda leva a proposta com as telas, e o executor recusa rodar sem a pasta delas.
 - Mensagens de evento hoje são cortadas por bytes e podem quebrar UTF-8 (foi encontrado um caso).
   Corrigir o corte para respeitar runas antes de montar o dossiê (`store.Event`).
 

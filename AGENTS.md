@@ -1553,5 +1553,11 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       cada análise é uma execução paga.
     - No modo que age, uma autorização ativa vale para essas paradas como para qualquer outra; a
       confirmação do botão diz isso.
-    Validado por teste (motor e API) e, até a confirmação, no ambiente local. Não validado: a
-    execução das análises com harness real.
+    - Correção no mesmo dia, achada no primeiro pedido em produção (19 paradas, uma conta com o
+      papel, uma análise por vez: 17 responderam e 2 falharam): a coordenação de uma melhoria com
+      telas aprovadas falhava sempre com "telas da proposta sem a pasta da execução que as
+      produziu", porque a demanda levava as telas e o pedido ao executor não dizia a pasta delas.
+      A coordenação passa a receber as telas aprovadas em input/proposta-visual, como as etapas, e
+      o prompt as lista. O dono escolheu entregar as telas em vez de rodar sem elas.
+    Validado por teste (motor e API) e, até a confirmação, no ambiente local; a correção, por
+    teste (motor e executor). Não validado: a correção com harness real.

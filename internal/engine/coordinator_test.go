@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -606,5 +607,30 @@ func TestCoordinationUsesTheModelOfTheRole(t *testing.T) {
 	var saved core.Agent
 	if err := s.e.Store.Get("agent", s.coord.ID, &saved); err != nil || saved.Model != "modelo-da-conta" || saved.ModelFor(core.Development) != "modelo-da-conta" {
 		t.Fatalf("%+v %v", saved, err)
+	}
+}
+
+// The coordination of an improvement with approved screens receives them, from the artifacts of the
+// analysis that produced them, as a stage does: the executor refuses to run without them, and the
+// stop would never be analysed.
+func TestCoordinationReceivesTheApprovedScreens(t *testing.T) {
+	s := coordFixture(t)
+	tick(s.e)
+	if s.run.calls() != 1 || s.run.requests[0].Screens != "" {
+		t.Fatalf("screens folder without a visual proposal: %d %+v", s.run.calls(), s.run.requests)
+	}
+	s.d.Kind = core.Improvement
+	s.d.Proposal = &core.DemandProposal{RunID: "analise-1", ApprovedBy: "Ana", ApprovedAt: core.Now(), Screens: []core.Screen{{Title: "Vendas", Description: "Nova coluna", After: core.VisualDir + "/depois-1.png"}}}
+	stop(t, s.e, s.d, "limite de tempo da etapa esgotado (5 min)")
+	tick(s.e)
+	if s.run.calls() != 2 {
+		t.Fatal(s.run.calls())
+	}
+	req := s.run.requests[1]
+	if want := filepath.Join(s.e.Root, "runs", "analise-1", "output"); req.Screens != want {
+		t.Fatalf("screens %q, want %q", req.Screens, want)
+	}
+	if req.Demand.Proposal == nil || len(req.Demand.Proposal.Screens) != 1 {
+		t.Fatalf("the demand of the request lost its screens: %+v", req.Demand.Proposal)
 	}
 }
