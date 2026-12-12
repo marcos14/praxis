@@ -999,6 +999,35 @@ Windows por internal/engine/docker_inputs_test.go (syscall.Stat_t), que esta mud
 tocou; os pacotes acima rodaram um a um. As fontes IBM Plex não foram embutidas: as
 telas conferidas, e os prints novos do README, usam as fontes de reserva da pilha.
 
+## Fase 0 do coordenador (2026-12-11, decisão 44)
+
+Implementada por um agente e conferida pelo coordenador da implementação, sem chamada paga e sem
+harness real.
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `node --check web/app.js` | ok |
+| `go vet` e `go test` no Windows: cmd/praxis, web, core, api, store, gitops, security, notify | ok |
+| `go vet` e `go test` em Linux (praxis-runner:local, fuso UTC): engine, runner, core, api | ok (engine 36 s, runner 111 s) |
+| `python3 -m unittest` em deploy/robo (16 testes, com o dos casos dispensados) | ok |
+| `node --test deploy/navegador/tests/navegador.test.cjs` | ok |
+| Telas a 1280 × 720 no ambiente local de exemplo: quadro, Sua vez, lista, Equipe, demanda aguardando conta, demanda parada há 10 dias, cadastro do produto, configurações | conferidas por captura, sem erro de página |
+| Troca de fuso ao vivo (UTC e de volta) muda a hora da frase de espera; nome inválido recusado com 400 | ok |
+
+O que os testes cobrem: tabela de textos de limite de uso e os limites do resetsAt; tabela de
+credencial recusada; quarentena (demanda volta à fila, aviso uma vez, reativar e salvar
+credencial); retomada de infraestrutura uma vez por etapa e ciclo; recurso compartilhado (espera,
+evento uma vez, ordem da fila, menor capacidade, nada muda sem cadastro); gate totalmente
+dispensado com tempo esgotado; resumo diário uma vez por dia e no fuso da instalação; família e
+frase de espera em GET /board.
+
+Não validado: a espera por recurso numa instância com etapas rodando de verdade (nas capturas o
+JSON foi injetado no navegador; o que o servidor manda está coberto por teste); Robot Framework e
+Playwright reais com casos excluídos (só a lógica e a expressão gerada); o arquivo de casos
+dispensados na VM Windows (só o comando gerado); as mensagens reais dos provedores (as tabelas
+usam textos conhecidos); o webhook real dos dois avisos novos; as suítes test/*.sh.
+
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

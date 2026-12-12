@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type Request struct {
@@ -258,6 +259,8 @@ func (d *Docker) Check(parent context.Context, demand core.Demand, workspace str
 	kit := filepath.Join(filepath.Dir(workspace), "navegador-"+id)
 	defer os.RemoveAll(kit)
 	vars := []string{"PRAXIS_EVIDENCE=/workspace/" + core.EvidenceDir, "PRAXIS_NAVEGADOR=" + navegadorMount}
+	// The cases a human waived in this check (waived.go): navegar leaves them out.
+	vars = append(vars, waivedEnv(WaivedCasesFrom(ctx, c.Name))...)
 	if c.Kind == "browser" {
 		vars = append(vars, "PRAXIS_TELA=1")
 		defer d.browserScreen(name, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
@@ -328,9 +331,13 @@ func cleanupAuth(dataRoot string) error {
 	return nil
 }
 
+// tail is the end of s, up to n bytes, starting at a whole character: a cut in the middle of
+// one would leave invalid UTF-8 in an error, an event and the panel.
+// A buffer kept by bytes (Stream) may already start in the middle of one: that part goes too.
 func tail(s string, n int) string {
-	if len(s) > n {
-		return s[len(s)-n:]
+	start := max(len(s)-n, 0)
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
 	}
-	return s
+	return s[start:]
 }

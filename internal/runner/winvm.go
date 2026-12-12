@@ -857,7 +857,10 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 	err := os.MkdirAll(control, 0700)
 	if err == nil {
 		defer os.RemoveAll(control)
-		for name, body := range map[string][]byte{"check.cmd": cmdFile(c.Command), "run.cmd": checkScript} {
+		// The cases a human waived in this check (waived.go): robo leaves them out.
+		check, cerr := waivedCmd(c.Command, WaivedCasesFrom(ctx, c.Name), control, "waived.txt")
+		err = cerr
+		for name, body := range map[string][]byte{"check.cmd": check, "run.cmd": checkScript} {
 			if err == nil {
 				err = os.WriteFile(filepath.Join(control, name), body, 0600)
 			}

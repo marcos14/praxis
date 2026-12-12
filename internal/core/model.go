@@ -115,15 +115,27 @@ type Product struct {
 	Sources []Source `json:"sources,omitempty"`
 	// Triage is the triage of the cards of the board of the product (triage.go); nil: none.
 	Triage *TriageConfig `json:"triage,omitempty"`
+	// SharedResources are the resources outside the platform that the stages of development,
+	// testing and review (with their gates) use, such as a database shared by every test
+	// environment (resource.go). Empty: no limit besides MaxConcurrent.
+	SharedResources []SharedResource `json:"shared_resources,omitempty"`
 }
 
-// NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman) and,
-// last, the ends of the triage of the cards of the board (decision 39), in the order the panel
-// shows them; each one can send a notice.
-var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, "cycle_limit", "error", "pr_open", NoticeTriageReady, NoticeTriageFailed}
+// Notices that are not a transition of one demand (decision 41, phase 0).
+const (
+	// NoticeAgentInvalid: an account was taken out of the draw because its credential is invalid.
+	NoticeAgentInvalid = "agent_invalid"
+	// NoticeStaleDigest: the daily summary of the failed or paused demands without activity.
+	NoticeStaleDigest = "stale_digest"
+)
+
+// NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman), the
+// ends of the triage of the cards of the board (decision 39) and, last, the notices of the accounts
+// and of the old stops (decision 41), in the order the panel shows them; each one can send a notice.
+var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, "cycle_limit", "error", "pr_open", NoticeTriageReady, NoticeTriageFailed, NoticeAgentInvalid, NoticeStaleDigest}
 
 // NoticeNames are the NoticeKinds in business language, in notices and in the panel.
-var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou"}
+var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas"}
 type Agent struct {
 	ID            string  `json:"id"`
 	Name          string  `json:"name"`
@@ -136,6 +148,16 @@ type Agent struct {
 	CooldownUntil string  `json:"cooldown_until,omitempty"`
 	LastError     string  `json:"last_error,omitempty"`
 	CreatedAt     string  `json:"created_at"`
+	// Quarantine takes the account out of the draw because its credential was refused. Unlike
+	// CooldownUntil it never ends by itself: a person saves the credential again or reactivates it.
+	Quarantine *AgentQuarantine `json:"quarantine,omitempty"`
+}
+
+// AgentQuarantine is why and since when an account is out of the draw.
+type AgentQuarantine struct {
+	Reason   string `json:"reason"`
+	At       string `json:"at"`
+	DemandID string `json:"demand_id,omitempty"` // the demand whose stage met the refusal; empty in a triage
 }
 type Demand struct {
 	ID           string           `json:"id"`
@@ -639,6 +661,9 @@ func ValidateProduct(p *Product) error {
 		return err
 	}
 	if err := validateTriage(p); err != nil {
+		return err
+	}
+	if err := validateResources(p); err != nil {
 		return err
 	}
 	// A reference-only product receives no demand: nothing of it is ever checked.

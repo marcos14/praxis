@@ -113,6 +113,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/agents", s.auth(core.PermAgents, http.HandlerFunc(s.agents)))
 	m.Handle("POST /api/v1/agents", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
 	m.Handle("PUT /api/v1/agents/{id}", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
+	m.Handle("POST /api/v1/agents/{id}/reactivate", s.auth(core.PermAgents, http.HandlerFunc(s.reactivateAgent)))
 	m.Handle("GET /api/v1/demands", s.auth("", http.HandlerFunc(s.demands)))
 	m.Handle("POST /api/v1/demands", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.createDemand)))
 	m.Handle("GET /api/v1/demands/{id}", s.auth("", http.HandlerFunc(s.demand)))
@@ -364,6 +365,10 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 		var m map[string]any
 		json.Unmarshal([]byte(core.JSON(a)), &m)
 		m["busy"] = s.Engine.Busy(a.ID)
+		// The pause of an account without use left, in the words of every screen.
+		if until, err := time.Parse(time.RFC3339Nano, a.CooldownUntil); err == nil && until.After(time.Now()) {
+			m["wait"] = core.NoQuota(until, time.Now())
+		}
 		out = append(out, m)
 	}
 	respond(w, 200, out)
@@ -382,6 +387,7 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 	a.CredentialID = ""
 	a.LastError = ""
 	a.CooldownUntil = ""
+	a.Quarantine = nil
 	existing := a.ID != ""
 	if !existing {
 		a.ID = core.ID()
@@ -408,6 +414,11 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 			a.CreatedAt = old.CreatedAt
 			if a.Harness == old.Harness && a.AuthMode == old.AuthMode {
 				a.CredentialID = old.CredentialID
+				// A refused credential stays out of the draw until a new one is saved: editing the
+				// name or the roles does not renew it (decision 41, phase 0).
+				if in.Credential == "" && old.Quarantine != nil {
+					a.Quarantine, a.LastError = old.Quarantine, old.LastError
+				}
 			}
 		}
 		if in.Credential != "" {
@@ -432,6 +443,25 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Store.Event("", "agent_saved", who(r).Name+" · "+a.Name)
 	respond(w, 200, a)
+}
+
+// reactivateAgent brings back to the draw an account a refused credential took out of it, without
+// testing the credential: there is no test that does not spend the use of the account. If it is
+// still refused, the next stage takes it out again.
+func (s *Server) reactivateAgent(w http.ResponseWriter, r *http.Request) {
+	a, err := s.Engine.ReactivateAgent(r.PathValue("id"), who(r).Name)
+	switch {
+	case errors.Is(err, engine.ErrNotQuarantined):
+		problem(w, 409, err)
+	case errors.Is(err, engine.ErrAgentBusy):
+		problem(w, 409, err)
+	case errors.Is(err, sql.ErrNoRows):
+		problem(w, 404, errors.New("agente não encontrado"))
+	case err != nil:
+		problem(w, 500, err)
+	default:
+		respond(w, 200, a)
+	}
 }
 func (s *Server) demands(w http.ResponseWriter, r *http.Request) {
 	ds, err := store.List[core.Demand](s.Store, "demand")

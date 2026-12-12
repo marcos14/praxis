@@ -1,6 +1,7 @@
 # Coordenador e chat do Praxis 2: plano de implementação
 
-Status: **planejado, não implementado** (2026-12-11). Registrado como decisão 41 no AGENTS.md.
+Status: **em implementação** (2026-12-11). Registrado como decisão 41 no AGENTS.md. Fase 0
+implementada (decisão 44), menos o item 5.4.3, que espera o aceite do proprietário.
 Este documento é a especificação para quem for construir. Ele é autossuficiente: traz o
 problema medido em produção, o desenho, os contratos (schemas, rotas, dados), os exemplos e o
 que ainda precisa ser decidido. Leia antes o AGENTS.md (invariantes e decisões 13, 15, 24, 33,
@@ -1403,9 +1404,12 @@ Precisam de decisão do proprietário antes ou durante a implementação:
 
 1. **Reteste depois de "ignorar" com o commit igual (5.4.3).** Rodar só os gates dispensados e
    reaproveitar o parecer do testador mexe na regra de "pareceres sobre o mesmo commit"? A
-   proposta é que sim, continua o mesmo commit; precisa de aceite.
+   proposta é que sim, continua o mesmo commit; precisa de aceite. **Não implementado na Fase 0
+   (decisão 44): continua aberto.**
 2. **Recurso compartilhado (5.4.1)** limita a etapa inteira (o agente também usa a base durante o
    desenvolvimento e os testes) ou só os gates? Etapa inteira é mais seguro e mais lento.
+   **Implementado como etapa inteira de Desenvolvimento, Testes e Homologação (decisão 44); a
+   rever se ficar lento.**
 3. **Ações autônomas fora do horário comercial.** Liberar sempre ou só com política explícita?
    Grande parte da espera humana acontece à noite; é justamente onde a autonomia mais ajuda.
 4. **Quem recebe as perguntas "agora ou sempre?"**: proposta da Fase 1.5 é o responsável pelo

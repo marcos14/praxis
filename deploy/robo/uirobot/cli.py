@@ -74,7 +74,15 @@ def executar(args):
     print(f'[robo] Evidências em {folder}', flush=True)
     print('[robo] Não use mouse e teclado da sessão enquanto os testes rodam.', flush=True)
     argv = ['--outputdir', folder, '--xunit', 'xunit.xml', '--pythonpath', CORE, '--pythonpath', os.getcwd(),
-            '--listener', 'uirobot.progress.Progress', '--console', 'quiet'] + args
+            '--listener', 'uirobot.progress.Progress', '--console', 'quiet']
+    # Cases a human waived in the demand leave the run (waived.py); a run left without cases is
+    # not an error, the gate was waived.
+    from .waived import names
+    left_out = names()
+    if left_out:
+        print(f'[robo] Fora desta execução por decisão humana na demanda: {"; ".join(left_out)}', flush=True)
+        argv += ['--prerunmodifier', 'uirobot.waived.Waived', '--runemptysuite']
+    argv += args
     started = time.time()
     rc = run_cli(argv, exit=False)
     s = summary.from_output(folder, rc, time.time() - started)

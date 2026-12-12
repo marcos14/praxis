@@ -24,6 +24,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	// The zone database inside the binary: the container of the controller has none, and the hours
+	// written in words use the zone of the settings (core.Zone).
+	_ "time/tzdata"
 )
 
 func env(k, def string) string {
@@ -161,6 +164,7 @@ func run() error {
 		// The VMs that wait (for a demand, or for the next stage of theirs) count in the same limit.
 		vm.SetMaxVMs(c.MaxVMs)
 		guard.SetReserve(c.ReservePercent)
+		c.ApplyZone()
 	}
 	apply(engine.LoadSettings(s, first))
 	// Notices: the link goes to the public URL only when it was set; the installation webhook

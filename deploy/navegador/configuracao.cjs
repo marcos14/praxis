@@ -22,6 +22,25 @@ function lista(v) {
   return v === undefined ? undefined : Array.isArray(v) ? v : [v];
 }
 
+// The cases a human waived in the demand (PRAXIS_WAIVED_CASES, one per line), as Playwright
+// matches them: the title path joined by spaces. A name is the case title or its path with " > "
+// (as the summary of the reporter shows it); it matches only a whole title, never part of one.
+function dispensados(nomes) {
+  const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return (nomes || []).map(n => String(n).trim()).filter(Boolean)
+    .map(n => new RegExp('(?:^|\\s)' + escape(n.split(/\s+>\s+/).join(' ')) + '(?:\\s@\\S+)*\\s*$'));
+}
+
+// Reads the waived cases of the gate: the variable (Linux) or the file it names (Windows, where a
+// variable cannot hold a line break).
+function lerDispensados(env, fs) {
+  let text = env.PRAXIS_WAIVED_CASES || '';
+  if (!text && env.PRAXIS_WAIVED_CASES_FILE) {
+    try { text = fs.readFileSync(env.PRAXIS_WAIVED_CASES_FILE, 'utf8'); } catch { text = ''; }
+  }
+  return text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+}
+
 // o: {base (product config object or {}), dir (product config folder or cwd), pasta (test
 // folder when there is no product config), saida (evidence folder), tmp (scratch folder),
 // servidor, url, tela (headed on the live screen), lento (slowMo in ms), prints, relator
@@ -82,7 +101,14 @@ function montar(o) {
     servers = [{command: o.servidor, url: o.url, cwd: o.dir, reuseExistingServer: false, timeout: 120000}];
   }
   if (servers) cfg.webServer = servers.length === 1 ? servers[0] : servers;
+  // Waived cases are left out of the run, added to what the product already leaves out. A project
+  // with its own grepInvert ignores the one of the configuration, so it gets them too.
+  const fora = dispensados(o.dispensados);
+  if (fora.length) {
+    cfg.grepInvert = [...(lista(base.grepInvert) || []), ...fora];
+    if (cfg.projects) cfg.projects = cfg.projects.map(p => (p.grepInvert === undefined ? p : {...p, grepInvert: [...lista(p.grepInvert), ...fora]}));
+  }
   return cfg;
 }
 
-module.exports = {montar, EVIDENCE};
+module.exports = {montar, EVIDENCE, dispensados, lerDispensados};

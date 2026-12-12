@@ -367,5 +367,22 @@ class SummaryTest(unittest.TestCase):
             self.assertEqual(summary.build(d, 252, [], [], 0)['situacao'], 'erro')
 
 
+class WaivedTest(unittest.TestCase):
+    def test_names_and_match(self):
+        from uirobot import waived
+        self.assertEqual(waived.names({'PRAXIS_WAIVED_CASES': 'Salva cliente\nCadastro>Exclui cliente\n\n'}), ['Salva cliente', 'Cadastro>Exclui cliente'])
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'waived.txt')
+            with open(path, 'w', encoding='utf-8', newline='') as f:
+                f.write('Emite nota (ICMS)\r\n')
+            self.assertEqual(waived.names({'PRAXIS_WAIVED_CASES_FILE': path}), ['Emite nota (ICMS)'])
+        self.assertEqual(waived.names({'PRAXIS_WAIVED_CASES_FILE': 'nao-existe.txt'}), [])
+        names = ['Salva cliente', 'Cadastro>Exclui cliente']
+        self.assertTrue(waived.waived('Pedidos', 'salva  cliente', names))
+        self.assertTrue(waived.waived('Cadastro', 'Exclui cliente', names))
+        self.assertFalse(waived.waived('Pedidos', 'Exclui cliente', names))
+        self.assertFalse(waived.waived('Pedidos', 'Salva cliente novo', names))
+
+
 if __name__ == '__main__':
     unittest.main()

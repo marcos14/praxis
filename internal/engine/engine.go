@@ -28,7 +28,9 @@ type active struct {
 	windows        bool
 	// triage: the work is the triage of a card (triage.go), keyed by its intake, not a demand.
 	triage bool
-	cancel context.CancelFunc
+	// resources are the shared resources the stage holds while it runs (core.ResourceKey).
+	resources []string
+	cancel    context.CancelFunc
 }
 type Engine struct {
 	Store         *store.Store
@@ -44,6 +46,11 @@ type Engine struct {
 	held          map[string]string // demands that wait for resources of the server, with the reason
 	gates         map[string]*gate // product check in progress, by demand
 	following     map[string]bool  // demands whose source moves to the commit of their linked demand (link.go)
+	// Demands that wait for a shared resource of their products (resource.go): the wait in words, of
+	// the latest round, and the resource each one was recorded waiting for (one event per wait).
+	waits         map[string]string
+	waitingFor    map[string]string
+	staleLooked   time.Time // latest look at the old stops (stale.go)
 	wg            sync.WaitGroup
 
 	// Triage of the cards of the boards of the products (triage.go).
@@ -93,7 +100,7 @@ type LiveGate struct {
 }
 
 func New(s *store.Store, v *security.Vault, g *gitops.Git, r runner.Executor, p forge.Publisher, root string) *Engine {
-	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: core.DefaultSettings.MaxConcurrent, MaxVMs: core.DefaultSettings.MaxVMs, active: map[string]active{}, gates: map[string]*gate{}, held: map[string]string{}, following: map[string]bool{}, captures: map[string]CaptureState{}, triageStarts: map[string][]time.Time{}, triageKept: map[string][]core.DemandSource{}, orderFields: map[string]string{}}
+	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: core.DefaultSettings.MaxConcurrent, MaxVMs: core.DefaultSettings.MaxVMs, active: map[string]active{}, gates: map[string]*gate{}, held: map[string]string{}, following: map[string]bool{}, waits: map[string]string{}, waitingFor: map[string]string{}, captures: map[string]CaptureState{}, triageStarts: map[string][]time.Time{}, triageKept: map[string][]core.DemandSource{}, orderFields: map[string]string{}}
 	e.noticeCtx, e.noticeCancel = context.WithCancel(context.Background())
 	return e
 }
@@ -156,7 +163,8 @@ func (e *Engine) setGate(demandID string, g *gate) {
 	}
 }
 func Eligible(a core.Agent, d core.Demand, busy map[string]bool) bool {
-	if !a.Enabled || a.CredentialID == "" || busy[a.ID] {
+	// An account whose credential was refused never comes back by itself (accounts.go).
+	if !a.Enabled || a.CredentialID == "" || busy[a.ID] || a.Quarantine != nil {
 		return false
 	}
 	if t, err := time.Parse(time.RFC3339Nano, a.CooldownUntil); err == nil && t.After(time.Now()) {
@@ -470,6 +478,8 @@ func (e *Engine) Tick(ctx context.Context) {
 			delete(e.held, id)
 		}
 	}
+	// The waits for a shared resource are those of this round (resource.go).
+	capacities := e.resourceRound(queue)
 	for _, d := range queue {
 		if _, ok := e.active[d.ID]; ok || len(e.active) >= e.MaxConcurrent {
 			continue
@@ -499,6 +509,12 @@ func (e *Engine) Tick(ctx context.Context) {
 		if count >= p.MaxConcurrent || (d.Product.Windows() && vms >= e.MaxVMs) {
 			continue
 		}
+		// A stage over the capacity of a shared resource of its product waits here, before an agent
+		// is drawn, and goes on by itself when a stage that holds the resource ends.
+		uses := stageResources(p, d.Stage)
+		if e.resourceFull(d, uses, capacities) {
+			continue
+		}
 		// The server keeps its reserve: a demand whose VM would have to boot over it waits
 		// here, before an agent is drawn, and goes on by itself when there is room.
 		if r, ok := e.Runner.(runner.Roomer); ok && d.Product.Windows() && d.Stage != core.Publish {
@@ -523,8 +539,10 @@ func (e *Engine) Tick(ctx context.Context) {
 			}
 		}
 		runCtx, cancel := context.WithCancel(ctx)
-		e.active[d.ID] = active{agent: agent.ID, product: d.ProductID, windows: d.Product.Windows(), cancel: cancel}
+		e.active[d.ID] = active{agent: agent.ID, product: d.ProductID, windows: d.Product.Windows(), resources: uses, cancel: cancel}
 		delete(e.held, d.ID)
+		delete(e.waits, d.ID)
+		delete(e.waitingFor, d.ID)
 		d.Status = "running"
 		d.Error = ""
 		d.UpdatedAt = core.Now()
@@ -587,24 +605,15 @@ func (e *Engine) Tick(ctx context.Context) {
 				e.hold(d, err)
 			} else if err != nil && e.retryHungVM(&d, err) {
 				// Back in the queue for a new VM; the failed run keeps the error.
+			} else if err != nil && e.accountFailure(&d, a, err) {
+				// The account has no use left, or its credential was refused: the stage goes to
+				// another account (accounts.go); the failed run keeps the error.
+			} else if err != nil && e.retryInfra(&d, err) {
+				// The harness died on the network or on the provider: once more, same commit.
 			} else if err != nil {
 				d.Status = "failed"
 				d.Error = security.Redact(err.Error())
-				lower := strings.ToLower(d.Error)
-				if a.ID != "" && (strings.Contains(lower, "rate limit") || strings.Contains(lower, "usage limit") || strings.Contains(lower, "quota") || strings.Contains(lower, "429")) {
-					var latest core.Agent
-					if e.Store.Get("agent", a.ID, &latest) == nil {
-						latest.CooldownUntil = time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339)
-						latest.LastError = "Limite de uso; pausa de 15 minutos."
-						e.Store.Put("agent", a.ID, latest)
-					}
-					d.Status = "waiting_agent"
-				}
-				if d.Status == "failed" {
-					e.waitHuman(d, "error", d.Error)
-				} else {
-					e.Store.Event(d.ID, "error", d.Error)
-				}
+				e.waitHuman(d, "error", d.Error)
 			}
 			d.UpdatedAt = core.Now()
 			if err := e.Store.Put("demand", d.ID, d); err != nil {
@@ -625,6 +634,8 @@ func (e *Engine) Tick(ctx context.Context) {
 	e.triageNoticeTick()
 	// What is still to be written in the cards of the boards (writeback.go).
 	e.writeTick(ctx)
+	// The daily summary of the old stops (stale.go).
+	e.staleTick(ds)
 }
 // warm tells the executor which VM images the enabled products use: it may keep machines of
 // them booted, waiting for the next demand.
@@ -1170,6 +1181,15 @@ func waivable(ctx context.Context, err error) bool {
 	return !errors.As(err, &limit) && !errors.Is(err, runner.ErrVMHung) && !errors.Is(err, runner.ErrGateSessionLost) && !errors.Is(err, runner.ErrNoResources)
 }
 
+// gateTimedOut reports whether a gate ended by its own time limit, with the stage still running.
+func gateTimedOut(ctx context.Context, err error) bool {
+	var limit *runner.LimitError
+	return ctx.Err() == nil && errors.As(err, &limit)
+}
+
+// waivedTimeoutNote is what the output of a fully waived gate that ran out of time says.
+const waivedTimeoutNote = "Tempo esgotado numa verificação dispensada: todos os problemas preexistentes que a fazem falhar foram ignorados por decisão humana nesta demanda, então o tempo não devolve a demanda."
+
 // discardCopies removes the repository copies of one run (stage and gates). A failure only
 // leaves disk in use: it is logged and the next start tries again (Recover).
 func discardCopies(run string) {
@@ -1504,7 +1524,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		os.RemoveAll(progress)
 	}
 	if err != nil {
-		return err
+		// Only this error says something of the account: its credential, its use left (accounts.go).
+		return &agentError{err}
 	}
 	if d.Stage == core.Analysis && res.Report.Verdict == "blocked" && len(res.Report.Preexisting) > 0 {
 		// An analysis that stopped only for problems older than the demand, with everything an
@@ -1725,7 +1746,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		gated := *d
 		gated.Product.Checks = applicable
 		failures := []string{}
-		waived := core.WaivedChecks(*d)
+		waived, fully := core.WaivedChecks(*d), core.FullyWaived(*d)
+		// The gates receive the cases a human waived (PRAXIS_WAIVED_CASES): the tools of the
+		// platform leave them out of the run.
+		ctx := runner.WithWaivedCases(ctx, core.WaivedCases(*d))
 		// The gates of the round share one VM when the executor can (runner.GateOpener): a VM
 		// for each costs a boot and the repository again. A session that is lost (hung VM,
 		// gate over its limit) is dropped and the gates left get a VM each.
@@ -1782,6 +1806,15 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 				cr.Waived = true
 				r.Checks[len(r.Checks)-1] = cr
 				e.Store.Event(d.ID, "check", check.Name+": falhou, dispensada por decisão humana (problema preexistente: "+strings.Join(problems, "; ")+")")
+				continue
+			}
+			if !cr.Passed && fully[check.Name] && gateTimedOut(ctx, checkErr) {
+				// Every problem that makes this check fail was ignored by a human: the time it ran out
+				// of is spent on cases already waived, and proves nothing against the demand.
+				cr.Waived = true
+				cr.Output += "\n" + waivedTimeoutNote
+				r.Checks[len(r.Checks)-1] = cr
+				e.Store.Event(d.ID, "check", check.Name+": tempo esgotado numa verificação dispensada por decisão humana (problema preexistente: "+strings.Join(waived[check.Name], "; ")+"); não devolve a demanda")
 				continue
 			}
 			if checkErr != nil || !cr.Passed {

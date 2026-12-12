@@ -263,6 +263,7 @@ var accessProbes = []accessProbe{
 	{core.PermAgents, "GET", "/agents", ""},
 	{core.PermAgents, "POST", "/agents", "{}"},
 	{core.PermAgents, "PUT", "/agents/nao-existe", "{}"},
+	{core.PermAgents, "POST", "/agents/nao-existe/reactivate", ""},
 	{core.PermDemandsCreate, "POST", "/demands", "{}"},
 	{core.PermDemandsCreate, "GET", "/products/nao-existe/cards", ""},
 	{core.PermDemandsCreate, "POST", "/products/nao-existe/cards/import", `{"cards":[{"id":1,"kind":"bug"}]}`},

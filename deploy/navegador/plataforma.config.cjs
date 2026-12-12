@@ -2,8 +2,9 @@
 // settings in NAVEGAR_* variables). It loads the product's configuration, when there is one,
 // and puts the evidence contract on top of it (configuracao.cjs).
 'use strict';
+const fs = require('node:fs');
 const path = require('node:path');
-const {montar} = require('./configuracao.cjs');
+const {montar, lerDispensados} = require('./configuracao.cjs');
 
 const env = process.env;
 let base = {};
@@ -26,4 +27,6 @@ module.exports = montar({
   lento: Number(env.NAVEGAR_LENTO) || 0,
   prints: Number(env.NAVEGAR_PRINTS) || 20,
   relator: path.join(__dirname, 'relator.cjs'),
+  // Cases a human waived in the demand: left out of the gate (decision 41, phase 0).
+  dispensados: lerDispensados(env, fs),
 });

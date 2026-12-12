@@ -826,7 +826,11 @@ func (w *WinVM) checkOnce(ctx context.Context, d core.Demand, workspace string, 
 	job, err := w.open(ctx, v, checkScript, d)
 	defer os.RemoveAll(job)
 	if err == nil {
-		err = os.WriteFile(filepath.Join(job, "check.cmd"), cmdFile(c.Command), 0600)
+		// The cases a human waived in this check (waived.go): robo leaves them out.
+		var body []byte
+		if body, err = waivedCmd(c.Command, WaivedCasesFrom(ctx, c.Name), job, "waived.txt"); err == nil {
+			err = os.WriteFile(filepath.Join(job, "check.cmd"), body, 0600)
+		}
 	}
 	if err == nil {
 		err = w.syncIn(ctx, v, job, d, workspace, false)

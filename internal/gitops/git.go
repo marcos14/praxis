@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type Git struct {
@@ -77,7 +78,12 @@ func Run(ctx context.Context, dir, token, repo string, input []byte, args ...str
 		if msg == "" {
 			msg = strings.TrimSpace(string(out))
 			if len(msg) > 2000 {
-				msg = "…" + msg[len(msg)-2000:]
+				// Cut at a whole character: half of one is invalid UTF-8 in the error.
+				start := len(msg) - 2000
+				for start < len(msg) && !utf8.RuneStart(msg[start]) {
+					start++
+				}
+				msg = "…" + msg[start:]
 			}
 		}
 		return nil, fmt.Errorf("git %s: %s", args[0], security.Redact(msg, token))

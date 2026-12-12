@@ -50,7 +50,16 @@ type Preexisting struct {
 	// Checks are the names of the mandatory checks of the product it makes fail; empty when it
 	// affects the use but no check.
 	Checks []string `json:"checks"`
+	// Cases are the test cases that fail because of the problem, as the tool of the check names
+	// them; empty when they cannot be told apart. Ignored, the gate leaves them out (WaivedCases).
+	Cases []string `json:"cases,omitempty"`
 }
+
+// Limits of the cases of one problem.
+const (
+	MaxPreexistingCases = 50
+	MaxCaseName         = 300
+)
 
 // PreexistingItem is a declared problem with the human decision on it.
 type PreexistingItem struct {
@@ -113,6 +122,24 @@ func ValidatePreexisting(list []Preexisting, checks []Check) error {
 			}
 		}
 		p.Checks = names
+		// One case per line reaches the gate: a name is one line, and a repeated one goes once.
+		if len(p.Cases) > MaxPreexistingCases {
+			return fmt.Errorf("problema preexistente %d cita %d casos de teste; o máximo é %d", i+1, len(p.Cases), MaxPreexistingCases)
+		}
+		cases := []string{}
+		for _, name := range p.Cases {
+			name = strings.TrimSpace(name)
+			if name == "" || Contains(cases, name) {
+				continue
+			}
+			if strings.ContainsAny(name, "\r\n") || utf8.RuneCountInString(name) > MaxCaseName {
+				return fmt.Errorf("problema preexistente %d: cada caso de teste é um nome numa linha, com até %d caracteres", i+1, MaxCaseName)
+			}
+			cases = append(cases, name)
+		}
+		if p.Cases = cases; len(cases) == 0 {
+			p.Cases = nil
+		}
 	}
 	return nil
 }

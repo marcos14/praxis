@@ -148,3 +148,27 @@ test('reporter prints the webServer output and the suite output, without color c
     '[navegar]    saída: linha 2\n',
   ]);
 });
+
+test('waived cases leave the run as whole titles, added to what the product leaves out', () => {
+  const {dispensados, lerDispensados} = require('../configuracao.cjs');
+  const c = run({dispensados: ['Cadastro > salva cliente (CPF)', 'lista pedidos']});
+  assert.equal(c.grepInvert.length, 2);
+  const out = t => c.grepInvert.some(r => r.test(t));
+  assert.ok(out('chromium cadastro.spec.ts Cadastro salva cliente (CPF)'));
+  assert.ok(out('chromium pedidos.spec.ts lista pedidos @lento'));
+  assert.ok(!out('chromium pedidos.spec.ts lista pedidos vazios'), 'a longer title is another case');
+  assert.ok(!out('chromium cadastro.spec.ts Cadastro salva cliente'));
+  // A project with its own grepInvert would ignore the configuration's: it gets them too.
+  const p = run({base: {...base, grepInvert: /@manual/, projects: [{name: 'a', grepInvert: /@lento/}, {name: 'b'}]}, dispensados: ['x']});
+  assert.equal(p.grepInvert.length, 2);
+  assert.equal(p.projects[0].grepInvert.length, 2);
+  assert.equal(p.projects[1].grepInvert, undefined);
+  assert.equal(run({}).grepInvert, undefined, 'without waived cases nothing changes');
+  assert.deepEqual(dispensados(['  ', '']), []);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dispensados-')), 'waived.txt');
+  fs.writeFileSync(file, 'caso um\r\ncaso dois\r\n');
+  assert.deepEqual(lerDispensados({PRAXIS_WAIVED_CASES_FILE: file}, fs), ['caso um', 'caso dois']);
+  assert.deepEqual(lerDispensados({PRAXIS_WAIVED_CASES: 'a\nb', PRAXIS_WAIVED_CASES_FILE: file}, fs), ['a', 'b']);
+  assert.deepEqual(lerDispensados({PRAXIS_WAIVED_CASES_FILE: file + '.nao-existe'}, fs), []);
+  fs.rmSync(path.dirname(file), {recursive: true, force: true});
+});

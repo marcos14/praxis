@@ -103,8 +103,13 @@ func (w *WinVM) OpenGates(ctx context.Context, demand core.Demand, workspace str
 		err = os.WriteFile(filepath.Join(s.control, "run.cmd"), gatesScript, 0600)
 	}
 	for i, c := range s.checks {
+		var body []byte
 		if err == nil {
-			err = os.WriteFile(filepath.Join(s.control, fmt.Sprintf("gate.%d.cmd", i+1)), cmdFile(c.Command), 0600)
+			// The cases a human waived in this check (waived.go): robo leaves them out.
+			body, err = waivedCmd(c.Command, WaivedCasesFrom(ctx, c.Name), s.control, fmt.Sprintf("waived.%d.txt", i+1))
+		}
+		if err == nil {
+			err = os.WriteFile(filepath.Join(s.control, fmt.Sprintf("gate.%d.cmd", i+1)), body, 0600)
 		}
 	}
 	if err == nil {

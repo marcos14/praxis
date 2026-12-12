@@ -28,11 +28,16 @@ func limitError(parent, ctx context.Context, limit time.Duration, err error) err
 	case errors.Is(parent.Err(), context.DeadlineExceeded):
 		return &LimitError{"limite de tempo da etapa esgotado"}
 	case limit > 0 && parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
-		text := fmt.Sprintf("%d s", int(limit.Seconds()))
-		if limit >= time.Minute && limit%time.Minute == 0 {
-			text = fmt.Sprintf("%d min", int(limit.Minutes()))
-		}
-		return &LimitError{"limite de tempo da verificação esgotado (" + text + ")"}
+		return GateLimit(limit)
 	}
 	return err
+}
+
+// GateLimit is the error of a gate that outlived its own limit, with the stage still running.
+func GateLimit(limit time.Duration) error {
+	text := fmt.Sprintf("%d s", int(limit.Seconds()))
+	if limit >= time.Minute && limit%time.Minute == 0 {
+		text = fmt.Sprintf("%d min", int(limit.Minutes()))
+	}
+	return &LimitError{"limite de tempo da verificação esgotado (" + text + ")"}
 }

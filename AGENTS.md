@@ -1270,3 +1270,53 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     (TestPanelNamesOnlyDefinedDSClasses continua valendo). Não validado: nada disto foi
     implementado nesta decisão; as prévias do design system foram conferidas só renderizadas, a
     980 px e a 420 px.
+44. 2026-12-11: Fase 0 do coordenador (decisão 41, seção 5 do plano), implementada: o que o
+    controlador resolve sozinho, sem modelo. Pedida pelo dono do projeto, que estava fora durante
+    a implementação e mandou seguir com as propostas do plano; as escolhas abaixo são do
+    coordenador da implementação e ficam para a conferência dele.
+    - Conta sem cota: detecção única (engine/accounts.go, usageLimit; a cópia da triagem saiu),
+      só sobre o erro da execução do harness (agentError), nunca sobre erro de Git ou de gate. A
+      pausa vai até o resetsAt do provedor (folga de 1 min, teto de 24 h; sem instante, no
+      passado ou absurdo, os 15 min de antes). A etapa volta a waiting_agent e é sorteada para
+      outra conta; evento account_limit com a hora de volta.
+    - Credencial recusada: a conta sai do sorteio em quarentena (Agent.Quarantine, com motivo,
+      data e demanda), e não volta sozinha: só quando alguém salva credencial nova ou clica em
+      "Reativar" (POST /api/v1/agents/{id}/reactivate, permissão de gerenciar agentes). Não há
+      teste barato de credencial sem chamada paga, então o botão é "Reativar", a confirmação diz
+      que a credencial não é testada e o evento registra isso. Aviso novo agent_invalid, uma vez
+      por quarentena. A tabela só tem frases específicas de provedor, para a saída de uma
+      ferramenta do agente ("expected status 401") não tirar uma conta boa do sorteio.
+    - Falha de infraestrutura: uma nova tentativa automática por etapa e ciclo, contada pelas
+      execuções (retryInfra, como retryHungVM), quando o harness termina com erro sem parecer
+      (rede, 5xx, CLI que caiu). Tempo esgotado, parecer inválido, entrega sem prova e conflito
+      continuam parando.
+    - Recurso compartilhado (Product.SharedResources, nome e capacidade): vale para a etapa
+      inteira de Desenvolvimento, Testes e Homologação, com os gates; Análise e Pull request não
+      contam (questão 2 da seção 16, decidida pela opção mais segura). Produtos que declaram o
+      mesmo nome dividem a capacidade, e vale a menor declarada. A demanda espera na fila, na
+      ordem de sempre, com o evento waiting_resource. Sem recurso cadastrado, nada muda.
+    - Gate dispensado: os casos que uma pessoa mandou ignorar (campo novo cases no problema
+      preexistente, preenchido pelo agente) vão ao gate em PRAXIS_WAIVED_CASES (Docker) ou
+      PRAXIS_WAIVED_CASES_FILE (VM Windows); navegar os exclui por grepInvert e robo por um
+      prerunmodifier. Tempo esgotado num gate totalmente dispensado vira Waived, com nota; gate
+      não dispensado continua como na decisão 35.
+    - Não implementado, de propósito: o reteste parcial depois de "ignorar" com o mesmo commit
+      (5.4.3, questão 1 da seção 16). Mexe na regra dos pareceres sobre o mesmo commit e espera o
+      aceite do dono do projeto.
+    - Parada antiga: demanda falha ou pausada sem atividade há settings.stale_days dias ou mais
+      (padrão 7) ganha a marca em destaque e entra num resumo diário por webhook (aviso
+      stale_digest, a partir das 08:00, uma vez por dia, também depois de reinício). Nada é
+      cancelado sozinho.
+    - Fuso horário: settings.timezone (nome IANA, padrão America/Sao_Paulo). O controlador roda
+      em contêiner sem base de fusos, onde a hora local é UTC; as horas que o servidor escreve em
+      palavras e o corte do resumo diário passam por core.InZone (core/zone.go), e o binário
+      embute time/tzdata. As fases seguintes usam o mesmo ponto.
+    - Painel: GET /board entrega por card wait, wait_until e stale; a frase de espera é escrita
+      só no servidor (core/wait.go) e aparece igual no card, na lista, em "Seguem sozinhas" e no
+      próximo passo. Equipe mostra a conta em quarentena com o motivo e as duas ações no próprio
+      cartão, a conta sem cota como espera e as bases compartilhadas com o uso.
+    Validado (docs/VALIDACAO.md): go vet e go test em todos os pacotes tocados, no Windows e em
+    Linux (imagem praxis-runner:local, onde rodam engine e runner), testes das ferramentas robo
+    (Python) e navegar (Node), e as telas por captura no ambiente local de exemplo. Não validado:
+    Robot Framework e Playwright reais excluindo casos, VM Windows, mensagens reais dos
+    provedores, webhook real e as suítes test/*.sh.

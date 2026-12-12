@@ -65,6 +65,8 @@ const stageOf=(d,c=cardOf(d.id))=>c?.lane||c?.stage||d.stage;
 function situation(c,status){
   const f=c?.family,st=c?.status||status;
   if(familyNames[f])return {family:f,icon:familyNames[f][0],label:familyNames[f][1],reason:attentionNames[c.attention?.kind]||''};
+  // A wait that resolves by itself comes in words from the server (c.wait): the same on every screen.
+  if(f==='idle'&&c.wait)return {family:f,icon:'clock',label:c.wait,reason:''};
   return {family:f==='idle'?f:'',icon:f==='idle'?idleIcons[st]||'clock':'info',label:statusNames[st]||st||'',reason:''};
 }
 const runSituation=status=>{const r=runResults[status];return r?{family:r[0],icon:r[1],label:r[2]}:{family:'',icon:'info',label:statusNames[status]||status||''};};
@@ -371,7 +373,7 @@ function youView(){
   $('#content').innerHTML=`<div class="px you-page"><header class="you-head"><div class="you-intro"><p class="px-overline">Sua vez</p><h1 class="px-display you-title" id="you-title" tabindex="-1"></h1><p class="px-muted you-sub" id="you-sub"></p></div><button type="button" class="px-btn px-btn--primary" id="you-start" hidden>Começar pela mais antiga</button></header>`+
     `<div id="you-alert"></div><div id="you-done"></div><div class="you-body"><div class="you-main" id="you-main"><div id="you-empty" hidden>${pxNotice('Nada espera uma decisão sua e nenhuma demanda está parada. Quando uma etapa pedir uma decisão ou parar, ela aparece aqui e no menu.','info','','<a class="px-btn px-btn--sm" href="#/board">Abrir o quadro</a>')}</div>`+
     youGroups.map(([f,name])=>`<section class="px-panel you-group" data-group="${f}" aria-labelledby="you-${f}"><header class="px-panel__head"><h2 class="px-panel__title" id="you-${f}">${name}</h2><span class="px-count" data-count></span></header><div data-list></div></section>`).join('')+'</div>'+
-    `<aside class="you-rail"><section class="px-panel" aria-labelledby="you-alone"><header class="px-panel__head"><h2 class="px-panel__title" id="you-alone">Seguem sozinhas</h2></header><div class="px-panel__body"><p class="px-muted you-rail__text">Nada disto depende de você agora.</p><ul class="you-links">${alone}</ul></div></section></aside></div>`+
+    `<aside class="you-rail"><section class="px-panel" aria-labelledby="you-alone"><header class="px-panel__head"><h2 class="px-panel__title" id="you-alone">Seguem sozinhas</h2></header><div class="px-panel__body"><p class="px-muted you-rail__text">Nada disto depende de você agora.</p><ul class="you-links">${alone}</ul><ul class="you-waits" id="you-waits" hidden></ul></div></section></aside></div>`+
     '<p class="px-caption px-muted you-foot">As mesmas demandas da faixa Sua vez do quadro e da aba Sua vez da lista. Atualização automática a cada 5 segundos.</p></div>';
   for(const k in youCache)delete youCache[k];
   bindCards($('#you-main'),youNext);
@@ -400,6 +402,11 @@ function drawYou(){
   $('#you-start').hidden=!mine;
   setText($('#you-sub'),!total?'':'Da espera mais longa para a mais curta. '+(mine?'Depois de confirmar uma decisão, a seguinte abre sem voltar a esta lista.':'Abra uma demanda para ver o que falta.'));
   $$('[data-alone]').forEach(el=>setText(el,groupCount(b.cards)[el.dataset.alone]));
+  // The waits that resolve by themselves, in the words of the board (c.wait): an account without use
+  // left, a shared resource at its capacity.
+  const waits=b.cards.filter(c=>c.wait&&c.family==='idle'),wl=$('#you-waits');
+  if(wl){const html=waits.map(c=>`<li><a class="you-wait" href="#/demands/${esc(c.id)}"><span class="you-wait__title">${esc(c.title)}</span><span class="px-caption px-muted">${esc(c.wait)}</span></a></li>`).join(''),key=boardSame(html);
+    if(youCache.waits!==key){wl.innerHTML=html;youCache.waits=key;}wl.hidden=!waits.length;}
   tick();
 }
 // After a decision confirmed on "Sua vez" (decideFromCard), on the page already updated: a notice says
@@ -500,7 +507,7 @@ function productsView(){
 function agentsView(){
   $('#content').innerHTML=head('Agentes','Contas independentes, escolhidas conforme a função e a disponibilidade.',`<button class="btn primary" id="new-agent">${icon('plus')}Cadastrar agente</button>`)+
   `<div class="form-hint">Cadastre pelo menos três identidades para separar desenvolvimento, testes e revisão. O padrão sorteia primeiro o harness elegível e depois uma conta disponível. Cada conta executa uma etapa por vez.</div>`+
-  (state.agents.length?`<div class="cards">${state.agents.map(a=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('bot')}</span><div><h3>${esc(a.name)}</h3><span class="small muted">${a.harness==='claude'?'Claude Code':'Codex'} · ${esc(a.model||'Modelo padrão')}</span></div><button class="btn small" data-edit-agent="${a.id}" ${a.busy?'disabled':''}>Editar</button></div><div class="chips">${a.roles.map(r=>`<span class="chip">${stageNames[r]}</span>`).join('')}</div><div class="resource-data"><div><span>Disponibilidade</span><strong>${a.busy?'Em execução':!a.enabled?'Inativo':a.cooldown_until&&new Date(a.cooldown_until)>new Date()?'Em pausa por limite':'Disponível'}</strong></div><div><span>Credencial</span><strong>${a.credential_id?'Cadastrada no cofre':'Pendente'}</strong></div></div>${a.last_error?`<p>${esc(a.last_error)}</p>`:''}</article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('bot')}</div><h3>Monte seu time de execução.</h3><p>Conecte suas contas Claude Code e Codex. As credenciais ficam no cofre e são entregues apenas ao executor escolhido.</p></div></section>`);
+  (state.agents.length?`<div class="cards">${state.agents.map(a=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('bot')}</span><div><h3>${esc(a.name)}</h3><span class="small muted">${a.harness==='claude'?'Claude Code':'Codex'} · ${esc(a.model||'Modelo padrão')}</span></div><button class="btn small" data-edit-agent="${a.id}" ${a.busy?'disabled':''}>Editar</button></div><div class="chips">${a.roles.map(r=>`<span class="chip">${stageNames[r]}</span>`).join('')}</div><div class="resource-data"><div><span>Disponibilidade</span><strong>${a.busy?'Em execução':!a.enabled?'Inativo':a.quarantine?'Credencial inválida':a.wait?esc(a.wait):'Disponível'}</strong></div><div><span>Credencial</span><strong>${a.credential_id?'Cadastrada no cofre':'Pendente'}</strong></div></div>${a.last_error?`<p>${esc(a.last_error)}</p>`:''}</article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('bot')}</div><h3>Monte seu time de execução.</h3><p>Conecte suas contas Claude Code e Codex. As credenciais ficam no cofre e são entregues apenas ao executor escolhido.</p></div></section>`);
   $('#new-agent').onclick=()=>agentForm();$$('[data-edit-agent]').forEach(b=>b.onclick=()=>agentForm(state.agents.find(a=>a.id===b.dataset.editAgent)));
 }
 // Which commit the repository guidance (.praxis) of a run came from.
@@ -570,8 +577,12 @@ function nextStep(d,c){
     case 'failed':return step('Retomar '+the,'A execução parou com erro (motivo logo abaixo). Oriente e retome, ou só retome se a causa já foi corrigida.'+since('Parada'),['guide','retry']);
     case 'product_disabled':{const p=can('products.manage')&&state.products.find(x=>x.id===d.product_id);
       return step('Reativar o produto '+d.product.name,'O produto está inativo: a demanda só avança quando ele for reativado no cadastro.'+(p?'':' Peça a quem administra os produtos.')+since('Parada'),[],p?[{act:'product',label:'Abrir produto',primary:true}]:[]);}
-    case 'no_agent':return step('Cadastrar ou ativar uma conta de agente',`Nenhuma conta ativa, com credencial e independente das etapas anteriores pode assumir ${the}.`+(can('agents.manage')?'':' Peça a quem administra os agentes.')+since('Parada'),[],can('agents.manage')?[{label:'Abrir agentes',href:'#/agents',primary:true}]:[]);
+    case 'no_agent':return step('Cadastrar ou ativar uma conta de agente',esc(c.attention.reason)+(can('agents.manage')?'':' Peça a quem administra os agentes.')+since('Parada'),[],can('agents.manage')?[{label:'Abrir agentes',href:'#/agents',primary:true}]:[]);
   }
+  // A wait that resolves by itself, in the words of the board: an account without use left, a shared
+  // resource at its capacity.
+  // The wait itself is already in the situation beside it: only what ends it.
+  if(c.wait&&(st==='queued'||st==='waiting_agent'))return step('Nada depende de você agora',`A etapa (${esc(stageLabel(s).toLowerCase())}) começa sozinha quando ${c.wait_until?'a conta voltar':'outra etapa liberar a base'}.`+since('Na fila'));
   switch(st){
     case 'running':{
       const who=h?.state==='publishing'?'O controlador':h?.agent||'Um agente',title=h?.state==='publishing'?'Abrindo o pull request':h?.state==='preparing'?`${stageLabel(s)}: preparando o ambiente`:`${stageLabel(h?.stage||s)} em andamento`;
@@ -926,7 +937,7 @@ function bindRunsTab(d,runs){
 // failures, and "Tudo" shows the rest: nothing is cut. A notice that did not go out is a failure of
 // the delivery, not a step of the demand, and it repeats on every attempt: it stays in "Tudo".
 const historyHuman=['guided','moved','control','priority','edited','cycles','limits','sources','source_included','proposal_approved','proposal_returned','rule_accepted','converted','link_created','link_skipped','preexisting_decided','card_link_retry','card_refine_retry'];
-const historyFail=['error','cycle_limit','impasse','vm_retry','card_link_failed','card_refine_failed','link_cancelled','target_conflict'];
+const historyFail=['error','agent_invalid','cycle_limit','impasse','vm_retry','card_link_failed','card_refine_failed','link_cancelled','target_conflict'];
 const historyKey=['created','pr_open','closed','awaiting_approval','rule_blocked','link_pending','preexisting_pending',...historyHuman,...historyFail];
 const historyAll={};
 function historyItems(data){
@@ -1533,7 +1544,7 @@ const preWho=d=>preStageNames[d.preexisting?.stage]||'A análise';
 const preNext=d=>preStageNames[d.preexisting?.stage]?'Ignorados todos, a demanda segue '+(d.stage==='testing'?'para o teste':d.stage==='review'?'para a homologação':'no desenvolvimento')+'; com algum a resolver, volta ao desenvolvimento (novo ciclo).':'A demanda segue para o desenvolvimento.';
 const preUndecided=d=>(d.preexisting?.items||[]).filter(x=>!x.decision);
 const preNames={ignore:'Ignorar e focar no objetivo (tratado fora do Praxis)',resolve:'Resolver nesta demanda (entra no escopo)'};
-const preFields=it=>`<div class="prose">${esc(it.problem)}</div>`+(it.where?`<div class="small"><strong>Onde:</strong> ${esc(it.where)}</div>`:'')+`<div class="small"><strong>O que impede:</strong> ${esc(it.impact)}</div>`+(it.checks?.length?`<div class="small"><strong>Faz falhar:</strong> ${it.checks.map(esc).join(', ')}</div>`:'')+(it.reproduce?`<details><summary>Como reproduzir</summary><div class="prose">${esc(it.reproduce)}</div></details>`:'');
+const preFields=it=>`<div class="prose">${esc(it.problem)}</div>`+(it.where?`<div class="small"><strong>Onde:</strong> ${esc(it.where)}</div>`:'')+`<div class="small"><strong>O que impede:</strong> ${esc(it.impact)}</div>`+(it.checks?.length?`<div class="small"><strong>Faz falhar:</strong> ${it.checks.map(esc).join(', ')}</div>`:'')+(it.cases?.length?`<div class="small"><strong>Casos afetados:</strong> ${it.cases.map(esc).join('; ')}</div>`:'')+(it.reproduce?`<details><summary>Como reproduzir</summary><div class="prose">${esc(it.reproduce)}</div></details>`:'');
 function preBlock(d,actions){
   if(!hasPre(d))return '';
   const items=d.preexisting.items,pending=preUndecided(d).length;
@@ -1574,7 +1585,7 @@ function preGo(d,resolve){
 function preParts(it){
   const s=String(it.problem||'').trim(),m=/^[^\n]*?[.!?](?=\s)/.exec(s);
   const [title,rest]=m?[m[0],s.slice(m[0].length).trim()]:[s,''];
-  return {title:esc(title),body:(rest?pxText(rest):'')+`<dl class="px-facts">${it.where?`<dt>Onde</dt><dd>${esc(it.where)}</dd>`:''}<dt>O que impede</dt><dd>${esc(it.impact)}</dd>${it.checks?.length?`<dt>Faz falhar</dt><dd class="px-row">${it.checks.map(c=>`<span class="px-tag">${esc(c)}</span>`).join('')}</dd>`:''}</dl>`+
+  return {title:esc(title),body:(rest?pxText(rest):'')+`<dl class="px-facts">${it.where?`<dt>Onde</dt><dd>${esc(it.where)}</dd>`:''}<dt>O que impede</dt><dd>${esc(it.impact)}</dd>${it.checks?.length?`<dt>Faz falhar</dt><dd class="px-row">${it.checks.map(c=>`<span class="px-tag">${esc(c)}</span>`).join('')}</dd>`:''}${it.cases?.length?`<dt>Casos afetados</dt><dd>${it.cases.map(esc).join('; ')}</dd>`:''}</dl>`+
     (it.reproduce?`<details class="px-more"><summary>${icon('chev')}Como reproduzir</summary><pre class="px-log">${esc(it.reproduce)}</pre></details>`:'')};
 }
 const prePair=(d,it,k,n)=>pxChoices('pre-q'+k,n>1?`O que fazer com o problema ${k+1}`:'O que fazer com este problema',['ignore','resolve'].map(v=>pxOption('pre'+k,v,v==='ignore'?'Ignorar e focar no objetivo':'Resolver nesta demanda',esc(preThen(d,it,v)),'required')).join(''));
@@ -1769,7 +1780,7 @@ function checkRow(c={}){
   return `<div class="check-row"><div class="form-grid">${field('Nome','check_name',c.name||'','','text')}${select('Tipo','check_kind',[['unit','Testes unitários'],['api','API'],['browser','Navegação'],['build','Build'],['integration','Integração']],c.kind||'unit')}</div>${area('Comando no container','check_command',c.command||'','Ex.: npm ci && npm test')}${field('Só quando a demanda alterar (opcional)','check_paths',(c.paths||[]).join(', '),'Padrões separados por vírgula, ex.: source/**, **/*.pas. Vazio: sempre roda','text')}<div class="check-row-footer"><label>Tempo limite (s) <input type="number" name="check_timeout" min="1" max="7200" value="${c.timeout_seconds||600}"></label><button type="button" class="btn text small" data-remove-check>Remover</button></div></div>`;
 }
 // States that send a notice (core.NoticeKinds), in business language.
-const noticeStates=[['awaiting_approval','Proposta aguardando aprovação'],['rule_blocked','Bloqueada: muda regra de negócio'],['link_pending','Aguardando decisão sobre demanda ligada'],['preexisting_pending','Aguardando decisão sobre problema preexistente'],['cycle_limit','Limite de ciclos ou impasse entre etapas'],['error','Falha'],['pr_open','PR/MR aberto aguardando merge'],['triage_ready','Triagem: card aguardando decisão'],['triage_failed','Triagem de card falhou']];
+const noticeStates=[['awaiting_approval','Proposta aguardando aprovação'],['rule_blocked','Bloqueada: muda regra de negócio'],['link_pending','Aguardando decisão sobre demanda ligada'],['preexisting_pending','Aguardando decisão sobre problema preexistente'],['cycle_limit','Limite de ciclos ou impasse entre etapas'],['error','Falha'],['pr_open','PR/MR aberto aguardando merge'],['triage_ready','Triagem: card aguardando decisão'],['triage_failed','Triagem de card falhou'],['agent_invalid','Conta com credencial inválida'],['stale_digest','Resumo diário de demandas paradas']];
 // A registered variable keeps its name; its value is never sent back, only replaced.
 function envRow(name=''){
   return `<div class="env-row"><div class="form-grid"><label class="field"><span>Nome da variável</span><input name="env_name" value="${esc(name)}" placeholder="Ex.: ERP_SENHA_BANCO" ${name?'readonly':''} autocomplete="off"></label><label class="field"><span>${name?'Novo valor (vazio mantém o atual)':'Valor'}</span><input type="password" name="env_value" autocomplete="new-password" placeholder="${name?'••••••••':'Valor secreto'}"></label></div><div class="check-row-footer"><span class="small muted">${name?'Valor guardado no cofre':''}</span><button type="button" class="btn text small" data-remove-env>Remover</button></div></div>`;
@@ -1790,6 +1801,13 @@ function syncSourceRow(row){
   $('.source-path',row).hidden=!build;
   if(build)mode.value='always';
   mode.querySelector('option[value=on_demand]').disabled=build;
+}
+// Shared resource (decision 41, phase 0): a test base the stages of development, testing and review
+// of this product use, with how many may use it at once. The products that declare the same name are
+// named beside it: they share the capacity.
+function resourceRow(r={},selfID=''){
+  const key=String(r.name||'').trim().toLowerCase(),also=key?state.products.filter(x=>x.id!==selfID).flatMap(x=>(x.shared_resources||[]).filter(s=>s.name.trim().toLowerCase()===key).map(s=>`${x.name} (capacidade ${s.capacity})`)):[];
+  return `<div class="resource-row check-row"><div class="form-grid">${field('Nome da base','res_name',r.name||'','Ex.: base-homologacao')}${field('Uso ao mesmo tempo','res_capacity',r.capacity||1,'','number')}</div><div class="check-row-footer"><span class="small muted">${also.length?esc('Também declarada em: '+also.join(', ')+'.'):''}</span><button type="button" class="btn text small" data-remove-resource>Remover</button></div></div>`;
 }
 function productForm(p={}){
   const body=field('Nome do produto','name',p.name)+area('Descrição para o time de negócio','description',p.description)+
@@ -1823,6 +1841,8 @@ function productForm(p={}){
     '<div class="form-section"><h3>Independência e capacidade</h3></div>'+area('Padrões de arquivos que o testador pode alterar (um por linha)','test_patterns',(p.test_patterns||['tests/**','test/**','**/*_test.go','**/*.test.*','**/*.spec.*']).join('\n'))+
     '<div class="form-grid">'+field('Demandas simultâneas','max_concurrent',p.max_concurrent||2,'','number')+field('Limite de ciclos de correção','max_iterations',p.max_iterations||3,'','number')+'</div>'+
     field('Tempo limite por etapa (minutos)','stage_timeout_minutes',p.stage_timeout_minutes||45,'','number')+
+    '<label class="field"><span>Bases compartilhadas</span></label><div class="form-hint">Uma base de teste (banco, servidor, sistema) que não aguenta mais que um número de etapas ao mesmo tempo. Vale para a etapa inteira de desenvolvimento, testes e homologação, com as verificações; análise e pull request não contam. Uma etapa que encontra a base cheia espera na fila, sem conta sorteada, e começa sozinha quando outra etapa a liberar. Produtos que declaram o mesmo nome dividem a mesma capacidade; se as capacidades forem diferentes, vale a menor. Sem base cadastrada, nada muda.</div>'+
+    `<div id="resources">${(p.shared_resources||[]).map(r=>resourceRow(r,p.id)).join('')}</div><button type="button" id="add-resource" class="btn small">${icon('plus')}Adicionar base</button>`+
     routingFields(p.stage_harness)+`<label class="checkbox-label"><input type="checkbox" name="enabled" ${p.enabled!==false?'checked':''}>Produto ativo</label>`;
   formDialog(p.id?'Configurar produto':'Cadastrar produto','Defina uma vez o contexto que guiará todas as demandas.',body,async(fd,form)=>{
     const data=Object.fromEntries(fd);data.enabled=fd.has('enabled');data.stage_harness=routingData(fd);data.test_patterns=String(fd.get('test_patterns')).split('\n').map(x=>x.trim()).filter(Boolean);
@@ -1832,7 +1852,8 @@ function productForm(p={}){
     // A reference-only product needs no checks: the empty suggested row is not sent.
     if(data.reference_only)data.checks=data.checks.filter(c=>c.command.trim());
     data.sources=$$('.source-row',form).map(row=>{const use=$('[name=source_use]',row).value;return {product_id:$('[name=source_product]',row).value,use,mode:$('[name=source_mode]',row).value,path:use==='build'?$('[name=source_path]',row).value.trim():'',branch:$('[name=source_branch]',row).value.trim(),purpose:$('[name=source_purpose]',row).value.trim(),paths:$('[name=source_paths]',row).value.split(',').map(x=>x.trim()).filter(Boolean)}}).filter(s=>s.product_id||s.purpose);
-    for(const k of Object.keys(data))if(k.startsWith('route_')||k.startsWith('check_')||k.startsWith('env_')||k.startsWith('source_')||k.startsWith('crit_')||k.startsWith('triage_'))delete data[k];
+    data.shared_resources=$$('.resource-row',form).map(row=>({name:$('[name=res_name]',row).value.trim(),capacity:Number($('[name=res_capacity]',row).value)})).filter(r=>r.name);
+    for(const k of Object.keys(data))if(k.startsWith('route_')||k.startsWith('check_')||k.startsWith('env_')||k.startsWith('source_')||k.startsWith('crit_')||k.startsWith('triage_')||k.startsWith('res_'))delete data[k];
     const triage=triageData(fd,form);if(triage)data.triage=triage;
     // The complete list of names goes every time; values only when typed (write-only).
     data.test_env=[];data.test_env_values={};
@@ -1849,6 +1870,8 @@ function productForm(p={}){
   $('#add-check').onclick=()=>{$('#checks').insertAdjacentHTML('beforeend',checkRow());bind()};bind();
   const bindEnv=()=>$$('[data-remove-env]',modal).forEach(b=>b.onclick=()=>b.closest('.env-row').remove());
   $('#add-env').onclick=()=>{$('#env-rows').insertAdjacentHTML('beforeend',envRow());bindEnv()};bindEnv();
+  const bindResources=()=>$$('[data-remove-resource]',modal).forEach(b=>b.onclick=()=>b.closest('.resource-row').remove());
+  $('#add-resource').onclick=()=>{$('#resources').insertAdjacentHTML('beforeend',resourceRow({},p.id));bindResources()};bindResources();
   const bindSources=()=>{$$('[data-remove-source]',modal).forEach(b=>b.onclick=()=>b.closest('.source-row').remove());$$('.source-row',modal).forEach(row=>{$('[name=source_use]',row).onchange=()=>syncSourceRow(row);syncSourceRow(row)})};
   $('#add-source').onclick=()=>{$('#sources').insertAdjacentHTML('beforeend',sourceRow({},p.id));bindSources()};bindSources();
   const bindCriteria=()=>{$$('[data-remove-criterion]',modal).forEach(b=>b.onclick=()=>b.closest('.criterion-row').remove());$$('.criterion-row',modal).forEach(row=>{$('[name=crit_source]',row).onchange=$('[name=crit_scale]',row).onchange=()=>syncCriterionRow(row);syncCriterionRow(row)})};
@@ -2040,6 +2063,8 @@ function cardAction(c){
 // whose short reason says its kind before a colon (reasonLine) shows that part as the title. inLane:
 // the card sits in the lane of its stage, which already names the stage.
 const capital=t=>t.charAt(0).toUpperCase()+t.substring(1);
+// A wait that resolves by itself (c.wait, in the words of the server) and how it ends.
+const waitNow=c=>['clock',esc(c.wait),c.wait_until?'Começa sozinha quando a conta voltar':'Começa sozinha quando outra etapa liberar a base'];
 function cardNow(c,inLane=false){
   const h=c.holder;
   if(c.attention){
@@ -2053,8 +2078,8 @@ function cardNow(c,inLane=false){
   }
   switch(c.status){
     case 'paused':return ['pause','Em espera','Começa quando alguém liberar'];
-    case 'queued':return c.waiting_link?['clock','Esperando a demanda ligada','Começa quando a ligada tiver PR aberto']:['clock','Na fila','Começa quando houver vaga e uma conta livre'];
-    case 'waiting_agent':return ['clock','Aguardando agente','Começa quando uma conta ficar livre'];
+    case 'queued':return c.wait?waitNow(c):c.waiting_link?['clock','Esperando a demanda ligada','Começa quando a ligada tiver PR aberto']:['clock','Na fila','Começa quando houver vaga e uma conta livre'];
+    case 'waiting_agent':return c.wait?waitNow(c):['clock','Aguardando agente','Começa quando uma conta ficar livre'];
     case 'pr_open':return ['branch','PR aberto','O merge é seu, no provedor'];
     case 'closed':return ['check','Concluída sem PR','Um humano moveu o card para Concluída'];
     case 'cancelled':return ['close','Cancelada',`Saiu do fluxo ${stageIn[c.stage]||''}`];
@@ -2080,6 +2105,8 @@ function cardMarks(c){
 // click anywhere else on the card does the same (bindCards).
 // The action of a card or of a row that waits for a person (cardAction): a button that opens the
 // decision over the screen (data-decide, decideFromCard) or a link to the page that unblocks it.
+// The wait of a demand failed or paused without activity for the days of the settings (c.stale).
+const staleTitle='Parada há muito tempo, sem atividade além do limite das configurações. Entra no resumo diário de paradas; nada é cancelado sozinho.';
 const cardButton=a=>!a?'':a.href?`<a class="px-btn px-btn--sm" href="${esc(a.href)}">${esc(a.label)}</a>`:`<button type="button" class="px-btn px-btn--sm${a.primary?' px-btn--primary':''}" data-decide="${esc(a.act)}">${esc(a.label)}</button>`;
 function boardCard(c,{inLane=false,action=false}={}){
   const fam=['you','run','fail','done'].includes(c.family)?' px-card--'+c.family:'',[ic,title,text]=cardNow(c,inLane),marks=cardMarks(c),a=action?cardAction(c):null;
@@ -2088,7 +2115,7 @@ function boardCard(c,{inLane=false,action=false}={}){
   const h=c.holder,screen=h?screenButton(h.screen,`${h.state==='publishing'?'Controlador':h.agent||'Agente'} · ${stageLabel(h.stage)} · ${c.title}`,'px-btn px-btn--sm'):'';
   const foot=(inLane?'':stageDots(c))+btn+screen;
   // The separator before the wait is drawn by app.css (board-card__wait): it never ends a line.
-  return `<article class="px-card${fam} board-card" data-card="${esc(c.id)}"><div class="px-card__meta">${c.ref?`<span class="px-tag px-tag--strong">#${esc(c.ref)}</span>`:''}<span>${esc(c.product)}</span>${wait?`<span class="board-card__wait">há ${wait}</span>`:''}</div>`+
+  return `<article class="px-card${fam} board-card" data-card="${esc(c.id)}"><div class="px-card__meta">${c.ref?`<span class="px-tag px-tag--strong">#${esc(c.ref)}</span>`:''}<span>${esc(c.product)}</span>${wait?`<span class="board-card__wait">${c.stale?`<span class="px-tag px-tag--strong" title="${esc(staleTitle)}">há ${wait}</span>`:`há ${wait}`}</span>`:''}</div>`+
     `<h3 class="px-card__title board-card__title" title="${esc(c.title)}"><a href="${esc(demandHref(c.id))}" data-card-open>${esc(c.title)}</a></h3>${marks?`<div class="px-row board-card__marks">${marks}</div>`:''}`+
     `<div class="px-card__now">${icon(ic)}<span><strong>${title}</strong>${text}</span></div>${foot?`<div class="px-card__foot">${foot}</div>`:''}</article>`;
 }
@@ -2105,7 +2132,7 @@ function cardRow(c){
   const sub=[c.ref&&'#'+c.ref,c.product,demandKinds[c.kind]].filter(Boolean).map(esc).join(' · ');
   const now=(title===esc(s.label)?'':`<strong>${title}</strong>`)+text;
   return `<tr class="list-row" data-card="${esc(c.id)}"><th scope="row"><a class="px-table__title" id="${esc(t)}" href="${esc(demandHref(c.id))}" data-card-open>${esc(c.title)}</a><span class="px-table__sub">${sub}</span></th>`+
-    `<td>${esc(cardGroup(c)!=='closed'?stageNames[c.lane]||stageLabel(c.stage):c.status==='closed'?'Concluída':('Cancelada '+(stageIn[c.stage]||'')).trim())}</td><td>${statusPill(s)}${now?`<span class="px-table__sub list-now">${now}</span>`:''}</td><td class="list-wait">${waitSpan(c.waiting_since)}</td>`+
+    `<td>${esc(cardGroup(c)!=='closed'?stageNames[c.lane]||stageLabel(c.stage):c.status==='closed'?'Concluída':('Cancelada '+(stageIn[c.stage]||'')).trim())}</td><td>${statusPill(s)}${now?`<span class="px-table__sub list-now">${now}</span>`:''}</td><td class="list-wait">${c.stale?`<span class="px-tag px-tag--strong" title="${esc(staleTitle)}">${waitSpan(c.waiting_since)}</span>`:waitSpan(c.waiting_since)}</td>`+
     `<td>${a?cardButton(a):`<a class="px-btn px-btn--sm" href="${esc(demandHref(c.id))}" aria-describedby="${esc(t)}">Abrir</a>`}</td></tr>`;
 }
 // The table of rows; the widths of the columns are in app.css (list-table), so it takes the width of
@@ -2239,8 +2266,8 @@ function fitBand(){
 }
 let fitFrame=0;
 window.addEventListener('resize',()=>{cancelAnimationFrame(fitFrame);fitFrame=requestAnimationFrame(fitBand);});
-const eventTitles={awaiting_approval:'Proposta aguardando aprovação',preexisting_pending:'Aguardando decisão sobre problema preexistente',preexisting_decided:'Problemas preexistentes decididos',preexisting:'Parecer com problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',link_pending:'Aguardando decisão sobre demanda ligada',link_created:'Demanda ligada criada',link_skipped:'Seguiu sem a demanda ligada',link_followed:'Fonte no commit da demanda ligada',card_linked:'PR vinculado ao card',card_link_failed:'PR não vinculado ao card',card_link_retry:'Nova tentativa de vínculo com o card',card_refined:'Refinamento escrito no card',card_refine_failed:'Refinamento não escrito no card',card_refine_retry:'Nova tentativa de escrever o refinamento',triage_returned:'Card de volta à triagem',link_cancelled:'Demanda ligada cancelada',link_ignored:'Declaração de demanda ligada ignorada',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta',ref:'ID do card preenchido',guided:'Orientação humana e retomada',moved:'Card movido por um humano',closed:'Concluída sem PR',target_conflict:'Conflito com a branch de destino'};
-const eventIcons={preexisting_pending:'shield',preexisting_decided:'check',preexisting:'info',link_pending:'layers',link_created:'layers',link_skipped:'layers',link_followed:'layers',card_linked:'branch',card_link_failed:'info',card_link_retry:'branch',card_refined:'edit',card_refine_failed:'info',card_refine_retry:'edit',triage_returned:'back',link_cancelled:'alert',link_ignored:'info',guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message',ref:'branch',guided:'message',moved:'team',closed:'check',target_conflict:'branch'};
+const eventTitles={account_limit:'Conta sem cota',agent_invalid:'Credencial da conta recusada',infra_retry:'Falha de infraestrutura: nova tentativa',waiting_resource:'Aguardando base compartilhada',agent_quarantined:'Conta fora do sorteio',agent_reactivated:'Conta reativada',awaiting_approval:'Proposta aguardando aprovação',preexisting_pending:'Aguardando decisão sobre problema preexistente',preexisting_decided:'Problemas preexistentes decididos',preexisting:'Parecer com problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',link_pending:'Aguardando decisão sobre demanda ligada',link_created:'Demanda ligada criada',link_skipped:'Seguiu sem a demanda ligada',link_followed:'Fonte no commit da demanda ligada',card_linked:'PR vinculado ao card',card_link_failed:'PR não vinculado ao card',card_link_retry:'Nova tentativa de vínculo com o card',card_refined:'Refinamento escrito no card',card_refine_failed:'Refinamento não escrito no card',card_refine_retry:'Nova tentativa de escrever o refinamento',triage_returned:'Card de volta à triagem',link_cancelled:'Demanda ligada cancelada',link_ignored:'Declaração de demanda ligada ignorada',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta',ref:'ID do card preenchido',guided:'Orientação humana e retomada',moved:'Card movido por um humano',closed:'Concluída sem PR',target_conflict:'Conflito com a branch de destino'};
+const eventIcons={account_limit:'clock',agent_invalid:'alert',infra_retry:'info',waiting_resource:'gauge',agent_quarantined:'alert',agent_reactivated:'check',preexisting_pending:'shield',preexisting_decided:'check',preexisting:'info',link_pending:'layers',link_created:'layers',link_skipped:'layers',link_followed:'layers',card_linked:'branch',card_link_failed:'info',card_link_retry:'branch',card_refined:'edit',card_refine_failed:'info',card_refine_retry:'edit',triage_returned:'back',link_cancelled:'alert',link_ignored:'info',guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message',ref:'branch',guided:'message',moved:'team',closed:'check',target_conflict:'branch'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 // The report of a run in Execuções: its summary and findings (findingsHTML), then the checks, each
 // with how it went; the output of a failed one is folded under the list (all, with the command).
@@ -2567,17 +2594,47 @@ function phrase(e){
 }
 function agentCard(a){
   const busy=a.state==='working'||a.state==='preparing';
-  const label={working:'Trabalhando',preparing:'Preparando',idle:'Disponível',paused:'Em pausa',disabled:'Inativo'}[a.state]||a.state;
+  const label={working:'Trabalhando',preparing:'Preparando',idle:'Disponível',paused:'Em espera',quarantined:'Credencial inválida',disabled:'Inativo'}[a.state]||a.state;
   const gate=busy&&live.team.gates.find(g=>g.demand_id===a.demand?.id);
   const last=gate?{kind:'gate',state:'started',title:`rodando a verificação automática “${gate.name}”`}:a.last;
   const action=last?(last.subagent?(last.subagent_title||'subagente')+' · ':'')+phrase(last):a.state==='preparing'?'preparando a cópia isolada do código':'iniciando a sessão';
   // Subagents of the stage (one per plan phase) still running, as of the last event.
   const subs=!gate&&a.last?.subagents?`<div class="team-subs"><i class="live-dot"></i>${a.last.subagents} subagente${a.last.subagents>1?'s':''} em execução</div>`:'';
   const open=a.run_id?` role="button" tabindex="0" data-run="${esc(a.run_id)}" aria-label="Abrir a atividade de ${esc(a.name)}"`:'';
-  const rest=a.state==='paused'?`Pausa por limite de uso até ${esc(clock(a.cooldown_until))}.`:a.state==='disabled'?'Conta inativa no cadastro.':`Pronto para: ${(a.roles||[]).map(r=>stageNames[r]).join(', ')}.`;
-  return `<article class="team-card ${esc(a.state)}"${open}><div class="team-top"><span class="team-avatar ${esc(a.harness)}">${esc(initials(a.name))}</span><div class="team-who"><strong>${esc(a.name)}</strong><span>${esc(harnessNames[a.harness]||a.harness)} · ${esc(a.model||'modelo padrão')}</span></div><span class="team-state"><i class="live-dot"></i>${label}</span></div>`+
+  // An account without use left waits (a.wait, from the server); a refused credential is a failure: the
+  // card itself says why and holds what solves it, for whoever scrolls straight to it.
+  const rest=a.state==='paused'?`${esc(a.wait||'Sem cota')}. Volta ao sorteio sozinha.`:a.state==='quarantined'?quarantineText(a):a.state==='disabled'?'Conta inativa no cadastro.':`Pronto para: ${(a.roles||[]).map(r=>stageNames[r]).join(', ')}.`;
+  return `<article class="team-card ${esc(a.state)}" id="agent-${esc(a.id)}"${open}><div class="team-top"><span class="team-avatar ${esc(a.harness)}">${esc(initials(a.name))}</span><div class="team-who"><strong>${esc(a.name)}</strong><span>${esc(harnessNames[a.harness]||a.harness)} · ${esc(a.model||'modelo padrão')}</span></div><span class="team-state"><i class="live-dot"></i>${label}</span></div>`+
     (busy?`<div class="team-demand">${esc(a.demand?.title||'Demanda')}</div><div class="team-meta">${esc(stageLabel(a.stage))} · ${esc(a.demand?.product||'')} · há <span data-since="${esc(a.started_at)}"></span></div>${subs}<div class="team-action ${esc(last?.kind||'')} ${last?.state==='started'?'running':''}"><span class="act-icon">${icon(last?.name==='Agent'?'team':kindIcons[last?.kind]||'clock')}</span><p>${esc(action)}</p>${a.last&&!gate?`<time data-ago="${esc(a.last.ts)}"></time>`:''}</div>${screenButton(a.screen,`${a.name} · ${gate?`verificação “${gate.name}”`:stageLabel(a.stage)} · ${a.demand?.title||''}`)}${a.run_id?'<span class="team-open">Acompanhar ao vivo →</span>':''}`
-      :`<p class="team-rest">${rest}</p>${a.note&&a.state!=='idle'?`<p class="team-rest muted">${esc(a.note)}</p>`:''}`)+`</article>`;
+      :`<p class="team-rest">${rest}</p>${a.state==='quarantined'?quarantineActions(a):''}${a.note&&!['idle','paused','quarantined'].includes(a.state)?`<p class="team-rest muted">${esc(a.note)}</p>`:''}`)+`</article>`;
+}
+// Why a refused credential took the account out of the draw, and since when.
+const quarantineText=a=>(a.quarantine?`Credencial recusada: ${esc(a.quarantine.reason)}, em ${esc(date(a.quarantine.at))}. `:'')+'Fora do sorteio até alguém salvar a credencial de novo ou reativar a conta.';
+const quarantineActions=a=>can('agents.manage')?`<div class="px team-card-actions"><button type="button" class="px-btn px-btn--sm px-btn--primary" data-agent-edit="${esc(a.id)}">Editar credencial</button><button type="button" class="px-btn px-btn--sm" data-agent-reactivate="${esc(a.id)}">Reativar</button></div>`:'<p class="team-rest muted">Peça a quem administra os agentes.</p>';
+// Accounts a refused credential took out of the draw (Praxis 2 DS, Aviso, family Parada): a summary
+// above the cards that leads to the card of each account, where the reason and the actions are. Only a
+// person brings it back; reactivating does not test the credential, and the confirmation says so.
+function teamAlerts(t){
+  const q=t.agents.filter(a=>a.state==='quarantined'&&a.quarantine);if(!q.length)return '';
+  const text=q.length===1?`<strong>${esc(q[0].name)}: credencial inválida.</strong> A conta saiu do sorteio e não volta sozinha; as etapas seguem com as outras contas.`
+    :`<strong>${q.length} contas com credencial inválida:</strong> ${q.map(a=>esc(a.name)).join(', ')}. Saíram do sorteio e não voltam sozinhas; as etapas seguem com as outras contas.`;
+  return `<div class="px team-alerts">${pxNotice(text,'alert',' px-banner--fail',q.map(a=>`<button type="button" class="px-btn px-btn--sm" data-agent-focus="${esc(a.id)}">${q.length>1?'Ver '+esc(a.name):'Ver a conta'}</button>`).join(''))}</div>`;
+}
+// Takes the eye to the card of an account and the focus to its first action.
+function focusAgent(id){
+  const card=document.getElementById('agent-'+id);if(!card)return;
+  card.scrollIntoView({block:'center',behavior:'smooth'});
+  const b=card.querySelector('button');if(b)b.focus({preventScroll:true});
+}
+async function reactivateAgent(id){
+  const a=live.team?.agents.find(x=>x.id===id);if(!a)return;
+  const ok=await confirmDialog({title:'Reativar a conta sem testar a credencial?',name:a.name,text:['A credencial não é testada agora: um teste gastaria o uso da conta. A conta volta ao sorteio como está.','Se a credencial continuar recusada, a próxima etapa que a sortear a tira do sorteio de novo, sem perder o trabalho da demanda. Se ela mudou no provedor, use Editar credencial.'],button:'Reativar a conta'});
+  if(!ok)return;
+  try{await send('/agents/'+encodeURIComponent(id)+'/reactivate',{});toast('Conta reativada: voltou ao sorteio.');livePoll();}catch(err){toast(err.message);}
+}
+async function editAgentCredential(id){
+  if(!state.agents.some(a=>a.id===id))try{state.agents=await request('/agents')}catch(err){toast(err.message);return;}
+  const a=state.agents.find(x=>x.id===id);if(a)agentForm(a);
 }
 function gateCard(g){
   return `<article class="team-card gate"><div class="team-top"><span class="team-avatar gate">${icon('shield')}</span><div class="team-who"><strong>${esc(g.name)}</strong><span>${esc(kindNames[g.kind]||g.kind)} · ${esc(g.demand?.title||'')}</span></div><span class="team-state"><i class="live-dot"></i>há <span data-since="${esc(g.started_at)}"></span></span></div><pre class="gate-lines">${esc((g.lines||[]).join('\n')||'Aguardando a saída do comando…')}</pre>${screenButton(g.screen,`Verificação “${g.name}” · ${g.demand?.title||''}`)}</article>`;
@@ -2759,9 +2816,17 @@ function teamBoard(){
   if(!t.agents.length)return `<section class="panel"><div class="empty"><div class="empty-icon">${icon('team')}</div><h3>Nenhum agente cadastrado.</h3><p>${can('agents.manage')?'Cadastre as contas em “Agentes” para montar o time.':'O administrador ainda não cadastrou as contas do time.'}</p></div></section>`;
   const n=s=>t.agents.filter(a=>a.state===s).length;
   const subs=t.agents.reduce((sum,a)=>sum+(a.state==='working'&&a.last?.subagents||0),0);
-  return `<div class="team-summary"><span class="team-pill working"><i class="live-dot"></i>${n('working')+n('preparing')} trabalhando</span>${subs?`<span class="team-pill working">${subs} subagente(s) em execução</span>`:''}<span class="team-pill">${n('idle')} disponível(is)</span>${n('paused')?`<span class="team-pill paused">${n('paused')} em pausa</span>`:''}${n('disabled')?`<span class="team-pill">${n('disabled')} inativo(s)</span>`:''}${t.gates.length?`<span class="team-pill working">${t.gates.length} verificação(ões) rodando</span>`:''}</div><div class="team-grid">${t.agents.map(agentCard).join('')}</div>${t.gates.length?`<h2 class="team-section">Verificações automáticas em execução</h2><div class="team-grid">${t.gates.map(gateCard).join('')}</div>`:''}<p class="team-foot">Atualização automática a cada 2 segundos. Esta tela só acompanha: nada nela altera as execuções.</p>`;
+  return `<div class="team-summary"><span class="team-pill working"><i class="live-dot"></i>${n('working')+n('preparing')} trabalhando</span>${subs?`<span class="team-pill working">${subs} subagente(s) em execução</span>`:''}<span class="team-pill">${n('idle')} disponível(is)</span>${n('paused')?`<span class="team-pill paused">${n('paused')} sem cota</span>`:''}${n('quarantined')?`<span class="team-pill quarantined">${n('quarantined')} com credencial inválida</span>`:''}${n('disabled')?`<span class="team-pill">${n('disabled')} inativo(s)</span>`:''}${t.gates.length?`<span class="team-pill working">${t.gates.length} verificação(ões) rodando</span>`:''}</div>${teamAlerts(t)}<div class="team-grid">${t.agents.map(agentCard).join('')}</div>${teamResources(t)}${t.gates.length?`<h2 class="team-section">Verificações automáticas em execução</h2><div class="team-grid">${t.gates.map(gateCard).join('')}</div>`:''}<p class="team-foot">Atualização automática a cada 2 segundos. Esta tela só acompanha: nada nela altera as execuções.</p>`;
+}
+// Shared resources of the products: how many stages use each one and how many wait for it.
+function teamResources(t){
+  const rs=t.resources||[];if(!rs.length)return '';
+  return `<h2 class="team-section">Bases compartilhadas</h2><div class="team-grid">${rs.map(r=>`<article class="team-card ${r.in_use>=r.capacity?'paused':'idle'}"><div class="team-top"><span class="team-avatar gate">${icon('gauge')}</span><div class="team-who"><strong>${esc(r.name)}</strong><span>${esc((r.products||[]).join(', '))}</span></div><span class="team-state">${esc(r.in_use)} de ${esc(r.capacity)} em uso</span></div><p class="team-rest">${r.waiting?esc(count(r.waiting,'demanda aguarda','demandas aguardam'))+' a base.':'Nenhuma demanda aguarda a base.'}</p></article>`).join('')}</div>`;
 }
 function bindTeam(){
+  $$('[data-agent-reactivate]').forEach(b=>b.onclick=()=>reactivateAgent(b.dataset.agentReactivate));
+  $$('[data-agent-edit]').forEach(b=>b.onclick=()=>editAgentCredential(b.dataset.agentEdit));
+  $$('[data-agent-focus]').forEach(b=>b.onclick=()=>focusAgent(b.dataset.agentFocus));
   $$('[data-run]').forEach(el=>{el.onclick=()=>openActivity(el.dataset.run);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openActivity(el.dataset.run)}}});
   $$('.gate-lines').forEach(p=>p.scrollTop=p.scrollHeight);
   tick();
@@ -2827,12 +2892,12 @@ async function drawSettings(){
   let s;try{s=await request('/settings')}catch{return}
   if(!$('#resources-settings'))return;
   box.innerHTML=`<section class="panel"><div class="panel-head"><h2>Limites de execução</h2></div><form class="panel-body" id="settings-form"><div class="form-grid">`+
-    field('Demandas ao mesmo tempo','max_concurrent',s.max_concurrent,'','number')+field('VMs Windows ao mesmo tempo','max_vms',s.max_vms,'','number')+field('Reserva do servidor (%)','reserve_percent',s.reserve_percent,'','number')+
-    `</div><p class="form-hint">Valem na hora, sem reiniciar: o que está em execução não é interrompido e a fila passa a seguir os novos limites. Cada produto ainda tem o próprio limite de demandas simultâneas. Antes de ligar cada VM, o servidor confere se, com ela, memória, processador e disco continuam com a reserva livre; sem folga, a demanda espera na fila.</p><button class="btn primary" type="submit">Salvar limites</button></form></section>`;
+    field('Demandas ao mesmo tempo','max_concurrent',s.max_concurrent,'','number')+field('VMs Windows ao mesmo tempo','max_vms',s.max_vms,'','number')+field('Reserva do servidor (%)','reserve_percent',s.reserve_percent,'','number')+field('Parada antiga a partir de (dias)','stale_days',s.stale_days,'','number')+field('Fuso horário','timezone',s.timezone||'America/Sao_Paulo','America/Sao_Paulo')+
+    `</div><p class="form-hint">Valem na hora, sem reiniciar: o que está em execução não é interrompido e a fila passa a seguir os novos limites. Cada produto ainda tem o próprio limite de demandas simultâneas. Antes de ligar cada VM, o servidor confere se, com ela, memória, processador e disco continuam com a reserva livre; sem folga, a demanda espera na fila. Uma demanda falha ou em espera sem atividade a partir dos dias de parada antiga ganha a marca de tempo em destaque e entra no resumo diário enviado pelo webhook do produto; nada é cancelado sozinho. As horas dos avisos e das esperas (por exemplo, até quando uma conta está sem cota) e a hora do resumo diário usam o fuso horário, um nome como America/Sao_Paulo ou America/Manaus.</p><button class="btn primary" type="submit">Salvar limites</button></form></section>`;
   $('#settings-form').addEventListener('submit',async e=>{
     e.preventDefault();
     const data=Object.fromEntries(new FormData(e.target));
-    for(const k of Object.keys(data))data[k]=Number(data[k]);
+    for(const k of Object.keys(data))if(k!=='timezone')data[k]=Number(data[k]);
     try{await send('/settings',data,'PUT');toast('Limites salvos. Já estão valendo.');live.resourcesAt=0;drawSettings();}catch(err){toast(err.message)}
   });
 }

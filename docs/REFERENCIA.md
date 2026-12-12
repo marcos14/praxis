@@ -641,6 +641,50 @@ container de etapa ou de verificação é criado com os rótulos `praxis.demand`
 (`stage` ou `gate`), `praxis.what` (a etapa ou o nome da verificação) e `praxis.image`, e
 é por eles que o consumo chega à demanda. Qualquer usuário autenticado vê a página.
 
+## Esperas que se resolvem sozinhas
+
+O controlador resolve sem chamar ninguém o que é mecânico (decisão 44). Em todos os casos a
+demanda fica na família "na fila" e a tela diz o que ela espera e, quando se sabe, até quando.
+
+- **Conta sem cota.** Quando o harness acusa limite de uso, a conta pausa até a hora que o
+  provedor informa (com 1 minuto de folga e no máximo 24 horas; sem hora, 15 minutos) e a etapa é
+  sorteada para outra conta. Se todas as contas possíveis estão em pausa, a demanda mostra
+  "Aguardando conta até 21:46". Em Equipe a conta aparece "Sem cota até 21:46".
+- **Credencial recusada.** A conta sai do sorteio e não volta sozinha. Em Equipe ela aparece com o
+  motivo e duas ações: "Editar credencial" (salvar uma credencial nova devolve a conta) e
+  "Reativar" (devolve a conta sem testar a credencial). A etapa que encontrou a recusa volta à
+  fila. O aviso "Conta com credencial inválida" sai uma vez.
+- **Falha de infraestrutura.** Quando o harness termina com erro sem entregar o parecer (rede,
+  erro 5xx do provedor), a etapa roda de novo uma vez, do mesmo commit, sem gastar ciclo. Uma
+  segunda falha igual na mesma etapa e ciclo para a demanda.
+- **Base compartilhada.** No cadastro do produto, "Bases compartilhadas" lista os recursos que as
+  etapas usam fora da plataforma (por exemplo o banco do ambiente de testes), cada um com quantas
+  etapas podem usá-lo ao mesmo tempo. Vale para Desenvolvimento, Testes e Homologação. Produtos
+  que declaram o mesmo nome dividem a mesma capacidade, e vale a menor. A demanda que não cabe
+  mostra "Aguardando a base <nome> (N em uso)" e começa sozinha, na ordem da fila.
+- **Verificação dispensada.** Os casos de um problema preexistente que uma pessoa mandou ignorar
+  chegam à verificação em `PRAXIS_WAIVED_CASES` (um por linha; na VM Windows, o arquivo indicado
+  por `PRAXIS_WAIVED_CASES_FILE`). `navegar` e `robo` deixam esses casos fora da execução. Se
+  uma verificação cujas falhas foram todas dispensadas esgotar o tempo, ela conta como
+  dispensada e não devolve a demanda.
+- **Parada antiga.** Demanda falha ou pausada sem atividade há 7 dias ou mais (configurável em
+  Recursos, "Parada antiga a partir de") ganha a marca de tempo em destaque e entra no aviso
+  "Resumo diário de demandas paradas", enviado uma vez por dia a partir das 08:00.
+- **Fuso horário.** As horas que o servidor escreve nas frases e nos avisos usam o fuso da
+  configuração (Recursos, "Fuso horário"; padrão `America/Sao_Paulo`), não o do servidor.
+
+Na API: `GET /board` traz por card `wait`, `wait_until` e `stale`; `GET /team` traz por conta
+`wait` e `quarantine` e a lista `resources`; `POST /api/v1/agents/{id}/reactivate` tira a conta
+da quarentena (permissão de gerenciar agentes; 409 se ela não estiver em quarentena ou estiver
+ocupada); o produto aceita `shared_resources` (`name`, `capacity`); as configurações aceitam
+`stale_days` e `timezone`.
+
+Recomendação para os testes de cada produto (vale registrar no `.praxis/instrucoes.md`): cada
+teste cria e apaga os próprios dados, com um prefixo único da execução, e não depende de registro
+deixado por outro teste. Testes que usam uma base compartilhada não alteram cadastros comuns;
+quando precisarem, criam uma cópia própria.
+
+
 ## Avisos no Google Chat
 
 Quando uma demanda passa a esperar um humano, o controlador avisa um espaço do Google Chat

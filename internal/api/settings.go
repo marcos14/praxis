@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/engine"
@@ -10,7 +11,10 @@ import (
 
 // settings returns the execution limits in force. Reading is open, as the resources page.
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
-	respond(w, 200, engine.LoadSettings(s.Store, s.Defaults))
+	set := engine.LoadSettings(s.Store, s.Defaults)
+	// Settings saved before the age of an old stop existed have it at zero: the default is in force.
+	set.StaleDays, set.Timezone = set.Stale(), set.TZ()
+	respond(w, 200, set)
 }
 
 // saveSettings changes the execution limits. They take effect at once, without restarting:
@@ -20,10 +24,13 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	in.Timezone = strings.TrimSpace(in.Timezone)
 	if err := in.Validate(); err != nil {
 		problem(w, 400, err)
 		return
 	}
+	// A client that does not know the age of an old stop sends none: the default.
+	in.StaleDays, in.Timezone = in.Stale(), in.TZ()
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	if err := s.Store.Put(core.SettingsKind, core.SettingsID, in); err != nil {
@@ -34,7 +41,8 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		s.Apply(in)
 	} else {
 		s.Engine.SetLimits(in.MaxConcurrent, in.MaxVMs)
+		in.ApplyZone()
 	}
-	s.Store.Event("", "settings_saved", fmt.Sprintf("%s · até %d demanda(s) e %d VM(s) ao mesmo tempo, reserva de %d%%", who(r).Name, in.MaxConcurrent, in.MaxVMs, in.ReservePercent))
+	s.Store.Event("", "settings_saved", fmt.Sprintf("%s · até %d demanda(s) e %d VM(s) ao mesmo tempo, reserva de %d%%, parada antiga a partir de %d dia(s), fuso horário %s", who(r).Name, in.MaxConcurrent, in.MaxVMs, in.ReservePercent, in.StaleDays, in.Timezone))
 	respond(w, 200, in)
 }

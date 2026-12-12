@@ -70,6 +70,12 @@ type boardCard struct {
 	// origin that waits in the queue for the open PR of its linked demand.
 	Link        *linkView `json:"link,omitempty"`
 	WaitingLink bool      `json:"waiting_link,omitempty"`
+	// Wait is a wait that resolves by itself, in the words every screen shows ("Aguardando conta até
+	// 21:46", "Aguardando a base base-homologacao (2 em uso)"); WaitUntil is when it ends, when known.
+	Wait      string `json:"wait,omitempty"`
+	WaitUntil string `json:"wait_until,omitempty"`
+	// Stale marks a demand failed or paused without activity for the days of the settings or more.
+	Stale bool `json:"stale,omitempty"`
 }
 type boardFile struct {
 	Name  string `json:"name"`
@@ -125,6 +131,8 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		gateOf[g.DemandID] = g
 	}
 	sort.SliceStable(demands, func(i, j int) bool { return engine.Before(demands[i], demands[j]) })
+	now, resourceWaits := time.Now(), s.Engine.Waits()
+	staleDays := engine.LoadSettings(s.Store, s.Defaults).Stale()
 	cards := []boardCard{}
 	for _, d := range demands {
 		list := byDemand[d.ID]
@@ -206,9 +214,42 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		if a := d.Attachment; a != nil {
 			c.Attachment = &boardFile{Name: a.Name, Size: a.Size, Files: a.Files}
 		}
+		c.Wait, c.WaitUntil = waitOf(d, c.Attention, agents, resourceWaits, now)
+		moments := []string{d.CreatedAt, d.UpdatedAt}
+		for _, run := range list {
+			moments = append(moments, run.FinishedAt)
+		}
+		c.Stale = core.Stale(d, core.LastActivity(moments...), staleDays, now)
 		cards = append(cards, c)
 	}
 	respond(w, 200, map[string]any{"now": time.Now().UTC().Format(time.RFC3339Nano), "columns": core.BoardColumns, "lanes": core.BoardLanes, "cards": cards, "agents": names})
+}
+
+// waitOf is the wait of a demand that goes on by itself: a stage whose every possible account is
+// paused by its usage limit (until the first comes back), or one held by a shared resource at its
+// capacity (until a stage releases it, no moment). None when a human is needed.
+func waitOf(d core.Demand, a *boardAttention, agents []core.Agent, resources map[string]string, now time.Time) (string, string) {
+	if a != nil {
+		return "", ""
+	}
+	if w := resources[d.ID]; w != "" && (d.Status == "queued" || d.Status == "waiting_agent") {
+		return w, ""
+	}
+	if d.Status == "waiting_agent" {
+		if until, ok := engine.AccountsBack(agents, d, now); ok {
+			return core.AccountWait(until, now), until.UTC().Format(time.RFC3339)
+		}
+	}
+	return "", ""
+}
+
+func quarantined(agents []core.Agent) bool {
+	for _, a := range agents {
+		if a.Enabled && a.Quarantine != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // attention explains why a demand will not move without a human (or a fix).
@@ -238,7 +279,11 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 	case waiting && !enabled[d.ProductID]:
 		return &boardAttention{"product_disabled", "Produto inativo: a demanda só avança quando o administrador reativar o produto."}
 	case d.Status == "waiting_agent" && !engine.Staffable(agents, d):
-		return &boardAttention{"no_agent", "Nenhuma conta ativa, com credencial e independente das etapas anteriores pode assumir esta etapa. Cadastre ou ative uma conta."}
+		reason := "Nenhuma conta ativa, com credencial e independente das etapas anteriores pode assumir esta etapa. Cadastre ou ative uma conta."
+		if quarantined(agents) {
+			reason = "Nenhuma conta ativa, com credencial válida e independente das etapas anteriores pode assumir esta etapa. Renove a credencial da conta que saiu do sorteio, em Equipe, ou cadastre outra conta."
+		}
+		return &boardAttention{"no_agent", reason}
 	}
 	return nil
 }

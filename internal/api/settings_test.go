@@ -3,6 +3,8 @@ package api
 import (
 	"strings"
 	"testing"
+
+	"github.com/marcos14/praxis/internal/core"
 )
 
 // The execution limits are read by anyone, saved only with settings.manage, validated, put
@@ -32,5 +34,21 @@ func TestExecutionLimitsAreSavedAndApplied(t *testing.T) {
 	var n int
 	if err := s.DB.QueryRow("SELECT count(*) FROM events WHERE kind='settings_saved' AND message LIKE '%6 demanda(s) e 5 VM(s)%15%'").Scan(&n); err != nil || n != 1 {
 		t.Fatal(n, err)
+	}
+	// The zone of the installation: the default while none was saved, refused when not an IANA
+	// name, in force at once when saved.
+	if _, body := req(t, ts, "GET", "/settings", "viewer", "", nil); !strings.Contains(body, `"timezone":"America/Sao_Paulo"`) {
+		t.Fatal(body)
+	}
+	if code, body := req(t, ts, "PUT", "/settings", "admin", `{"max_concurrent":6,"max_vms":5,"reserve_percent":15,"timezone":"Brasil/Recife"}`, nil); code != 400 || !strings.Contains(body, "fuso horário") {
+		t.Fatal(code, body)
+	}
+	before := core.Zone()
+	t.Cleanup(func() { core.SetZone(before) })
+	if code, body := req(t, ts, "PUT", "/settings", "admin", `{"max_concurrent":6,"max_vms":5,"reserve_percent":15,"timezone":" America/Manaus "}`, nil); code != 200 || !strings.Contains(body, `"timezone":"America/Manaus"`) {
+		t.Fatal(code, body)
+	}
+	if core.Zone().String() != "America/Manaus" {
+		t.Fatal(core.Zone())
 	}
 }

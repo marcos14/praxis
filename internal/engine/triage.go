@@ -515,15 +515,20 @@ func (e *Engine) finishTriage(ctx context.Context, id string, a core.Agent, resu
 	case ctx.Err() != nil:
 		// The controller is stopping: nothing failed. The next start queues the card again (recoverTriage).
 		return
-	case rateLimited(err):
-		var latest core.Agent
-		if e.Store.Get("agent", a.ID, &latest) == nil {
-			latest.CooldownUntil = time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339)
-			latest.LastError = "Limite de uso; pausa de 15 minutos."
-			e.Store.Put("agent", a.ID, latest)
-		}
+	case credentialRefused(err):
+		// The account leaves the draw until a person renews it (accounts.go); the card is not to blame.
+		reason, _ := credentialInvalid(security.Redact(err.Error()))
+		var p core.Product
+		e.Store.Get("product", in.ProductID, &p)
+		name := e.quarantine(a.ID, reason, nil, p)
 		in.Status = core.IntakeNew
-		e.Store.Event(id, "waiting", "A conta atingiu o limite de uso; o card voltou à fila da triagem.")
+		e.Store.Event(id, "waiting", fmt.Sprintf("A credencial da conta %s foi recusada (%s); o card voltou à fila da triagem.", name, reason))
+	case rateLimited(err):
+		now := time.Now()
+		_, until := usageLimit(security.Redact(err.Error()), now)
+		name := e.pauseAccount(a.ID, until, now)
+		in.Status = core.IntakeNew
+		e.Store.Event(id, "waiting", fmt.Sprintf("A conta %s está sem cota até %s; o card voltou à fila da triagem.", name, core.ClockText(until, now)))
 	default:
 		in.Status, in.Error = core.IntakeFailed, security.Redact(err.Error())
 		in.Notice = &core.IntakeNotice{Kind: core.NoticeTriageFailed, At: core.Now()}
@@ -537,10 +542,17 @@ func (e *Engine) finishTriage(ctx context.Context, id string, a core.Agent, resu
 
 var alternativeNames = map[string]string{core.AlternativeNo: "não", core.AlternativePartial: "em parte", core.AlternativeYes: "sim"}
 
-// rateLimited reports an error of the account having no use left for now.
+// rateLimited reports an error of the harness saying the account has no use left for now (usageLimit,
+// the same detection as the stages of the demands).
 func rateLimited(err error) bool {
-	lower := strings.ToLower(err.Error())
-	return strings.Contains(lower, "rate limit") || strings.Contains(lower, "usage limit") || strings.Contains(lower, "quota") || strings.Contains(lower, "429")
+	ok, _ := usageLimit(security.Redact(err.Error()), time.Now())
+	return fromAgent(err) && ok
+}
+
+// credentialRefused reports an error of the harness saying the provider refused the credential.
+func credentialRefused(err error) bool {
+	_, ok := credentialInvalid(security.Redact(err.Error()))
+	return fromAgent(err) && ok
 }
 
 // triageSources are what the triage of a card of p reads: the product itself, first, and the
@@ -655,7 +667,8 @@ func (e *Engine) triage(parent context.Context, in core.Intake, p core.Product, 
 		}
 	}
 	if err != nil {
-		return nil, moved, err
+		// Only this error says something of the account (accounts.go).
+		return nil, moved, &agentError{err}
 	}
 	if err = core.ValidateReport(core.Improvement, core.Triage, res.Report); err != nil {
 		return nil, moved, err

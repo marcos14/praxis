@@ -46,19 +46,23 @@ type teamDemand struct {
 	Product string `json:"product"`
 }
 type teamAgent struct {
-	ID            string           `json:"id"`
-	Name          string           `json:"name"`
-	Harness       string           `json:"harness"`
-	Model         string           `json:"model"`
-	Roles         []core.Stage     `json:"roles"`
-	State         string           `json:"state"` // working, preparing, idle, paused, disabled
-	CooldownUntil string           `json:"cooldown_until,omitempty"`
-	Note          string           `json:"note,omitempty"`
-	Demand        *teamDemand      `json:"demand,omitempty"`
-	Stage         core.Stage       `json:"stage,omitempty"`
-	RunID         string           `json:"run_id,omitempty"`
-	StartedAt     string           `json:"started_at,omitempty"`
-	Last          *runner.Activity `json:"last,omitempty"`
+	ID            string       `json:"id"`
+	Name          string       `json:"name"`
+	Harness       string       `json:"harness"`
+	Model         string       `json:"model"`
+	Roles         []core.Stage `json:"roles"`
+	State         string       `json:"state"` // working, preparing, idle, quarantined, paused, disabled
+	CooldownUntil string       `json:"cooldown_until,omitempty"`
+	Note          string       `json:"note,omitempty"`
+	// Wait is the pause of an account without use left, in words ("Sem cota até 21:46").
+	Wait string `json:"wait,omitempty"`
+	// Quarantine is why and since when a refused credential took the account out of the draw.
+	Quarantine *core.AgentQuarantine `json:"quarantine,omitempty"`
+	Demand     *teamDemand           `json:"demand,omitempty"`
+	Stage      core.Stage            `json:"stage,omitempty"`
+	RunID      string                `json:"run_id,omitempty"`
+	StartedAt  string                `json:"started_at,omitempty"`
+	Last       *runner.Activity      `json:"last,omitempty"`
 	// Screen is the VM of the run (stage or gate) to watch, while it exists.
 	Screen *runner.ScreenInfo `json:"screen,omitempty"`
 }
@@ -119,7 +123,10 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 	for _, a := range agents {
 		t := teamAgent{ID: a.ID, Name: a.Name, Harness: a.Harness, Model: a.Model, Roles: a.Roles, State: "idle", Note: a.LastError}
 		if until, err := time.Parse(time.RFC3339Nano, a.CooldownUntil); err == nil && until.After(now) {
-			t.State, t.CooldownUntil = "paused", a.CooldownUntil
+			t.State, t.CooldownUntil, t.Wait = "paused", a.CooldownUntil, core.NoQuota(until, now)
+		}
+		if a.Quarantine != nil {
+			t.State, t.Quarantine, t.Wait = "quarantined", a.Quarantine, ""
 		}
 		if !a.Enabled {
 			t.State = "disabled"
@@ -144,7 +151,8 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, t)
 	}
-	order := map[string]int{"working": 0, "preparing": 1, "idle": 2, "paused": 3, "disabled": 4}
+	// A refused credential needs a person: it comes first among the accounts that do not work.
+	order := map[string]int{"working": 0, "preparing": 1, "quarantined": 2, "idle": 3, "paused": 4, "disabled": 5}
 	sort.SliceStable(out, func(i, j int) bool {
 		if order[out[i].State] != order[out[j].State] {
 			return order[out[i].State] < order[out[j].State]
@@ -156,5 +164,5 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 		liveGates = append(liveGates, teamGate{LiveGate: g, Demand: summary(demand(g.DemandID)), Screen: gateScreen(s.Screens.ForDemand(g.DemandID))})
 	}
 	sort.Slice(liveGates, func(i, j int) bool { return liveGates[i].StartedAt < liveGates[j].StartedAt })
-	respond(w, 200, map[string]any{"now": now.UTC().Format(time.RFC3339Nano), "agents": out, "gates": liveGates})
+	respond(w, 200, map[string]any{"now": now.UTC().Format(time.RFC3339Nano), "agents": out, "gates": liveGates, "resources": s.Engine.Resources()})
 }
