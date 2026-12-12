@@ -26,6 +26,13 @@ services:
       PRAXIS_VM_IDLE_MINUTES: ${PRAXIS_VM_IDLE_MINUTES:-15}
       # Avisos: webhook do Google Chat dos produtos sem webhook próprio (segredo). Vazio desativa.
       PRAXIS_NOTIFY_WEBHOOK: ${PRAXIS_NOTIFY_WEBHOOK:-}
+      # Avisos no aparelho (PWA; exige PRAXIS_PUBLIC_URL em https). Contato que os serviços de push
+      # veem (mailto: ou https:; vazio usa o endereço público), aviso sem detalhe (1), hosts de push
+      # a mais e a autoridade certificadora de um proxy de saída (caminho dentro do container).
+      PRAXIS_PUSH_CONTACT: ${PRAXIS_PUSH_CONTACT:-}
+      PRAXIS_PUSH_MINIMAL: ${PRAXIS_PUSH_MINIMAL:-}
+      PRAXIS_PUSH_HOSTS: ${PRAXIS_PUSH_HOSTS:-}
+      PRAXIS_PUSH_CA_FILE: ${PRAXIS_PUSH_CA_FILE:-}
       # Autor dos commits que a plataforma cria e publica no repositório do produto.
       PRAXIS_GIT_NAME: ${PRAXIS_GIT_NAME:-Praxis 2}
       PRAXIS_GIT_EMAIL: ${PRAXIS_GIT_EMAIL:-praxis@localhost}
