@@ -135,9 +135,13 @@ func (e *Engine) ladderRows(q core.QuestionDoc, d core.Demand, p core.Product, n
 		case q.Status == core.QuestionAnswered && n.UserID == q.AnsweredByID:
 			continue
 		default:
+			// By where it really went: the devices that received the push (notify.Pusher), or only the
+			// panel (no device, a question still waiting for the next alert, or a rung of the panel).
 			row.State, row.Text = "done", "Recebeu a pergunta no painel."
-			if n.Devices > 0 {
-				row.Text = "Recebeu a pergunta no aparelho e no painel."
+			if n.Devices == 1 {
+				row.Text = "Recebeu a pergunta em 1 aparelho e no painel."
+			} else if n.Devices > 1 {
+				row.Text = fmt.Sprintf("Recebeu a pergunta em %d aparelhos e no painel.", n.Devices)
 			}
 			if open && n.Step == latest {
 				row.State = "now"
@@ -181,7 +185,7 @@ func (e *Engine) ladderRows(q core.QuestionDoc, d core.Demand, p core.Product, n
 		return rows
 	}
 	if q.Morning {
-		rows = append(rows, LadderRow{Who: "Ninguém em horário de atendimento", Text: fmt.Sprintf("A pergunta entra no resumo das %d:00.", staleHour), State: "skip"})
+		rows = append(rows, LadderRow{Who: "Ninguém em horário de atendimento", Text: "A pergunta entra no resumo da manhã, às " + LoadSettings(e.Store, core.DefaultSettings).Morning() + ".", State: "skip"})
 	}
 	// A decision only a person takes (proposal, rule, link) shows only with whom it is and since when:
 	// nobody should approve a proposal in a hurry (Praxis 2 DS, Escada).

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/notify"
 	"github.com/marcos14/praxis/internal/security"
 	"github.com/marcos14/praxis/internal/store"
 	"net"
@@ -346,7 +347,17 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request) {
 		problem(w, 500, err)
 		return
 	}
-	respond(w, 200, us)
+	// With how many devices each one receives the notifications (never which ones).
+	type withDevices struct {
+		store.User
+		Devices int `json:"devices"`
+	}
+	counts := notify.CountDevices(s.Store)
+	out := make([]withDevices, 0, len(us))
+	for _, u := range us {
+		out = append(out, withDevices{u, counts[u.ID]})
+	}
+	respond(w, 200, out)
 }
 
 // saveUser creates or changes a user. A password set here is temporary: the user must change

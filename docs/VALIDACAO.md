@@ -1073,6 +1073,26 @@ Não validado: as suítes test/*.cjs; largura de celular; o aviso num webhook re
 push, que é da segunda parte.
 
 
+## Fase 1.5 do coordenador, segunda parte: PWA e aviso no aparelho (2026-12-12, decisão 47)
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `node --check` de web/app.js e web/sw.js | ok |
+| `go vet` e `go test` no Windows: cmd/praxis, web, core, api, store, gitops, security, notify | ok |
+| `go vet` e `go test` em Linux (praxis-runner:local): engine, runner | ok (engine 47 s, runner 110 s) |
+| Cifra do RFC 8291 com o vetor do apêndice A, e ida e volta decifrando do lado do aparelho; JWT VAPID conferido com a chave pública | ok |
+| Envios reais no ambiente local a um serviço de push falso em 127.0.0.1, que decifra e confere o JWT: pergunta, degrau seguinte, agrupamento, "respondida por" e teste | ok; aparelho que responde 410 foi apagado |
+| Chromium sem interface em 127.0.0.1: service worker ativo, manifesto sem erro, sem erro de console; em HTTP com outro nome o service worker não é registrado | ok |
+| Telas: Meus aparelhos em seis estados, a escada com "em 2 aparelhos", Coordenador com a escada padrão, Usuários com os aparelhos; fluxos principais a 390 × 844 | conferidas por captura |
+
+Não validado, porque pede HTTPS e um aparelho de verdade: a chegada do aviso no Android, no
+iPhone (só com o app na tela de início, iOS 16.4 ou mais novo) e no desktop; o pedido de
+permissão do navegador e a inscrição real; os tratadores de push e de toque do service worker; a
+ação pelo botão da notificação com o cookie da sessão. Continua ruim no celular e não foi
+tratado: as abas da demanda rolam para o lado, o cabeçalho do diálogo de decisão ocupa muito da
+altura e a trilha de etapas empilha.
+
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

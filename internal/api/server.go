@@ -36,6 +36,9 @@ type Server struct {
 	Web       http.Handler
 	Screens   *runner.ScreenHub // Windows VMs in progress, watchable from the panel; nil: none
 	Monitor   *monitor.Monitor  // server and container consumption; nil: not measured
+	// Push delivers to the devices of the people (push.go); nil: the key of the push could not be
+	// read, and "Meus aparelhos" says the notifications are unavailable.
+	Push *notify.Pusher
 	// Execution limits (settings.go): Defaults are the values while none was saved in the
 	// panel; Apply puts saved ones in force in the engine, the VMs and the guard of the server.
 	Defaults   core.Settings
@@ -170,6 +173,14 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("PUT /api/v1/me/availability", s.auth("", http.HandlerFunc(s.availability)))
 	m.Handle("GET /api/v1/me/news", s.auth("", http.HandlerFunc(s.news)))
 	m.Handle("PUT /api/v1/me/news/read", s.auth("", http.HandlerFunc(s.readNews)))
+	// The devices of the person and the key of the push (push.go); the administrator of the users
+	// removes the devices of someone.
+	m.Handle("GET /api/v1/push/key", s.auth("", http.HandlerFunc(s.pushKey)))
+	m.Handle("GET /api/v1/me/devices", s.auth("", http.HandlerFunc(s.myDevices)))
+	m.Handle("POST /api/v1/me/devices", s.auth("", http.HandlerFunc(s.addDevice)))
+	m.Handle("DELETE /api/v1/me/devices/{id}", s.auth("", http.HandlerFunc(s.removeDevice)))
+	m.Handle("POST /api/v1/me/devices/{id}/test", s.auth("", http.HandlerFunc(s.testDevice)))
+	m.Handle("DELETE /api/v1/users/{id}/devices", s.auth(core.PermUsers, http.HandlerFunc(s.removeUserDevices)))
 	m.Handle("POST /api/v1/demands/{id}/{action}", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.control)))
 	m.Handle("GET /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.tokens)))
 	m.Handle("POST /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.createToken)))
@@ -183,7 +194,8 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+		// The service worker (web/sw.js) and the manifest of the installed app come only from here.
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}

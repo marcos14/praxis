@@ -183,8 +183,21 @@ func run() error {
 		e.NotifyDefault = hook
 		os.Unsetenv("PRAXIS_NOTIFY_WEBHOOK")
 	}
+	public := env("PRAXIS_PUBLIC_URL", "http://localhost:8095")
+	// The notifications on the devices (push.go): before the loop, so the first questions already go.
+	pusher, perr := setupPush(s, v, first, public)
+	if perr != nil {
+		slog.Warn("Avisos no aparelho desligados", "erro", security.Redact(perr.Error()))
+		pusher = nil
+	} else {
+		e.Push = enginePush{pusher}
+		pusher.Delivered = e.PushDelivered
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if pusher != nil {
+		go pusher.Run(ctx)
+	}
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
@@ -203,9 +216,8 @@ func run() error {
 		}
 	}()
 	address := env("PRAXIS_ADDR", "127.0.0.1:8095")
-	public := env("PRAXIS_PUBLIC_URL", "http://localhost:8095")
 	go usage.Run(ctx)
-	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler(), Screens: screens, Monitor: usage, Defaults: first, Apply: apply}
+	a := &api.Server{Store: s, Vault: v, Engine: e, PublicURL: public, Web: web.Handler(), Screens: screens, Monitor: usage, Defaults: first, Apply: apply, Push: pusher}
 	server := &http.Server{Addr: address, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
 	// The streams of open demand pages end at once, instead of holding the shutdown.
 	server.RegisterOnShutdown(a.Close)

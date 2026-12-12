@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -420,6 +421,32 @@ func (a Availability) InHours(now time.Time) bool {
 	return false
 }
 
+// Away reports whether the person marked itself away until after now.
+func (a Availability) Away(now time.Time) bool {
+	t, err := time.Parse(time.RFC3339, a.AwayUntil)
+	return err == nil && t.After(now)
+}
+
+// Muted reports whether the person muted the product until after now.
+func (a Availability) Muted(productID string, now time.Time) bool {
+	t, err := time.Parse(time.RFC3339, a.Mute[productID])
+	return err == nil && t.After(now)
+}
+
+// WorkDay reports whether the day of now, in the zone of the installation, is one of the days of the
+// hours of attendance (always, without hours): the summary of the morning skips the days off.
+func (a Availability) WorkDay(now time.Time) bool {
+	h := a.Hours
+	if h == nil || len(h.Days) == 0 {
+		return true
+	}
+	day := int(InZone(now).Weekday())
+	if day == 0 {
+		day = 7
+	}
+	return slices.Contains(h.Days, day)
+}
+
 // Status says the availability in a few words, for the menu: "Disponível", "Ausente até 15 dez",
 // "Fora do horário".
 func (a Availability) Status(now time.Time) string {
@@ -486,6 +513,50 @@ func Names(list []string) string {
 var RungNames = map[string]string{
 	RungCardOwner: "responsável pela demanda", RungOwner: "responsável pelo produto", RungBackup: "substituto",
 	RungCoresponsible: "corresponsável", RungAdmins: "administrador", RungWebhook: "espaço do produto no chat da equipe",
+}
+
+// MorningSummary is the summary of the morning of one person (docs/COORDENADOR.md 8.6), from the
+// questions still open that reached the person: "5 demandas aguardam você desde ontem: 3 com
+// recomendação pronta, 2 propostas." The words "desde ontem" when one of them is from before the day
+// (dayStart). Only numbers: nothing of the cards leaves the network in it.
+func MorningSummary(list []QuestionDoc, dayStart time.Time) string {
+	rec, proposals, others := 0, 0, 0
+	old := false
+	for _, q := range list {
+		switch {
+		case q.Situation == SitAwaitingApproval:
+			proposals++
+		case q.Recommendation != "":
+			rec++
+		default:
+			others++
+		}
+		if t, err := time.Parse(time.RFC3339Nano, q.CreatedAt); err == nil && t.Before(dayStart) {
+			old = true
+		}
+	}
+	n := len(list)
+	head := fmt.Sprintf("%d demandas aguardam você", n)
+	if n == 1 {
+		head = "1 demanda aguarda você"
+	}
+	if old {
+		head += " desde ontem"
+	}
+	parts := []string{}
+	if rec > 0 {
+		parts = append(parts, fmt.Sprintf("%d com recomendação pronta", rec))
+	}
+	if proposals > 0 {
+		parts = append(parts, map[bool]string{true: "1 proposta", false: fmt.Sprintf("%d propostas", proposals)}[proposals == 1])
+	}
+	if others > 0 && len(parts) > 0 {
+		parts = append(parts, map[bool]string{true: "1 outra decisão", false: fmt.Sprintf("%d outras decisões", others)}[others == 1])
+	}
+	if len(parts) == 0 {
+		return head + "."
+	}
+	return head + ": " + strings.Join(parts, ", ") + "."
 }
 
 // QuestionSummary is the stop in a few words for a push: the number of the card and the situation,

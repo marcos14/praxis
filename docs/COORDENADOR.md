@@ -2,8 +2,8 @@
 
 Status: **em implementação** (2026-12-11). Registrado como decisão 41 no AGENTS.md. Fase 0
 implementada (decisão 44), menos o item 5.4.3, que espera o aceite do proprietário. Fase 1
-implementada (decisão 45), desligada por padrão. Fase 1.5: responsáveis, pergunta e escada
-implementados (decisão 46).
+implementada (decisão 45), desligada por padrão. Fase 1.5 implementada (decisões 46 e 47); falta o HTTPS da instalação
+para o aviso no aparelho funcionar, e a sessão de aparelho de 30 dias espera o aceite.
 Este documento é a especificação para quem for construir. Ele é autossuficiente: traz o
 problema medido em produção, o desenho, os contratos (schemas, rotas, dados), os exemplos e o
 que ainda precisa ser decidido. Leia antes o AGENTS.md (invariantes e decisões 13, 15, 24, 33,

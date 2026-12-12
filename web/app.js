@@ -328,9 +328,9 @@ function drawSide(){
     return label+`<a class="px-side__link" href="#/${p}" data-side="${p}">${icon(i)}${esc(n)}${p==='sua-vez'?'<span class="px-side__badge" data-badge hidden></span>':''}</a>`;
   }).join('');
   // The foot (Praxis 2 DS, MenuLateral): "Novidades" with a dot when something is unread, never a
-  // number, and the person with the availability under the name, whose menu holds Disponibilidade,
-  // Trocar senha and Sair. An access key has no availability and no news: only Sair.
-  const user=u.kind==='user',items=[user&&['availability','Disponibilidade'],user&&['password','Trocar senha'],['logout','Sair']].filter(Boolean);
+  // number, and the person with the availability under the name, whose menu holds Meus aparelhos,
+  // Disponibilidade, Trocar senha and Sair. An access key has no availability and no news: only Sair.
+  const user=u.kind==='user',items=[user&&['devices','Meus aparelhos'],user&&['availability','Disponibilidade'],user&&['password','Trocar senha'],['logout','Sair']].filter(Boolean);
   const html=`<div class="px-side__brand"><span class="px-side__mark">${icon('layers')}</span>Praxis 2</div><div class="side-links">${links}</div>`+
     `<div class="px-side__foot side-foot">${user?`<button type="button" class="px-side__link side-news" id="news-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="news-pop">${icon('bell')}Novidades<span class="px-side__dot" role="img" aria-label="Há novidades não lidas" data-news-dot hidden></span></button>`:''}`+
     `<div class="side-person"><button type="button" class="px-side__user" id="person-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="person-menu" title="${esc(u.email||u.name)}">${icon('user')}<span>${esc(u.name)}<small data-person-status>${esc(user?'':(u.role_name||u.role)+' · chave de acesso')}</small></span></button>`+
@@ -354,7 +354,7 @@ function bindPerson(nav){
     const l=items(),i=l.indexOf(document.activeElement),to=k=>{e.preventDefault();l[(k+l.length)%l.length].focus();};
     if(e.key==='Escape'){e.preventDefault();close(true);}else if(e.key==='ArrowDown')to(i+1);else if(e.key==='ArrowUp')to(i-1);else if(e.key==='Tab')close(false);
   };
-  m.onclick=e=>{const it=e.target.closest('[role=menuitem]');if(!it)return;close(true);({availability:availabilityForm,password:passwordForm,logout}[it.dataset.person])();};
+  m.onclick=e=>{const it=e.target.closest('[role=menuitem]');if(!it)return;close(true);({devices:devicesForm,availability:availabilityForm,password:passwordForm,logout}[it.dataset.person])();};
 }
 // Novidades (Praxis 2 DS, Novidades): what moved without the person in the products and demands
 // they follow or answer for (GET /me/news), grouped by day, the unread ones marked; opening it marks
@@ -407,8 +407,8 @@ async function availabilityForm(){
   try{a=await request('/me/availability');}catch(err){toast(err.message);return;}
   const h=a.hours,products=state.products.filter(p=>p.enabled!==false&&!p.reference_only);
   const muted=a.muted.map(m=>`<li class="avail-muted"><span><strong>${esc(m.name||'Produto removido')}</strong> · ${esc(m.text)}</span><button type="button" class="btn text small" data-unmute="${esc(m.product_id)}">Voltar a receber</button></li>`).join('');
-  const body=`<p class="form-hint">Agora: <strong>${esc(a.status)}</strong>. Quem está ausente, fora do horário ou com o produto silenciado é pulado na hora pela escada de perguntas, e a escada diz por quê. Horas no fuso ${esc(a.timezone)}.</p>`+
-    `<div class="form-section"><h3>Ausência</h3></div><label class="field"><span>Ausente até</span><input type="datetime-local" name="away_until" value="${esc(a.away_until?localInput(a.away_until):'')}"></label><div class="form-hint">Vazio: presente. Até essa hora, as perguntas passam direto para o próximo de quem responde.</div>`+
+  const body=`<p class="form-hint">Agora: <strong>${esc(a.status)}</strong>. Quem está ausente, fora do horário ou com o produto silenciado não é chamado: a pergunta passa na hora para a próxima pessoa. Horas no fuso ${esc(a.timezone)}.</p>`+
+    `<div class="form-section"><h3>Ausência</h3></div><label class="field"><span>Ausente até</span><input type="datetime-local" name="away_until" value="${esc(a.away_until?localInput(a.away_until):'')}"></label><div class="form-hint">Deixe vazio se não estiver ausente. Até essa hora, as perguntas passam direto para a próxima pessoa.</div>`+
     `<div class="form-section"><h3>Horário de atendimento</h3></div><label class="checkbox-label"><input type="checkbox" name="any_hour" ${h?'':'checked'}>Sem horário: posso ser chamado a qualquer hora</label>`+
     `<fieldset class="avail-hours" data-hours${h?'':' disabled'}><legend class="visually-hidden">Dias e horas</legend><div class="role-checks">${weekDays.map(([n,l])=>`<label class="checkbox-label"><input type="checkbox" name="day" value="${n}" ${(h?h.days.includes(n):n<6)?'checked':''}>${l}</label>`).join('')}</div>`+
     `<div class="form-grid">${field('Das','from',h?.from||'08:00','','time')}${field('Até','to',h?.to||'18:00','','time')}</div></fieldset>`+
@@ -429,6 +429,82 @@ async function availabilityForm(){
   };
   const mb=$('[data-mute]',form);if(mb)mb.onclick=()=>mute($('[name=mute_product]',form).value,$('[name=mute_for]',form).value);
   $$('[data-unmute]',form).forEach(b=>b.onclick=()=>mute(b.dataset.unmute,'off'));
+}
+// Meus aparelhos (Praxis 2 DS, padrões de tela; docs/COORDENADOR.md 8.9): the devices that get the
+// notifications of the questions (GET, POST and DELETE /me/devices). The permission of the browser is
+// asked only after "Ativar avisos", with what arrives and what never arrives said before. Push needs a
+// secure context (HTTPS, or the controller on this machine), a browser with service worker and push,
+// and on the iPhone the app added to the home screen; otherwise the screen says what is missing and
+// offers no button. The service worker is registered only in a secure context (the boot, at the end).
+const appleMobile=()=>/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const installedApp=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+function pushSupport(){
+  if(!window.isSecureContext)return 'insecure';
+  if(appleMobile()&&!installedApp())return 'ios';
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))return 'none';
+  return Notification.permission==='denied'?'denied':'ok';
+}
+const pushStates={
+  insecure:'Os avisos no aparelho precisam do painel em HTTPS; peça a quem administra.',
+  ios:'Adicione o Praxis à tela de início para receber avisos: no Safari, toque em Compartilhar e depois em Adicionar à Tela de Início. Abra o Praxis pelo ícone e volte a Meus aparelhos.',
+  none:'Este navegador não recebe avisos do Praxis. Use o Chrome, o Edge, o Firefox ou o Safari atualizados.',
+  denied:'Os avisos do Praxis estão bloqueados neste navegador. Para liberar, abra as informações do site (o ícone ao lado do endereço), permita Notificações e volte aqui.'
+};
+const keyBytes=k=>{const s=atob(k.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-k.length%4)%4));return Uint8Array.from(s,c=>c.charCodeAt(0));};
+const hexOf=buf=>[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('');
+// The subscription of this browser, when there is one: its fingerprint tells this device in the list.
+async function pushHere(){
+  if(pushSupport()==='insecure'||!('serviceWorker' in navigator))return null;
+  try{const reg=await navigator.serviceWorker.getRegistration('/');const sub=reg&&await reg.pushManager.getSubscription();
+    return sub?{sub,print:hexOf(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint)))}:null;}catch{return null;}
+}
+async function devicesForm(){
+  let key,list,here;
+  try{[key,list,here]=await Promise.all([request('/push/key'),request('/me/devices'),pushHere()]);}catch(err){toast(err.message);return;}
+  const support=key.available?pushSupport():'server',mine=here&&list.find(d=>d.fingerprint===here.print);
+  const what=key.minimal?'Neste Praxis os avisos dizem só que uma decisão aguarda você, sem o produto nem o texto.':'Chegam as decisões que esperam você, com o produto, a parada em poucas palavras e a recomendação.';
+  const banner=support==='server'?pxNotice(esc(key.missing),'alert'):support!=='ok'?pxNotice(esc(pushStates[support]),support==='insecure'?'info':'alert'):
+    mine?pxNotice('Este aparelho recebe avisos.','check',' px-banner--done'):pxNotice('Este aparelho não recebe avisos.','info','',`<button type="button" class="px-btn px-btn--primary" data-push-on>Ativar avisos</button>`);
+  const explain=`<div class="px-group"><p class="px-overline">O que chega</p>${pxText(what+` No máximo um aviso a cada ${key.every} min; o que chegar nesse intervalo vem junto no aviso seguinte. Às ${key.morning}, um resumo do que ainda espera você. Quem está ausente ou fora do horário não recebe.`)}</div>`+
+    `<div class="px-group"><p class="px-overline">O que nunca chega</p>${pxText('Erros, registros de execução, o texto do card, pareceres e nomes de contas ficam no painel.')}</div>`;
+  const name=support==='ok'&&!mine?pxField('Nome deste aparelho',id=>`<input class="px-input" id="${id}" name="device_name" maxlength="60" placeholder="Ex.: Celular" autocomplete="off">`,'Para reconhecer o aparelho na lista.',true):'';
+  const rows=list.map(d=>`<tr><th scope="row">${esc(d.name)}${mine&&d.id===mine.id?' <span class="px-tag">Este aparelho</span>':''}</th><td data-label="Navegador">${esc(d.browser)}</td><td class="nowrap" data-label="Ativado em">${esc(d.since)}</td><td data-label="Último aviso">${esc(d.last)}${d.last_error?`<span class="px-table__sub">Último erro: ${esc(d.last_error)}</span>`:''}</td><td><div class="px-row devices-acts"><button type="button" class="px-btn px-btn--sm" data-push-test="${esc(d.id)}">Testar</button><button type="button" class="px-btn px-btn--sm px-btn--quiet px-btn--danger" data-push-off="${esc(d.id)}">Remover</button></div></td></tr>`).join('');
+  const table=list.length?`<div class="list-scroll"><table class="px-table devices-table"><thead><tr><th scope="col">Nome</th><th scope="col">Navegador</th><th scope="col">Ativado em</th><th scope="col">Último aviso</th><th scope="col"><span class="visually-hidden">Ações</span></th></tr></thead><tbody>${rows}</tbody></table></div>`:
+    `<p class="px-muted">Nenhum aparelho recebe avisos. Sem aparelho, as perguntas chegam só no painel, em Sua vez.</p>`;
+  const opener=modal.open?null:document.activeElement;
+  modal.className='px px-dialog';
+  modal.innerHTML=`<form id="modal-form"><header class="px-dialog__head"><div class="px-dialog__heading"><h2 class="px-dialog__title" id="modal-title">Meus aparelhos</h2><p class="px-dialog__sub">Avisos das decisões que esperam você, no celular ou no computador.</p></div><button type="button" class="px-icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></header>`+
+    `<div class="px-dialog__body px-stack">${banner}${name}${explain}<div class="px-group"><p class="px-overline">Aparelhos que recebem</p>${table}</div></div>`+
+    `<footer class="px-dialog__foot"><p class="px-field__error" id="form-error" role="alert"></p><button type="button" class="px-btn" data-dismiss>Fechar</button></footer></form>`;
+  const form=$('#modal-form'),error=$('#form-error');
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  modal.addEventListener('close',()=>{if(!form.isConnected)return;modal.className='';if(opener?.isConnected)opener.focus();},{once:true});
+  form.onsubmit=e=>e.preventDefault();
+  if(!modal.open)modal.showModal();
+  const again=async msg=>{if(msg)toast(msg);await devicesForm();};
+  const on=$('[data-push-on]',form);
+  if(on)on.onclick=async()=>{
+    on.disabled=true;error.textContent='';
+    try{
+      const reg=await navigator.serviceWorker.register('/sw.js',{scope:'/'});await navigator.serviceWorker.ready;
+      if(await Notification.requestPermission()!=='granted'){await again();return;}
+      const app=keyBytes(key.key);let sub=await reg.pushManager.getSubscription();
+      // A subscription made with another key of the controller no longer receives: made again.
+      if(sub&&hexOf(sub.options.applicationServerKey||new ArrayBuffer(0))!==hexOf(app)){await sub.unsubscribe();sub=null;}
+      if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:app});
+      const j=sub.toJSON();
+      await send('/me/devices',{name:String($('[name=device_name]',form)?.value||'').trim(),endpoint:j.endpoint,keys:j.keys});
+      await again('Avisos ativados neste aparelho. Use Testar para ver um chegar.');
+    }catch(err){error.textContent=err.message||'Não foi possível ativar os avisos neste aparelho.';on.disabled=false;}
+  };
+  $$('[data-push-test]',form).forEach(b=>b.onclick=async()=>{b.disabled=true;error.textContent='';
+    try{const r=await send('/me/devices/'+encodeURIComponent(b.dataset.pushTest)+'/test',{});toast(r.message);}catch(err){error.textContent=err.message;}finally{b.disabled=false;}});
+  $$('[data-push-off]',form).forEach(b=>b.onclick=async()=>{
+    const d=list.find(x=>x.id===b.dataset.pushOff),self=mine&&mine.id===d.id;
+    if(!await confirmDialog({title:`Remover o aparelho ${d.name}?`,name:`${d.name} · ${d.browser}`,text:[self?'Este aparelho deixa de receber avisos do Praxis.':'Esse aparelho deixa de receber avisos do Praxis.','Para voltar a receber, abra Meus aparelhos nele e toque em Ativar avisos.'],button:'Remover aparelho',back:'Manter',danger:true}))return;
+    b.disabled=true;error.textContent='';
+    try{await request('/me/devices/'+encodeURIComponent(d.id),{method:'DELETE'});if(self)await here.sub.unsubscribe().catch(()=>{});await again('Aparelho removido.');}catch(err){error.textContent=err.message;b.disabled=false;}
+  });
 }
 function head(title,subtitle,button=''){return `<div class="page-head"><div><h1>${title}</h1><p>${subtitle}</p></div>${button}</div>`;}
 function newDemandButton(cls='btn primary'){return can('demands.create')?`<button class="${cls}" data-new-demand>${icon('plus')}Nova demanda</button>`:'';}
@@ -666,7 +742,16 @@ function coordinatorView(){
       pxField('Coordenações por demanda por dia',id=>`<input class="px-input" id="${id}" type="number" name="per_demand" min="1" max="100" value="${esc(v.per_demand)}" required>`,'Passado o teto, a parada segue sem diagnóstico.')+
       pxField('Coordenações por hora, em toda a instalação',id=>`<input class="px-input" id="${id}" type="number" name="per_hour" min="1" max="1000" value="${esc(v.per_hour)}" required>`,'')+
       pxField('Prazo de cada análise (min)',id=>`<input class="px-input" id="${id}" type="number" name="minutes" min="1" max="120" value="${esc(v.minutes)}" required>`,'Contado da parada. O aviso da parada espera o diagnóstico até este prazo.')+
-    `</div></details><div class="px-row"><p class="px-field__error" id="coord-error" role="alert"></p><button type="submit" class="px-btn px-btn--primary">Salvar</button></div></form>`;
+    `</div></details>`+
+    // The ladder of the installation (Settings.Ladder): the products that set none use it; and the
+    // notifications on the devices, which follow the ladder.
+    `<details class="px-more" data-more="coord-ladder"><summary>${icon('chev')}Escada padrão e avisos no aparelho: ${v.ladder?'escada própria':'tempos do plano'}, no máximo 1 aviso a cada ${esc(v.push_every)} min por pessoa, resumo às ${esc(v.push_morning)}</summary><div class="px-stack coord-ladder">`+
+      `<p class="px-muted">Quando cada degrau da escada é chamado nos produtos que não definem tempos próprios (Produtos, Editar, Quem responde). Vazio: o tempo do plano, em cinza. 0: sem esse degrau.</p>`+
+      `<div class="coord-ladder__table">${ladderTable(v.ladder,v.ladder_default,'Minutos depois da parada em que cada degrau é chamado.')}</div>`+
+      `<div class="coord-limits">`+
+      pxField('Avisos no aparelho por pessoa: no máximo 1 a cada (min)',id=>`<input class="px-input" id="${id}" type="number" name="push_every" min="2" max="240" value="${esc(v.push_every)}" required>`,'O que chegar nesse intervalo vem junto no aviso seguinte. Nada se perde.')+
+      pxField('Resumo da manhã',id=>`<input class="px-input" id="${id}" type="time" name="push_morning" value="${esc(v.push_morning)}" required>`,'No fuso da instalação, uma vez por dia, para quem tem perguntas abertas e não está ausente.')+
+    `</div></div></details><div class="px-row"><p class="px-field__error" id="coord-error" role="alert"></p><button type="submit" class="px-btn px-btn--primary">Salvar</button></div></form>`;
   const tabs=`<div class="px px-tabs" id="coord-tabs" role="tablist" aria-label="O que o coordenador fez">${coordTabs.map(([k,n])=>`<button type="button" class="px-tab" role="tab" id="coord-tab-${k}" data-tab="${k}" aria-controls="coord-panel-${k}" aria-selected="${k===coordTab}" tabindex="${k===coordTab?0:-1}">${esc(n)}<span class="px-tab__count">${esc(k==='response'?(v.response?.by_step||[]).reduce((n,r)=>n+r.answered,0):(v[k]||[]).length)}</span></button>`).join('')}</div>`;
   const panel=(k,html)=>`<section class="px detail-panel" role="tabpanel" id="coord-panel-${k}" aria-labelledby="coord-tab-${k}"${k===coordTab?'':' hidden'}>${html}</section>`;
   const demandLink=(id,title,ref)=>`<a href="${esc(demandHref(id))}">${ref?'#'+esc(ref)+' · ':''}${esc(title)}</a>`;
@@ -686,7 +771,8 @@ function coordinatorView(){
   nav.onkeydown=e=>{const ts=$$('[role=tab]',nav),i=ts.indexOf(document.activeElement),to={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:ts.length-1}[e.key];if(i<0||to==null)return;e.preventDefault();show(ts[(to+ts.length)%ts.length].dataset.tab,true);};
   $('#coord-form').onsubmit=async e=>{
     e.preventDefault();const f=e.target,fd=new FormData(f),b=$('[type=submit]',f),err=$('#coord-error');err.textContent='';b.disabled=true;
-    try{const r=await send('/coordinator',{mode:fd.get('mode'),per_demand:Number(fd.get('per_demand')),per_hour:Number(fd.get('per_hour')),minutes:Number(fd.get('minutes'))},'PUT');
+    const ladder=ladderData(f);
+    try{const r=await send('/coordinator',{mode:fd.get('mode'),per_demand:Number(fd.get('per_demand')),per_hour:Number(fd.get('per_hour')),minutes:Number(fd.get('minutes')),...(ladder?{ladder}:{ladder_default:true}),push_every:Number(fd.get('push_every')),push_morning:String(fd.get('push_morning')||'')},'PUT');
       toast(r.mode==='shadow'?'Coordenador em modo sombra.':'Coordenador desligado.');await refresh();}
     catch(x){err.textContent=x.message}finally{b.disabled=false}
   };
@@ -2236,10 +2322,13 @@ async function answerersFields(p){
     '<div class="form-hint">Com responsável, cada parada que espera uma pessoa vira uma pergunta com dono: primeiro o responsável, depois o substituto, os corresponsáveis (quem marcou Corresponsável no sino do produto), o espaço do chat e os administradores do coordenador, nos tempos abaixo. Quem não está na escada vê com quem está a pergunta e ainda pode responder no lugar. Sem responsável, nada muda: a espera é de quem tem a permissão.</div>'+
     `<div class="form-grid">${select('Responsável','owner',opts('Ninguém'),p.owner||'')}${select('Substituto','owner_backup',opts('Ninguém'),p.owner_backup||'')}</div>`+
     '<div class="form-hint">Só aparecem as pessoas cujo papel pode conduzir e decidir demandas.</div>'+
-    `<div class="ladder-scroll"><table class="ladder-table"><caption>Minutos depois da parada em que cada degrau é chamado. Vazio: o padrão (em cinza). 0: sem esse degrau.</caption><thead><tr><th scope="col">Tipo de parada</th>${ladderRungs.map(([,n])=>`<th scope="col">${n}</th>`).join('')}</tr></thead><tbody>`+
-    ladderGroups.map(([g,n,what])=>`<tr><th scope="row">${n}<span>${what}</span></th>${ladderRungs.map(([k,rn])=>`<td><input type="number" min="0" max="10080" inputmode="numeric" name="lad_${g}_${k}" value="${p.ladder?.[g]?esc(p.ladder[g][k]):''}" placeholder="${esc(def[g][k])}" aria-label="${esc(n+': '+rn+', em minutos')}"></td>`).join('')}</tr>`).join('')+
-    '</tbody></table></div>';
+    ladderTable(p.ladder,def,'Minutos depois da parada em que cada degrau é chamado. Vazio: o padrão (em cinza). 0: sem esse degrau.');
 }
+// The times of a ladder (of a product, or the default of the installation on the page Coordenador):
+// an empty cell shows def in grey and keeps it (ladderData).
+const ladderTable=(ladder,def,caption)=>`<div class="ladder-scroll"><table class="ladder-table"><caption>${caption}</caption><thead><tr><th scope="col">Tipo de parada</th>${ladderRungs.map(([,n])=>`<th scope="col">${n}</th>`).join('')}</tr></thead><tbody>`+
+  ladderGroups.map(([g,n,what])=>`<tr><th scope="row">${n}<span>${what}</span></th>${ladderRungs.map(([k,rn])=>`<td><input type="number" min="0" max="10080" inputmode="numeric" name="lad_${g}_${k}" value="${ladder?.[g]?esc(ladder[g][k]):''}" placeholder="${esc(def[g][k])}" aria-label="${esc(n+': '+rn+', em minutos')}"></td>`).join('')}</tr>`).join('')+
+  '</tbody></table></div>';
 function ladderData(form){
   const out={};
   for(const [g] of ladderGroups){
@@ -2386,7 +2475,7 @@ function usersView(){
   const mine=u=>me.kind==='user'&&me.id===u.id;
   $('#content').innerHTML=head('Usuários e papéis','Quem entra no painel e o que cada papel permite fazer. Acompanhar demandas, quadro e time vale para todos.')+
     `<section class="panel" id="users-panel"><div class="panel-head"><h2>Usuários<span class="count">${us.length}</span></h2><button class="btn small primary" id="new-user">${icon('plus')}Novo usuário</button></div>`+
-    (us.length?`<div class="table-wrap"><table class="access-table"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Situação</th><th>Último acesso</th><th>Ações</th></tr></thead><tbody>${us.map(u=>`<tr data-user="${esc(u.email)}"><td><strong>${esc(u.name)}</strong>${mine(u)?' <span class="tag me">Você</span>':''}</td><td class="mono" data-label="E-mail">${esc(u.email)}</td><td data-label="Papel">${esc(u.role_name||u.role)}</td><td data-label="Situação"><div class="kc-tags">${u.enabled?'<span class="badge passed">Ativo</span>':'<span class="badge cancelled">Desativado</span>'}${u.must_change?'<span class="badge paused">Senha provisória</span>':''}</div></td><td class="muted small nowrap" data-label="Último acesso">${u.last_login?date(u.last_login):'Nunca entrou'}</td><td><div class="row-actions"><button class="btn small" data-edit-user="${esc(u.id)}">Editar</button><button class="btn text small danger" data-delete-user="${esc(u.id)}">Apagar</button></div></td></tr>`).join('')}</tbody></table></div>`:
+    (us.length?`<div class="table-wrap"><table class="access-table"><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Situação</th><th>Último acesso</th><th>Ações</th></tr></thead><tbody>${us.map(u=>`<tr data-user="${esc(u.email)}"><td><strong>${esc(u.name)}</strong>${mine(u)?' <span class="tag me">Você</span>':''}</td><td class="mono" data-label="E-mail">${esc(u.email)}</td><td data-label="Papel">${esc(u.role_name||u.role)}</td><td data-label="Situação"><div class="kc-tags">${u.enabled?'<span class="badge passed">Ativo</span>':'<span class="badge cancelled">Desativado</span>'}${u.must_change?'<span class="badge paused">Senha provisória</span>':''}</div>${u.devices?`<div class="small muted">Avisos em ${esc(count(u.devices,'aparelho','aparelhos'))}</div>`:''}</td><td class="muted small nowrap" data-label="Último acesso">${u.last_login?date(u.last_login):'Nunca entrou'}</td><td><div class="row-actions"><button class="btn small" data-edit-user="${esc(u.id)}">Editar</button>${u.devices?`<button class="btn text small" data-user-devices="${esc(u.id)}">Remover aparelhos</button>`:''}<button class="btn text small danger" data-delete-user="${esc(u.id)}">Apagar</button></div></td></tr>`).join('')}</tbody></table></div>`:
       `<div class="empty"><div class="empty-icon">${icon('user')}</div><h3>Nenhum usuário cadastrado.</h3><p>Até aqui, só se entra com chave de acesso. Cadastre as pessoas do time, começando por quem vai administrar, e cada uma passa a entrar com e-mail e senha.</p></div>`)+
     `</section><section class="panel" id="roles-panel"><div class="panel-head"><h2>Papéis<span class="count">${rs.length}</span></h2><button class="btn small primary" id="new-role">${icon('plus')}Novo papel</button></div><div class="table-wrap"><table class="access-table"><thead><tr><th>Papel</th><th>Permissões</th><th>Em uso</th><th>Ações</th></tr></thead><tbody>${rs.map(r=>`<tr data-role="${esc(r.name)}"><td class="role-cell"><strong>${esc(r.name)}</strong><div class="small muted">${esc(r.description||'Sem descrição.')}</div></td><td data-label="Permissões"><div class="kc-tags perm-tags">${permTags(r)}</div></td><td class="small nowrap" data-label="Em uso">${r.users} usuário(s)<br>${r.keys} chave(s)</td><td>${r.locked?'<span class="small muted">Protegido</span>':`<div class="row-actions"><button class="btn small" data-edit-role="${esc(r.id)}">Editar</button><button class="btn text small danger" data-delete-role="${esc(r.id)}">Apagar</button></div>`}</td></tr>`).join('')}</tbody></table></div><div class="panel-foot">O Administrador tem todas as permissões e não pode ser alterado nem apagado. Você só concede, altera ou remove o que o seu próprio acesso também permite.</div></section>`;
   $('#new-user').onclick=()=>userForm();
@@ -2398,7 +2487,13 @@ function usersView(){
       text:['O cadastro é apagado e as sessões abertas dele são encerradas na hora. Não dá para desfazer: para dar acesso de novo, cadastre a pessoa outra vez.','Para só bloquear o acesso, desative o usuário em Editar.'],
       button:'Apagar usuário',back:'Manter o usuário',danger:true}))return;
     b.disabled=true;try{await request('/users/'+encodeURIComponent(u.id),{method:'DELETE'});toast('Usuário apagado.');await refresh()}catch(err){toast(err.message)}finally{b.disabled=false}});
-  $$('[data-delete-role]').forEach(b=>b.onclick=async()=>{const r=rs.find(x=>x.id===b.dataset.deleteRole);
+  // A phone lost or a person who left: nothing more goes to the devices of the person.
+  $('[data-user-devices]').forEach(b=>b.onclick=async()=>{const u=us.find(x=>x.id===b.dataset.userDevices);
+    if(!await confirmDialog({title:`Remover os aparelhos de ${u.name}?`,name:`${u.name} · ${count(u.devices,'aparelho','aparelhos')}`,
+      text:['Os aparelhos deixam de receber avisos do Praxis na hora. O acesso da pessoa ao painel continua como está.','Para voltar a receber, a pessoa ativa os avisos de novo em Meus aparelhos.'],
+      button:'Remover aparelhos',back:'Manter os aparelhos',danger:true}))return;
+    b.disabled=true;try{const r=await request('/users/'+encodeURIComponent(u.id)+'/devices',{method:'DELETE'});toast(count(r.removed,'aparelho removido','aparelhos removidos')+'.');await refresh()}catch(err){toast(err.message)}finally{b.disabled=false}});
+  $('[data-delete-role]').forEach(b=>b.onclick=async()=>{const r=rs.find(x=>x.id===b.dataset.deleteRole);
     const used=r.users+r.keys;
     if(!await confirmDialog({title:`Apagar o papel ${r.name}?`,name:r.description?`${r.name} · ${r.description}`:r.name,
       text:['O papel é apagado e não pode ser recuperado: para tê-lo de novo, crie outro com as mesmas permissões.',used?`Só é possível quando nenhum usuário ou chave de acesso o usa, e hoje ${r.users} usuário(s) e ${r.keys} chave(s) o usam: o servidor vai recusar.`:'Nenhum usuário ou chave de acesso o usa.'],
@@ -3559,3 +3654,10 @@ window.addEventListener('hashchange',()=>{if(ask.open)ask.close();if(!tabRoute()
 // Neither is a page under a dialog: the board and the list would move the control it goes back to.
 setInterval(()=>{if(!modal.open&&!ask.open&&!refreshBusy&&!watching()&&state.user&&!state.user.must_change&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refresh()},5000);
 (async()=>{try{state.user=await request('/me');await refresh()}catch{loginView()}})();
+// The service worker of the notifications (web/sw.js) only where push can work: in a secure context
+// (HTTPS, or the controller on this machine). A notification opened while the panel is open brings
+// the panel to the demand, or to Sua vez of the product.
+if(window.isSecureContext&&'serviceWorker' in navigator){
+  navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{});
+  navigator.serviceWorker.addEventListener('message',e=>{const u=e.data?.type==='praxis-open'&&String(e.data.url||'');if(u&&u.startsWith('/#/')){if(modal.open)modal.close();location.hash=u.slice(1);}});
+}

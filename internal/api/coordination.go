@@ -336,6 +336,10 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 	set := engine.LoadSettings(s.Store, s.Defaults)
 	perDemand, perHour, minutes := set.CoordinatorCeilings()
 	out := map[string]any{"mode": set.Mode(), "per_demand": perDemand, "per_hour": perHour, "minutes": minutes, "ready": s.Engine.CoordinatorReady()}
+	// The ladder of the installation (the products that set none) and the notifications on the
+	// devices: what is saved, and the defaults of the plan that an empty field keeps.
+	out["ladder"], out["ladder_default"] = set.Ladder, core.DefaultLadder
+	out["push_every"], out["push_morning"] = int(set.PushInterval()/time.Minute), set.Morning()
 	if !s.Engine.CoordinatorReady() {
 		out["missing"] = "Nenhuma conta ativa tem o papel Coordenação. Sem ela, o coordenador não analisa nenhuma parada, mesmo no modo sombra: marque o papel no cadastro de uma conta, em Agentes."
 	}
@@ -480,6 +484,14 @@ func (s *Server) saveCoordinator(w http.ResponseWriter, r *http.Request) {
 		PerDemand int    `json:"per_demand"`
 		PerHour   int    `json:"per_hour"`
 		Minutes   int    `json:"minutes"`
+		// The ladder of the installation: sent, it replaces the saved one; ladder_default goes back to
+		// the times of the plan. Neither: the saved one stays.
+		Ladder        *core.Ladder `json:"ladder"`
+		LadderDefault bool         `json:"ladder_default"`
+		// The ceiling of notifications per person (minutes) and the hour of the summary of the
+		// morning; zero or empty keeps the saved ones.
+		PushEvery   int    `json:"push_every"`
+		PushMorning string `json:"push_morning"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -487,6 +499,19 @@ func (s *Server) saveCoordinator(w http.ResponseWriter, r *http.Request) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	set := engine.LoadSettings(s.Store, s.Defaults)
+	ladderBefore := core.JSON(set.Ladder)
+	switch {
+	case in.LadderDefault:
+		set.Ladder = nil
+	case in.Ladder != nil:
+		set.Ladder = in.Ladder
+	}
+	if in.PushEvery != 0 {
+		set.PushEvery = in.PushEvery
+	}
+	if in.PushMorning = strings.TrimSpace(in.PushMorning); in.PushMorning != "" {
+		set.PushMorning = in.PushMorning
+	}
 	set.CoordinatorMode = strings.TrimSpace(in.Mode)
 	if in.PerDemand != 0 {
 		set.CoordinatorPerDemand = in.PerDemand
@@ -511,8 +536,12 @@ func (s *Server) saveCoordinator(w http.ResponseWriter, r *http.Request) {
 	}
 	perDemand, perHour, minutes := set.CoordinatorCeilings()
 	mode := map[string]string{core.CoordinatorOff: "desligado", core.CoordinatorShadow: "modo sombra"}[set.Mode()]
-	s.Store.Event("", "settings_saved", fmt.Sprintf("%s · coordenador %s, até %d coordenação(ões) por demanda por dia e %d por hora, prazo de %d min", who(r).Name, mode, perDemand, perHour, minutes))
-	respond(w, 200, map[string]any{"mode": set.Mode(), "per_demand": perDemand, "per_hour": perHour, "minutes": minutes})
+	msg := fmt.Sprintf("%s · coordenador %s, até %d coordenação(ões) por demanda por dia e %d por hora, prazo de %d min; avisos no aparelho: no máximo 1 a cada %d min por pessoa, resumo da manhã às %s", who(r).Name, mode, perDemand, perHour, minutes, int(set.PushInterval()/time.Minute), set.Morning())
+	if core.JSON(set.Ladder) != ladderBefore {
+		msg += "; escada padrão " + map[bool]string{true: "voltou aos tempos do plano", false: "alterada"}[set.Ladder == nil]
+	}
+	s.Store.Event("", "settings_saved", msg)
+	respond(w, 200, map[string]any{"mode": set.Mode(), "per_demand": perDemand, "per_hour": perHour, "minutes": minutes, "ladder": set.Ladder, "push_every": int(set.PushInterval() / time.Minute), "push_morning": set.Morning()})
 }
 
 // keepCoordinator keeps in settings saved by PUT /settings what only PUT /coordinator changes:
@@ -527,6 +556,13 @@ func keepCoordinator(in *core.Settings, saved core.Settings) {
 	}
 	if in.CoordinatorMinutes == 0 {
 		in.CoordinatorMinutes = saved.CoordinatorMinutes
+	}
+	// The notifications on the devices are set on the screen "Coordenador" too.
+	if in.PushEvery == 0 {
+		in.PushEvery = saved.PushEvery
+	}
+	if in.PushMorning == "" {
+		in.PushMorning = saved.PushMorning
 	}
 }
 

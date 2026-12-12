@@ -12,6 +12,7 @@ import (
 
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/engine"
+	"github.com/marcos14/praxis/internal/notify"
 	"github.com/marcos14/praxis/internal/store"
 )
 
@@ -408,6 +409,12 @@ func (s *Server) forgetUser(id, name string) {
 	products, err := s.Store.ForgetUser(id, name)
 	if err != nil {
 		slog.Warn("usuário não retirado das listas de perguntas", "usuário", id, "erro", err)
+	}
+	// Nothing more goes to the devices of the person (docs/COORDENADOR.md 8.10).
+	if n, err := notify.RemoveDevices(s.Store, s.secrets(), id); err != nil {
+		slog.Warn("aparelhos do usuário não removidos", "usuário", id, "erro", err)
+	} else if n > 0 {
+		s.Store.Event("", "devices_removed", fmt.Sprintf("%s foi desativado ou removido: %d aparelho(s) dele deixaram de receber avisos", name, n))
 	}
 	for _, p := range products {
 		if p.Owner == "" {

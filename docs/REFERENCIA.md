@@ -757,6 +757,45 @@ Na API: `GET /api/v1/questions?mine=1`, `GET /questions/{id}`, `POST /questions/
 `GET /board` responde por usuário, com `question` em cada card e `counts`.
 
 
+## Avisos no aparelho (PWA)
+
+O painel pode ser instalado como aplicativo e avisar no aparelho quando uma decisão espera a
+pessoa (decisão 47). Exige o painel em **HTTPS**; em HTTP o resto funciona como antes.
+
+Para quem usa:
+
+- **Android (Chrome):** abra o Praxis, escolha "Instalar app" no menu do navegador; depois, no seu
+  nome (rodapé do menu), abra "Meus aparelhos" e toque em "Ativar avisos".
+- **iPhone (iOS 16.4 ou mais novo):** no Safari, Compartilhar e "Adicionar à Tela de Início". Abra
+  o Praxis pelo ícone e ative em "Meus aparelhos". Fora do app instalado o iPhone não recebe.
+- **Computador (Chrome, Edge, Firefox):** "Meus aparelhos" e "Ativar avisos".
+- **O que chega:** as decisões que esperam você, com o produto, a parada em poucas palavras e a
+  recomendação. No máximo um aviso a cada 10 minutos; o que vier no intervalo chega junto. Às
+  08:00, um resumo do que ainda espera. Em ação segura, o botão "Aplicar recomendação" resolve
+  dali; nas outras, "Abrir".
+- **O que nunca chega:** erros, registros de execução, o texto do card, pareceres e nomes de
+  contas.
+- Quem está ausente, fora do horário ou silenciou o produto não recebe (veja "Quem responde").
+
+Para quem opera:
+
+- `PRAXIS_PUBLIC_URL` em https, com o proxy e o certificado da instalação.
+- `PRAXIS_PUSH_CONTACT`: `mailto:` de uma caixa da equipe (recomendado; o serviço da Apple pode
+  recusar sem ele). `PRAXIS_PUSH_MINIMAL=1`: o aviso leva só "Uma decisão aguarda você no
+  Praxis". `PRAXIS_PUSH_HOSTS`: hosts de push a mais. `PRAXIS_PUSH_CA_FILE`: autoridade
+  certificadora de um proxy de saída.
+- Saída HTTPS liberada para `fcm.googleapis.com`, `android.googleapis.com`,
+  `*.push.services.mozilla.com`, `*.push.apple.com` e `*.notify.windows.com`.
+- A chave dos avisos fica no cofre. Perder o cofre ou a chave mestra invalida todos os
+  aparelhos; cada pessoa ativa de novo.
+- O teto por pessoa, a hora do resumo e a escada padrão ficam em Coordenador, "Escada padrão e
+  avisos no aparelho". Quem administra usuários pode remover os aparelhos de alguém.
+
+Na API: `GET /api/v1/push/key`; `GET|POST /api/v1/me/devices`, `DELETE /me/devices/{id}`,
+`POST /me/devices/{id}/test`; `DELETE /api/v1/users/{id}/devices`. Nenhuma resposta devolve o
+endereço nem as chaves do aparelho.
+
+
 ## Avisos no Google Chat
 
 Quando uma demanda passa a esperar um humano, o controlador avisa um espaço do Google Chat

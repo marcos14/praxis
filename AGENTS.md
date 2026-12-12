@@ -1405,3 +1405,41 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Validado (docs/VALIDACAO.md): go vet e go test no Windows e em Linux; no ambiente local de
     exemplo, as telas como três usuários diferentes e uma resposta de verdade com a segunda
     recusada. Não validado: test/*.cjs, largura de celular, webhook real.
+47. 2026-12-12: Fase 1.5 do coordenador, segunda parte (decisão 41, seções 8.3, 8.6 e 8.10 do
+    plano): o painel como PWA e o aviso no aparelho por Web Push. As escolhas abaixo foram
+    tomadas com o dono do projeto fora e ficam para a conferência dele.
+    - Sem dependência nova: RFC 8291 (aes128gcm) e RFC 8292 (VAPID, ES256) com a biblioteca
+      padrão (notify/webpush.go). A chave VAPID fica no cofre, é gerada na primeira inicialização
+      e nunca é regenerada sozinha (isso invalidaria todos os aparelhos).
+    - Só funciona em contexto seguro (HTTPS ou localhost). O domínio e o certificado são operação
+      e decisão do dono (questão 10 do plano): em HTTP o painel continua igual, o service worker
+      não é registrado e "Meus aparelhos" diz o que falta.
+    - Para onde o servidor envia: o endereço do aparelho vem do navegador, então só https e só
+      os serviços de push conhecidos (notify.DefaultPushHosts; PRAXIS_PUSH_HOSTS acrescenta), sem
+      seguir redirecionamento, para um usuário não fazer o controlador chamar endereço interno.
+    - Segredos: endereço e chaves do aparelho cifrados no cofre, nunca devolvidos pela API nem
+      escritos em evento ou log. Carga mínima: produto, número do card, a parada em poucas
+      palavras e a recomendação curta; nunca erro, log, texto do card, parecer ou nome de conta.
+      PRAXIS_PUSH_MINIMAL=1 manda só "Uma decisão aguarda você no Praxis".
+    - Contra o cansaço: só pergunta vira push; o primeiro aviso sai na hora e os seguintes, dentro
+      do teto por pessoa (settings.push_every, padrão 10 min), saem juntos ("3 demandas do
+      produto aguardam decisão"); atualização e "respondida por" usam a mesma marca, em silêncio;
+      resumo da manhã às settings.push_morning (padrão 08:00, no fuso da instalação), uma vez por
+      dia, para quem não está ausente. Botão "Aplicar recomendação" só para ação da classe safe.
+    - Service worker (web/sw.js) sem cache de página nem de API: trata push, o toque na
+      notificação e a renovação da inscrição. A ação usa a sessão do navegador e a rota da
+      pergunta com via=notification; sem sessão, abre o painel na demanda.
+    - A sessão continua com a duração de antes. A sessão de aparelho de 30 dias (questão 12 do
+      plano) não foi implementada e espera o aceite do dono.
+    - Aparelhos: até 10 por pessoa, em "Meus aparelhos" (botão da pessoa); usuário desativado ou
+      removido perde os aparelhos, e quem administra usuários pode removê-los. O padrão da
+      escada, o teto e a hora do resumo ficam em Coordenador, "Escada padrão e avisos".
+    - Celular (390 × 844): ajustes de CSS para Sua vez, a aba Agora, a decisão, Novidades,
+      Disponibilidade e Meus aparelhos ficarem usáveis; sem redesenho.
+    Validado (docs/VALIDACAO.md): cifra com o vetor do apêndice A do RFC 8291 e ida e volta, JWT
+    VAPID, serviço de push falso (201, 404, 410, 429, redirecionamento), agrupamento, teto e
+    resumo da manhã por teste; no ambiente local, envios reais a um serviço de push falso local,
+    decifrados e conferidos, e o service worker e o manifesto aceitos no Chromium sem interface.
+    Não validado: nenhum push em aparelho real (Android, iPhone com o app na tela de início,
+    desktop), o pedido de permissão do navegador, os tratadores de push e de toque do service
+    worker em navegador, e a ação da notificação com o cookie SameSite=Strict.

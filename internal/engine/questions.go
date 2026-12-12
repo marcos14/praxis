@@ -26,8 +26,9 @@ import (
 // a rung already reached is never reached again.
 //
 // A person rung reaches its people "in the panel": the question becomes their turn (the board of
-// each person) and enters their news. The devices are the next part of the phase: Pusher is the one
-// place a question leaves for them, and it is nil until then.
+// each person) and enters their news; and on their devices, through Pusher (notify.Pusher in the
+// controller; nil: the panel only). A person without a device counts as reached by the panel, and the
+// ladder keeps its times.
 //
 // The first answer is the one that counts, whatever the way (the screen, the route of the question,
 // later the notification and the chat): every decision of a demand goes through Decide, one at a
@@ -52,6 +53,8 @@ type PushMessage struct {
 	Tag   string
 	Title string
 	Body  string
+	// ProductID lets several questions of one product open "Sua vez" of that product.
+	ProductID string
 	// URL opens the tab Agora of the demand.
 	URL string
 	// QuickAction is the action a button of the notification may take, only of the class safe
@@ -62,6 +65,8 @@ type PushMessage struct {
 	// sound. Closed: the question was answered or ended; Body says by whom.
 	Silent bool
 	Closed bool
+	// Morning: the summary of the morning of the person (morning.go), not a question.
+	Morning bool
 }
 
 var (
@@ -276,7 +281,7 @@ func (e *Engine) morning(q *core.QuestionDoc) {
 		}
 	}
 	q.Morning = true
-	e.questionEvent(q.DemandID, "question_sent", fmt.Sprintf("Ninguém em horário de atendimento. A pergunta entra no resumo das %d:00.", staleHour))
+	e.questionEvent(q.DemandID, "question_sent", fmt.Sprintf("Ninguém em horário de atendimento. A pergunta entra no resumo da manhã, às %s.", LoadSettings(e.Store, core.DefaultSettings).Morning()))
 }
 
 type rungPerson struct{ id, role string }
@@ -349,7 +354,7 @@ func (e *Engine) reach(q *core.QuestionDoc, i int, now time.Time, d core.Demand,
 		person := people[rp.id]
 		n := core.QuestionNotice{UserID: rp.id, Name: person.Name, Step: i, Role: rp.role, At: stamp(now), Channel: r.Channel}
 		if !person.Can(perm) {
-			n.Skipped = "sem a permissão desta decisão"
+			n.Skipped = noPermission
 		} else if why := e.Store.Availability(rp.id).Unavailable(q.ProductID, now); why != "" {
 			n.Skipped = why
 		}
@@ -623,7 +628,7 @@ func (e *Engine) pushClosed(q core.QuestionDoc, d core.Demand, p core.Product, b
 // pushMessage writes the message of a question for one person: closed, when not empty, is the end
 // of it ("Respondida por Bruno às 14:07").
 func pushMessage(q core.QuestionDoc, d core.Demand, p core.Product, userID string, silent bool, closed string) PushMessage {
-	m := PushMessage{UserID: userID, QuestionID: q.ID, Tag: q.ID, Title: p.Name, URL: "/#/demands/" + q.DemandID, Silent: silent}
+	m := PushMessage{UserID: userID, QuestionID: q.ID, Tag: q.ID, Title: p.Name, ProductID: q.ProductID, URL: "/#/demands/" + q.DemandID, Silent: silent}
 	if m.Title == "" {
 		m.Title = d.Product.Name
 	}
@@ -632,8 +637,18 @@ func pushMessage(q core.QuestionDoc, d core.Demand, p core.Product, userID strin
 		m.Closed, m.Body = true, q.Summary+". "+closed
 		return m
 	}
+	// A later rung says for whom it waited and that the person may answer (Praxis 2 DS, Notificacao).
+	holder := q.Holder()
+	later := holder.UserID != "" && holder.UserID != userID && holder.Skipped == ""
+	if later {
+		since := questionClock().Sub(parseStamp(holder.At))
+		m.Body = fmt.Sprintf("Aguardando %s há %s. %s", holder.Name, core.Elapsed(max(since, 0)), m.Body)
+	}
 	if q.Recommendation != "" {
 		m.Body += " Recomendação: " + lowerFirst(q.Recommendation) + "."
+	}
+	if later {
+		m.Body += " Você pode responder."
 	}
 	if q.QuickAction != "" {
 		m.QuickAction, m.QuickLabel = q.QuickAction, quickLabels[q.QuickAction]
@@ -662,25 +677,35 @@ func (e *Engine) push(m PushMessage, qid string) {
 		defer cancel()
 		n, err := e.Push.Push(ctx, m)
 		if err != nil {
+			// A failure of the devices never stops the ladder: the person was reached by the panel.
 			slog.Warn("pergunta não entregue aos aparelhos", "pergunta", qid, "erro", security.Redact(err.Error()))
 			return
 		}
-		if m.Closed || m.Silent || n == 0 {
+		if m.Closed || m.Silent || m.Morning {
 			return
 		}
-		e.questionMu.Lock()
-		defer e.questionMu.Unlock()
-		var q core.QuestionDoc
-		if e.Store.Get(core.QuestionKind, qid, &q) != nil {
-			return
-		}
-		for i := range q.Notified {
-			if q.Notified[i].UserID == m.UserID {
-				q.Notified[i].Devices = n
-			}
-		}
-		e.Store.Put(core.QuestionKind, q.ID, q)
+		e.PushDelivered(qid, m.UserID, n)
 	}()
+}
+
+// PushDelivered records on the question qid how many devices of the person received it: at once, or
+// later when it went with the next alert of the person (notify.Pusher.Delivered).
+func (e *Engine) PushDelivered(qid, userID string, n int) {
+	if n <= 0 || qid == "" {
+		return
+	}
+	e.questionMu.Lock()
+	defer e.questionMu.Unlock()
+	var q core.QuestionDoc
+	if e.Store.Get(core.QuestionKind, qid, &q) != nil {
+		return
+	}
+	for i := range q.Notified {
+		if q.Notified[i].UserID == userID {
+			q.Notified[i].Devices = n
+		}
+	}
+	e.Store.Put(core.QuestionKind, q.ID, q)
 }
 
 // AnswerQuestion answers the question id with an action of the catalog (POST /questions/{id}/

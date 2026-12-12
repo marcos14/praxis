@@ -1,6 +1,10 @@
 package core
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"time"
+)
 
 // Settings are the execution limits of the installation, changed in the panel while the
 // controller runs. They are kept in the database; the environment only gives the first values.
@@ -29,6 +33,43 @@ type Settings struct {
 	// (question.go). Nil, as in the settings saved before it existed: DefaultLadder. A save that
 	// does not send it keeps the saved one.
 	Ladder *Ladder `json:"ladder,omitempty"`
+	// PushEvery is the ceiling of the notifications of one person on the devices, in minutes: at most
+	// one alert in it, the questions meanwhile go together in the next (notify.Pusher). Zero, as in
+	// the settings saved before it existed: DefaultPushEvery.
+	PushEvery int `json:"push_every,omitempty"`
+	// PushMorning is the hour (HH:MM, zone of the installation) of the summary of the morning on the
+	// devices. Empty, as before it existed: DefaultPushMorning.
+	PushMorning string `json:"push_morning,omitempty"`
+}
+
+// Defaults of the notifications on the devices (docs/COORDENADOR.md 8.6).
+const (
+	DefaultPushEvery   = 10
+	DefaultPushMorning = "08:00"
+)
+
+// PushInterval is the ceiling of notifications per person in force.
+func (s Settings) PushInterval() time.Duration {
+	if s.PushEvery < 1 {
+		return DefaultPushEvery * time.Minute
+	}
+	return time.Duration(s.PushEvery) * time.Minute
+}
+
+// MorningAt is the hour and minute of the summary of the morning in force.
+func (s Settings) MorningAt() (hour, minute int) {
+	v := s.PushMorning
+	if !clock.MatchString(v) {
+		v = DefaultPushMorning
+	}
+	t, _ := time.Parse("15:04", v)
+	return t.Hour(), t.Minute()
+}
+
+// Morning is the hour of the summary of the morning in force, as HH:MM.
+func (s Settings) Morning() string {
+	h, m := s.MorningAt()
+	return fmt.Sprintf("%02d:%02d", h, m)
 }
 
 // DefaultStaleDays is the age of an old stop when the settings do not say.
@@ -59,6 +100,13 @@ func (s Settings) Validate() error {
 	}
 	if err := ValidateLadder(s.Ladder); err != nil {
 		return err
+	}
+	// Below 2 minutes the grouping of the questions of a product (2 min) would be the ceiling anyway.
+	if s.PushEvery < 0 || s.PushEvery == 1 || s.PushEvery > 240 {
+		return errors.New("avisos no aparelho: no máximo um a cada 2 a 240 minutos por pessoa")
+	}
+	if s.PushMorning != "" && !clock.MatchString(s.PushMorning) {
+		return errors.New("resumo da manhã: informe a hora (HH:MM)")
 	}
 	return s.validCoordinator()
 }

@@ -101,6 +101,7 @@ type Engine struct {
 	answerLocks    map[string]*sync.Mutex
 	decidingNow    map[string]int
 	questionLooked time.Time
+	morningLooked  time.Time // latest look at the summary of the morning (morning.go)
 }
 
 type gate struct {
@@ -667,6 +668,8 @@ func (e *Engine) Tick(ctx context.Context) {
 	e.staleTick(ds)
 	// The ladders of the questions of the stops (questions.go).
 	e.questionTick()
+	// The summary of the morning on the devices (morning.go).
+	e.morningTick()
 }
 // warm tells the executor which VM images the enabled products use: it may keep machines of
 // them booted, waiting for the next demand.

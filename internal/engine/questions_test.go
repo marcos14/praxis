@@ -216,7 +216,7 @@ func TestUnavailablePeopleAreSkippedAtOnce(t *testing.T) {
 	if !q.Morning || reached(q) != "Ana-,Bruno-,Carla-,Eva-" || q.Status != core.QuestionOpen {
 		t.Fatalf("%s %+v", reached(q), q)
 	}
-	if events := questionEvents(t, s2.e, s2.d.ID); !strings.Contains(events, "Ninguém em horário de atendimento. A pergunta entra no resumo das 8:00.") {
+	if events := questionEvents(t, s2.e, s2.d.ID); !strings.Contains(events, "Ninguém em horário de atendimento. A pergunta entra no resumo da manhã, às 08:00.") {
 		t.Fatal(events)
 	}
 	if got := s2.push.sent(); len(got) != 0 {
