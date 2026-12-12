@@ -20,7 +20,7 @@ const activityPage = 500
 // activity returns the events of a run with seq greater than ?after=.
 func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	var run core.Run
-	if err := s.Store.Get("run", r.PathValue("id"), &run); err != nil {
+	if err := s.Store.Get("run", r.PathValue("id"), &run); err != nil || !s.runReadable(r, run) {
 		problem(w, 404, errors.New("execução não encontrada"))
 		return
 	}
@@ -143,6 +143,10 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 			}
 			t.Last = runner.LastActivity(runner.ActivityPath(s.Engine.Root, run.ID))
 			t.Screen = s.Screens.ForDemand(run.DemandID)
+			if run.Stage == core.Chat {
+				// A turn of the chat: what the person asked and what the agent reads are theirs only.
+				t.Demand, t.RunID, t.Last, t.Screen = &teamDemand{Title: "Conversa com o Praxis"}, "", nil, nil
+			}
 		} else if demandID, ok := working[a.ID]; ok {
 			// Reserved by the scheduler; the workspace or snapshot is still being prepared.
 			if d := demand(demandID); d != nil {

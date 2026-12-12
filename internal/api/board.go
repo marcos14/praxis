@@ -253,6 +253,10 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 	if id := ownerOf(r); id != "" {
 		out["me"] = map[string]string{"status": s.Store.Availability(id).Status(now)}
 	}
+	// The chat exists for this person (chat.go): the panel shows "Perguntar" only then.
+	if s.chatFor(r) {
+		out["chat"] = true
+	}
 	respond(w, 200, out)
 }
 

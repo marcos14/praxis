@@ -61,8 +61,8 @@ type Token struct {
 // before the roles table existed.
 var factoryRoles = []Role{
 	{ID: core.AdminRole, Name: "Administrador", Description: "Acesso total, inclusive usuários, papéis e chaves de acesso."},
-	{ID: "manager", Name: "Gestor", Description: "Cadastra produtos e agentes e conduz as demandas.", Permissions: []string{core.PermProducts, core.PermAgents, core.PermDemandsCreate, core.PermDemandsOperate, core.PermDemandsDecide, core.PermScreen}},
-	{ID: "requester", Name: "Solicitante", Description: "Abre, conduz e decide demandas.", Permissions: []string{core.PermDemandsCreate, core.PermDemandsOperate, core.PermDemandsDecide, core.PermScreen}},
+	{ID: "manager", Name: "Gestor", Description: "Cadastra produtos e agentes e conduz as demandas.", Permissions: []string{core.PermProducts, core.PermAgents, core.PermDemandsCreate, core.PermDemandsOperate, core.PermDemandsDecide, core.PermScreen, core.PermChat}},
+	{ID: "requester", Name: "Solicitante", Description: "Abre, conduz e decide demandas.", Permissions: []string{core.PermDemandsCreate, core.PermDemandsOperate, core.PermDemandsDecide, core.PermScreen, core.PermChat}},
 	{ID: "viewer", Name: "Leitor", Description: "Acompanha demandas, quadro e time sem alterar nada."},
 }
 

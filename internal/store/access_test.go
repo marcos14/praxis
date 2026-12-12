@@ -48,7 +48,7 @@ func TestDatabaseFromBeforeRolesOpensWithTheKeysValid(t *testing.T) {
 	}
 	want := map[string][]string{
 		"admin":     core.AllPermissions(),
-		"requester": {core.PermDemandsCreate, core.PermDemandsOperate, core.PermDemandsDecide, core.PermScreen},
+		"requester": {core.PermDemandsCreate, core.PermDemandsOperate, core.PermDemandsDecide, core.PermScreen, core.PermChat},
 		"viewer":    {},
 	}
 	names := map[string]string{"admin": "Administrador", "requester": "Solicitante", "viewer": "Leitor"}

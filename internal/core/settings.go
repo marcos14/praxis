@@ -40,6 +40,16 @@ type Settings struct {
 	// PushMorning is the hour (HH:MM, zone of the installation) of the summary of the morning on the
 	// devices. Empty, as before it existed: DefaultPushMorning.
 	PushMorning string `json:"push_morning,omitempty"`
+	// The chat (decision 41, phase 3; chat.go): its limits. Zero, as in the settings saved before it
+	// existed: the defaults (ChatLimits). Saved by PUT /coordinator, kept by PUT /settings.
+	// ChatPerUser is the most turns of one person in the latest hour; ChatPerHour, of the
+	// installation; ChatMinutes, the deadline of one turn; ChatHistoryKiB, how much of the
+	// conversation goes in the prompt; ChatRetentionDays, after how long a conversation is deleted.
+	ChatPerUser       int `json:"chat_per_user,omitempty"`
+	ChatPerHour       int `json:"chat_per_hour,omitempty"`
+	ChatMinutes       int `json:"chat_minutes,omitempty"`
+	ChatHistoryKiB    int `json:"chat_history_kib,omitempty"`
+	ChatRetentionDays int `json:"chat_retention_days,omitempty"`
 }
 
 // Defaults of the notifications on the devices (docs/COORDENADOR.md 8.6).
@@ -141,7 +151,48 @@ func (s Settings) validCoordinator() error {
 	if s.CoordinatorMinutes < 0 || s.CoordinatorMinutes > 120 {
 		return errors.New("prazo da coordenação: informe de 1 a 120 minutos")
 	}
+	return s.validChat()
+}
+
+// Default limits of the chat (docs/COORDENADOR.md 10.6).
+const (
+	DefaultChatPerUser       = 30
+	DefaultChatPerHour       = 120
+	DefaultChatMinutes       = 5
+	DefaultChatHistoryKiB    = 32
+	DefaultChatRetentionDays = 90
+)
+
+func (s Settings) validChat() error {
+	switch {
+	case s.ChatPerUser < 0 || s.ChatPerUser > 1000:
+		return errors.New("perguntas por pessoa por hora: informe de 1 a 1000")
+	case s.ChatPerHour < 0 || s.ChatPerHour > 10000:
+		return errors.New("perguntas da instalação por hora: informe de 1 a 10000")
+	case s.ChatMinutes < 0 || s.ChatMinutes > 30:
+		return errors.New("prazo de uma resposta: informe de 1 a 30 minutos")
+	case s.ChatHistoryKiB < 0 || s.ChatHistoryKiB > 256:
+		return errors.New("histórico da conversa: informe de 1 a 256 KiB")
+	case s.ChatRetentionDays < 0 || s.ChatRetentionDays > 3650:
+		return errors.New("guardar as conversas: informe de 1 a 3650 dias")
+	}
 	return nil
+}
+
+// ChatLimits are the limits of the chat in force, each its default when not set.
+type ChatLimits struct {
+	PerUser, PerHour, Minutes, HistoryKiB, RetentionDays int
+}
+
+func (s Settings) ChatLimits() ChatLimits {
+	pick := func(v, def int) int {
+		if v < 1 {
+			return def
+		}
+		return v
+	}
+	return ChatLimits{PerUser: pick(s.ChatPerUser, DefaultChatPerUser), PerHour: pick(s.ChatPerHour, DefaultChatPerHour), Minutes: pick(s.ChatMinutes, DefaultChatMinutes),
+		HistoryKiB: pick(s.ChatHistoryKiB, DefaultChatHistoryKiB), RetentionDays: pick(s.ChatRetentionDays, DefaultChatRetentionDays)}
 }
 
 // Shadow reports whether the coordinator diagnoses the stops (it only recommends).

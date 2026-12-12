@@ -112,7 +112,7 @@ func TestPasswordLogin(t *testing.T) {
 	code, body, cookie := login(t, ts, credentials("  ANA@Empresa.com ", firstPassword))
 	var a store.Actor
 	json.Unmarshal([]byte(body), &a)
-	if code != 200 || cookie == nil || a.Kind != "user" || a.ID != u.ID || a.Email != "ana@empresa.com" || a.Role != "requester" || a.RoleName != "Solicitante" || !a.MustChange || !slices.Equal(a.Permissions, []string{core.PermDemandsCreate, core.PermDemandsOperate, core.PermDemandsDecide, core.PermScreen}) {
+	if code != 200 || cookie == nil || a.Kind != "user" || a.ID != u.ID || a.Email != "ana@empresa.com" || a.Role != "requester" || a.RoleName != "Solicitante" || !a.MustChange || !slices.Equal(a.Permissions, []string{core.PermDemandsCreate, core.PermDemandsOperate, core.PermDemandsDecide, core.PermScreen, core.PermChat}) {
 		t.Fatal(code, body)
 	}
 	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {

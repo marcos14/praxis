@@ -340,6 +340,11 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 	// devices: what is saved, and the defaults of the plan that an empty field keeps.
 	out["ladder"], out["ladder_default"] = set.Ladder, core.DefaultLadder
 	out["push_every"], out["push_morning"] = int(set.PushInterval()/time.Minute), set.Morning()
+	// The chat (chat.go): its limits, and what is missing for it to exist.
+	out["chat"], out["chat_ready"] = chatSettingsOf(set), s.Engine.ChatReady()
+	if !s.Engine.ChatReady() {
+		out["chat_missing"] = "Nenhuma conta ativa tem o papel Conversa. Sem ela, o Praxis não responde perguntas e nada da conversa aparece no painel: marque o papel no cadastro de uma conta, em Agentes."
+	}
 	if !s.Engine.CoordinatorReady() {
 		out["missing"] = "Nenhuma conta ativa tem o papel Coordenação. Sem ela, o coordenador não analisa nenhuma parada, mesmo no modo sombra: marque o papel no cadastro de uma conta, em Agentes."
 	}
@@ -492,6 +497,8 @@ func (s *Server) saveCoordinator(w http.ResponseWriter, r *http.Request) {
 		// morning; zero or empty keeps the saved ones.
 		PushEvery   int    `json:"push_every"`
 		PushMorning string `json:"push_morning"`
+		// The limits of the chat; a zero keeps the saved one.
+		Chat *chatSettings `json:"chat"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -500,6 +507,11 @@ func (s *Server) saveCoordinator(w http.ResponseWriter, r *http.Request) {
 	defer s.settingsMu.Unlock()
 	set := engine.LoadSettings(s.Store, s.Defaults)
 	ladderBefore := core.JSON(set.Ladder)
+	if c := in.Chat; c != nil {
+		saved := set
+		set.ChatPerUser, set.ChatPerHour, set.ChatMinutes, set.ChatHistoryKiB, set.ChatRetentionDays = c.PerUser, c.PerHour, c.Minutes, c.HistoryKiB, c.RetentionDays
+		keepChat(&set, saved)
+	}
 	switch {
 	case in.LadderDefault:
 		set.Ladder = nil
@@ -537,11 +549,15 @@ func (s *Server) saveCoordinator(w http.ResponseWriter, r *http.Request) {
 	perDemand, perHour, minutes := set.CoordinatorCeilings()
 	mode := map[string]string{core.CoordinatorOff: "desligado", core.CoordinatorShadow: "modo sombra"}[set.Mode()]
 	msg := fmt.Sprintf("%s · coordenador %s, até %d coordenação(ões) por demanda por dia e %d por hora, prazo de %d min; avisos no aparelho: no máximo 1 a cada %d min por pessoa, resumo da manhã às %s", who(r).Name, mode, perDemand, perHour, minutes, int(set.PushInterval()/time.Minute), set.Morning())
+	if in.Chat != nil {
+		l := set.ChatLimits()
+		msg += fmt.Sprintf("; conversa: até %d perguntas por pessoa e %d na instalação por hora, prazo de %d min, histórico de %d KiB, guardada por %d dias", l.PerUser, l.PerHour, l.Minutes, l.HistoryKiB, l.RetentionDays)
+	}
 	if core.JSON(set.Ladder) != ladderBefore {
 		msg += "; escada padrão " + map[bool]string{true: "voltou aos tempos do plano", false: "alterada"}[set.Ladder == nil]
 	}
 	s.Store.Event("", "settings_saved", msg)
-	respond(w, 200, map[string]any{"mode": set.Mode(), "per_demand": perDemand, "per_hour": perHour, "minutes": minutes, "ladder": set.Ladder, "push_every": int(set.PushInterval() / time.Minute), "push_morning": set.Morning()})
+	respond(w, 200, map[string]any{"mode": set.Mode(), "per_demand": perDemand, "per_hour": perHour, "minutes": minutes, "ladder": set.Ladder, "push_every": int(set.PushInterval() / time.Minute), "push_morning": set.Morning(), "chat": chatSettingsOf(set)})
 }
 
 // keepCoordinator keeps in settings saved by PUT /settings what only PUT /coordinator changes:
@@ -563,6 +579,21 @@ func keepCoordinator(in *core.Settings, saved core.Settings) {
 	}
 	if in.PushMorning == "" {
 		in.PushMorning = saved.PushMorning
+	}
+	// The limits of the chat too (chat.go).
+	keepChat(in, saved)
+}
+
+// keepChat keeps the limits of the chat that a client sent as zero (or does not know).
+func keepChat(in *core.Settings, saved core.Settings) {
+	for _, f := range []struct {
+		in    *int
+		saved int
+	}{{&in.ChatPerUser, saved.ChatPerUser}, {&in.ChatPerHour, saved.ChatPerHour}, {&in.ChatMinutes, saved.ChatMinutes},
+		{&in.ChatHistoryKiB, saved.ChatHistoryKiB}, {&in.ChatRetentionDays, saved.ChatRetentionDays}} {
+		if *f.in == 0 {
+			*f.in = f.saved
+		}
 	}
 }
 

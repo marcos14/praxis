@@ -757,6 +757,36 @@ Na API: `GET /api/v1/questions?mine=1`, `GET /questions/{id}`, `POST /questions/
 `GET /board` responde por usuário, com `question` em cada card e `counts`.
 
 
+## Conversa com o Praxis
+
+A conversa ajuda a entender uma demanda ou o quadro antes de decidir (decisão 48). O Praxis **só
+lê**: quando sugere uma mudança, ela aparece como um botão e roda com o nome e a permissão de
+quem clica.
+
+- **Para ligar:** em Agentes, marque o papel "Conversa" numa conta habilitada. Sem conta com o
+  papel, a conversa não aparece para ninguém. Quem usa precisa da permissão "Conversa com o
+  Praxis" (`chat.use`), que administrador, gestor e solicitante já têm.
+- **Onde fica:** "Perguntar" no cabeçalho da demanda (conversa sobre aquela demanda) e "Perguntar
+  ao Praxis" no rodapé do menu (conversa sobre o quadro; cite o número do card, como `#1886`,
+  para ele ler a demanda).
+- **Ações sugeridas:** as seguras (retomar, pausar, aplicar os limites do cadastro, atualizar
+  fontes) rodam no clique e ficam no histórico como "Ana, pelo chat". As de julgamento (mais
+  ciclos, orientar, problema preexistente) abrem a decisão da demanda com a sugestão nos campos,
+  para revisar e confirmar. Aprovar ou devolver proposta, regra de negócio, demanda ligada,
+  cancelar e mover nunca são sugeridas.
+- **Limites** (Coordenador, "Conversa"): 30 perguntas por pessoa por hora, 120 na instalação, 5
+  minutos por resposta, 32 KiB de histórico, conversas guardadas por 90 dias.
+- **Quem lê:** só quem fez a conversa. Quem administra usuários pode ler em Coordenador, aba
+  "Conversas".
+- Cada resposta é uma execução de agente, com custo: a ordem de grandeza esperada é de 20 a 90
+  segundos por resposta.
+
+Na API: `POST|GET /api/v1/chat`, `GET /api/v1/chat/{id}?after=`, `POST
+/api/v1/chat/{id}/messages`, `/cancel`, `/retry`, `/actions/{msg}/{n}`; `GET
+/api/v1/chat/audit` e `/audit/{id}`. As rotas de decisão `cycles`, `guide` e
+`preexisting` aceitam `?chat=&msg=&n=` para registrar a autoria pela conversa.
+
+
 ## Avisos no aparelho (PWA)
 
 O painel pode ser instalado como aplicativo e avisar no aparelho quando uma decisão espera a

@@ -58,6 +58,9 @@ PRAGMA user_version=1;`)
 	if err == nil {
 		err = migrateEventActor(db)
 	}
+	if err == nil {
+		err = migrateChatPermission(db)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err

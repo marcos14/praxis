@@ -31,6 +31,8 @@ type active struct {
 	// coordination: the work is the coordination of a stop (coordinator.go), keyed by the id of
 	// its document, not a demand: the demand stays free for a person to decide.
 	coordination bool
+	// chat: the work is a turn of the chat (chat.go), keyed by the id of the message of the turn.
+	chat bool
 	// resources are the shared resources the stage holds while it runs (core.ResourceKey).
 	resources []string
 	cancel    context.CancelFunc
@@ -102,6 +104,14 @@ type Engine struct {
 	decidingNow    map[string]int
 	questionLooked time.Time
 	morningLooked  time.Time // latest look at the summary of the morning (morning.go)
+
+	// Chat of the coordinator (chat.go). chatMu guards the read-modify-write of the conversations
+	// and their messages; it is taken after mu, never before it. CanRead is the rule of reading of
+	// the panel for the owner of a conversation (nil: every demand, decision 13): the chat includes
+	// only what the person can already read.
+	chatMu     sync.Mutex
+	chatSwept  time.Time
+	CanRead    func(owner string, d core.Demand) bool
 }
 
 type gate struct {
@@ -164,7 +174,7 @@ func (e *Engine) Live() (map[string]string, []LiveGate) {
 	defer e.mu.Unlock()
 	demands := map[string]string{}
 	for id, a := range e.active {
-		if !a.triage && !a.coordination {
+		if !a.triage && !a.coordination && !a.chat {
 			demands[id] = a.agent
 		}
 	}
@@ -364,6 +374,10 @@ func (e *Engine) Recover(ctx context.Context) error {
 	}
 	// No coordination stays running across a restart (coordinator.go).
 	if err = e.recoverCoordinations(); err != nil {
+		return err
+	}
+	// No turn of the chat stays running either (chat.go).
+	if err = e.recoverChats(); err != nil {
 		return err
 	}
 	// Copies of sources of consultation that no unfinished demand uses, and copies left half
@@ -660,6 +674,8 @@ func (e *Engine) Tick(ctx context.Context) {
 	e.triageTick(ctx, agents)
 	// The coordinations of the stops, in a place left (coordinator.go).
 	e.coordTick(ctx, agents)
+	// The turns of the chat, in a place left (chat.go).
+	e.chatTick(ctx, agents)
 	// The notices of the triage, grouped by product (triagenotice.go).
 	e.triageNoticeTick()
 	// What is still to be written in the cards of the boards (writeback.go).

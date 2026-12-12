@@ -188,8 +188,8 @@ func (d *Docker) container(ctx context.Context, name, image string, labels []str
 }
 func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	r.testEnv = TestEnvFrom(ctx)
-	if r.Run.Stage != core.Triage && r.Run.Stage != core.Coordination {
-		// A triage and a coordination only read: they test no screen.
+	if r.Run.Stage != core.Triage && r.Run.Stage != core.Coordination && r.Run.Stage != core.Chat {
+		// A triage, a coordination and a turn of the chat only read: they test no screen.
 		r.Prompt += navegadorNote
 	}
 	root := filepath.Join(d.Root, "runs", r.Run.ID)

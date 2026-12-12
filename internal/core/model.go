@@ -553,6 +553,8 @@ type Report struct {
 	// Coordination, only in the run of a coordination (coordination.go), is its answer; null
 	// elsewhere.
 	Coordination *CoordinationAnswer `json:"coordination,omitempty"`
+	// Chat, only in the run of a turn of the chat (chat.go), is its answer; null elsewhere.
+	Chat *ChatAnswer `json:"chat,omitempty"`
 }
 type CheckResult struct {
 	Name       string `json:"name"`
@@ -793,6 +795,17 @@ func ValidateReport(kind string, s Stage, r Report) error {
 		}
 		if r.Verdict == "passed" && r.Coordination == nil {
 			return errors.New("coordenação aprovada sem resposta")
+		}
+		return nil
+	}
+	if s == Chat {
+		// A turn of the chat answers (passed) or says why it cannot (blocked); the controller
+		// checks the answer against the context of the turn (ValidateChat).
+		if r.Verdict == "changes_requested" {
+			return errors.New("a conversa não pede correções: responda (passed) ou explique o impedimento (blocked)")
+		}
+		if r.Verdict == "passed" && r.Chat == nil {
+			return errors.New("conversa aprovada sem resposta")
 		}
 		return nil
 	}

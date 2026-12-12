@@ -1443,3 +1443,37 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Não validado: nenhum push em aparelho real (Android, iPhone com o app na tela de início,
     desktop), o pedido de permissão do navegador, os tratadores de push e de toque do service
     worker em navegador, e a ação da notificação com o cookie SameSite=Strict.
+48. 2026-12-12: Fase 3 do coordenador (decisão 41, seção 10 do plano): a conversa com o
+    Praxis, só de leitura. As escolhas abaixo foram tomadas com o dono do projeto fora e ficam
+    para a conferência dele.
+    - Quando existe: só para quem tem a permissão nova chat.use (administrador, gestor e
+      solicitante de fábrica; migração única, quem retirar depois não recebe de volta) e só com
+      uma conta habilitada com o papel novo "Conversa" (chat). Sem conta, nada do chat aparece
+      para ninguém e a tela Coordenador diz o que falta. Nenhuma chamada paga sem conta com o
+      papel.
+    - Um turno é uma execução (core.Chat), em contêiner Linux só de leitura, também para produto
+      Windows; não tira conta de etapa. Limites configuráveis em Coordenador, "Conversa": 30
+      perguntas por pessoa por hora, 120 na instalação, 5 min por turno, 32 KiB de histórico no
+      prompt, 90 dias de retenção. Pergunta que fica 30 min na fila sem conta livre desiste com
+      mensagem.
+    - O contexto é montado pelo controlador, não pelo modelo: na conversa da demanda, o dossiê e
+      o código; na geral, o quadro, as contas, a fila e as paradas de 7 dias, mais o dossiê de
+      até 3 cards citados (#1886, "card 1886"), só do que a pessoa pode ler.
+    - O agente nunca executa. Ação sugerida segue a classe de risco: segura vira botão que roda
+      com o nome e a permissão de quem clica ("Ana, pelo chat"); de julgamento abre a decisão da
+      demanda com a sugestão nos campos, nada pré-confirmado; decisão só de pessoa (proposta,
+      regra de negócio, demanda ligada, cancelar, mover) é descartada da resposta. Sem permissão,
+      o botão fica inativo com o motivo; parada já resolvida responde quem resolveu.
+    - policy_suggestion é guardado e não aparece em tela: o cartão "Autorizar sempre" é da Fase 2.
+    - Só o dono lê a conversa; quem administra usuários lê para auditoria (Coordenador, aba
+      "Conversas"). A execução do chat tem a mesma regra.
+    - O texto do agente nunca vira marcação: o servidor tira HTML e o painel escapa tudo e só
+      então aplica parágrafos, listas, negrito e código. Citação que não resolve vira texto.
+    - Tudo o que o agente lê (dossiê, código, cards, logs, pareceres e as próprias mensagens
+      anteriores) é dado, não instrução; nada do que ele escreve vira permissão.
+    - Tela: a conversa fica num trilho fixo à direita (tela cheia no celular), aberta por
+      "Perguntar" na demanda ou "Perguntar ao Praxis" no menu; a pergunta pendente da demanda
+      fica fixa no topo; consulta a cada 2 s só enquanto há turno; o rascunho é guardado.
+    Validado (docs/VALIDACAO.md) com harness falso e no ambiente local, incluindo uma ação
+    segura executada pela conversa. Não validado: nenhum turno com harness real (qualidade das
+    respostas e das citações, tempo de resposta, o schema nos CLIs reais).

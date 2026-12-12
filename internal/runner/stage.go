@@ -163,6 +163,10 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if r.Run.Stage != core.Coordination {
 		result.Report.Coordination = nil
 	}
+	// Nor is the answer of the chat: only a turn of a conversation gives one.
+	if r.Run.Stage != core.Chat {
+		result.Report.Chat = nil
+	}
 	if err = core.ValidateReport(r.Demand.Kind, r.Run.Stage, result.Report); err != nil || result.Report.Verdict != "passed" {
 		return result, err
 	}

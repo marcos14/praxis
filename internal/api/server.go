@@ -157,6 +157,17 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/coordination/decline", s.auth("", http.HandlerFunc(s.declineRecommendation)))
 	m.Handle("GET /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.coordinator)))
 	m.Handle("PUT /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.saveCoordinator)))
+	// The chat (chat.go): the conversations of a person with chat.use; an action of an answer asks
+	// the permission of the action itself, checked by the engine (Execute). The audit reads them all.
+	m.Handle("POST /api/v1/chat", s.auth(core.PermChat, http.HandlerFunc(s.openChat)))
+	m.Handle("GET /api/v1/chat", s.auth(core.PermChat, http.HandlerFunc(s.chats)))
+	m.Handle("GET /api/v1/chat/audit", s.auth(core.PermUsers, http.HandlerFunc(s.chatAudit)))
+	m.Handle("GET /api/v1/chat/audit/{id}", s.auth(core.PermUsers, http.HandlerFunc(s.chatAuditOne)))
+	m.Handle("GET /api/v1/chat/{id}", s.auth(core.PermChat, http.HandlerFunc(s.chat)))
+	m.Handle("POST /api/v1/chat/{id}/messages", s.auth(core.PermChat, http.HandlerFunc(s.ask)))
+	m.Handle("POST /api/v1/chat/{id}/cancel", s.auth(core.PermChat, http.HandlerFunc(s.cancelTurn)))
+	m.Handle("POST /api/v1/chat/{id}/retry", s.auth(core.PermChat, http.HandlerFunc(s.retryTurn)))
+	m.Handle("POST /api/v1/chat/{id}/actions/{msg}/{n}", s.auth("", http.HandlerFunc(s.chatAction)))
 	// Questions, owners, bells, availability and news (questions.go, news.go). Answering a
 	// question asks the permission of the action and a place in the product, checked by the engine.
 	m.Handle("GET /api/v1/questions", s.auth("", http.HandlerFunc(s.questions)))
@@ -860,7 +871,16 @@ func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActMoreCycles, Demand: r.PathValue("id"), N: in.Additional, Text: in.Text}, actor(r))
+	// Opened from an action of the chat, it goes by the way of the chat (chat.go).
+	a, done, ok := s.decisionActor(w, r, core.ActMoreCycles)
+	if !ok {
+		return
+	}
+	act := engine.Action{Kind: core.ActMoreCycles, Demand: r.PathValue("id"), N: in.Additional, Text: in.Text}
+	d, err := s.Engine.Execute(r.Context(), act, a)
+	if err == nil {
+		done(core.Decision(act.Kind, act.Demand, act.N, act.Text, nil))
+	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			problem(w, 404, errors.New("demanda não encontrada"))
@@ -929,7 +949,14 @@ func (s *Server) decidePreexisting(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActDecidePreexisting, Demand: r.PathValue("id"), Choices: in.Preexisting, Text: text}, actor(r))
+	a, done, ok := s.decisionActor(w, r, core.ActDecidePreexisting)
+	if !ok {
+		return
+	}
+	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActDecidePreexisting, Demand: r.PathValue("id"), Choices: in.Preexisting, Text: text}, a)
+	if err == nil {
+		done(core.Decision(core.ActDecidePreexisting, d.ID, 0, text, in.Preexisting))
+	}
 	proposalResult(w, d, err)
 }
 

@@ -18,6 +18,9 @@ const (
 	// PermCoresponsible lets a person be co-responsible for a product: called by the ladder of its
 	// questions after the owner and the backup (question.go). Following a product needs none.
 	PermCoresponsible = "products.coresponsible"
+	// PermChat lets a person talk to the chat of the coordinator (chat.go): ask about a demand or
+	// the board. Every action the chat suggests still asks for the permission of its own route.
+	PermChat = "chat.use"
 )
 
 // AdminRole is the factory role that always holds every permission, computed here and never
@@ -42,6 +45,7 @@ var Permissions = []Permission{
 	{PermScreen, "Assistir à tela", "Assiste à tela das VMs e do navegador dos testes em andamento."},
 	{PermSettings, "Limites de execução", "Altera quantas demandas e VMs rodam ao mesmo tempo e a reserva de recursos do servidor."},
 	{PermCoordinator, "Coordenador", "Liga e desliga o coordenador, define os tetos dele e vê as recomendações, a concordância e os problemas da plataforma."},
+	{PermChat, "Conversa com o Praxis", "Pergunta ao Praxis sobre uma demanda ou o quadro; as ações sugeridas na conversa pedem a permissão de cada uma."},
 	{PermCoresponsible, "Corresponsável de produto", "Torna-se corresponsável por um produto e passa a ser chamado nas perguntas dele depois do responsável e do substituto."},
 }
 

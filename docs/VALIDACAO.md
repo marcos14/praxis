@@ -1093,6 +1093,27 @@ tratado: as abas da demanda rolam para o lado, o cabeçalho do diálogo de decis
 altura e a trilha de etapas empilha.
 
 
+## Fase 3 do coordenador: conversa com o Praxis (2026-12-12, decisão 48)
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `node --check web/app.js` | ok |
+| `go vet` e `go test` no Windows: cmd/praxis, web, core, api, store, gitops, security, notify | ok |
+| `go vet` e `go test` em Linux (praxis-runner:local): engine, runner | ok (engine 47 s, runner 111 s) |
+| Contexto: conversa da demanda recebe o dossiê; a geral recebe o quadro; card citado é anexado, menos o que a pessoa não pode ler | ok, por teste |
+| Ações: sem permissão, botão inativo e 403; segura grava a autoria pelo chat e fecha a pergunta; de julgamento não executa pela rota (400); só de pessoa é descartada; parada resolvida responde 409 com quem resolveu | ok, por teste |
+| Limites por pessoa e da instalação, prazo, falha e cancelamento sem mudar a demanda, reinício sem turno preso, retenção, só o dono lê | ok, por teste |
+| Sem conta com o papel: API 503, o quadro não anuncia a conversa, nenhum botão no painel | ok, por teste e no ambiente local |
+| Ambiente local: ação segura executada pela conversa (evento "Ana, pelo chat aplicou os limites…"), segunda tentativa 409; pessoa sem permissão vê o motivo | ok |
+| Telas a 1280 × 720 e 390 × 844: conversa da demanda e geral, pergunta fixa, botões nos três estados, decisão aberta pela conversa, auditoria | conferidas por captura |
+
+Não validado: nenhum turno rodou com harness real, então a qualidade das respostas e das
+citações, o tempo de resposta e a aceitação do schema pelos CLIs não foram medidos. O estado "em
+andamento" foi escrito direto no banco do ambiente local. Os caminhos "credencial recusada" e
+"conta no limite" do chat seguem o molde da coordenação e não têm teste próprio. O teclado
+virtual do celular não foi exercitado.
+
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

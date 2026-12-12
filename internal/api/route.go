@@ -52,7 +52,14 @@ func (s *Server) guide(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
-	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActGuide, Demand: r.PathValue("id"), Text: in.Text}, actor(r))
+	a, done, ok := s.decisionActor(w, r, core.ActGuide)
+	if !ok {
+		return
+	}
+	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActGuide, Demand: r.PathValue("id"), Text: in.Text}, a)
+	if err == nil {
+		done(core.Decision(core.ActGuide, d.ID, 0, in.Text, nil))
+	}
 	decided(w, d, err)
 }
 

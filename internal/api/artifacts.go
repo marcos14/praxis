@@ -20,6 +20,9 @@ func (s *Server) artifacts(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.Get("run", r.PathValue("id"), &run); err != nil {
 		http.NotFound(w, r)
 		return
+	} else if !s.runReadable(r, run) {
+		http.NotFound(w, r)
+		return
 	}
 	root := filepath.Join(s.Engine.Root, "runs", run.ID, "output")
 	type artifact struct {
@@ -59,6 +62,9 @@ func (s *Server) artifacts(w http.ResponseWriter, r *http.Request) {
 func (s *Server) artifact(w http.ResponseWriter, r *http.Request) {
 	var run core.Run
 	if err := s.Store.Get("run", r.PathValue("id"), &run); err != nil {
+		http.NotFound(w, r)
+		return
+	} else if !s.runReadable(r, run) {
 		http.NotFound(w, r)
 		return
 	}

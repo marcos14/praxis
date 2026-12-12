@@ -189,3 +189,43 @@ func migrateEventActor(db *sql.DB) error {
 	}
 	return nil
 }
+
+// migrateChatPermission gives the permission of the chat (core.PermChat) once to the factory roles
+// that conduct and decide demands (manager, requester), in an installation that had them before
+// the permission existed. A marker document records that it ran: a person who later takes the
+// permission away from one of them is not overruled by the next start.
+func migrateChatPermission(db *sql.DB) error {
+	const kind, id = "migration", "chat_permission"
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM documents WHERE kind=? AND id=?", kind, id).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, role := range []string{"manager", "requester"} {
+		var raw string
+		err := tx.QueryRow("SELECT permissions FROM roles WHERE id=?", role).Scan(&raw)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var perms []string
+		json.Unmarshal([]byte(raw), &perms)
+		if core.Contains(perms, core.PermChat) {
+			continue
+		}
+		perms = core.KnownPermissions(append(perms, core.PermChat))
+		if _, err = tx.Exec("UPDATE roles SET permissions=? WHERE id=?", core.JSON(perms), role); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec("INSERT INTO documents(kind,id,body,created) VALUES(?,?,?,?)", kind, id, `{"done":true}`, core.Now()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

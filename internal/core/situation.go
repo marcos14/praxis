@@ -13,9 +13,9 @@ import "strings"
 // stage of a demand: it never enters AgentStages, and an account takes it only with this role.
 const Coordination Stage = "coordination"
 
-// IsRole reports whether s is a role an account may have: a stage of the demands or the
-// coordination.
-func IsRole(s Stage) bool { return IsStage(s) || s == Coordination }
+// IsRole reports whether s is a role an account may have: a stage of the demands, the
+// coordination or the chat (chat.go).
+func IsRole(s Stage) bool { return IsStage(s) || s == Coordination || s == Chat }
 
 type Situation string
 

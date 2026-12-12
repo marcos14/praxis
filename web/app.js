@@ -4,9 +4,9 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 // Internal stage identifiers do not change; only the names shown in the panel do. One name per
 // stage in the whole panel (stageLabel); the board columns keep names of their own.
 const stageNames = {analysis:'Análise',development:'Desenvolvimento',testing:'Testes',review:'Homologação',publish:'Pull request'};
-// The roles of an account: the stages and the coordination of the stops (decision 41), which no new
-// account takes unless marked.
-const roleNames = {...stageNames,coordination:'Coordenação'};
+// The roles of an account: the stages, the coordination of the stops (decision 41) and the answers
+// of the chat (phase 3 of the coordinator), the last two taken by no new account unless marked.
+const roleNames = {...stageNames,coordination:'Coordenação',chat:'Conversa'};
 const statusNames = {queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: regra de negócio',link_pending:'Aguardando decisão: demanda ligada',preexisting_pending:'Aguardando decisão: problema preexistente',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR aberto',closed:'Concluída sem PR',passed:'Aprovado',changes_requested:'Reprovado',blocked:'Bloqueado',interrupted:'Interrompida'};
 const icons = {
  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -261,7 +261,7 @@ function passwordForm(){
   formDialog('Trocar senha','Defina uma nova senha pessoal para entrar no Praxis 2.',passwordFields(),async fd=>{await changePassword(fd);toast('Senha alterada.');},'Trocar senha');
   bindPasswordFields(modal);
 }
-async function logout(){try{await request('/session',{method:'DELETE'})}catch{}state.user=null;loginView();}
+async function logout(){try{await request('/session',{method:'DELETE'})}catch{}state.user=null;chatHide();Object.assign(chat,{view:null,list:null,drafts:{},openFor:{},pendingRun:null});loginView();}
 function route(){
   const parts=hashParts();state.page=sideItems.some(([p])=>p===parts[0])?parts[0]:'sua-vez';
   if(pagePerms[state.page]&&!can(pagePerms[state.page])){state.page='sua-vez';parts.length=0;history.replaceState(null,'','#/sua-vez');}
@@ -277,13 +277,13 @@ async function refresh(){
     const parts=route(),onBoard=state.page==='board',onList=state.page==='demands'&&!parts[1],onYou=state.page==='sua-vez',onOverview=state.page==='overview',onUsers=state.page==='users',onKeys=state.page==='integrations',onTriage=state.page==='triage';
     // The board is the one source of whose move it is (cardOf) on every page. Off the board page a
     // board that does not load leaves the statuses without a family instead of failing the page.
-    const paths=['/products','/demands','/board',can('agents.manage')?'/agents':null,onUsers?'/users':null,onUsers||onKeys?'/roles':null,onKeys?'/tokens':null,onTriage?'/intakes':null,state.page==='coordenador'&&can('coordinator.manage')?'/coordinator':null,
+    const paths=['/products','/demands','/board',can('agents.manage')?'/agents':null,onUsers?'/users':null,onUsers||onKeys?'/roles':null,onKeys?'/tokens':null,onTriage?'/intakes':null,state.page==='coordenador'&&can('coordinator.manage')?'/coordinator':null,state.page==='coordenador'&&can('coordinator.manage')&&can('users.manage')?'/chat/audit':null,
       // The bells of the person and who answers for each product: on the products and on a demand.
       state.user.kind==='user'&&(state.page==='products'||(parts[0]==='demands'&&parts[1]))?'/me/subscriptions':null,state.page==='products'&&can('products.manage')?'/products/owners':null].filter(Boolean);
-    const values=Object.fromEntries(await Promise.all(paths.map(async p=>[p,p==='/board'&&!onBoard||p==='/me/subscriptions'||p==='/products/owners'?await request(p).catch(()=>null):await request(p)])));
+    const values=Object.fromEntries(await Promise.all(paths.map(async p=>[p,p==='/board'&&!onBoard||p==='/me/subscriptions'||p==='/products/owners'||p==='/chat/audit'?await request(p).catch(()=>null):await request(p)])));
     if(values['/me/subscriptions'])state.subs=values['/me/subscriptions'];
     if(values['/products/owners'])state.owners=values['/products/owners'];
-    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];state.board=values['/board'];if(onTriage)state.triage=values['/intakes'];state.coordinator=values['/coordinator']||null;
+    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];state.board=values['/board'];if(onTriage)state.triage=values['/intakes'];state.coordinator=values['/coordinator']||null;state.chatAudit=values['/chat/audit']||null;
     state.users=values['/users']||[];state.roles=values['/roles']||null;state.tokens=values['/tokens']||[];
     // A demand that does not load says so on its page, with a new attempt; the same page already on
     // screen stays as it was (the toast says what failed).
@@ -303,13 +303,14 @@ async function refresh(){
     else if(onOverview&&$('#overview-stats'))drawOverview();
     else if(!modal.open&&!ask.open){if(state.detail&&watch.id===state.detail.demand.id&&$('#content')){if(moreOpen())watch.stale=true;else renderKeeping();}else render();}
     watchDetail();
+    chatRoute();
   }catch(err){toast(err.message)}finally{refreshBusy=false;if(refreshAgain){refreshAgain=false;refresh();}}
 }
 // The shell is drawn once per sign-in: the menu stays (with the focus a keyboard put on it) and only
 // the main area is drawn again.
 function render(){
   const pageTitle=state.detail||state.detailError?'Detalhes da demanda':({'sua-vez':'Sua vez',overview:'Visão geral',board:'Quadro',triage:'Triagem',demands:'Demandas',team:'Equipe',resources:'Recursos',products:'Produtos',agents:'Agentes',coordenador:'Coordenador',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Sua vez');
-  if(!$('#side'))$('#app').innerHTML='<div class="shell"><nav class="px px-side side" id="side" aria-label="Principal"></nav><main class="main" id="main"></main></div>';
+  if(!$('#side'))$('#app').innerHTML='<div class="shell"><nav class="px px-side side" id="side" aria-label="Principal"></nav><main class="main" id="main"></main><aside class="chat-rail" id="chat-rail" aria-label="Conversa com o Praxis" hidden></aside></div>';
   drawSide();
   $('#main').innerHTML=`<header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content" id="content"></div>`;
   const allowed=p=>state.page===p&&can(pagePerms[p]);
@@ -333,9 +334,10 @@ function drawSide(){
   const user=u.kind==='user',items=[user&&['devices','Meus aparelhos'],user&&['availability','Disponibilidade'],user&&['password','Trocar senha'],['logout','Sair']].filter(Boolean);
   const html=`<div class="px-side__brand"><span class="px-side__mark">${icon('layers')}</span>Praxis 2</div><div class="side-links">${links}</div>`+
     `<div class="px-side__foot side-foot">${user?`<button type="button" class="px-side__link side-news" id="news-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="news-pop">${icon('bell')}Novidades<span class="px-side__dot" role="img" aria-label="Há novidades não lidas" data-news-dot hidden></span></button>`:''}`+
+    (chatOn()&&can('chat.use')?`<button type="button" class="px-side__link side-ask" data-chat-general aria-controls="chat-rail" aria-expanded="false">${icon('message')}<span>Perguntar ao Praxis</span></button>`:'')+
     `<div class="side-person"><button type="button" class="px-side__user" id="person-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="person-menu" title="${esc(u.email||u.name)}">${icon('user')}<span>${esc(u.name)}<small data-person-status>${esc(user?'':(u.role_name||u.role)+' · chave de acesso')}</small></span></button>`+
     `<div class="px-menu side-menu" id="person-menu" role="menu" aria-labelledby="person-btn" hidden>${items.map(([k,l])=>`<button type="button" class="px-menu__item" role="menuitem" tabindex="-1" data-person="${k}">${esc(l)}</button>`).join('')}</div></div></div>`;
-  if(nav.drawn!==html){nav.innerHTML=html;nav.drawn=html;bindPerson(nav);const nb=$('#news-btn',nav);if(nb)nb.onclick=()=>newsOpen();}
+  if(nav.drawn!==html){nav.innerHTML=html;nav.drawn=html;bindPerson(nav);const nb=$('#news-btn',nav);if(nb)nb.onclick=()=>newsOpen();const ca=$('[data-chat-general]',nav);if(ca)ca.onclick=()=>chat.open&&!chat.view?.demand?chatClose():chatOpenGeneral();chatLayout();}
   $$('[data-side]',nav).forEach(a=>{if(a.dataset.side===state.page)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
   const n=youCount(),badge=$('[data-badge]',nav);
   if(badge&&badge.textContent!==String(n||'')){badge.hidden=!n;badge.textContent=n||'';if(n)badge.setAttribute('aria-label',n+' esperando você');else badge.removeAttribute('aria-label');}
@@ -728,6 +730,23 @@ function responseHTML(r,table){
     (any?`<h3 class="px-overline coord-sub">Por degrau da escada</h3>${rows(r.by_step,'Degrau em que foi respondida')}<h3 class="px-overline coord-sub">Por pessoa</h3>${rows(r.by_person,'Pessoa')}<h3 class="px-overline coord-sub">Por produto</h3>${rows(r.by_product,'Produto')}`:
       pxNotice('Nenhuma pergunta respondida ainda. As perguntas existem nos produtos com responsável cadastrado (Produtos, Editar, Quem responde).'));
 }
+// Conversa (phase 3): the limits of the chat, folded like the other ceilings; without an account with
+// the role the summary says the chat is unavailable and the notice says what is missing.
+function chatSettingsHTML(v){
+  const c=v.chat||{},n=(label,name,min,max,hint)=>pxField(label,id=>`<input class="px-input" id="${id}" type="number" name="chat_${name}" min="${min}" max="${max}" value="${esc(c[name])}" required>`,hint);
+  return `<details class="px-more" data-more="coord-chat"><summary>${icon('chev')}${v.chat_ready?esc(`Conversa: até ${c.per_user} perguntas por pessoa e ${c.per_hour} na instalação por hora, ${c.minutes} min por resposta, guardada por ${c.retention_days} dias`):'Conversa indisponível: nenhuma conta tem o papel Conversa'}</summary><div class="px-stack coord-chat">`+
+    (v.chat_ready?'':pxNotice(esc(v.chat_missing),'alert'))+`<div class="coord-limits">`+
+    n('Perguntas por pessoa por hora','per_user',1,1000,'Passado o limite, o campo da conversa diz quando volta.')+
+    n('Perguntas por hora, em toda a instalação','per_hour',1,10000,'')+
+    n('Prazo de cada resposta (min)','minutes',1,30,'Passado o prazo, a pergunta termina com uma mensagem e pode ser feita de novo.')+
+    n('Histórico da conversa no pedido (KiB)','history_kib',1,256,'As mensagens mais antigas saem primeiro.')+
+    n('Guardar as conversas por (dias)','retention_days',1,3650,'Conversas sem movimento há mais tempo são apagadas, com as execuções delas.')+
+    `</div></div></details>`;
+}
+// Conversas (users.manage): who asked, when, about which demand, how many questions and actions
+// executed; the text opens read only.
+const chatAuditHTML=(a,table)=>`<p class="px-muted">Conversas com o Praxis guardadas nos últimos ${esc(a.retention_days)} dias. Só quem administra usuários vê esta lista; o texto abre só para leitura.</p>`+
+  (a.chats.length?table(['Última mensagem','Quem','Conversa','Demanda','Perguntas','Ações executadas',''],a.chats.map(c=>`<tr><td class="nowrap">${esc(date(c.updated_at))}</td><td>${esc(c.owner_name)}</td><th scope="row">${esc(c.title)}</th><td>${c.demand_id?`<a href="${esc(demandHref(c.demand_id))}">${c.demand_ref?'#'+esc(c.demand_ref)+' · ':''}${esc(c.demand)}</a>`:'Conversa geral'}</td><td>${esc(c.turns)}</td><td>${esc(c.actions)}</td><td><button type="button" class="px-btn px-btn--sm" data-chat-audit="${esc(c.id)}">Ler</button></td></tr>`).join('')):pxNotice('Nenhuma conversa guardada.'));
 function coordinatorView(){
   const v=state.coordinator;
   if(!v){$('#content').innerHTML=head('Coordenador','')+pxNotice('Não foi possível carregar o coordenador agora.','alert',' px-banner--fail');return;}
@@ -751,8 +770,10 @@ function coordinatorView(){
       `<div class="coord-limits">`+
       pxField('Avisos no aparelho por pessoa: no máximo 1 a cada (min)',id=>`<input class="px-input" id="${id}" type="number" name="push_every" min="2" max="240" value="${esc(v.push_every)}" required>`,'O que chegar nesse intervalo vem junto no aviso seguinte. Nada se perde.')+
       pxField('Resumo da manhã',id=>`<input class="px-input" id="${id}" type="time" name="push_morning" value="${esc(v.push_morning)}" required>`,'No fuso da instalação, uma vez por dia, para quem tem perguntas abertas e não está ausente.')+
-    `</div></div></details><div class="px-row"><p class="px-field__error" id="coord-error" role="alert"></p><button type="submit" class="px-btn px-btn--primary">Salvar</button></div></form>`;
-  const tabs=`<div class="px px-tabs" id="coord-tabs" role="tablist" aria-label="O que o coordenador fez">${coordTabs.map(([k,n])=>`<button type="button" class="px-tab" role="tab" id="coord-tab-${k}" data-tab="${k}" aria-controls="coord-panel-${k}" aria-selected="${k===coordTab}" tabindex="${k===coordTab?0:-1}">${esc(n)}<span class="px-tab__count">${esc(k==='response'?(v.response?.by_step||[]).reduce((n,r)=>n+r.answered,0):(v[k]||[]).length)}</span></button>`).join('')}</div>`;
+    `</div></div></details>`+chatSettingsHTML(v)+`<div class="px-row"><p class="px-field__error" id="coord-error" role="alert"></p><button type="submit" class="px-btn px-btn--primary">Salvar</button></div></form>`;
+  const audit=state.chatAudit&&(v.chat_ready||state.chatAudit.chats.length)?state.chatAudit:null,tabList=audit?[...coordTabs,['chats','Conversas']]:coordTabs;
+  if(!tabList.some(([k])=>k===coordTab))coordTab='recent';
+  const tabs=`<div class="px px-tabs" id="coord-tabs" role="tablist" aria-label="O que o coordenador fez">${tabList.map(([k,n])=>`<button type="button" class="px-tab" role="tab" id="coord-tab-${k}" data-tab="${k}" aria-controls="coord-panel-${k}" aria-selected="${k===coordTab}" tabindex="${k===coordTab?0:-1}">${esc(n)}<span class="px-tab__count">${esc(k==='response'?(v.response?.by_step||[]).reduce((n,r)=>n+r.answered,0):k==='chats'?audit.chats.length:(v[k]||[]).length)}</span></button>`).join('')}</div>`;
   const panel=(k,html)=>`<section class="px detail-panel" role="tabpanel" id="coord-panel-${k}" aria-labelledby="coord-tab-${k}"${k===coordTab?'':' hidden'}>${html}</section>`;
   const demandLink=(id,title,ref)=>`<a href="${esc(demandHref(id))}">${ref?'#'+esc(ref)+' · ':''}${esc(title)}</a>`;
   const table=(cols,rows)=>`<div class="list-scroll"><table class="px-table"><thead><tr>${cols.map(c=>`<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -765,14 +786,15 @@ function coordinatorView(){
     pxNotice('Nenhum problema da plataforma apontado nos últimos 30 dias.');
   $('#content').innerHTML=`<div class="px">`+head('Coordenador','Analisa as paradas que esperam uma pessoa e recomenda o que fazer. Ele só recomenda: quem decide continua decidindo.')+
     pxPanel('coord-mode-panel','Modo','',`<span class="px-tag">${shadow?'Modo sombra':'Desligado'}</span>`,mode)+tabs+
-    panel('recent',recent)+panel('agreement',agreement)+panel('platform',platform)+panel('response',responseHTML(v.response,table))+`</div>`;
-  const nav=$('#coord-tabs'),show=(k,focus)=>{coordTab=k;$$('[role=tab]',nav).forEach(t=>{const on=t.dataset.tab===k;t.setAttribute('aria-selected',on);t.tabIndex=on?0:-1;if(on&&focus)t.focus();});coordTabs.forEach(([x])=>$('#coord-panel-'+x).hidden=x!==k);};
+    panel('recent',recent)+panel('agreement',agreement)+panel('platform',platform)+panel('response',responseHTML(v.response,table))+(audit?panel('chats',chatAuditHTML(audit,table)):'')+`</div>`;
+  $$('[data-chat-audit]').forEach(b=>b.onclick=()=>chatAuditDialog(b.dataset.chatAudit));
+  const nav=$('#coord-tabs'),show=(k,focus)=>{coordTab=k;$$('[role=tab]',nav).forEach(t=>{const on=t.dataset.tab===k;t.setAttribute('aria-selected',on);t.tabIndex=on?0:-1;if(on&&focus)t.focus();});tabList.forEach(([x])=>$('#coord-panel-'+x).hidden=x!==k);};
   $$('[role=tab]',nav).forEach(t=>t.onclick=()=>show(t.dataset.tab));
   nav.onkeydown=e=>{const ts=$$('[role=tab]',nav),i=ts.indexOf(document.activeElement),to={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:ts.length-1}[e.key];if(i<0||to==null)return;e.preventDefault();show(ts[(to+ts.length)%ts.length].dataset.tab,true);};
   $('#coord-form').onsubmit=async e=>{
     e.preventDefault();const f=e.target,fd=new FormData(f),b=$('[type=submit]',f),err=$('#coord-error');err.textContent='';b.disabled=true;
     const ladder=ladderData(f);
-    try{const r=await send('/coordinator',{mode:fd.get('mode'),per_demand:Number(fd.get('per_demand')),per_hour:Number(fd.get('per_hour')),minutes:Number(fd.get('minutes')),...(ladder?{ladder}:{ladder_default:true}),push_every:Number(fd.get('push_every')),push_morning:String(fd.get('push_morning')||'')},'PUT');
+    try{const r=await send('/coordinator',{mode:fd.get('mode'),per_demand:Number(fd.get('per_demand')),per_hour:Number(fd.get('per_hour')),minutes:Number(fd.get('minutes')),...(ladder?{ladder}:{ladder_default:true}),push_every:Number(fd.get('push_every')),push_morning:String(fd.get('push_morning')||''),chat:{per_user:Number(fd.get('chat_per_user')),per_hour:Number(fd.get('chat_per_hour')),minutes:Number(fd.get('chat_minutes')),history_kib:Number(fd.get('chat_history_kib')),retention_days:Number(fd.get('chat_retention_days'))}},'PUT');
       toast(r.mode==='shadow'?'Coordenador em modo sombra.':'Coordenador desligado.');await refresh();}
     catch(x){err.textContent=x.message}finally{b.disabled=false}
   };
@@ -992,7 +1014,7 @@ function reasonHTML(d,step,runs){
 // Header of the page of a demand: the way back, number, product and kind, the whole title and the
 // menu of the actions that are not the next step.
 function demandHead(d,more){
-  return `<header class="px detail-head"><div class="px-row"><a href="${esc(listBack)}">Demandas</a><span class="px-muted" aria-hidden="true">/</span>${d.ref?`<span class="px-tag px-tag--strong">#${esc(d.ref)}</span>`:''}<span class="px-tag">${esc(d.product.name)}</span>${demandKinds[d.kind]?`<span class="px-tag">${icon(d.kind==='bug'?'edit':'plus')}${esc(demandKinds[d.kind])}</span>`:''}<span class="px-muted">Ciclo ${esc(d.iteration)} de ${esc(d.product.max_iterations)} · Recebida em ${esc(date(d.created_at))}</span><span class="detail-live" id="detail-live"></span></div>${moreMenu(more)}<h1 class="px-title detail-title">${esc(d.title)}</h1></header>`;
+  return `<header class="px detail-head"><div class="px-row"><a href="${esc(listBack)}">Demandas</a><span class="px-muted" aria-hidden="true">/</span>${d.ref?`<span class="px-tag px-tag--strong">#${esc(d.ref)}</span>`:''}<span class="px-tag">${esc(d.product.name)}</span>${demandKinds[d.kind]?`<span class="px-tag">${icon(d.kind==='bug'?'edit':'plus')}${esc(demandKinds[d.kind])}</span>`:''}<span class="px-muted">Ciclo ${esc(d.iteration)} de ${esc(d.product.max_iterations)} · Recebida em ${esc(date(d.created_at))}</span><span class="detail-live" id="detail-live"></span></div><div class="detail-head__acts">${chatOn()&&can('chat.use')?`<button type="button" class="px-btn" data-chat-ask aria-controls="chat-rail" aria-expanded="false">${icon('message')}Perguntar</button>`:''}${moreMenu(more)}</div><h1 class="px-title detail-title">${esc(d.title)}</h1></header>`;
 }
 // "Mais ações": every action of the card that is not the next step, with the permissions of the
 // card; cancelling, destructive, comes last (moreMenu puts it after the rest).
@@ -1152,6 +1174,9 @@ function detailView(){
   bindAttachments(d);
   $$('#content [data-activity]').forEach(b=>b.onclick=()=>openActivity(b.dataset.activity));
   $$('#content [data-open-run]').forEach(a=>a.onclick=e=>{e.preventDefault();openRun(d.id,a.dataset.openRun);});
+  const ca=$('[data-chat-ask]');if(ca)ca.onclick=()=>chat.open&&chat.view?.demand?.id===d.id?chatClose():chatOpenDemand(d.id);
+  if(chat.pendingRun?.id===d.id){const r=chat.pendingRun.run;chat.pendingRun=null;setTimeout(()=>openRun(d.id,r),0);}
+  chatLayout();
   mountActivity();
   fitClamps();
   watchNote();
@@ -1687,6 +1712,282 @@ function declineAdvice(v,d,done=refresh){
     async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/coordination/decline',{coordination_id:v.id,reason:fd.get('reason')||''});toast('Registrado: a recomendação não foi aplicada.');if(done!==refresh)setTimeout(done,0);},'Registrar');
   modal.addEventListener('close',()=>{if(back?.isConnected)back.focus({preventScroll:true});},{once:true});
 }
+// Conversa (Praxis 2 DS, Conversa; phase 3 of the coordinator): the Praxis answers questions about a
+// demand or the board in the side rail. It only reads: an action of an answer is a button that runs
+// with the permission of whoever clicks (safe), opens the decision with the suggestion carried
+// (judgment), or does not exist (a decision of a person only). It exists only when the board says so
+// (state.board.chat: an account with the role and the permission chat.use). Every phrase comes from
+// the server (api/chat.go); the panel only lays it out. A conversation tied to a demand opens in place
+// of its data and comes back when the person returns to it (openFor); the general one stays open
+// across pages. While a turn runs the panel asks again every 2 s, only for what came after the
+// question (?after=). Drafts live per conversation for the session of the page.
+const chat={open:false,view:null,list:null,listing:false,drafts:{},openFor:{},timer:0,sending:false,pendingRun:null,error:''};
+let chatDecision=null;
+const chatOn=()=>!!state.board?.chat;
+const chatNarrow=()=>matchMedia('(max-width:899px)').matches;
+const chatPath=(...p)=>'/chat'+p.map(x=>'/'+encodeURIComponent(x)).join('');
+// The reference that makes a decision opened from the chat recorded as "pelo chat" (api/chat.go,
+// decisionActor), only for the demand it was opened for.
+const chatQuery=d=>chatDecision&&chatDecision.demand===d.id?`?chat=${encodeURIComponent(chatDecision.chat)}&msg=${encodeURIComponent(chatDecision.msg)}&n=${encodeURIComponent(chatDecision.n)}`:'';
+async function chatOpenDemand(id){
+  chat.openFor[id]=true;
+  try{chatShow(await send('/chat',{demand_id:id}));}catch(err){chat.openFor[id]=false;toast(err.message);}
+}
+// The general conversation: the latest of the person, or a new one.
+async function chatOpenGeneral(fresh=false){
+  try{
+    const r=fresh?null:await request('/chat');if(r)chat.list=r.chats;
+    const g=r?.chats.find(c=>!c.demand_id);
+    const linked=chat.view?.demand?.id;if(linked)chat.openFor[linked]=false;
+    chatShow(g?await request(chatPath(g.id)):await send('/chat',{}));
+  }catch(err){toast(err.message)}
+}
+function chatShow(v){
+  const same=chat.open&&chat.view?.id===v.id;
+  chat.view=v;chat.open=true;chat.listing=false;chat.error='';
+  if(same)chatPatch();else chatDraw();
+  chatLayout();chatPoll();
+  if(!same)($('#chat-text')||$('#chat-rail .px-chat__head button'))?.focus({preventScroll:true});
+}
+// Closing gives the rail back to the data of the demand; hiding (another page) keeps the
+// conversation of the demand to open again when the person comes back to it.
+function chatClose(){
+  const id=chat.view?.demand?.id;if(id)chat.openFor[id]=false;
+  chatHide();
+  if(id)$('[data-chat-ask]')?.focus({preventScroll:true});
+}
+function chatHide(){chat.open=false;clearTimeout(chat.timer);chatLayout();}
+function chatRoute(){
+  if(!chatOn()){if(chat.open)chatHide();chatLayout();return;}
+  const p=hashParts(),here=p[0]==='demands'&&p[1]&&state.detail?.demand.id===p[1]?p[1]:'',linked=chat.view?.demand?.id||'';
+  if(chat.open&&linked&&linked!==here)chatHide();
+  if(here&&chat.openFor[here]&&!(chat.open&&linked===here))chatOpenDemand(here);
+  chatLayout();
+}
+function chatLayout(){
+  const shell=$('.shell'),rail=$('#chat-rail');if(!shell||!rail)return;
+  const on=chat.open&&chatOn()&&!!chat.view,here=on&&state.detail?.demand.id&&chat.view.demand?.id===state.detail.demand.id;
+  rail.hidden=!on;shell.classList.toggle('has-chat',on);shell.classList.toggle('chat-demand',!!here);
+  $$('[data-chat-ask]').forEach(b=>b.setAttribute('aria-expanded',String(!!here)));
+  $$('[data-chat-general]').forEach(b=>b.setAttribute('aria-expanded',String(on&&!chat.view.demand)));
+}
+function chatPoll(){clearTimeout(chat.timer);chat.timer=0;if(chat.open&&chat.view?.open)chat.timer=setTimeout(chatFetch,2000);}
+async function chatFetch(full=false){
+  const v=chat.view;if(!v)return;
+  const msgs=v.messages,at=msgs.findIndex(m=>m.role==='assistant'&&(m.status==='queued'||m.status==='running')),after=!full&&at>0?msgs[at-1].id:'';
+  try{
+    const r=await request(chatPath(v.id)+(after?'?after='+encodeURIComponent(after):''));
+    if(chat.view!==v)return;
+    if(after&&r.after===after)r.messages=msgs.slice(0,at).concat(r.messages);
+    chat.view=r;chatPatch();
+  }catch(err){if(chat.view===v){chat.error=err.message;chatPatch();}}
+  chatPoll();
+}
+const chatCite=c=>c.href?`<a class="px-cite" href="${esc(c.href)}"${c.run?` data-chat-run="${esc(c.run)}"`:''}>${esc(c.label)}</a>`:`<span class="px-mono">${esc(c.label)}</span>`;
+function chatActHTML(v,m,a,first){
+  const other=a.demand_id&&v.demand?.id!==a.demand_id?(a.demand_ref?'#'+a.demand_ref+' · ':'')+(a.demand_title||''):'';
+  const why=[other,a.done||a.reason||a.effect].filter(Boolean).join(': ');
+  const b=a.done?`<button type="button" class="px-btn px-btn--sm" disabled>${icon('check')}${esc(a.label)}</button>`:
+    a.enabled?`<button type="button" class="px-btn px-btn--sm${first?' px-btn--primary':''}" data-chat-act="${esc(m.id)}:${esc(a.n)}">${esc(a.label)}</button>`:
+    `<button type="button" class="px-btn px-btn--sm" disabled>${esc(a.label)}</button>`;
+  return `<div class="px-msg__actions">${b}</div>${why?`<p class="px-msg__why">${esc(why)}</p>`:''}`;
+}
+// Answer of the chat: the simple Markdown the prompt asks for (paragraphs, "- " lists, **strong**,
+// `code`), applied to text that is already escaped, so nothing the agent writes becomes markup.
+// Tool output stays folded as in pxProse. Nothing is cut.
+const chatInline=s=>esc(s).replace(/\*\*([^*\n]+)\*\*/g,"<strong>$1</strong>").replace(/`([^`\n]+)`/g,"<code class=\"px-mono\">$1</code>");
+function chatProse(text,key){
+  return logParts(text).map((p,j)=>{
+    if(p.log)return pxMore(`Ver a saída de ferramenta (${lineSize(p.text)})`,p.text,key+"-"+j);
+    const out=[];let para=[],items=[];
+    const flush=()=>{
+      if(para.length){out.push(`<p class="px-msg__text">${para.map(chatInline).join("\n")}</p>`);para=[];}
+      if(items.length){out.push(`<ul class="px-msg__list">${items.map(i=>`<li>${chatInline(i)}</li>`).join("")}</ul>`);items=[];}
+    };
+    for(const raw of p.text.split(/\r?\n/)){
+      const line=raw.replace(/^#{1,6}\s+/,"");
+      const li=/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line);
+      if(li){if(para.length)flush();items.push(li[1]);}
+      else if(!line.trim())flush();
+      else{if(items.length)flush();para.push(line);}
+    }
+    flush();
+    return out.join("");
+  }).join("");
+}
+function chatMsgHTML(v,m){
+  if(m.role==='user')return `<div class="px-msg px-msg--me"><p class="px-msg__text">${esc(m.text)}</p></div>`;
+  if(m.role==='system')return `<p class="px-chat__wait chat-system">${icon(/^Feito/.test(m.text)?'check':'info')}<span>${esc(m.text)}</span></p>`;
+  if(m.status==='queued'||m.status==='running')return `<p class="px-chat__wait" role="status">${icon('clock')}<span>${esc(m.wait)}</span></p>`;
+  if(m.status==='done'){
+    const first=(m.actions||[]).findIndex(a=>a.enabled&&!a.done);
+    return `<div class="px-msg"><p class="px-msg__who">${pxMark(true)}Praxis</p>${chatProse(m.answer||'','chat-'+m.id)}`+
+      (m.cites?.length?`<div class="px-msg__cites">${m.cites.map(chatCite).join('')}</div>`:'')+(m.actions||[]).map((a,k)=>chatActHTML(v,m,a,k===first)).join('')+'</div>';
+  }
+  return m.error?`<p class="px-chat__wait chat-system">${icon('info')}<span>${esc(m.error)}</span></p>`:'';
+}
+function chatLogHTML(v){
+  const d=v.demand;
+  const empty=!v.messages.length?`<div class="px-msg"><p class="px-msg__who">${pxMark(true)}Praxis</p><p class="px-msg__text">${esc(d?'Pergunte sobre esta demanda. O Praxis lê o histórico, as execuções e o código e diz de onde tirou cada coisa.':'Pergunte sobre o quadro: o que está parado, com quem e por quê. Para falar de uma demanda, cite o número dela, como #1886.')}</p>`+
+    (v.suggestions?.length&&v.mine?`<div class="px-msg__actions">${v.suggestions.map(s=>`<button type="button" class="px-btn px-btn--sm" data-chat-suggest="${esc(s)}">${esc(s)}</button>`).join('')}</div>`:'')+'</div>':'';
+  const retry=v.messages.some(m=>m.retry)?'<div class="px-msg__actions"><button type="button" class="px-btn px-btn--sm" data-chat="retry">Tentar de novo</button></div>':'';
+  return empty+v.messages.map(m=>chatMsgHTML(v,m)).join('')+retry;
+}
+const chatPinnedHTML=p=>p?`<div class="px-chat__pinned"><span class="px-status px-status--them">${icon('user')}${esc(p.phrase)}</span><p>${esc(p.summary||p.situation)}</p>${p.can_answer?'<button type="button" class="px-btn px-btn--sm" data-chat="decide">Abrir a decisão</button>':''}</div>`:'';
+// The compose area: the field, or a neutral notice in its place when the limit of the hour was
+// reached (it says when it comes back). An account busy or paused keeps the field: the question
+// waits in the queue and the line of the turn says so.
+function chatComposeHTML(v){
+  if(!v.mine)return '';
+  if(v.limit)return `<div class="px-chat__compose">${pxNotice(esc(v.limit),'clock')}</div>`;
+  return `<div class="px-chat__compose"><div data-chat-note></div><label class="px-field"><span class="px-field__label">Sua pergunta</span><textarea class="px-textarea" id="chat-text" rows="2" placeholder="${esc(v.demand?'Ex.: é o mesmo bloqueio de antes?':'Ex.: quantas demandas pararam por tempo nesta semana?')}"></textarea></label>`+
+    `<p class="px-field__error" data-chat-error role="alert"></p><div class="px-chat__send"><p class="px-chat__hint">O Praxis só lê. Mudanças são botões e usam a sua permissão.</p><button type="button" class="px-btn px-btn--sm px-btn--quiet" data-chat="cancel">Cancelar pergunta</button><button type="button" class="px-btn px-btn--primary" data-chat="send">Enviar</button></div></div>`;
+}
+function chatListHTML(){
+  const list=chat.list||[];
+  return `<div class="px-chat__log chat-list" role="region" aria-label="Suas conversas"><p class="px-overline">Suas conversas</p>`+
+    (list.length?`<ul class="chat-list__items">${list.map(c=>`<li><button type="button" class="chat-list__item" data-chat-open="${esc(c.id)}" data-chat-demand="${esc(c.demand_id||'')}"><strong>${esc(c.title)}</strong><span>${esc(c.demand_id?(c.demand_ref?'#'+c.demand_ref+' · ':'')+(c.demand||''):'Conversa geral')} · ${esc(c.when)} · ${esc(count(c.turns,'pergunta','perguntas'))}</span></button></li>`).join('')}</ul>`:'<p class="px-muted">Nenhuma conversa ainda.</p>')+
+    '<div class="px-msg__actions"><button type="button" class="px-btn px-btn--sm" data-chat="new">Nova conversa geral</button></div></div>';
+}
+function chatDraw(){
+  const rail=$('#chat-rail'),v=chat.view;if(!rail||!v)return;
+  const d=v.demand,sub=d?[d.ref?'#'+d.ref:'',d.product].filter(Boolean).join(' · '):'Sobre o quadro e todas as demandas';
+  rail.innerHTML=`<section class="px px-chat" aria-labelledby="chat-title"><header class="px-chat__head"><button type="button" class="px-btn px-btn--sm px-btn--quiet chat-back" data-chat="close">${icon('back')}Voltar</button>${pxMark()}<h2 class="px-chat__title" id="chat-title">${esc(d?'Perguntar sobre a demanda':'Perguntar ao Praxis')}<span>${esc(sub)}</span></h2>`+
+    (d?'':`<button type="button" class="px-icon-btn" data-chat="list" aria-label="Suas conversas" aria-expanded="false">${icon('list')}</button>`)+
+    `<button type="button" class="px-icon-btn chat-x" data-chat="close" aria-label="${esc(d?'Fechar a conversa e voltar aos dados da demanda':'Fechar a conversa')}">${icon('close')}</button></header>`+
+    `<div data-chat-pinned></div><div class="px-chat__log" role="log" aria-label="Mensagens" data-chat-log></div><div data-chat-compose></div></section>`;
+  rail.drawn={};
+  chatBind(rail);chatPatch(true);
+}
+// Patches what changed, keeping the field (and what is typed in it), the focus and the place in
+// the log; a log at its end stays at its end.
+function chatPatch(scroll=false){
+  const rail=$('#chat-rail'),v=chat.view;if(!rail||!v||!rail.drawn)return;
+  const set=(key,el,html)=>{if(el&&rail.drawn[key]!==html){el.innerHTML=html;rail.drawn[key]=html;return true;}return false;};
+  set('pinned',$('[data-chat-pinned]',rail),chatPinnedHTML(v.pinned));
+  const log=$('[data-chat-log]',rail);
+  log.hidden=chat.listing;
+  let listEl=$('.chat-list',rail);
+  if(chat.listing){if(!listEl){log.insertAdjacentHTML('afterend',chatListHTML());}else listEl.outerHTML=chatListHTML();}else listEl?.remove();
+  $('[data-chat="list"]',rail)?.setAttribute('aria-expanded',String(chat.listing));
+  const end=log.scrollHeight-log.scrollTop-log.clientHeight<40;
+  if(set('log',log,chatLogHTML(v))&&(end||scroll))log.scrollTop=log.scrollHeight;
+  const composeEl=$('[data-chat-compose]',rail);
+  composeEl.hidden=chat.listing;
+  if(set('compose',composeEl,chatComposeHTML(v))){
+    const t=$('#chat-text',rail);if(t){t.value=chat.drafts[v.id]||'';chatBindText(t);}
+  }
+  const note=$('[data-chat-note]',rail);
+  if(note)set('note',note,!v.free_now&&!v.open?`<p class="px-chat__wait">${icon('clock')}<span>Nenhuma conta livre agora: o que você perguntar espera na fila e o Praxis responde assim que uma ficar livre.</span></p>`:'');
+  const send=$('[data-chat="send"]',rail),cancel=$('[data-chat="cancel"]',rail),hint=$('.px-chat__hint',rail),err=$('[data-chat-error]',rail);
+  if(send){send.disabled=v.open||chat.sending;cancel.hidden=!v.open;hint.hidden=v.open;}
+  if(err)err.textContent=chat.error;
+}
+function chatBindText(t){
+  t.oninput=()=>{chat.drafts[chat.view.id]=t.value;};
+  t.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();chatSend();}};
+}
+function chatBind(rail){
+  rail.onclick=async e=>{
+    const b=e.target.closest('button,a');if(!b||!rail.contains(b))return;
+    if(b.dataset.chatSuggest)return chatSend(b.dataset.chatSuggest);
+    if(b.dataset.chatAct)return chatAct(b);
+    if(b.dataset.chatOpen!==undefined)return chatPick(b.dataset.chatOpen,b.dataset.chatDemand);
+    if(b.matches('a.px-cite'))return chatCiteClick(e,b);
+    const what=b.dataset.chat;if(!what)return;
+    if(what==='close')return chatClose();
+    if(what==='send')return chatSend();
+    if(what==='decide')return chatDecide();
+    if(what==='list'){chat.listing=!chat.listing;if(chat.listing)try{chat.list=(await request('/chat')).chats}catch(err){toast(err.message)}chatPatch();return;}
+    if(what==='new')return chatOpenGeneral(true);
+    if(what==='cancel'||what==='retry'){
+      b.disabled=true;
+      try{chat.view=await send(chatPath(chat.view.id,what),{});chat.error='';chatPatch(true);chatPoll();}catch(err){toast(err.message);chatFetch(true);}finally{b.disabled=false}
+    }
+  };
+  rail.onkeydown=e=>{if(e.key==='Escape'&&chatNarrow()){e.preventDefault();chatClose();}};
+}
+async function chatSend(text){
+  const v=chat.view,t=$('#chat-text');if(!v||v.open||chat.sending)return;
+  text=String(text??t?.value??'').trim();if(!text){t?.focus();return;}
+  chat.sending=true;chat.error='';chatPatch();
+  try{
+    const r=await send(chatPath(v.id,'messages'),{text});
+    chat.drafts[v.id]='';if(t)t.value='';
+    chat.view=r;chatPatch(true);chatPoll();
+  }catch(err){chat.error=err.message;try{chat.view=await request(chatPath(v.id));}catch{}}
+  finally{chat.sending=false;chatPatch();}
+}
+// The pinned question leads to the decision of the demand: on its page, the block in Agora (or the
+// next step, which says what to do); elsewhere, the page. On a phone the conversation, over the
+// whole screen, closes first.
+function chatDecide(){
+  const id=chat.view?.demand?.id;if(!id)return;
+  if(chatNarrow())chatClose();
+  if(state.detail?.demand.id!==id){location.hash=demandHref(id);return;}
+  goTab(id,'agora');const f=$('#decision')||$('#next-step');if(f){scrollUnder(f);f.focus({preventScroll:true});}
+}
+// A citation of a run opens it in Execuções of its demand; on another page, once that page is drawn.
+function chatCiteClick(e,a){
+  if(chatNarrow())chatHide();
+  const run=a.dataset.chatRun;if(!run)return;
+  e.preventDefault();
+  const id=(/^#\/demands\/([^/?]+)/.exec(a.getAttribute('href'))||[])[1];if(!id)return;
+  if(state.detail?.demand.id===id)return openRun(id,run);
+  chat.pendingRun={id,run};location.hash=demandHref(id,'execucoes');
+}
+async function chatPick(id,demand){
+  if(demand){chat.listing=false;chat.openFor[demand]=true;if(state.detail?.demand.id===demand)return chatOpenDemand(demand);location.hash=demandHref(demand);return;}
+  try{chatShow(await request(chatPath(id)));}catch(err){toast(err.message)}
+}
+// An action of an answer: a safe one runs here with the permission of the person, and the result
+// enters the conversation; one of judgment opens the decision of the demand with the suggestion in
+// its fields and its options tagged, nothing confirmed.
+async function chatAct(b){
+  const v=chat.view,[msg,n]=b.dataset.chatAct.split(':'),m=v.messages.find(x=>x.id===msg),a=m?.actions?.find(x=>String(x.n)===n);if(!a)return;
+  if(a.risk==='judgment')return chatJudge(v,m,a);
+  b.disabled=true;
+  try{const r=await send(chatPath(v.id,'actions',msg,n),{});chat.view=r.chat;chatPatch(true);await refresh();}
+  catch(err){toast(err.message);chatFetch(true);}
+}
+async function chatJudge(v,m,a){
+  const act=a.action==='more_cycles'?'cycles':a.action;
+  let data=state.detail?.demand.id===a.demand_id?state.detail:null;
+  try{if(!data)data=await request('/demands/'+encodeURIComponent(a.demand_id));}catch(err){toast(err.message);return;}
+  const o=decisionFor(act,data.demand,data.runs);
+  if(!o){toast('A demanda não espera mais esta decisão.');chatFetch(true);return;}
+  chatDecision={chat:v.id,msg:m.id,n:a.n,demand:a.demand_id};
+  o.done=async()=>{await chatFetch(true);await refresh();};
+  const form=decisionDialog(o);
+  modal.addEventListener('close',()=>{chatDecision=null;},{once:true});
+  chatSuggest(form,a);
+}
+// The suggestion of the chat in the decision: the text and the number of cycles in the fields, the
+// recommended option of each problem tagged; the person reviews and confirms.
+function chatSuggest(form,a){
+  if(!form)return;
+  const t=$('[name=text]',form);if(t&&a.text)t.value=a.text;
+  const n=$('[name=additional]',form);if(n&&a.cycles)n.value=a.cycles;
+  (a.choices||[]).forEach((c,k)=>{
+    const label=$(`input[name="pre${k}"][value="${CSS.escape(c)}"]`,form)?.closest('.px-option')?.querySelector('.px-option__label');
+    if(label&&!$('.px-tag',label))label.insertAdjacentHTML('beforeend',' <span class="px-tag">Recomendada pelo Praxis</span>');
+  });
+  ($('.px-dialog__split>.px-stack:last-child',form)||$('.px-dialog__body',form))?.insertAdjacentHTML('afterbegin',pxNotice('Sugestão do Praxis na conversa, já nos campos. Revise e confirme: a decisão fica registrada com o seu nome, pelo chat.','message'));
+  form.dispatchEvent(new Event('input',{bubbles:true}));
+}
+// The text of a conversation for the audit (users.manage): read only, nothing clickable but the
+// citations.
+async function chatAuditDialog(id){
+  let v;try{v=await request('/chat/audit/'+encodeURIComponent(id));}catch(err){toast(err.message);return;}
+  const back=document.activeElement;
+  modal.className='px px-dialog';
+  modal.innerHTML=`<header class="px-dialog__head"><div class="px-dialog__heading"><h2 class="px-dialog__title" id="modal-title">${esc(v.title)}</h2><p class="px-dialog__sub">${esc(v.owner_name)}${v.demand?' · '+esc((v.demand.ref?'#'+v.demand.ref+' · ':'')+v.demand.title):' · Conversa geral'}</p></div><button type="button" class="px-icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></header>`+
+    `<div class="px-dialog__body"><div class="px-chat__log chat-audit" role="log" aria-label="Mensagens">${v.messages.length?v.messages.map(m=>chatMsgHTML(v,m)).join(''):'<p class="px-muted">Conversa sem perguntas.</p>'}</div></div>`;
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  $$('a.px-cite',modal).forEach(a=>a.addEventListener('click',()=>modal.close()));
+  modal.addEventListener('close',()=>{modal.className='';if(back?.isConnected)back.focus();},{once:true});
+  modal.showModal();
+}
 // How long the demand has waited, from waiting_since of its card (api/board.go).
 const waitText=ms=>{const m=Math.max(1,Math.floor(ms/60000)),h=Math.floor(m/60),days=Math.floor(h/24);return days>=2?days+' dias':h?h+' h':m+' min';};
 // Pieces of a decision dialog. label and then are HTML: the caller escapes what came from people.
@@ -2102,7 +2403,7 @@ function preDecision(d,runs){
       {body:`<div class="px-stack"><p class="px-overline">${found}</p>${items.map((it,k)=>preCard(d,it,k,n,true)).join('')}${preObservation()}</div>`}),
     ready:f=>preLeft(f,n)===0,left:f=>preLeft(f,n),
     note:f=>{const left=preLeft(f,n);return left?(n>1?`Falta decidir ${left} de ${n} problemas.`:'Escolha o que fazer com o problema.'):'Depois de confirmar: '+preGo(d,items.some((_,k)=>$(`input[name=pre${k}]:checked`,f).value==='resolve'));},
-    save:async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/preexisting',{preexisting:preRead(d,fd),text:fd.get('text')});toast('Decisão registrada.');}};
+    save:async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/preexisting'+chatQuery(d),{preexisting:preRead(d,fd),text:fd.get('text')});toast('Decisão registrada.');}};
 }
 // Linked demand (decision 31, phase 5): the change the analysis declared in another product, the
 // human decision on it (create the linked demand, or go on without it with a text) and the other
@@ -2419,7 +2720,7 @@ function agentForm(a={}){
   formDialog(a.id?'Configurar agente':'Cadastrar agente','Cada cadastro representa uma conta independente do seu time.',
     field('Nome da conta','name',a.name,'Ex.: Claude · Conta 2')+
     '<div class="form-grid">'+select('Harness','harness',[['claude','Claude Code'],['codex','Codex']],a.harness||'claude')+field('Modelo (opcional)','model',a.model,'Padrão do harness')+'</div>'+
-    '<label class="field"><span>Funções disponíveis</span></label><div class="role-checks">'+Object.keys(roleNames).filter(s=>s!=='publish').map(s=>`<label class="checkbox-label"><input type="checkbox" name="role" value="${s}" ${(a.roles?a.roles.includes(s):s!=='coordination')?'checked':''}>${roleNames[s]}</label>`).join('')+'</div>'+
+    '<label class="field"><span>Funções disponíveis</span></label><div class="role-checks">'+Object.keys(roleNames).filter(s=>s!=='publish').map(s=>`<label class="checkbox-label"><input type="checkbox" name="role" value="${s}" ${(a.roles?a.roles.includes(s):s!=='coordination'&&s!=='chat')?'checked':''}>${roleNames[s]}</label>`).join('')+'</div>'+
     '<p class="form-hint">Coordenação: a conta lê as paradas das demandas e recomenda o que fazer, sem mudar nada. Só trabalha com o coordenador ligado (tela Coordenador).</p>'+
     '<div class="form-section"><h3>Autenticação da conta</h3></div><div id="auth-fields"></div>'+
     `<label class="checkbox-label"><input type="checkbox" name="enabled" ${a.enabled!==false?'checked':''}>Agente ativo</label>`,
@@ -2911,7 +3212,7 @@ function cyclesDecision(d,runs){
     button:'Permitir e retomar',
     note:f=>{const n=Number($('[name=additional]',f).value);if(!Number.isInteger(n)||n<1||n>10)return 'Informe de 1 a 10 ciclos a mais.';
       return `Depois de confirmar: a demanda volta ao desenvolvimento no ciclo ${it+1} de ${it+n>max||d.cycle_limit?it+n:max}${d.feedback?.length?', com os achados pendentes':''}.`;},
-    save:async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/cycles',{additional:Number(fd.get('additional')),text:fd.get('text')||''});toast('Ciclos adicionais permitidos.');}};
+    save:async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/cycles'+chatQuery(d),{additional:Number(fd.get('additional')),text:fd.get('text')||''});toast('Ciclos adicionais permitidos.');}};
 }
 // Guide and resume (decision 33): the text goes to every stage from now on and to the PR; the
 // demand goes back to the queue at the stage where it stopped. To direct a running demand,
@@ -2922,7 +3223,7 @@ function guideDecision(d,runs){
     choice:pxField('Orientação para o agente',id=>`<textarea class="px-textarea" id="${id}" name="text" required placeholder="Ex.: a impressora física não existe na VM; aceite como evidência o PDF gerado pelo Microsoft Print to PDF. A impressão física será conferida pelo time antes do merge."></textarea>`,'A orientação é uma decisão sua e fica registrada com o seu nome. Se ela aceitar outra forma de comprovação ou dispensar uma verificação, quem faz o merge vê isso no PR.'),
     button:'Orientar e retomar',
     note:()=>`Depois de confirmar: a demanda volta para a fila na etapa de ${stage}, com a sua orientação, que vale para esta e para as próximas etapas e vai no texto do PR.`,
-    save:async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/guide',{text:fd.get('text')});toast('Orientação registrada; demanda retomada.');}};
+    save:async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/guide'+chatQuery(d),{text:fd.get('text')});toast('Orientação registrada; demanda retomada.');}};
 }
 // Move the card (decision 33): testing runs testing and review; review runs only the review; done
 // closes. A moved demand never opens a PR: its branch is pushed when it has commits.
