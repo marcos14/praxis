@@ -20,11 +20,13 @@ let page;
     await page.getByRole('button',{name:'Entrar com chave de acesso'}).click();
     await page.getByLabel('Chave de acesso',{exact:true}).fill(token);
     await page.getByRole('button',{name:'Entrar no espaço de trabalho'}).click();
-    await page.getByRole('heading',{name:'Seu time de agentes, em movimento.'}).waitFor();
+    // Entering lands on Sua vez, the home page; with no demand yet nothing waits for a person.
+    await page.getByRole('heading',{level:1,name:'Nada depende de você agora'}).waitFor();
     return api('/products');
   })();
   const id=slug=>products.find(p=>p.slug===slug).id;
-  const dialog=page.locator('dialog');
+  // The modal of forms; a confirmation opens over it in #ask.
+  const dialog=page.locator('#modal');
   const menu=page.locator('.mention-menu:not([hidden])');
   const options=()=>menu.getByRole('option').allInnerTexts();
   const activeOption=()=>menu.locator('[aria-selected=true] strong').innerText();
@@ -122,10 +124,13 @@ let page;
   assert.deepEqual((d.mentions||[]).map(m=>m.slug).sort(),['api','chat','erp']);
   await shot('fontes-demanda-backlog');
 
-  // Edit in the Backlog: the card's action, the autocomplete in the edit form, a refused mention.
+  // Edit in the Backlog: the board card opens the page, whose "Mais ações" edits; the autocomplete
+  // in the edit form, a refused mention.
   await page.getByRole('link',{name:'Quadro',exact:true}).click();
-  await page.locator(`[data-card="${backlog}"]`).click();
-  await page.getByRole('button',{name:'Editar pedido'}).click();
+  await page.locator(`[data-card="${backlog}"] [data-card-open]`).click();
+  await page.waitForURL('**/#/demands/'+backlog);
+  await page.getByRole('button',{name:'Mais ações',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Editar pedido',exact:true}).click();
   const editDescription=description;
   assert.match(await previewRow('chat').innerText(),/mencionada no pedido/);
   await editDescription.fill('');
@@ -146,13 +151,14 @@ let page;
   d=(await api('/demands/'+backlog)).demand;
   assert.deepEqual((d.mentions||[]).map(m=>m.slug).sort(),['api','erp']);
   assert.equal(d.title,'Somar com @erp');
-  await page.locator('#card-dialog').waitFor();
-  await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
+  await page.locator('#tab-pedido').click();
+  await page.locator('#request-panel').getByText('Regra em @api').waitFor();
 
   // A demand that leaves the Backlog without mentions: it receives only @erp; a human includes
-  // @api on the demand page and @chat from the card.
-  await page.getByRole('link',{name:'Demandas',exact:true}).click();
+  // @api in the sources panel of the page and @chat from "Mais ações". The page of a demand has a
+  // second link "Demandas" (back to the list): the one of the menu.
+  await page.locator('nav').getByRole('link',{name:'Demandas',exact:true}).click();
   await page.getByRole('button',{name:'Nova demanda',exact:true}).first().click();
   await page.getByLabel('Tipo da demanda',{exact:true}).selectOption('bug');
   await page.getByLabel('ID interno',{exact:true}).fill('F-2');
@@ -174,15 +180,17 @@ let page;
   };
   d=await settled(['erp']);
   assert.deepEqual(d.sources.map(s=>s.slug),['erp']);
-  await page.goto(base+'/#/demands/'+flowing);
+  await page.goto(base+'/#/demands/'+flowing+'/pedido');
   await page.reload();
   const panel=page.locator('#sources-panel');
   await panel.waitFor();
   await panel.getByText('Quando pedidas, não entregues').waitFor();
   assert.match(await panel.innerText(),/main @ [0-9a-f]{12}/);
   await shot('fontes-pagina-antes');
-  page.once('dialog',x=>{assert.match(x.message(),/Incluir a fonte @api/);x.accept()});
   await panel.locator('li',{hasText:'Backend de API'}).getByRole('button',{name:'Incluir'}).click();
+  const ask=page.locator('#ask');
+  await ask.getByRole('heading',{name:/^Incluir a fonte @api/}).waitFor();
+  await ask.getByRole('button',{name:'Incluir fonte',exact:true}).click();
   await page.locator('#toast').getByText('Fonte incluída.').waitFor();
   await page.locator('#sources-panel li',{hasText:'Backend de API'}).getByText(/Incluída por/).waitFor();
   d=await settled(['api','erp']);
@@ -191,19 +199,22 @@ let page;
   await shot('fontes-pagina-incluida');
 
   await page.getByRole('link',{name:'Quadro',exact:true}).click();
-  await page.locator(`[data-card="${flowing}"]`).click();
-  await page.getByRole('button',{name:'Incluir fonte'}).click();
+  await page.locator(`[data-card="${flowing}"] [data-card-open]`).click();
+  await page.waitForURL('**/#/demands/'+flowing);
+  await page.getByRole('button',{name:'Mais ações',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Incluir fonte',exact:true}).click();
   const choice=page.getByLabel('Fonte',{exact:true});
   assert.deepEqual(await choice.locator('option').allInnerTexts(),['@chat · Chat de atendimento']);
   await page.getByRole('button',{name:'Incluir fonte'}).click();
-  await page.locator('#modal-form').waitFor({state:'detached'});
+  await page.locator('#modal').waitFor({state:'hidden'});
   await page.locator('#toast').getByText('Fonte incluída.').waitFor();
   d=await settled(['api','chat','erp']);
   const events=(await api('/demands/'+flowing)).events.filter(e=>e.kind==='source_included');
   assert.equal(events.length,2);
-  await page.locator('#card-dialog').getByText(/Incluída por/).first().waitFor();
-  await wraps('#card-dialog');
-  await shot('fontes-card');
+  await page.locator('#tab-pedido').click();
+  await page.locator('#sources-panel li',{hasText:'Chat de atendimento'}).getByText(/Incluída por/).waitFor();
+  await wraps('#sources-panel');
+  await shot('fontes-mais-acoes');
 
   // Phase 4: a source of compilation in the product form. The use shows the path, forces
   // "always", and a path of the platform is refused with the reason; the card of the product, the
@@ -260,6 +271,7 @@ let page;
   assert.deepEqual([frozenBuild.use,frozenBuild.path],['build','../outro-comum']);
   const testing=(await api('/demands/'+compiled)).runs.find(r=>r.stage==='testing');
   assert.ok(testing.checks.every(c=>c.passed),'gates of the demand with a source of compilation');
+  await page.goto(base+'/#/demands/'+compiled+'/pedido');
   await page.reload();
   const buildPanel=page.locator('#sources-panel');
   await buildPanel.locator('li',{hasText:'Outro sistema'}).getByText('Compilação em ../outro-comum: também nas verificações automáticas').waitFor();
@@ -269,7 +281,7 @@ let page;
 
   assert.deepEqual(errors,[]);
   await browser.close();
-  console.log('PASS: autocompletar do @ (setas, Enter, Tab, Esc, mouse), prévia, menção recusada na criação e na edição, edição no Backlog, inclusão de fonte na página da demanda e no card, fonte de compilação no cadastro, no card do produto, na prévia e na página da demanda.');
+  console.log('PASS: autocompletar do @ (setas, Enter, Tab, Esc, mouse), prévia, menção recusada na criação e na edição, edição no Backlog, inclusão de fonte no painel da página e em "Mais ações" (o card do quadro abre a página), fonte de compilação no cadastro, no card do produto, na prévia e na página da demanda.');
 })().catch(async e=>{
   console.error(e.stack);
   if(page&&process.env.TELAS)await page.screenshot({path:process.env.TELAS+'/falha.png',fullPage:true}).catch(()=>{});

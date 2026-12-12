@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"github.com/marcos14/praxis/internal/core"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -12,6 +15,7 @@ type testServer = *httptest.Server
 
 type boardResponse struct {
 	Columns []core.BoardColumn    `json:"columns"`
+	Lanes   []core.BoardLane      `json:"lanes"`
 	Cards   []boardCard           `json:"cards"`
 	Agents  map[string]boardAgent `json:"agents"`
 }
@@ -72,7 +76,7 @@ func TestCreateOnHoldEditInBacklogAndRelease(t *testing.T) {
 	}
 	b := getBoard(t, ts, "viewer")
 	c := card(b, d.ID)
-	if c.Column != "backlog" || !c.Paused || !c.Priority || !core.Contains(c.Actions, "edit") || !core.Contains(c.Actions, "retry") || core.Contains(c.Actions, "pause") {
+	if c.Column != "backlog" || c.Lane != "analysis" || c.Group != "queued" || c.Ref == "" || c.Ref != d.Ref || !c.Paused || !c.Priority || !core.Contains(c.Actions, "edit") || !core.Contains(c.Actions, "retry") || core.Contains(c.Actions, "pause") {
 		t.Fatalf("%+v", c)
 	}
 	if len(b.Columns) != len(core.BoardColumns) || b.Columns[0].ID != "backlog" || b.Columns[8].ID != "done" {
@@ -236,5 +240,106 @@ func TestBoardFlagsDemandsThatNeedAHuman(t *testing.T) {
 	}
 	if b.Agents["a1"].Name != "Conta 1" {
 		t.Fatal(b.Agents)
+	}
+	// Waiting with no account that can take it stopped; a PR is delivered; a cancelled one waits on nobody.
+	for id, want := range map[string]string{"no-agent": "fail", "publish": "fail", "done": "done", "cancelled": "idle"} {
+		if c := card(b, id); c.Family != want {
+			t.Fatalf("%s: family %q, want %q", id, c.Family, want)
+		}
+	}
+	// The lanes come with the board and each card says its lane (core.Lane): a failed publication is
+	// in Pull request although its column is the review; a cancelled demand is in none.
+	for id, want := range map[string]string{"no-agent": "analysis/queued", "publish": "publish/queued", "done": "publish/merge", "cancelled": "/"} {
+		if c := card(b, id); c.Lane+"/"+c.Group != want {
+			t.Fatalf("%s: lane %s/%s, want %s", id, c.Lane, c.Group, want)
+		}
+	}
+	if len(b.Lanes) != 5 || b.Lanes[0].ID != "analysis" || b.Lanes[4].Name != "Pull request" || len(b.Columns) != len(core.BoardColumns) {
+		t.Fatal(b.Lanes, b.Columns)
+	}
+}
+
+// Every status a demand can have and every attention of the board has a family (Praxis 2 DS):
+// without one, a demand would reach the screen with no answer to "whose move is it". The source
+// is read too, so that a status or an attention added to the code without a family fails here.
+func TestEveryStatusAndAttentionHasAFamily(t *testing.T) {
+	statuses := map[string]string{"queued": "idle", "waiting_agent": "idle", "paused": "idle", "cancelled": "idle", "closed": "idle", "running": "run",
+		"awaiting_approval": "you", "rule_blocked": "you", "link_pending": "you", "preexisting_pending": "you", "failed": "fail", "pr_open": "done"}
+	attentions := map[string]string{"awaiting_approval": "you", "rule_blocked": "you", "link_pending": "you", "preexisting_pending": "you", "impasse": "you",
+		"cycle_limit": "fail", "publish_failed": "fail", "failed": "fail", "no_agent": "fail", "product_disabled": "fail"}
+	for status, want := range statuses {
+		if got := family(status, nil); got != want {
+			t.Errorf("status %s: family %q, want %q", status, got, want)
+		}
+	}
+	for kind, want := range attentions {
+		// The attention decides, whatever the status under it.
+		for _, status := range []string{"waiting_agent", "failed", kind} {
+			if got := family(status, &boardAttention{Kind: kind}); got != want {
+				t.Errorf("attention %s on %s: family %q, want %q", kind, status, got, want)
+			}
+		}
+	}
+	if len(statusFamily) != len(statuses) || len(attentionFamily) != len(attentions) {
+		t.Errorf("families changed without this test: %v %v", statusFamily, attentionFamily)
+	}
+	if family("nao_existe", nil) != "" || family("queued", &boardAttention{Kind: "nao_existe"}) != "" {
+		t.Error("an unknown status or attention got a family")
+	}
+	// What the code says a demand can be: a constant documented as a status, and a literal assigned
+	// to or compared with the status of a demand (d.Status); the attentions the board builds.
+	read := func(dir string) string {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil || len(files) == 0 {
+			t.Fatal(dir, err)
+		}
+		var all strings.Builder
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") {
+				continue
+			}
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all.Write(b)
+		}
+		return all.String()
+	}
+	coreSrc, api := read("../core"), read(".")
+	consts := map[string]string{}
+	for _, m := range regexp.MustCompile(`const (\w+) = "([a-z_]+)"`).FindAllStringSubmatch(coreSrc, -1) {
+		consts[m[1]] = m[2]
+	}
+	seenStatuses, seenKinds := map[string]bool{}, map[string]bool{}
+	for _, m := range regexp.MustCompile(`// \w+ is the status of [^\n]*\n(?://[^\n]*\n)*const \w+ = "([a-z_]+)"`).FindAllStringSubmatch(coreSrc, -1) {
+		seenStatuses[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`\bd\.Status(?:, d\.\w+)* (?:=|==|!=) "([a-z_]+)"`).FindAllStringSubmatch(coreSrc+read("../engine")+api, -1) {
+		seenStatuses[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`boardAttention\{(?:"([a-z_]+)"|core\.(\w+))`).FindAllStringSubmatch(api, -1) {
+		if m[1] != "" {
+			seenKinds[m[1]] = true
+		} else {
+			seenKinds[consts[m[2]]] = true
+		}
+	}
+	for _, c := range []struct {
+		what string
+		want map[string]string
+		seen map[string]bool
+	}{{"status", statuses, seenStatuses}, {"attention", attentions, seenKinds}} {
+		for name := range c.seen {
+			if _, ok := c.want[name]; !ok {
+				t.Errorf("%s %q has no family", c.what, name)
+			}
+		}
+		// A reading that misses names would let anything pass: it must find each one this test knows.
+		for name := range c.want {
+			if !c.seen[name] {
+				t.Errorf("%s %s not found in the source: the reading of the source is out of date", c.what, name)
+			}
+		}
 	}
 }

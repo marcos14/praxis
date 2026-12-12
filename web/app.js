@@ -1,9 +1,10 @@
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-// Internal stage identifiers do not change; only the names shown in the panel do.
-const stageNames = {analysis:'Análise de produto',development:'Desenvolvimento',testing:'Testes independentes',review:'Homologação',publish:'Pull request'};
-const statusNames = {queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: regra de negócio',link_pending:'Aguardando decisão: demanda ligada',preexisting_pending:'Aguardando decisão: problema preexistente',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR disponível',closed:'Concluída sem PR',passed:'Aprovado',changes_requested:'Correções solicitadas',blocked:'Bloqueado',interrupted:'Interrompido'};
+// Internal stage identifiers do not change; only the names shown in the panel do. One name per
+// stage in the whole panel (stageLabel); the board columns keep names of their own.
+const stageNames = {analysis:'Análise',development:'Desenvolvimento',testing:'Testes',review:'Homologação',publish:'Pull request'};
+const statusNames = {queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: regra de negócio',link_pending:'Aguardando decisão: demanda ligada',preexisting_pending:'Aguardando decisão: problema preexistente',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR aberto',closed:'Concluída sem PR',passed:'Aprovado',changes_requested:'Reprovado',blocked:'Bloqueado',interrupted:'Interrompida'};
 const icons = {
  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
  layers:'<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
@@ -39,22 +40,52 @@ icons.monitor='<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8
 icons.book='<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5v-15Z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19M9 7h6"/>';
 icons.image='<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>';
 icons.user='<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>';
+icons.chev='<path d="M9.5 6l6 6-6 6"/>';
+icons.down='<path d="M6 9.5l6 6 6-6"/>';
+icons.inbox='<path d="M4 13l2.5-7h11L20 13v5.5H4V13Z"/><path d="M4 13h4.5l1 2h5l1-2H20"/>';
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.file}</svg>`;
-const badge = status => `<span class="badge ${esc(status)}">${esc(statusNames[status] || status)}</span>`;
 // Kind of demand, required at creation; demands created before the field have none.
 const demandKinds = {bug:'Correção (bug)',improvement:'Melhoria'};
-const kindTag = kind => demandKinds[kind] ? `<span class="tag kind-${esc(kind)}">${icon(kind==='bug'?'edit':'plus')}${esc(demandKinds[kind])}</span>` : '';
+// Whose move it is (Praxis 2 DS, Situacao): five families, always icon and word. The family of a
+// demand comes from its card in GET /board (api/board.go, family), which every refresh loads: the
+// panel never derives it. "Em espera" says which wait it is; the other families name themselves.
+const familyNames={you:['user','Sua vez'],run:['bot','Em execução'],fail:['alert','Parada'],done:['branch','PR aberto']};
+const idleIcons={paused:'pause',cancelled:'close',closed:'check'};
+// Result of a run, in the same families: [family, icon, label].
+const runResults={running:['run','bot','Em execução'],passed:['done','check','Aprovado'],changes_requested:['fail','back','Reprovado'],blocked:['fail','alert','Bloqueado'],failed:['fail','alert','Falhou'],interrupted:['idle','pause','Interrompida']};
+// Card of a demand in the board loaded last; null while the board has not loaded (or failed).
+const boardIndex=new WeakMap();
+function cardOf(id){const b=state.board;if(!b)return null;let m=boardIndex.get(b);if(!m)boardIndex.set(b,m=new Map(b.cards.map(c=>[c.id,c])));return m.get(id)||null;}
+// The stage a demand is in for a person: the lane the server derived (core.Lane), which the board,
+// the list and the page then agree on; without it (no board yet, demand outside the flow), its stage.
+const stageOf=(d,c=cardOf(d.id))=>c?.lane||c?.stage||d.stage;
+// {family,icon,label,reason} of a demand from its card; reason is the short phrase of what is
+// missing, shown beside the pill and never in it. Without a card the status keeps its name and
+// gets no family.
+function situation(c,status){
+  const f=c?.family,st=c?.status||status;
+  if(familyNames[f])return {family:f,icon:familyNames[f][0],label:familyNames[f][1],reason:attentionNames[c.attention?.kind]||''};
+  return {family:f==='idle'?f:'',icon:f==='idle'?idleIcons[st]||'clock':'info',label:statusNames[st]||st||'',reason:''};
+}
+const runSituation=status=>{const r=runResults[status];return r?{family:r[0],icon:r[1],label:r[2]}:{family:'',icon:'info',label:statusNames[status]||status||''};};
+// The pill carries px itself: screens not yet migrated get the font and the icon size of the DS
+// without the scope reaching the rest of them. "Sua vez" is the only solid one.
+const statusPill=s=>`<span class="px px-status${s.family&&s.family!=='idle'?' px-status--'+s.family:''}">${icon(s.icon)}${esc(s.label)}</span>`;
+const demandPill=(id,status)=>statusPill(situation(cardOf(id),status));
+const runPill=status=>statusPill(runSituation(status));
 const date = v => v ? new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
 const safeURL = v => {try{const u=new URL(v);return ['https:','http:'].includes(u.protocol)?u.href:'#'}catch{return '#'}};
-let state = {user:null,products:[],agents:[],demands:[],users:[],roles:null,tokens:[],page:'overview',detail:null,search:'',status:'',product:'',board:null,boardSearch:'',boardProduct:'',boardCancelled:false,triage:null,triageProduct:'',triageDecided:false};
+let state = {user:null,products:[],agents:[],demands:[],users:[],roles:null,tokens:[],page:'sua-vez',detail:null,detailError:null,list:{tab:'sua-vez',q:'',product:'',page:1},board:null,boardSearch:'',boardProduct:'',boardClosed:false,triage:null,triageProduct:'',triageDecided:false};
 let refreshBusy = false, refreshAgain = false;
 const modal = $('#modal');
+// The confirmation of an action (confirmDialog), stacked over the modal when one is open.
+const ask = $('#ask');
 // Page of a demand: no periodic redraw. A stream (GET /demands/{id}/stream, Server-Sent Events)
 // says when the demand changed; only then the page reads it again and redraws, keeping the
 // scroll and what was open. Without the stream the page stays still and offers "Atualizar agora".
 const watch = {id:null,es:null,key:'',live:false,off:false,busy:false,again:false,stale:false,timer:0};
 // The hash points to the demand that is loaded: the stream, not the timer, keeps it current.
-const watching = () => {const p=location.hash.replace(/^#\/?/,'').split('/');return p[0]==='demands'&&!!p[1]&&state.detail?.demand.id===p[1];};
+const watching = () => {const p=hashParts();return p[0]==='demands'&&!!p[1]&&state.detail?.demand.id===p[1];};
 function watchStop(){watch.es?.close();watch.es=null;clearTimeout(watch.timer);watch.timer=0;watch.live=false;}
 function watchNote(){
   const el=$('#detail-live');if(!el)return;
@@ -87,6 +118,8 @@ function watchDetail(){
     watch.timer=setTimeout(async()=>{watch.timer=0;await syncDetail();watchDetail();},15000);
   };
 }
+// What the page of a demand shows: the demand and the situation of its card.
+const detailKey=data=>{const c=cardOf(data.demand.id);return JSON.stringify(data)+(c?'|'+c.family+'|'+(c.attention?.kind||''):'');};
 async function syncDetail(){
   const id=watch.id;if(!id||!state.user)return;
   if(watch.busy){watch.again=true;return;}
@@ -94,31 +127,57 @@ async function syncDetail(){
   try{
     do{
       watch.again=false;
-      const data=await request('/demands/'+encodeURIComponent(id)),key=JSON.stringify(data);
+      // The card of the demand comes along: the page shows whose move it is from it (cardOf).
+      const [data,board]=await Promise.all([request('/demands/'+encodeURIComponent(id)),request('/board').catch(()=>null)]);
+      if(board){state.board=board;drawSide();}
       if(watch.id!==id||state.detail?.demand.id!==id)return;
+      const key=detailKey(data);
       if(key!==watch.key){state.detail=data;watch.key=key;watch.stale=true;}
     }while(watch.again);
     redrawDetail();
   }catch{}finally{watch.busy=false}
 }
-// An open detail (evidence of a run, output of an activity) is found again by run and title.
+// An open detail (evidence of a run, output of an activity) is found again by run and title; a
+// folded output (pxMore), by run and its place, since several share a title.
 function detailsKey(el){
-  const act=el.closest('li[data-key]');
-  return act?`a|${el.closest('[data-live]')?.dataset.live}|${act.dataset.key}`:`r|${el.closest('[data-run-id]')?.dataset.runId||''}|${($('summary',el)?.textContent||'').replace(/\s*[(:].*$/,'')}`;
+  const act=el.closest('li[data-key]'),run=el.closest('[data-run-id]')?.dataset.runId||'';
+  return act?`a|${el.closest('[data-live]')?.dataset.live}|${act.dataset.key}`:el.dataset.more?`m|${run}|${el.dataset.more}`:`r|${run}|${($('summary',el)?.textContent||'').replace(/\s*[(:].*$/,'')}`;
 }
 // Redraws the page of the demand with what changed, leaving the reader where they were. With a
-// dialog open the redraw waits for it to close.
+// dialog open (a confirmation included) the redraw waits for it to close.
 function redrawDetail(){
-  if(watch.stale&&!modal.open&&state.user&&!state.user.must_change&&watching()&&$('#content'))renderKeeping();
+  if(watch.stale&&!modal.open&&!ask.open&&!moreOpen()&&state.user&&!state.user.must_change&&watching()&&$('#content'))renderKeeping();
 }
+// The control that had the focus, found again after a redraw by its id, its name in its form (an
+// option of a decision) or its first data-* key.
+function focusKey(el){
+  if(!el||!$('#content')?.contains(el))return '';
+  if(el.id)return '#'+CSS.escape(el.id);
+  if(el.name&&el.form?.id)return `#${CSS.escape(el.form.id)} [name="${CSS.escape(el.name)}"]`+(['radio','checkbox'].includes(el.type)?`[value="${CSS.escape(el.value)}"]`:'');
+  const a=[...el.attributes].find(x=>x.name.startsWith('data-'));
+  return a?`${el.localName}[${a.name}="${CSS.escape(a.value)}"]`:'';
+}
+// A redraw keeps what was open and what was closed (the latest run opens by default), and the
+// decision being made on the page: while it asks the same thing (data-sig), the form on screen,
+// with what was marked, typed and attached, takes the place of the one just drawn.
 function renderKeeping(){
   watch.stale=false;
-  const x=scrollX,y=scrollY,open=new Set($$('#content details[open]').map(detailsKey));
+  const x=scrollX,y=scrollY,open=new Map($$('#content details').map(el=>[detailsKey(el),el.open])),was=document.activeElement,focus=focusKey(was),had=$('#content')?.contains(was);
+  const kept=$('#decision');
   render();
-  $$('#content details').forEach(el=>{if(open.has(detailsKey(el)))el.open=true});
+  const fresh=$('#decision');
+  if(kept&&fresh&&fresh.dataset.sig===kept.dataset.sig){fresh.replaceWith(kept);kept.dispatchEvent(new Event('change'));}
+  $$('#content details').forEach(el=>{const k=detailsKey(el);if(open.has(k))el.open=open.get(k)});
+  fitClamps();
   scrollTo(x,y);
+  // A redraw does not take the focus away: the same control gets it back; when the action it
+  // offered is gone (the state changed), the next step does, which says what changed.
+  // A control of the decision kept on screen is the same element: it gets the focus back as it is
+  // (its submit button has no key, and a redraw that waited for a confirmation finds it there).
+  if(had)(was.isConnected&&$('#content').contains(was)?was:$(focus||'#next-step')||$('#next-step'))?.focus({preventScroll:true});
 }
 modal.addEventListener('close',()=>setTimeout(redrawDetail,0));
+ask.addEventListener('close',()=>setTimeout(redrawDetail,0));
 document.addEventListener('visibilitychange',()=>{if(state.user)watchDetail();});
 async function request(path, options = {}) {
   const res = await fetch('/api/v1'+path, {credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...options.headers}});
@@ -126,7 +185,7 @@ async function request(path, options = {}) {
   if (!res.ok) {
     if(res.status===401 && path!=='/session'){state.user=null;loginView();}
     // A temporary password must be changed first: the server refuses everything else.
-    else if(res.status===403 && data.error==='troque a senha para continuar' && state.user){state.user.must_change=true;if(modal.open)modal.close();if(!$('#password-form'))passwordView();}
+    else if(res.status===403 && data.error==='troque a senha para continuar' && state.user){state.user.must_change=true;if(ask.open)ask.close();if(modal.open)modal.close();if(!$('#password-form'))passwordView();}
     throw new Error(data.error || 'Não foi possível concluir a ação.');
   }
   return data;
@@ -139,14 +198,20 @@ async function upload(path, data, method='POST'){
   if(!res.ok){if(res.status===401){state.user=null;loginView();}throw new Error(out.error||'Não foi possível enviar o anexo.');}
   return out;
 }
-function toast(text){$('#toast').textContent=text;$('#toast').classList.add('show');setTimeout(()=>$('#toast').classList.remove('show'),4500);}
+// toasts counts the toasts shown, so a step can tell whether an action said something (youNext).
+let toasts=0;
+function toast(text){toasts++;$('#toast').textContent=text;$('#toast').classList.add('show');setTimeout(()=>$('#toast').classList.remove('show'),4500);}
 // What the panel offers follows the permissions of the identity (GET /me); the server checks each route again.
 const can = perm => !!state.user?.permissions?.includes(perm);
-// Pages that need a permission; without it, the hash falls back to the overview.
+// Pages that need a permission; without it, the hash falls back to "Sua vez", the home page.
 // A triage is a run without a demand: its name stays out of stageNames, which lists the stages of a demand.
 const stageLabel = s => stageNames[s]||(s==='triage'?'Triagem de card':s||'');
 const pagePerms = {products:'products.manage',agents:'agents.manage',integrations:'integrations.manage',users:'users.manage'};
 function brand(){return `<div class="brand"><span class="brandmark">${icon('layers')}</span><span>Praxis 2</span></div>`;}
+// The menu (Praxis 2 DS, MenuLateral): [page, icon, name, group] in its fixed order. An item shows only
+// to whom may open its page (pagePerms), Triagem only when a product triages cards or it is the page
+// open; a group without items shows no label. An address of no page of these opens "Sua vez".
+const sideItems=[['sua-vez','inbox','Sua vez',''],['board','columns','Quadro',''],['demands','list','Demandas',''],['triage','layers','Triagem',''],['overview','grid','Visão geral','Operação'],['team','team','Equipe','Operação'],['resources','gauge','Recursos','Operação'],['products','box','Produtos','Configuração'],['agents','bot','Agentes','Configuração'],['integrations','plug','Integrações','Configuração'],['users','user','Usuários','Configuração']];
 const loginStory=()=>`<section class="login-story">${brand()}<h1>Uma demanda.<br>Um time inteiro<br>trabalhando nela.</h1><p>Da ideia ao código validado, com agentes independentes em cada etapa.</p><div class="login-steps"><span>Analisar</span><span>Desenvolver</span><span>Testar</span><span>Homologar</span></div></section>`;
 // People enter with e-mail and password; access keys (integrations, first use) are the other way in.
 let loginMode='password';
@@ -185,8 +250,8 @@ function passwordForm(){
 }
 async function logout(){try{await request('/session',{method:'DELETE'})}catch{}state.user=null;loginView();}
 function route(){
-  const parts=location.hash.replace(/^#\/?/,'').split('/');state.page=parts[0]||'overview';
-  if(pagePerms[state.page]&&!can(pagePerms[state.page])){state.page='overview';parts.length=0;history.replaceState(null,'','#/overview');}
+  const parts=hashParts();state.page=sideItems.some(([p])=>p===parts[0])?parts[0]:'sua-vez';
+  if(pagePerms[state.page]&&!can(pagePerms[state.page])){state.page='sua-vez';parts.length=0;history.replaceState(null,'','#/sua-vez');}
   return parts;
 }
 async function refresh(){
@@ -196,55 +261,236 @@ async function refresh(){
   if(state.user.must_change){watchStop();if(!$('#password-form'))passwordView();return;}
   refreshBusy=true;
   try{
-    const parts=route(),onBoard=state.page==='board',onUsers=state.page==='users',onKeys=state.page==='integrations',onTriage=state.page==='triage';
-    const paths=['/products','/demands',onBoard?'/board':null,can('agents.manage')?'/agents':null,onUsers?'/users':null,onUsers||onKeys?'/roles':null,onKeys?'/tokens':null,onTriage?'/intakes':null].filter(Boolean);
-    const values=Object.fromEntries(await Promise.all(paths.map(async p=>[p,await request(p)])));
-    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];if(onBoard)state.board=values['/board'];if(onTriage)state.triage=values['/intakes'];
+    const parts=route(),onBoard=state.page==='board',onList=state.page==='demands'&&!parts[1],onYou=state.page==='sua-vez',onOverview=state.page==='overview',onUsers=state.page==='users',onKeys=state.page==='integrations',onTriage=state.page==='triage';
+    // The board is the one source of whose move it is (cardOf) on every page. Off the board page a
+    // board that does not load leaves the statuses without a family instead of failing the page.
+    const paths=['/products','/demands','/board',can('agents.manage')?'/agents':null,onUsers?'/users':null,onUsers||onKeys?'/roles':null,onKeys?'/tokens':null,onTriage?'/intakes':null].filter(Boolean);
+    const values=Object.fromEntries(await Promise.all(paths.map(async p=>[p,p==='/board'&&!onBoard?await request(p).catch(()=>null):await request(p)])));
+    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];state.board=values['/board'];if(onTriage)state.triage=values['/intakes'];
     state.users=values['/users']||[];state.roles=values['/roles']||null;state.tokens=values['/tokens']||[];
-    state.detail=parts[0]==='demands'&&parts[1]?await request('/demands/'+encodeURIComponent(parts[1])):null;
-    watch.key=state.detail?JSON.stringify(state.detail):'';watch.stale=!!state.detail&&modal.open;
-    // The board is patched in place (scroll and focus survive); the page of the demand already on
-    // screen keeps the scroll and what was open (after an action on it); other pages re-render.
-    if(onBoard&&$('#board-cols'))drawBoard();
-    else if(!modal.open){if(state.detail&&watch.id===state.detail.demand.id&&$('#content'))renderKeeping();else render();}
+    // A demand that does not load says so on its page, with a new attempt; the same page already on
+    // screen stays as it was (the toast says what failed).
+    state.detailError=null;
+    state.detail=parts[0]==='demands'&&parts[1]?await request('/demands/'+encodeURIComponent(parts[1])).catch(err=>{
+      if(!state.user||state.user.must_change||(state.detail?.demand.id===parts[1]&&$('#detail-tabs')))throw err;
+      state.detailError={id:parts[1],message:err.message};return null;
+    }):null;
+    watch.key=state.detail?detailKey(state.detail):'';watch.stale=!!state.detail&&(modal.open||ask.open);
+    // The board, the list, "Sua vez" and the overview are patched in place (page, scroll and focus
+    // survive); the page of the demand already on screen keeps the scroll and what was open (after an
+    // action on it); other pages re-render. The menu keeps its links and updates its count (drawSide).
+    drawSide();
+    if(onBoard&&$('#board-root'))drawBoard();
+    else if(onList&&$('#list-panel'))drawDemands();
+    else if(onYou&&$('#you-main'))drawYou();
+    else if(onOverview&&$('#overview-stats'))drawOverview();
+    else if(!modal.open&&!ask.open){if(state.detail&&watch.id===state.detail.demand.id&&$('#content')){if(moreOpen())watch.stale=true;else renderKeeping();}else render();}
     watchDetail();
   }catch(err){toast(err.message)}finally{refreshBusy=false;if(refreshAgain){refreshAgain=false;refresh();}}
 }
+// The shell is drawn once per sign-in: the menu stays (with the focus a keyboard put on it) and only
+// the main area is drawn again.
 function render(){
-  const pageTitle=state.detail?'Detalhes da demanda':({overview:'Visão geral',board:'Quadro',triage:'Triagem',demands:'Demandas',team:'Time',resources:'Recursos',products:'Produtos',agents:'Agentes',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Visão geral');
-  const links=[['overview','grid','Visão geral'],['board','columns','Quadro'],['triage','layers','Triagem'],['demands','list','Demandas'],['team','team','Time'],['resources','gauge','Recursos'],['products','box','Produtos'],['agents','bot','Agentes'],['integrations','plug','Integrações'],['users','user','Usuários']].filter(([p])=>(!pagePerms[p]||can(pagePerms[p]))&&(p!=='triage'||state.page==='triage'||state.products.some(triageOn)));
-  const u=state.user;
-  $('#app').innerHTML=`<div class="shell"><aside class="sidebar">${brand()}<div class="nav-label">Espaço de trabalho</div><nav>${links.map(([p,i,n])=>`<a class="nav-link ${state.page===p?'active':''}" href="#/${p}">${icon(i)}${n}</a>`).join('')}</nav><div class="side-bottom"><div class="side-note">${icon('shield')}<strong>Independência em cada etapa</strong>O aceite final continua com você, no pull request.</div><div class="user-panel"><span class="avatar">${esc(u.name.slice(0,2).toUpperCase())}</span><div class="user-info"><div class="user-name" title="${esc(u.email||u.name)}">${esc(u.name)}</div><div class="user-role">${esc(u.role_name||u.role)}${u.kind==='key'?' · chave de acesso':''}</div>${u.kind==='user'?'<button type="button" class="user-action" id="change-password">Trocar senha</button>':''}</div><button class="logout" id="logout" title="Sair" aria-label="Sair">${icon('logout')}</button></div></div></aside><main class="main"><header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content" id="content"></div></main></div>`;
-  $('#logout').onclick=logout;
-  if($('#change-password'))$('#change-password').onclick=passwordForm;
+  const pageTitle=state.detail||state.detailError?'Detalhes da demanda':({'sua-vez':'Sua vez',overview:'Visão geral',board:'Quadro',triage:'Triagem',demands:'Demandas',team:'Equipe',resources:'Recursos',products:'Produtos',agents:'Agentes',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Sua vez');
+  if(!$('#side'))$('#app').innerHTML='<div class="shell"><nav class="px px-side side" id="side" aria-label="Principal"></nav><main class="main" id="main"></main></div>';
+  drawSide();
+  $('#main').innerHTML=`<header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content" id="content"></div>`;
   const allowed=p=>state.page===p&&can(pagePerms[p]);
-  if(state.detail)detailView();else if(state.page==='board')boardView();else if(state.page==='triage')triageView();else if(state.page==='team')teamView();else if(state.page==='resources')resourcesView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else overviewView();
+  if(state.detail)detailView();else if(state.detailError)detailErrorView();else if(state.page==='board')boardView();else if(state.page==='triage')triageView();else if(state.page==='team')teamView();else if(state.page==='resources')resourcesView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else if(state.page==='overview')overviewView();else youView();
+}
+// The menu is drawn again only when its links change (permissions, triage, the user), so a link keeps
+// the focus across refreshes; the open page (aria-current; the page of a demand is under Demandas)
+// and the count of "Sua vez" are patched every time. The count is the band's (groupCount); with no
+// demand waiting the item shows none.
+const setText=(el,t)=>{if(el&&el.textContent!==String(t))el.textContent=t;};
+function drawSide(){
+  const nav=$('#side'),u=state.user;if(!nav||!u)return;
+  let group='';
+  const links=sideItems.filter(([p])=>(!pagePerms[p]||can(pagePerms[p]))&&(p!=='triage'||state.page==='triage'||state.products.some(triageOn))).map(([p,i,n,g])=>{
+    const label=g!==group?`<p class="px-side__label">${esc(g)}</p>`:'';group=g;
+    return label+`<a class="px-side__link" href="#/${p}" data-side="${p}">${icon(i)}${esc(n)}${p==='sua-vez'?'<span class="px-side__badge" data-badge hidden></span>':''}</a>`;
+  }).join('');
+  const html=`<div class="px-side__brand"><span class="px-side__mark">${icon('layers')}</span>Praxis 2</div><div class="side-links">${links}</div>`+
+    `<div class="user-panel side-user"><span class="avatar">${esc(u.name.slice(0,2).toUpperCase())}</span><div class="user-info"><div class="user-name" title="${esc(u.email||u.name)}">${esc(u.name)}</div><div class="user-role">${esc(u.role_name||u.role)}${u.kind==='key'?' · chave de acesso':''}</div>${u.kind==='user'?'<button type="button" class="user-action" id="change-password">Trocar senha</button>':''}</div><button type="button" class="logout" id="logout" title="Sair" aria-label="Sair">${icon('logout')}</button></div>`;
+  if(nav.drawn!==html){nav.innerHTML=html;nav.drawn=html;$('#logout',nav).onclick=logout;const p=$('#change-password',nav);if(p)p.onclick=passwordForm;}
+  $$('[data-side]',nav).forEach(a=>{if(a.dataset.side===state.page)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
+  const n=state.board?groupCount(state.board.cards).you:0,badge=$('[data-badge]',nav);
+  if(badge&&badge.textContent!==String(n||'')){badge.hidden=!n;badge.textContent=n||'';if(n)badge.setAttribute('aria-label',n+' esperando você');else badge.removeAttribute('aria-label');}
 }
 function head(title,subtitle,button=''){return `<div class="page-head"><div><h1>${title}</h1><p>${subtitle}</p></div>${button}</div>`;}
-function newDemandButton(){return can('demands.create')?`<button class="btn primary" data-new-demand>${icon('plus')}Nova demanda</button>`:'';}
+function newDemandButton(cls='btn primary'){return can('demands.create')?`<button class="${cls}" data-new-demand>${icon('plus')}Nova demanda</button>`:'';}
 function bindNew(){$$('[data-new-demand]').forEach(b=>b.onclick=()=>demandForm());$$('[data-import-cards]').forEach(b=>b.onclick=()=>cardImportForm(b.dataset.importCards));}
 // Cards of the board of a product can be imported (Azure DevOps with a credential): the summary
 // list says it in card_import; the full registration has the fields.
 const cardSupport=p=>p.enabled&&!p.reference_only&&(p.card_import??(p.provider==='azure'&&!!p.credential_id));
-function importCardsButton(){return can('demands.create')&&state.products.some(cardSupport)?`<button class="btn" data-import-cards="">${icon('layers')}Importar cards</button>`:'';}
-const demandButtons=()=>`<div class="head-actions">${importCardsButton()}${newDemandButton()}</div>`;
-function flow(){
-  return `<div class="hero-flow">${[['search','Análise'],['code','Código'],['shield','Testes'],['eye','Homologação']].map(([i,n],idx)=>`${idx?'<span class="flow-line"></span>':''}<div class="flow-node"><span class="flow-icon">${icon(i)}</span>${n}</div>`).join('')}</div>`;
+function importCardsButton(cls='btn'){return can('demands.create')&&state.products.some(cardSupport)?`<button class="${cls}" data-import-cards="">${icon('layers')}Importar cards</button>`:'';}
+const demandButtons=()=>`<div class="head-actions">${importCardsButton('px-btn')}${newDemandButton('px-btn px-btn--primary')}</div>`;
+// A group of the board as the overview and "Sua vez" link to it: the tab of the list that shows it
+// (listTabs), with its pill.
+const groupPill={you:['you','user'],running:['run','bot'],queued:['','clock'],merge:['done','branch']};
+function groupLink(g){
+  const t=listTabs.find(x=>x[1]===g);
+  return {href:listHref({tab:t[0],q:'',product:'',page:1}),pill:statusPill({family:groupPill[g][0],icon:groupPill[g][1],label:t[2]})};
 }
+// Overview (Praxis 2 DS, Visão geral): four numbers from the groups of the board (groupCount: the
+// count of the menu, the band and the tabs of the list), each a link to the list on its tab; under
+// them, the demands received last in the rows of the list, and the setup of the workspace. Patched
+// in place on every refresh (drawOverview), so a number keeps the focus.
+let overviewCache='';
 function overviewView(){
-  const total=state.demands.length,active=state.demands.filter(d=>['running','queued','waiting_agent'].includes(d.status)).length,ready=state.demands.filter(d=>d.status==='pr_open').length,attention=state.demands.filter(d=>d.status==='failed').length;
-  $('#content').innerHTML=head('Seu time de agentes, em movimento.','Acompanhe o caminho entre uma necessidade e uma entrega validada.',newDemandButton())+
-  `<section class="hero"><div><div class="eyebrow">Da intenção à entrega</div><h2>Você descreve o resultado. O time cuida da execução.</h2><p>Análise, desenvolvimento, testes e homologação independentes.<br>Uma branch por demanda. Seu aceite no pull request.</p></div>${flow()}</section><div class="stats">${[[total,'Demandas recebidas','list','Todo o espaço de trabalho'],[active,'Em andamento','clock','Na fila ou em execução'],[ready,'Prontas para seu aceite','branch','Pull requests disponíveis'],[attention,'Precisam de atenção','shield','Impedimentos de execução']].map(([n,t,i,note],idx)=>`<div class="stat ${idx===2?'ready':''}"><div class="stat-top">${t}${icon(i)}</div><div class="stat-number">${n}</div><div class="stat-note">${note}</div></div>`).join('')}</div><section class="panel"><div class="panel-head"><h2>Demandas recentes<span class="count">${total}</span></h2><a href="#/demands" class="small">Ver todas</a></div>${table(state.demands.slice(0,6))}</section><div class="two-col"><section class="panel"><div class="panel-head"><h2>Como sua demanda avança</h2></div><div class="panel-body"><div class="principle">${icon('list')}<div><strong>Um pedido claro, sem precisar falar código</strong><p>Descreva o problema, o comportamento esperado e o que define uma boa entrega.</p></div></div><div class="principle">${icon('shield')}<div><strong>Olhares independentes sobre a mesma entrega</strong><p>Quem testa recebe seu pedido e o código, sem as justificativas de quem desenvolveu.</p></div></div><div class="principle">${icon('branch')}<div><strong>Pronto para revisar, nunca integrado automaticamente</strong><p>O time abre o PR ou MR após as verificações. Você decide o merge no seu repositório.</p></div></div></div></section><section class="panel"><div class="panel-head"><h2>Seu espaço de trabalho</h2></div><div class="panel-body"><ul class="checklist"><li>${icon('box')}${state.products.length} produto(s) cadastrado(s)${can('products.manage')?'<a href="#/products">Configurar</a>':''}</li><li>${icon('bot')}${can('agents.manage')?state.agents.filter(a=>a.enabled).length+' agente(s) ativo(s)':'Time gerenciado pelo administrador'}${can('agents.manage')?'<a href="#/agents">Gerenciar</a>':''}</li><li>${icon('plug')}Demandas pela web e pela API${can('integrations.manage')?'<a href="#/integrations">Conectar</a>':''}</li>${can('users.manage')?`<li>${icon('user')}Usuários e papéis<a href="#/users">Gerenciar</a></li>`:''}</ul><p class="muted small">Cada produto mantém suas regras de execução, branches e verificações obrigatórias.</p></div></section></div>`;
-  bindNew();
+  const setup=`<ul class="checklist"><li>${icon('box')}${state.products.length} produto(s) cadastrado(s)${can('products.manage')?'<a href="#/products">Configurar</a>':''}</li><li>${icon('bot')}${can('agents.manage')?state.agents.filter(a=>a.enabled).length+' agente(s) ativo(s)':'Time gerenciado pelo administrador'}${can('agents.manage')?'<a href="#/agents">Gerenciar</a>':''}</li><li>${icon('plug')}Demandas pela web e pela API${can('integrations.manage')?'<a href="#/integrations">Conectar</a>':''}</li>${can('users.manage')?`<li>${icon('user')}Usuários e papéis<a href="#/users">Gerenciar</a></li>`:''}</ul>`;
+  $('#content').innerHTML=`<div class="px overview-page"><header class="list-head"><h1 class="px-display list-title">Visão geral</h1>${demandButtons()}</header><div id="overview-alert"></div>`+
+    `<div class="overview-stats" id="overview-stats">${['you','running','queued','merge'].map(g=>{const l=groupLink(g);return `<a class="px-panel overview-stat" href="${esc(l.href)}" data-stat="${g}">${l.pill}<span class="overview-stat__n" data-n></span><span class="overview-stat__note" data-note></span></a>`;}).join('')}</div>`+
+    `<section class="px-panel" aria-labelledby="recent-title"><header class="px-panel__head"><h2 class="px-panel__title" id="recent-title">Demandas recentes</h2><a class="px-btn px-btn--sm overview-all" href="${esc(listHref({tab:'todas',q:'',product:'',page:1}))}">Ver todas</a></header><div id="overview-recent" data-list></div></section>`+
+    `<section class="px-panel" aria-labelledby="setup-title"><header class="px-panel__head"><h2 class="px-panel__title" id="setup-title">Seu espaço de trabalho</h2></header><div class="px-panel__body">${setup}<p class="px-muted">Cada produto mantém suas regras de execução, branches e verificações obrigatórias.</p></div></section></div>`;
+  overviewCache='';bindCards($('#overview-recent'));bindNew();drawOverview();
 }
-function table(ds){
-  if(!ds.length)return `<div class="empty"><div class="empty-icon">${icon('list')}</div><h3>Uma boa entrega começa com uma demanda.</h3><p>Descreva o que seu produto precisa. O time de agentes organiza e executa cada etapa.</p>${newDemandButton()}</div>`;
-  return `<div class="table-wrap"><table><thead><tr><th>Demanda</th><th>Produto</th><th>Situação</th><th>Etapa</th><th>Recebida em</th></tr></thead><tbody>${ds.map(d=>`<tr><td><a class="demand-title" href="#/demands/${d.id}">${esc(d.title)}</a><div class="demand-meta">${d.id.slice(0,8)} · Ciclo ${d.iteration}</div></td><td>${esc(d.product.name)}</td><td>${badge(d.status)}</td><td class="stage-label">${stageNames[d.stage]}</td><td class="muted small">${date(d.created_at)}</td></tr>`).join('')}</tbody></table></div>`;
+function drawOverview(){
+  const root=$('#overview-stats'),b=state.board;if(!root)return;
+  const alert=$('#overview-alert');
+  if(!b){if(!alert.innerHTML){alert.innerHTML=pxNotice('O quadro não carregou agora, e é dele que vêm estes números. A tela mostra o que já estava carregado.','alert',' px-banner--fail','<button type="button" class="px-btn px-btn--sm" data-overview-retry>Tentar de novo</button>');$('[data-overview-retry]',alert).onclick=()=>refresh();}return;}
+  if(alert.innerHTML)alert.innerHTML='';
+  const n=groupCount(b.cards),decide=inGroup(b.cards,'you').filter(c=>c.family==='you').length;
+  const notes={you:`${decide} a decidir · ${count(n.you-decide,'parada','paradas')}`,running:'Agentes trabalhando agora',queued:'Esperam vaga ou uma conta livre',merge:'Falta o merge, no provedor'};
+  $$('[data-stat]',root).forEach(a=>{setText($('[data-n]',a),n[a.dataset.stat]);setText($('[data-note]',a),notes[a.dataset.stat]);});
+  const recent=state.demands.slice(0,6).map(d=>cardOf(d.id)).filter(Boolean),list=$('#overview-recent');
+  const html=recent.length?cardTable(recent):`<div class="list-empty">${pxNotice('Nenhuma demanda ainda. Descreva o que o produto precisa: o time de agentes cuida de cada etapa, da análise ao pull request.','list','',newDemandButton('px-btn px-btn--sm'))}</div>`,key=boardSame(html);
+  if(overviewCache!==key){const restore=cardFocus(list);list.innerHTML=html;overviewCache=key;restore();bindNew();}
+  tick();
 }
+// Page "Sua vez" (Praxis 2 DS), the home of the panel: every demand that waits for a person, the
+// cards of the band of the board in the rows of the list (inGroup, cardRow), in two tables from the
+// longest wait: "Decidir" (family you) and "Paradas" (family fail). Its count is the one of the menu,
+// the band and the tab of the list (groupCount). The button of a row opens the decision over the page
+// (decideFromCard); once one is confirmed, a notice offers the next one (youNext). Patched in place on
+// every refresh (drawYou), like the board: scroll and focus stay.
+const youGroups=[['you','Decidir','O que decidir','Nenhuma decisão espera você agora.'],['fail','Paradas','Por que parou','Nenhuma demanda parada agora.']];
+const youCache={};
+function youView(){
+  const alone=['running','queued','merge'].map(g=>{const l=groupLink(g);return `<li><a class="you-link" href="${esc(l.href)}">${l.pill}<span class="you-link__n" data-alone="${g}"></span></a></li>`;}).join('');
+  $('#content').innerHTML=`<div class="px you-page"><header class="you-head"><div class="you-intro"><p class="px-overline">Sua vez</p><h1 class="px-display you-title" id="you-title" tabindex="-1"></h1><p class="px-muted you-sub" id="you-sub"></p></div><button type="button" class="px-btn px-btn--primary" id="you-start" hidden>Começar pela mais antiga</button></header>`+
+    `<div id="you-alert"></div><div id="you-done"></div><div class="you-body"><div class="you-main" id="you-main"><div id="you-empty" hidden>${pxNotice('Nada espera uma decisão sua e nenhuma demanda está parada. Quando uma etapa pedir uma decisão ou parar, ela aparece aqui e no menu.','info','','<a class="px-btn px-btn--sm" href="#/board">Abrir o quadro</a>')}</div>`+
+    youGroups.map(([f,name])=>`<section class="px-panel you-group" data-group="${f}" aria-labelledby="you-${f}"><header class="px-panel__head"><h2 class="px-panel__title" id="you-${f}">${name}</h2><span class="px-count" data-count></span></header><div data-list></div></section>`).join('')+'</div>'+
+    `<aside class="you-rail"><section class="px-panel" aria-labelledby="you-alone"><header class="px-panel__head"><h2 class="px-panel__title" id="you-alone">Seguem sozinhas</h2></header><div class="px-panel__body"><p class="px-muted you-rail__text">Nada disto depende de você agora.</p><ul class="you-links">${alone}</ul></div></section></aside></div>`+
+    '<p class="px-caption px-muted you-foot">As mesmas demandas da faixa Sua vez do quadro e da aba Sua vez da lista. Atualização automática a cada 5 segundos.</p></div>';
+  for(const k in youCache)delete youCache[k];
+  bindCards($('#you-main'),youNext);
+  $('#you-start').onclick=()=>{const b=$('#you-main [data-decide]');if(b)decideFromCard(b,youNext);};
+  drawYou();
+}
+function drawYou(){
+  const main=$('#you-main'),b=state.board;if(!main)return;
+  const alert=$('#you-alert');
+  if(!b){if(!alert.innerHTML){alert.innerHTML=pxNotice('O quadro não carregou agora, e é dele que vem esta fila. A tela mostra o que já estava carregado.','alert',' px-banner--fail','<button type="button" class="px-btn px-btn--sm" data-you-retry>Tentar de novo</button>');$('[data-you-retry]',alert).onclick=()=>refresh();}return;}
+  if(alert.innerHTML)alert.innerHTML='';
+  const total=groupCount(b.cards).you,cards=inGroup(b.cards,'you'),had=main.contains(document.activeElement),restore=cardFocus(main);
+  setText($('#you-title'),total?count(total,'demanda espera você','demandas esperam você'):'Nada depende de você agora');
+  $('#you-empty').hidden=!!total;
+  for(const [f,,col,none] of youGroups){
+    const sec=$(`[data-group="${f}"]`,main),rows=cards.filter(c=>c.family===f);
+    sec.hidden=!total;setText($('[data-count]',sec),rows.length);
+    const html=rows.length?cardTable(rows,col):`<p class="px-muted you-none">${esc(none)}</p>`,key=boardSame(html);
+    if(youCache[f]!==key){$('[data-list]',sec).innerHTML=html;youCache[f]=key;}
+  }
+  restore();
+  // The row that had the focus left and none took its place: the title takes it.
+  if(had&&!main.contains(document.activeElement)&&(!document.activeElement||document.activeElement===document.body))$('#you-title').focus({preventScroll:true});
+  // Without a decision the identity may take (cardAction), the rows only open the page of the demand.
+  const mine=!!$('[data-decide]',main);
+  $('#you-start').hidden=!mine;
+  setText($('#you-sub'),!total?'':'Da espera mais longa para a mais curta. '+(mine?'Depois de confirmar uma decisão, a seguinte abre sem voltar a esta lista.':'Abra uma demanda para ver o que falta.'));
+  $$('[data-alone]').forEach(el=>setText(el,groupCount(b.cards)[el.dataset.alone]));
+  tick();
+}
+// After a decision confirmed on "Sua vez" (decideFromCard), on the page already updated: a notice says
+// what was done and where the demand is now, and offers the next decision of the queue (from the top,
+// the first row with a decision other than the one just made), which opens over the page. Without a
+// next one there is nothing to offer: the toast says what was done.
+function youNext(id,said){
+  const box=$('#you-done');if(!box)return;
+  const next=()=>$$('#you-main [data-decide]').find(b=>b.closest('[data-card]').dataset.card!==id);
+  if(!next()){box.innerHTML='';return;}
+  const c=cardOf(id),lane=c&&state.board?.lanes?.find(l=>l.id===c.lane)?.name,who=c?.ref?'A demanda #'+c.ref:'A demanda';
+  const where=!c?'':yourTurn(c)?who+' ainda espera você.':lane?`${who} está em ${lane}, ${(groupNames[c.group]||'').toLowerCase()}.`:who+' saiu do fluxo.';
+  box.innerHTML=pxNotice(esc([said||'Decisão registrada.',where].filter(Boolean).join(' ')),'check',' px-banner--done','<button type="button" class="px-btn px-btn--sm px-btn--primary" data-queue-next>Próxima da fila</button>');
+  $('#toast').classList.remove('show');
+  const b=$('[data-queue-next]',box);
+  b.onclick=()=>{const n=next();box.innerHTML='';if(n)decideFromCard(n,youNext);else $('#you-title').focus();};
+  b.focus();
+}
+// List of demands (Praxis 2 DS, Tabela and Abas): the cards of GET /board, the same the board draws,
+// one tab per group of the board (cardGroup) with its count, 25 rows a page. Search, product, tab
+// and page live in the address (listState, listHref), so F5, back and forward and a pasted link give
+// the same screen; a tab or a page is a step in the history, typing in the search is not. The table
+// is patched in place on every refresh (drawDemands): page, scroll and focus stay.
+const listTabs=[['sua-vez','you','Sua vez'],['execucao','running','Em execução'],['fila','queued','Na fila'],['pr','merge','PR aberto'],['encerradas','closed','Encerradas'],['todas','','Todas']];
+const listSize=25;
+const listState=hash=>{const p=new URLSearchParams(String(hash).split('?')[1]||''),t=p.get('aba');return {tab:listTabs.some(x=>x[0]===t)?t:'sua-vez',q:p.get('busca')||'',product:p.get('produto')||'',page:Math.max(1,parseInt(p.get('pagina'),10)||1)};};
+const listHref=s=>{const p=new URLSearchParams();if(s.tab!=='sua-vez')p.set('aba',s.tab);if(s.q)p.set('busca',s.q);if(s.product)p.set('produto',s.product);if(s.page>1)p.set('pagina',s.page);const q=p.toString();return '#/demands'+(q?'?'+q:'');};
+// Search by title or number (#4812 or 4812), over every demand, not only the page on screen.
+const listMatch=(c,term,product)=>(!product||c.product_id===product)&&(!term||c.title.toLowerCase().includes(term)||('#'+(c.ref||'')).includes(term));
+// Where "Demandas" on the page of a demand goes back to: the list as it was left.
+let listBack='#/demands',listCache='';
 function demandsView(){
-  $('#content').innerHTML=head('Demandas','Do pedido original ao pull request, com cada etapa registrada.',demandButtons())+`<section class="panel"><div class="toolbar"><label class="search">${icon('search')}<input id="search" placeholder="Buscar por título ou descrição" aria-label="Buscar demandas" value="${esc(state.search)}"></label><select id="filter-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${p.id}" ${state.product===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><select id="filter-status" aria-label="Filtrar situação"><option value="">Todas as situações</option>${['queued','running','waiting_agent','awaiting_approval','rule_blocked','link_pending','preexisting_pending','pr_open','closed','failed','paused','cancelled'].map(s=>`<option value="${s}" ${state.status===s?'selected':''}>${statusNames[s]}</option>`).join('')}</select></div><div id="demand-table"></div></section>`;
-  const update=()=>{state.search=$('#search').value;state.product=$('#filter-product').value;state.status=$('#filter-status').value;const term=state.search.toLowerCase();const ds=state.demands.filter(d=>(!term||(d.title+' '+d.description).toLowerCase().includes(term))&&(!state.product||d.product_id===state.product)&&(!state.status||d.status===state.status));$('#demand-table').innerHTML=table(ds)+`<div class="panel-foot">${ds.length} demanda(s) · Atualização automática a cada 5 segundos</div>`;bindNew()};
-  $('#search').oninput=update;$('#filter-product').onchange=update;$('#filter-status').onchange=update;update();
+  const s=state.list=listState(location.hash);
+  const tabs=listTabs.map(([k,,n])=>`<a class="px-tab" role="tab" id="ltab-${k}" data-tab="${k}" href="${esc(listHref({...s,tab:k,page:1}))}" aria-controls="list-panel" aria-selected="${k===s.tab}" tabindex="${k===s.tab?0:-1}">${esc(n)} <span class="px-tab__count" data-count></span></a>`).join('');
+  $('#content').innerHTML=`<div class="px list-page"><header class="list-head"><h1 class="px-display list-title">Demandas</h1>`+
+    `<div class="list-filters"><label class="search board-search">${icon('search')}<input id="list-search" type="search" placeholder="Buscar por título ou número" aria-label="Buscar demandas por título ou número" value="${esc(s.q)}"></label><select class="px-select board-product" id="list-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${esc(p.id)}"${s.product===p.id?' selected':''}>${esc(p.name)}</option>`).join('')}</select></div>${demandButtons()}</header>`+
+    `<section class="px-panel list-panel" aria-label="Demandas por dono da bola"><div class="px-tabs list-tabs" id="list-tabs" role="tablist" aria-label="Filtrar por dono da bola">${tabs}</div><div id="list-alert"></div><div id="list-panel" role="tabpanel" data-list></div>${pagerHTML('list-pager','Páginas da lista')}</section>`+
+    '<p class="px-caption px-muted list-caption">Sua vez e PR aberto: da espera mais longa para a mais curta. Nas outras abas, a ordem do quadro. Atualização automática a cada 5 segundos.</p></div>';
+  listCache='';
+  $('#list-search').oninput=e=>{state.list={...state.list,q:e.target.value,page:1};history.replaceState(null,'',listHref(state.list));drawDemands();};
+  $('#list-product').onchange=e=>{state.list={...state.list,product:e.target.value,page:1};history.pushState(null,'',listHref(state.list));drawDemands();};
+  bindTabs($('#list-tabs'),(k,focus)=>{listRoute();if(focus)$('#ltab-'+k)?.focus();});
+  bindPager($('#list-pager'),to=>{
+    state.list={...state.list,page:to};history.pushState(null,'',listHref(state.list));drawDemands();
+    // A page read from its foot starts again at its top, under the tabs.
+    const top=$('#list-tabs').getBoundingClientRect().top;if(top<0)scrollBy(0,top-8);
+  });
+  bindCards($('#list-panel'));
+  bindNew();drawDemands();
+}
+// A new list in the address (a tab, back and forward, a link) on the list already drawn.
+function listRoute(){
+  const p=hashParts();if(p[0]!=='demands'||p[1]||!$('#list-panel'))return false;
+  const s=state.list=listState(location.hash),q=$('#list-search'),sel=$('#list-product');
+  if(q.value!==s.q)q.value=s.q;sel.value=s.product;
+  drawDemands();return true;
+}
+// Why a tab is empty, and the way to the demands that are elsewhere.
+function listEmpty(s,g,n,total){
+  const all=`<a class="px-btn px-btn--sm" href="${esc(listHref({...s,tab:'todas',page:1}))}">Ver todas (${n})</a>`;
+  if(!total)return pxNotice('Nenhuma demanda ainda. Descreva o que o produto precisa: o time de agentes cuida de cada etapa, da análise ao pull request.','list','',newDemandButton('px-btn px-btn--sm'));
+  if(!n)return pxNotice('Nenhuma demanda com esta busca'+(s.product?' neste produto':'')+'.','search','',`<a class="px-btn px-btn--sm" href="${esc(listHref({tab:s.tab,q:'',product:'',page:1}))}">Limpar a busca</a>`);
+  return pxNotice({you:'Nada depende de você agora.',running:'Nenhuma demanda em execução agora.',queued:'Nenhuma demanda na fila agora.',merge:'Nenhum pull request esperando o merge.',closed:'Nenhuma demanda encerrada.'}[g]||'Nenhuma demanda.','info','',all);
+}
+function drawDemands(){
+  const root=$('#list-panel'),b=state.board;if(!root)return;
+  // The list comes from the board: without it, what was on screen stays, under a notice.
+  const alert=$('#list-alert');
+  if(!b){if(!alert.innerHTML){alert.innerHTML=pxNotice('O quadro não carregou agora, e é dele que vem a lista. A tabela mostra o que já estava carregado.','alert',' px-banner--fail','<button type="button" class="px-btn px-btn--sm" data-list-retry>Tentar de novo</button>');$('[data-list-retry]',alert).onclick=()=>refresh();}return;}
+  if(alert.innerHTML)alert.innerHTML='';
+  const s=state.list,product=state.products.some(p=>p.id===s.product)?s.product:'',term=s.q.trim().toLowerCase();
+  const cards=b.cards.filter(c=>listMatch(c,term,product)),n=groupCount(cards),g=listTabs.find(t=>t[0]===s.tab)[1];
+  const rows=g?inGroup(cards,g):cards,pages=Math.max(1,Math.ceil(rows.length/listSize)),page=Math.min(s.page,pages);
+  // A page that no longer exists (the list got shorter) shows the last one, in the address too.
+  if(page!==s.page){state.list={...s,page};history.replaceState(null,'',listHref(state.list));}
+  listBack=listHref(state.list);
+  $$('#list-tabs [role=tab]').forEach(a=>{
+    const k=a.dataset.tab,on=k===s.tab,grp=listTabs.find(t=>t[0]===k)[1];
+    a.setAttribute('aria-selected',String(on));a.tabIndex=on?0:-1;a.setAttribute('href',listHref({...state.list,tab:k,page:1}));
+    $('[data-count]',a).textContent=grp?n[grp]:cards.length;
+  });
+  root.setAttribute('aria-labelledby','ltab-'+s.tab);
+  const html=rows.length?cardTable(rows.slice((page-1)*listSize,page*listSize)):`<div class="list-empty">${listEmpty(state.list,g,cards.length,b.cards.length)}</div>`,key=boardSame(html);
+  if(listCache!==key){
+    const had=root.contains(document.activeElement),restore=cardFocus(root);
+    root.innerHTML=html;listCache=key;restore();bindNew();
+    // The row that had the focus left and none took its place (the tab is empty): the tab takes it.
+    if(had&&!root.contains(document.activeElement))$('#ltab-'+s.tab)?.focus({preventScroll:true});
+  }
+  setPager($('#list-pager'),page,pages,rows.length,listSize);
+  tick();
 }
 function productsView(){
   $('#content').innerHTML=head('Produtos','O contexto e as regras de trabalho de cada produto.',`<button class="btn primary" id="new-product">${icon('plus')}Cadastrar produto</button>`)+
@@ -264,58 +510,515 @@ function guidanceLine(g){
   const what=g.found?`.praxis do commit ${commit}${g.skills?.length?` · skills: ${esc(g.skills.join(', '))}`:''}`:`sem pasta .praxis no commit ${commit}`;
   return `<div class="run-meta mono" title="${esc((g.warnings||[]).join('\n'))}">Orientação: ${what}${g.target?' · branch de destino':''}${g.warnings?.length?` · ${g.warnings.length} aviso(s)`:''}</div>`;
 }
+// Next step of a demand (Praxis 2 DS, ProximoPasso): whose move it is, what is missing and the
+// action, written by the panel from the state, never from the text of an agent. The family, the
+// wait and the actions come from the card of the demand in GET /board (cardOf); without the card
+// (the board did not load) the step is neutral: the name of the status and the actions the demand
+// allows by itself (pageActs). nextStep(d,c) gives {sit,title,text,actions,used,hasError}: title is
+// text, text is HTML already escaped, each action is {act,label,primary} (runNext opens it),
+// {href,external} (a page of the panel, or the PR) or {screen} (the screen of the agent at work);
+// used lists the actions of the card it offers, which "Mais ações" leaves out. The board, the list
+// and "Sua vez" show the same buttons with nextButtons and bindNext, given the demand and its runs
+// (GET /demands/{id}): the proposal dialog reads its versions from the runs.
+const stageThe={analysis:'a análise',development:'o desenvolvimento',testing:'os testes',review:'a homologação',publish:'a publicação'};
+const stageWho={analysis:'A análise',development:'O desenvolvimento',testing:'O teste',review:'A homologação',publish:'A publicação'};
+const count=(n,one,many)=>`${n} ${n===1?one:many}`;
+// How long ago, kept current by tick (data-wait).
+const waitSpan=iso=>{const t=Date.parse(iso);return isNaN(t)?'':`<span data-wait="${esc(iso)}">${esc(waitText(now()-t))}</span>`;};
+// The actions a demand allows by its own state, for when its card is missing: what the page
+// offered before the card existed, and the decision of each stop. The server checks each again.
+function pageActs(d){
+  const st=d.status,limit=st==='failed'&&!!(d.cycle_limit||d.impasse||/^Limite de ciclos atingido/.test(d.error||'')),open=!['cancelled','pr_open','closed'].includes(st),out=[];
+  if(st==='awaiting_approval'&&d.proposal)out.push('approve_proposal','return_proposal');
+  if(st==='rule_blocked'&&d.rule_block)out.push('accept_rule','convert_rule');
+  if(st==='link_pending'&&d.link&&!d.link.decision)out.push(...(linkCreatable(d)?['create_link']:[]),'skip_link');
+  if(st==='preexisting_pending'&&preUndecided(d).length)out.push('decide_preexisting');
+  if(limit)out.push('cycles');
+  if(['failed','paused','waiting_agent'].includes(st)&&!limit)out.push('retry','guide');
+  if(['running','queued','waiting_agent'].includes(st))out.push('pause');
+  if(open&&st!=='running')out.push('move');
+  if(open)out.push('cancel');
+  return out;
+}
+// The actions of the card the identity may take (the routes check the same permissions).
+const demandActs=(d,c)=>(c?c.actions:pageActs(d)).filter(a=>can(actionPerm(a)));
+const actLabel=(a,d,c)=>a==='retry'?((c?c.paused:d.status==='paused')?'Liberar':'Retomar'):a==='cycles'&&(c?c.attention?.kind==='impasse':d.impasse)?'Decidir o impasse':actionNames[a]||a;
+function nextStep(d,c){
+  const st=c?.status||d.status,sit=situation(c,d.status),acts=demandActs(d,c),offered=c?c.actions:pageActs(d),k=c?.attention?.kind,h=c?.holder;
+  const s=stageOf(d,c),the=stageThe[s]||stageLabel(s),it=c?.iteration??d.iteration,max=c?.max_iterations??d.product.max_iterations;
+  const since=lead=>c?.waiting_since?` ${lead} há ${waitSpan(c.waiting_since)}.`:'';
+  // want: the actions of the card this step offers, at most two, the first one primary; without
+  // the permission for any of them the step says so and shows no button.
+  const step=(title,text,want=[],extra=[],hasError=false)=>{
+    const mine=want.filter(a=>acts.includes(a)).slice(0,2);
+    if(!mine.length&&want.some(a=>offered.includes(a)))text+=' A sua conta não tem permissão para esta ação.';
+    return {sit,title,text,hasError,used:mine,actions:[...mine.map((a,i)=>({act:a,label:a==='decide_preexisting'?'Decidir agora':actLabel(a,d,c),primary:i===0})),...extra].slice(0,2)};
+  };
+  if(!c){
+    const pr=st==='pr_open'&&d.pr_url?[{label:'Analisar pull request',href:safeURL(d.pr_url),external:true,primary:true}]:[];
+    return step(statusNames[st]||st,'O quadro não carregou agora, e é dele que vem a situação detalhada. As ações seguem o status da demanda.',['approve_proposal','return_proposal','accept_rule','convert_rule','create_link','skip_link','decide_preexisting','cycles','retry','guide'],pr);
+  }
+  const n=preUndecided(d).length;
+  switch(k){
+    case 'awaiting_approval':return step('Aprovar ou devolver a proposta',`A análise entregou a proposta. Aprove para o desenvolvimento começar ou devolva dizendo o que faltou${n?`; junto, decida ${count(n,'problema preexistente','problemas preexistentes')}`:''}.`+since('Esperando você'),['approve_proposal','return_proposal']);
+    case 'rule_blocked':return step('Decidir a mudança de regra',((d.rule_block?.stage||s)==='review'?'A homologação viu mudança de regra de negócio além da correção.':'Segundo a análise, a correção muda regra de negócio (ou há dúvida).')+' Aceite ou converta em melhoria.'+since('Esperando você'),['accept_rule','convert_rule']);
+    case 'link_pending':return step('Decidir a demanda ligada',`A análise declarou que o pedido também exige mudança em ${esc(d.link?.product_name||'outro produto')}. Crie a demanda ligada nesse produto ou siga sem ela.`+since('Esperando você'),['create_link','skip_link']);
+    case 'preexisting_pending':return step(n?'Decidir '+count(n,'problema preexistente','problemas preexistentes'):'Decidir os problemas preexistentes',`${esc(preWho(d))} encontrou ${n>1?'problemas que já existiam':'um problema que já existia'} antes desta demanda e ${n>1?'impedem':'impede'} a entrega.`+since('Esperando você'),['decide_preexisting']);
+    case 'impasse':return step('Decidir o impasse','As etapas pedem coisas que não cabem juntas, e mais um ciclo não resolve: a sua orientação decide.'+since('Esperando você'),['cycles']);
+    case 'cycle_limit':return step(`Limite de ciclos atingido (${it} de ${max})`,`${stageWho[s]||'A etapa'} reprovou no último ciclo permitido. Dê mais ciclos com uma orientação, mova o card ou cancele a demanda.`+since('Parada'),['cycles']);
+    case 'publish_failed':return step('Retomar a publicação','O pull request não foi aberto (motivo logo abaixo). Corrija a causa e retome, ou oriente e retome.'+since('Parada'),['retry','guide']);
+    case 'failed':return step('Retomar '+the,'A execução parou com erro (motivo logo abaixo). Oriente e retome, ou só retome se a causa já foi corrigida.'+since('Parada'),['guide','retry']);
+    case 'product_disabled':{const p=can('products.manage')&&state.products.find(x=>x.id===d.product_id);
+      return step('Reativar o produto '+d.product.name,'O produto está inativo: a demanda só avança quando ele for reativado no cadastro.'+(p?'':' Peça a quem administra os produtos.')+since('Parada'),[],p?[{act:'product',label:'Abrir produto',primary:true}]:[]);}
+    case 'no_agent':return step('Cadastrar ou ativar uma conta de agente',`Nenhuma conta ativa, com credencial e independente das etapas anteriores pode assumir ${the}.`+(can('agents.manage')?'':' Peça a quem administra os agentes.')+since('Parada'),[],can('agents.manage')?[{label:'Abrir agentes',href:'#/agents',primary:true}]:[]);
+  }
+  switch(st){
+    case 'running':{
+      const who=h?.state==='publishing'?'O controlador':h?.agent||'Um agente',title=h?.state==='publishing'?'Abrindo o pull request':h?.state==='preparing'?`${stageLabel(s)}: preparando o ambiente`:`${stageLabel(h?.stage||s)} em andamento`;
+      return step(title,(h?`${h.state==='preparing'?'O ambiente está sendo preparado':esc(who)+' trabalha'} há ${waitSpan(h.started_at)}${h.gate?` na verificação “${esc(h.gate)}”`:''}. `:'')+'Nada depende de você agora.',[],
+        [...(h?.run_id?[{act:'live',run:h.run_id,label:'Acompanhar ao vivo',primary:true}]:[]),...(h?.screen&&can('screen.view')?[{screen:h.screen,label:'Ver tela',title:`${who} · ${title} · ${d.title}`}]:[])]);
+    }
+    case 'queued':return step('Nada depende de você agora',(c.waiting_link?`Esperando o PR da demanda ligada${c.link?.title?` “${esc(c.link.title)}”`:''}${c.link?.product?` (${esc(c.link.product)})`:''}: só então o desenvolvimento começa.`:`Na fila para ${the}: começa quando houver vaga e uma conta livre.`)+since('Na fila'));
+    case 'waiting_agent':return step('Nada depende de você agora',`Aguardando uma conta livre para ${the}.`+since('Na fila'));
+    case 'paused':return step('Liberar a demanda',(d.error?esc(d.error)+' ':'')+`Nenhum agente começa ${the} até alguém liberar.`+since('Em espera'),['retry'],[],true);
+    case 'pr_open':{const url=c.pr_url||d.pr_url;
+      return step('Falta o seu merge',`Testes e homologação aprovaram ${d.candidate_sha?`o commit <span class="px-mono">${esc(d.candidate_sha.slice(0,12))}</span>`:'a entrega'}. A revisão e o merge são no provedor.`,[],url?[{label:'Analisar pull request',href:safeURL(url),external:true,primary:true}]:[]);}
+    case 'closed':{const m=(d.moves||[]).at(-1);
+      return step('Concluída sem pull request',(m?`${esc(m.by)} moveu o card para Concluída em ${esc(date(m.at))}. `:'')+`A demanda terminou sem PR${d.branch?`; o que foi feito fica na branch <span class="px-mono">${esc(d.branch)}</span>`:''}.`);}
+    case 'cancelled':return step('Demanda cancelada',(d.error?esc(d.error)+' ':'')+'Saiu do fluxo; artefatos e branch ficam preservados para continuar por outros meios.',[],[],true);
+  }
+  return step(statusNames[st]||st,'');
+}
+function nextButtons(step){
+  return step.actions.map(a=>{
+    const cls='px-btn'+(a.primary?' px-btn--primary':'');
+    if(a.screen)return `<button type="button" class="${cls}" data-screen="${esc(a.screen.id)}" data-screen-source="${esc(a.screen.source||'')}" data-screen-title="${esc(a.title)}">${icon('monitor')}${esc(a.label)}</button>`;
+    if(a.href)return `<a class="${cls}" href="${esc(a.href)}"${a.external?' target="_blank" rel="noopener noreferrer"':''}>${a.external?icon('branch'):''}${esc(a.label)}</a>`;
+    return `<button type="button" class="${cls}" data-next="${esc(a.act)}"${a.run?` data-run="${esc(a.run)}"`:''}>${esc(a.label)}</button>`;
+  }).join('');
+}
+// One per page, right under the title; it stays at the top while the page scrolls (app.css).
+const nextHTML=step=>`<section class="px px-next${step.sit.family&&step.sit.family!=='idle'?' px-next--'+step.sit.family:''} detail-next" id="next-step" tabindex="-1" aria-label="Próximo passo">${statusPill(step.sit)}<div class="px-next__main"><h2 class="px-next__title">${esc(step.title)}</h2>${step.text?`<p class="px-next__text">${step.text}</p>`:''}</div>${step.actions.length?`<div class="px-next__actions">${nextButtons(step)}</div>`:''}</section>`;
+// ctx.back reopens what a dialog replaced, when there is one; ctx.done shows the result.
+function runNext(b,d,runs,ctx={}){
+  const act=b.dataset.next;
+  if(act==='live')return openActivity(b.dataset.run,ctx.back);
+  if(act==='product'){const p=state.products.find(x=>x.id===d.product_id);return p?productForm(p):undefined;}
+  return demandAction(act,d,runs,{...ctx,button:b});
+}
+function bindNext(root,d,runs,ctx){if(root)$$('[data-next]',root).forEach(b=>b.onclick=()=>runNext(b,d,runs,ctx));}
+// The five stages (Praxis 2 DS, Trilha), with the names of the board and the list: who did each
+// one (the runs of the page, with how long the last took; without them, the steps of the card),
+// the current one in words, and what a stage still ahead is.
+const stageWhat={analysis:'Entende o pedido e propõe',development:'Um agente escreve a mudança',testing:'Agente diferente do que desenvolveu',review:'Navega o sistema real',publish:'O merge é seu'};
+const runVerbs={changes_requested:'reprovou',blocked:'bloqueou',failed:'falhou',interrupted:'interrompida'};
+const agentName=id=>state.board?.agents?.[id]?.name||state.agents.find(a=>a.id===id)?.name||'';
+function stageDone(s,runs,c,ahead){
+  if(!runs){const x=c?.steps?.find(x=>x.stage===s);return x?[x.agents.join(', '),runVerbs[x.status]].filter(Boolean).join(' · '):'';}
+  const rs=runs.filter(r=>r.stage===s&&r.status!=='running').sort((a,b)=>Date.parse(a.started_at)-Date.parse(b.started_at));if(!rs.length)return '';
+  const last=rs[rs.length-1],took=last.finished_at?waitText(Date.parse(last.finished_at)-Date.parse(last.started_at)):'';
+  return [[...new Set(rs.map(r=>agentName(r.agent_id)).filter(Boolean))].join(', '),last.iteration>1||ahead?'ciclo '+last.iteration:'',runVerbs[last.status],took].filter(Boolean).join(' · ');
+}
+function trackHTML(d,c,runs){
+  const stages=Object.keys(stageNames),st=c?.status||d.status,cur=stages.indexOf(stageOf(d,c)),fam=situation(c,d.status).family,ended=['pr_open','closed'].includes(st),k=c?.attention?.kind,h=c?.holder;
+  const it=c?.iteration??d.iteration,max=c?.max_iterations??d.product.max_iterations;
+  const atNow=()=>{
+    if(st==='running')return !h?'Em execução':h.state==='publishing'?'Controlador abrindo o PR':h?.state==='preparing'?'Preparando o ambiente':`${esc(h?.agent||'Agente')}${h?.started_at?' · há '+waitSpan(h.started_at):''}`;
+    const you={awaiting_approval:'aprovar a proposta',rule_blocked:'mudança de regra',link_pending:'demanda ligada',preexisting_pending:count(preUndecided(d).length||1,'problema preexistente','problemas preexistentes'),impasse:'impasse entre etapas'}[k];
+    if(you)return 'Sua vez: '+you;
+    return {cycle_limit:`Reprovou: limite de ciclos, ${it} de ${max}`,publish_failed:'Parou: a publicação falhou',failed:'Parou com erro',no_agent:'Parada: sem conta disponível',product_disabled:'Parada: produto inativo'}[k]||
+      {paused:'Em espera',queued:c?.waiting_link?'Esperando a demanda ligada':'Na fila',waiting_agent:'Aguardando agente',cancelled:'Cancelada nesta etapa'}[st]||esc(statusNames[st]||st);
+  };
+  // [class, who (HTML), current]
+  const items=stages.map((s,i)=>{
+    const done=esc(stageDone(s,runs,c,i>cur&&!ended));
+    if(ended&&s==='publish')return st==='pr_open'?['is-done','PR aberto · o merge é seu']:['','Encerrada sem PR'];
+    if(i<cur||ended)return done?['is-done',done]:['','Não executada'];
+    if(i===cur)return [{run:'is-now',you:'is-you',fail:'is-fail'}[fam]||'',atNow(),true];
+    // A stage ahead that ran in an earlier cycle says how it went.
+    return ['',st==='cancelled'?'Não executada':done||stageWhat[s]];
+  });
+  const marks={'is-done':'check','is-now':'bot','is-you':'user','is-fail':'alert'};
+  return `<ol class="px px-track detail-track" aria-label="Etapas da demanda">${items.map(([cls,who,current],i)=>`<li${cls?` class="${cls}"`:''}${current?' aria-current="step"':''}><span class="px-track__name">${cls?icon(marks[cls]):current?icon(st==='paused'?'pause':'clock'):''}${esc(stageNames[stages[i]])}</span><span class="px-track__who">${who}</span></li>`).join('')}</ol>`;
+}
+// Why a failed demand stopped. When a test or a review failed it (cycle limit, impasse, a route a
+// human chose), d.error is the findings joined in one paragraph (engine.rework); they are shown
+// from d.feedback instead, structured (findingsHTML). The first item of d.feedback is the summary
+// of the report that failed it (engine: summary, then findings) when a run says so. Any other stop
+// shows d.error whole, with its tool output folded. d.error itself stays as it is: it goes to the
+// PR and to the notices.
+const reproved=d=>d.status==='failed'&&!!d.feedback?.length&&(!!d.cycle_limit||!!d.impasse||/^(Limite de ciclos atingido|Reprovada na etapa)/.test(d.error||''));
+function feedbackParts(d,runs){
+  const f=d.feedback||[],lead=f.length>1&&(runs||[]).some(r=>r.report?.summary&&r.report.summary===f[0]);
+  return lead?{summary:f[0],items:f.slice(1)}:{summary:'',items:f};
+}
+function stopHTML(d,runs,label=''){
+  const imp=d.impasse&&d.error?pxGroup('O impasse',pxProse(d.error,'px-prose','i')):'';
+  if(!reproved(d))return imp||pxProse(d.error||'','px-prose','e');
+  const f=feedbackParts(d,runs);
+  return imp+findingsHTML(f.items,{summary:f.summary,label:imp?'Achados pendentes':label,key:'p'});
+}
+// Under the stages: why it stopped (stopHTML), why it was closed (the text of the move), or what the
+// controller recorded. Nothing is cut; only tool output is folded, and what was opened stays open
+// across redraws (detailsKey).
+function reasonHTML(d,step,runs){
+  const m=d.status==='closed'?(d.moves||[]).at(-1):null,failed=d.status==='failed';
+  const [title,body]=m?.text?['Por que foi encerrada',pxProse(m.text,'px-prose','m')]:d.error&&!step.hasError?[failed?'Por que parou':'Registro do controlador',failed?stopHTML(d,runs):pxProse(d.error,'px-prose','e')]:[];
+  if(!title)return '';
+  return `<section class="px detail-reason" aria-labelledby="reason-title"><div class="px-row"><h2 class="px-overline" id="reason-title">${esc(title)}</h2>${failed?`<span class="px-tag">${esc(stageLabel(d.stage))} · ciclo ${esc(d.iteration)} de ${esc(d.product.max_iterations)}</span>`:''}</div>${body}</section>`;
+}
+// Header of the page of a demand: the way back, number, product and kind, the whole title and the
+// menu of the actions that are not the next step.
+function demandHead(d,more){
+  return `<header class="px detail-head"><div class="px-row"><a href="${esc(listBack)}">Demandas</a><span class="px-muted" aria-hidden="true">/</span>${d.ref?`<span class="px-tag px-tag--strong">#${esc(d.ref)}</span>`:''}<span class="px-tag">${esc(d.product.name)}</span>${demandKinds[d.kind]?`<span class="px-tag">${icon(d.kind==='bug'?'edit':'plus')}${esc(demandKinds[d.kind])}</span>`:''}<span class="px-muted">Ciclo ${esc(d.iteration)} de ${esc(d.product.max_iterations)} · Recebida em ${esc(date(d.created_at))}</span><span class="detail-live" id="detail-live"></span></div>${moreMenu(more)}<h1 class="px-title detail-title">${esc(d.title)}</h1></header>`;
+}
+// "Mais ações": every action of the card that is not the next step, with the permissions of the
+// card; cancelling, destructive, comes last.
+const moreActs=(d,c,step)=>demandActs(d,c).filter(a=>!step.used.includes(a)).sort((a,b)=>(a==='cancel')-(b==='cancel')).map(a=>({act:a,label:actLabel(a,d,c),danger:a==='cancel'}));
+function moreMenu(items){
+  if(!items.length)return '';
+  const item=a=>`<button type="button" class="px-menu__item${a.danger?' px-menu__item--danger':''}" role="menuitem" tabindex="-1" data-act="${esc(a.act)}">${esc(a.label)}</button>`;
+  const rest=items.filter(a=>!a.danger),danger=items.filter(a=>a.danger);
+  return `<div class="detail-more"><button type="button" class="px-btn" id="more-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu">Mais ações${icon('down')}</button><div class="px-menu" id="more-menu" role="menu" aria-labelledby="more-btn" hidden>${rest.map(item).join('')}${rest.length&&danger.length?'<hr class="px-menu__sep">':''}${danger.map(item).join('')}</div></div>`;
+}
+// A menu open holds the redraws of the page (redrawDetail), like a dialog does.
+const moreOpen=()=>!!$('#more-menu:not([hidden])');
+// Keyboard: Enter, Space or an arrow opens it on an item; the arrows, Home and End move; Esc closes
+// and gives the focus back to the button; Tab closes and goes on. pick runs the chosen action with
+// the focus back on the button, where a dialog it opens returns it.
+function bindMore(root,pick){
+  const b=root&&$('#more-btn',root),m=root&&$('#more-menu',root);if(!b||!m)return;
+  const items=()=>$$('[role=menuitem]',m);
+  const outside=e=>{if(!b.parentNode.contains(e.target))close(false);};
+  const close=focus=>{if(m.hidden)return;m.hidden=true;b.setAttribute('aria-expanded','false');document.removeEventListener('pointerdown',outside,true);if(focus)b.focus();setTimeout(redrawDetail,0);};
+  const show=last=>{m.hidden=false;b.setAttribute('aria-expanded','true');document.addEventListener('pointerdown',outside,true);const l=items();l[last?l.length-1:0]?.focus();};
+  b.onclick=()=>m.hidden?show(false):close(true);
+  b.onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();show(e.key==='ArrowUp');}};
+  m.onkeydown=e=>{
+    const l=items(),i=l.indexOf(document.activeElement),to=k=>{e.preventDefault();l[(k+l.length)%l.length].focus();};
+    if(e.key==='Escape'){e.preventDefault();close(true);}
+    else if(e.key==='ArrowDown')to(i+1);else if(e.key==='ArrowUp')to(i-1);else if(e.key==='Home')to(0);else if(e.key==='End')to(l.length-1);
+    else if(e.key==='Tab')close(false);
+  };
+  m.onclick=e=>{const it=e.target.closest('[role=menuitem]');if(!it)return;close(true);pick(it.dataset.act);};
+  m.addEventListener('focusout',e=>{if(!b.parentNode.contains(e.relatedTarget))close(false);});
+}
+// Page of a demand in tabs (Praxis 2 DS, Abas): each tab has its address, the slug after the id
+// (#/demands/<id>/historico; Agora has none). All five are drawn at once and only shown or hidden, so
+// changing tabs reads nothing again and keeps what was marked in a decision on the page. demandHref
+// gives the address of a tab; goTab changes tabs on the page already drawn.
+const detailTabs=[['agora','Agora'],['pedido','Pedido e proposta'],['execucoes','Execuções'],['historico','Histórico'],['anexos','Anexos']];
+// The path of the address, without the query that the list keeps its state in (listState).
+const hashParts=()=>location.hash.replace(/^#\/?/,'').split('?')[0].split('/');
+const tabOf=()=>{const t=hashParts()[2]||'';return detailTabs.some(x=>x[0]===t)?t:'agora';};
+const demandHref=(id,tab='')=>'#/demands/'+id+(tab&&tab!=='agora'?'/'+tab:'');
+// Something under the next step, which stays at the top of the page, scrolled into view below it.
+function scrollUnder(el){const top=el.getBoundingClientRect().top,under=($('#next-step')?.getBoundingClientRect().bottom||0)+8;if(top<under||top>innerHeight-80)scrollBy(0,top-under);}
+function showTab(t,focus=false){
+  const nav=$('#detail-tabs');if(!nav)return;
+  $$('[role=tab]',nav).forEach(a=>{const on=a.dataset.tab===t;a.setAttribute('aria-selected',String(on));a.tabIndex=on?0:-1;});
+  $$('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==t);
+  if(focus)$(`[data-tab="${t}"]`,nav)?.focus({preventScroll:true});
+  // The scroll stays; tabs already scrolled past come back right under the next step.
+  if(nav.getBoundingClientRect().top<0)scrollUnder(nav);
+  fitClamps();
+}
+// A new tab in the address (a click, back and forward, a link) on the page already drawn.
+function tabRoute(){
+  const p=hashParts();
+  if(p[0]!=='demands'||!p[1]||state.detail?.demand.id!==p[1]||!$('#detail-tabs'))return false;
+  showTab(tabOf());return true;
+}
+function goTab(id,t){if(tabOf()!==t)history.pushState(null,'',demandHref(id,t));showTab(t);}
+// The arrows, Home and End move between the tabs and open the one reached (the address is replaced,
+// so going back does not walk through each tab passed). show(tab,focus) opens it: the tabs of the
+// page of a demand by default, the tabs of the list (demandsView) too.
+function bindTabs(nav=$('#detail-tabs'),show=showTab){
+  if(!nav)return;
+  nav.onkeydown=e=>{
+    const tabs=$$('[role=tab]',nav),i=tabs.indexOf(document.activeElement),to={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:tabs.length-1}[e.key];
+    if(i<0||to==null)return;
+    e.preventDefault();const t=tabs[(to+tabs.length)%tabs.length];
+    history.replaceState(null,'',t.getAttribute('href'));show(t.dataset.tab,true);
+  };
+}
+function tabsHTML(d,counts,flag){
+  const t=tabOf();
+  return `<div class="px px-tabs detail-tabs" id="detail-tabs" role="tablist" aria-label="Seções da demanda">${detailTabs.map(([k,n])=>`<a class="px-tab" role="tab" id="tab-${k}" data-tab="${k}" href="${esc(demandHref(d.id,k))}" aria-controls="panel-${k}" aria-selected="${k===t}" tabindex="${k===t?0:-1}">${k==='agora'&&flag?'<span class="px-tab__flag" aria-hidden="true"></span>':''}${esc(n)}${counts[k]!=null?`<span class="px-tab__count">${esc(counts[k])}</span>`:''}</a>`).join('')}</div>`;
+}
+const panelHTML=(k,html)=>`<section class="px detail-panel" role="tabpanel" id="panel-${k}" aria-labelledby="tab-${k}" data-panel="${k}"${k===tabOf()?'':' hidden'}>${html}</section>`;
+// A Painel of the DS: one subject, its title, a tag and at most one small action.
+const pxPanel=(id,title,tag,action,body)=>`<section class="px-panel" id="${id}" aria-labelledby="${id}-title"><header class="px-panel__head"><h3 class="px-panel__title" id="${id}-title">${esc(title)}</h3>${tag?`<span class="px-tag">${esc(tag)}</span>`:''}${action||''}</header><div class="px-panel__body">${body}</div></section>`;
+// Aviso of the DS: why a place is empty, or a fact with its way out.
+const pxNotice=(text,ic='info',cls='',action='')=>`<div class="px-banner${cls}" role="${cls.includes('fail')?'alert':'status'}">${icon(ic)}<p class="px-banner__text">${text}</p>${action}</div>`;
+// A summary folded to a few lines (Praxis 2 DS, TextoExpansivel), whole in the page: the button
+// appears only when something is hidden (fitClamps) and opens it in place.
+function fitClamps(){
+  // The options of a decision stay in view under the next step, which sticks at the top: its height
+  // changes with its text and the width (set by script: the CSP forbids style attributes).
+  const next=$('#next-step');if(next)document.documentElement.style.setProperty('--detail-next-h',next.offsetHeight+'px');
+  $$('.px-clamp').forEach(el=>{const t=$('.px-clamp__text',el),b=$('button.px-clamp__toggle',el);if(!t||!b||!el.offsetParent||el.dataset.open==='true')return;b.hidden=t.scrollHeight<=t.clientHeight+1;});
+}
+addEventListener('resize',()=>{if($('#detail-tabs'))fitClamps();});
+document.addEventListener('click',e=>{
+  const b=e.target.closest?.('button.px-clamp__toggle');if(!b)return;
+  const el=b.closest('.px-clamp'),open=el.dataset.open!=='true';
+  el.dataset.open=String(open);b.setAttribute('aria-expanded',String(open));b.textContent=open?'Recolher':b.dataset.label;
+});
+const runWho=r=>{const a=agentName(r.agent_id),h=harnessNames[r.harness]||r.harness;return a?(a.toLowerCase().includes(String(r.harness).toLowerCase())?a:a+' · '+h):'Conta removida · '+h;};
+const runsByStart=runs=>runs.slice().sort((a,b)=>Date.parse(a.started_at)-Date.parse(b.started_at));
+const hashText=t=>{let h=5381;for(let i=0;i<t.length;i++)h=(h*33^t.charCodeAt(i))>>>0;return h.toString(36);};
 function detailView(){
-  const {demand:d,runs,events}=state.detail;
-  const controls=d.status==='pr_open'?`<a class="btn primary" href="${esc(safeURL(d.pr_url))}" target="_blank" rel="noopener noreferrer">${icon('branch')}Analisar pull request</a>`:can('demands.operate')?`<div class="actions">${['failed','paused','waiting_agent'].includes(d.status)?'<button class="btn" data-control="retry">Retomar</button>':''}${['running','queued','waiting_agent'].includes(d.status)?'<button class="btn" data-control="pause">Pausar</button>':''}${can('demands.decide')&&['failed','paused','waiting_agent'].includes(d.status)&&!d.cycle_limit&&!d.impasse?'<button class="btn" data-decide="guide">Orientar e retomar</button>':''}${can('demands.decide')&&!['cancelled','pr_open','closed','running'].includes(d.status)?'<button class="btn" data-decide="move">Mover card</button>':''}${!['cancelled','pr_open','closed'].includes(d.status)?'<button class="btn danger" data-control="cancel">Cancelar demanda</button>':''}</div>`:'';
-  const stages=Object.keys(stageNames),idx=stages.indexOf(d.stage);
-  $('#content').innerHTML=`<div class="eyebrow"><a href="#/demands">Demandas</a> / ${esc(d.product.name)}</div>`+head(esc(d.title),`${badge(d.status)} ${kindTag(d.kind)} <span class="small muted">Ciclo ${d.iteration} · Recebida em ${date(d.created_at)}</span> <span class="detail-live" id="detail-live"></span>`,controls)+
-  (d.error?`<div class="banner ${d.status==='failed'?'error':''}">${esc(d.error)}</div>`:'')+
-  (d.pr_url?`<div class="banner success">Entrega validada e pull request criado. A aprovação e o merge continuam no seu repositório.</div>`:'')+
-  `<section class="panel"><div class="workflow">${stages.map((s,i)=>`<div class="workflow-step ${i<idx||['pr_open','closed'].includes(d.status)?'done':i===idx?'current':''}"><span class="flow-icon">${icon(i<idx||['pr_open','closed'].includes(d.status)?'check':['search','code','shield','eye','branch'][i])}</span><span>${stageNames[s]}</span></div>`).join('')}</div></section><div class="detail-grid"><div><section class="panel"><div class="panel-head"><h2>Pedido original</h2><span class="pill">PRESERVADO</span></div><div class="panel-body"><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div>${requestKind(d)}</div></section><section class="panel"><div class="panel-head"><h2>Execuções e evidências<span class="count">${runs.length}</span></h2></div>${runs.length?runs.map(r=>`<article class="run" data-run-id="${esc(r.id)}"><div class="run-head"><h3>${stageNames[r.stage]}</h3>${badge(r.status)}</div><div class="run-meta">${esc(r.harness)} · Agente ${esc(state.agents.find(a=>a.id===r.agent_id)?.name||r.agent_id.slice(0,8))} · Ciclo ${r.iteration} · ${date(r.started_at)}</div>${r.status==='running'?`${state.detail.screen?.kind==='stage'?screenButton(state.detail.screen,`${stageNames[r.stage]} · ${d.title}`):''}<div data-live-gate>${live.gateHTML=liveGateFor(d.id)}</div><div class="detail-label">Atividade ao vivo</div><div class="activity-box inline" data-live="${esc(r.id)}"></div>`:''}${r.report?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:''}${r.report?.findings?.length?`<details><summary>Pontos encontrados</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${ruleDetails(r)}${r.checks?.length?`<details><summary>Verificações automáticas (${r.checks.length})</summary>${r.checks.map(c=>`<p><strong>${esc(c.name)}</strong> · ${c.skipped?'Não se aplica':c.passed?'Passou':'Falhou'} · ${(c.duration_ms/1000).toFixed(1)}s${c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</p><pre>${esc(c.command)}\n\n${esc(c.output)}</pre>`).join('')}</details>`:''}${r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:''}${guidanceLine(r.guidance)}</article>`).join(''):'<div class="empty"><p>As execuções aparecerão aqui assim que um agente assumir a demanda.</p></div>'}</section></div><aside><section class="panel"><div class="panel-head"><h2>Informações da entrega</h2></div><div class="panel-body"><div class="detail-label">Produto</div><p class="small">${esc(d.product.name)}</p>${d.ref?`<div class="detail-label">ID</div><p class="mono">${esc(d.ref)}</p>`:''}<div class="detail-label">Branch da demanda</div><p class="mono">${esc(d.branch||'Criada ao iniciar')}</p><div class="detail-label">Destino</div><p class="mono">${esc(d.product.target_branch)}</p><div class="detail-label">Commit em validação</div><p class="mono">${esc(d.candidate_sha?.slice(0,12)||'—')}</p><div class="detail-label">Equipe por etapa</div>${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<p class="small">${stageNames[s]}: <strong>${esc(d.stage_harness?.[s]&&d.stage_harness[s]!=='random'?d.stage_harness[s]:'Sorteio automático')}</strong></p>`).join('')}</div></section><section class="panel"><div class="panel-head"><h2>Linha do tempo</h2></div><div class="panel-body"><ol class="timeline">${events.slice().reverse().slice(0,25).map(e=>`<li><p>${esc(e.message)}</p><time>${date(e.created_at)}</time></li>`).join('')}</ol></div></section></aside></div>`;
-  $$('[data-decide]').forEach(b=>b.onclick=()=>b.dataset.decide==='guide'?guideForm(d,refresh):moveForm(d,refresh));
-  $$('[data-control]').forEach(b=>b.onclick=async()=>{if(b.dataset.control==='cancel'&&!confirm('Cancelar a execução desta demanda? Os artefatos serão preservados.'))return;try{await send('/demands/'+d.id+'/'+b.dataset.control,{});await refresh()}catch(err){toast(err.message)}});
+  const {demand:d,runs}=state.detail;
+  // The card of the demand says whose move it is and what it allows (nextStep); the page holds every
+  // action of the card: the next step, the decision it leads to, and the rest in "Mais ações".
+  const c=cardOf(d.id),step=nextStep(d,c),dec=pageDecision(d,runs,c,step),hist=historyItems(state.detail);
+  $('#content').innerHTML=demandHead(d,moreActs(d,c,step))+nextHTML(step)+trackHTML(d,c,runs)+
+    tabsHTML(d,{execucoes:runs.length,historico:hist.length,anexos:attachmentCount(d)},!!dec)+
+    panelHTML('agora',nowHTML(d,c,step,runs,dec))+panelHTML('pedido',requestTabHTML(d,c,runs))+panelHTML('execucoes',runsTabHTML(d,runs))+panelHTML('historico',historyHTML(d,hist))+panelHTML('anexos',attachmentsTabHTML(d));
+  bindNext($('#next-step'),d,runs);
+  bindMore($('.detail-head'),act=>demandAction(act,d,runs));
+  bindTabs();
+  if(dec)bindPageDecision(d,dec);
+  bindRequestTab(d,runs);
+  bindRunsTab(d,runs);
+  bindHistory(d);
+  bindAttachments(d);
+  $$('#content [data-activity]').forEach(b=>b.onclick=()=>openActivity(b.dataset.activity));
+  $$('#content [data-open-run]').forEach(a=>a.onclick=e=>{e.preventDefault();openRun(d.id,a.dataset.openRun);});
   mountActivity();
-  $$('.run').forEach((article,index)=>{
-    const t=document.createElement('button');t.className='btn text small';t.textContent='Linha do tempo da atividade';t.onclick=()=>openActivity(runs[index].id);article.append(t);
-    const b=document.createElement('button');b.className='btn text small';b.textContent='Arquivos e evidências da execução';article.append(b);
-    b.onclick=async()=>{try{
-      const files=await request('/runs/'+runs[index].id+'/artifacts');
+  fitClamps();
+  watchNote();
+}
+// A demand that did not load: the way back, what failed and a new attempt.
+function detailErrorView(){
+  $('#content').innerHTML=`<div class="px detail-error"><div class="px-row"><a href="${esc(listBack)}">Demandas</a></div>${pxNotice('Não foi possível carregar a demanda: '+esc(sentence(state.detailError.message)),'alert',' px-banner--fail')}</div>`;
+  $('.detail-error .px-banner').insertAdjacentHTML('beforeend','<button type="button" class="px-btn px-btn--sm" id="detail-retry">Tentar de novo</button>');
+  $('#detail-retry').onclick=()=>refresh();
+}
+// A run in the Execuções tab, opened and in view.
+function openRun(id,run){
+  goTab(id,'execucoes');
+  const el=$(`details.detail-run[data-run-id="${CSS.escape(run)}"]`);if(!el)return;
+  el.open=true;scrollUnder(el);$('summary',el).focus({preventScroll:true});
+}
+// Agora: the decision across the page when it is the person's move, then why it stopped, the run at
+// work or the last one, and beside them the rail with the data of the demand and its request.
+function nowHTML(d,c,step,runs,dec){
+  const run=runs.find(r=>r.status==='running'),last=runsByStart(runs.filter(r=>r.status!=='running')).at(-1);
+  // Permitting more cycles and guiding have the reason it stopped as their evidence: it is not
+  // shown twice.
+  const main=(dec?.acts.some(a=>a==='cycles'||a==='guide')?'':reasonHTML(d,step,runs))+
+    (run?liveRunHTML(d,run):last?lastRunHTML(d,last):pxNotice('Nenhum agente trabalhou nesta demanda ainda. A execução aparece aqui e na aba Execuções quando um agente assumir; o próximo passo, acima, diz o que falta.'));
+  return `<div class="detail-now">${dec?decisionBlock(d,dec.o,dec.acts):''}<div class="detail-now__main">${main}</div><aside class="detail-rail" aria-label="Dados da demanda">${factsHTML(d,c)}${requestSummaryHTML(d)}</aside></div>`;
+}
+// The run at work, live: the agent, the screen, the automatic check running and the activity.
+function liveRunHTML(d,r){
+  const s=state.detail.screen;
+  return pxPanel('live-run',`${stageLabel(r.stage)} · ciclo ${r.iteration}`,'',`${runPill(r.status)}<button type="button" class="px-btn px-btn--sm" data-activity="${esc(r.id)}">Abrir a atividade</button>`,
+    `<p class="px-muted">${esc(runWho(r))} · começou em ${esc(date(r.started_at))}, há <span data-since="${esc(r.started_at)}"></span></p>`+
+    (s?.kind==='stage'?screenButton(s,`${stageNames[r.stage]} · ${d.title}`):'')+
+    `<div data-live-gate>${live.gateHTML=liveGateFor(d.id)}</div><p class="px-overline">Atividade ao vivo</p><div class="activity-box inline" data-live="${esc(r.id)}"></div>`);
+}
+// The last run that ended: who, how it went, its summary folded and what it found, with the way to
+// the whole run.
+function lastRunHTML(d,r){
+  const sum=r.report?.summary||'',fs=(r.report?.findings||[]).map(findingOf),cs=r.checks||[],ok=cs.filter(x=>x.passed||x.skipped).length;
+  const n=k=>fs.filter(f=>f.kind===k).length,took=r.finished_at?' · duração '+span(Date.parse(r.finished_at)-Date.parse(r.started_at)):'';
+  const marks=Object.keys(findingKinds).filter(n).map(k=>findingPill(k,count(n(k),findingKinds[k][3],findingKinds[k][4]),k==='defect')).join('')+
+    (cs.length?`<span class="px-status${ok<cs.length?' px-status--fail':''}">${icon(ok<cs.length?'alert':'check')}${esc(ok<cs.length?count(cs.length-ok,'verificação falhou','verificações falharam'):count(ok,'verificação passou','verificações passaram'))}</span>`:'');
+  return pxPanel('last-run',`Última execução: ${stageLabel(r.stage)} · ciclo ${r.iteration}`,'',`${runPill(r.status)}<a class="px-btn px-btn--sm" href="${esc(demandHref(d.id,'execucoes'))}" data-open-run="${esc(r.id)}">Ver a execução</a>`,
+    `<p class="px-muted">${esc(agentName(r.agent_id)||'Conta removida')} · ${esc(date(r.started_at))}${esc(took)}</p>`+
+    (sum?`<div class="px-clamp detail-clamp"><p class="px-clamp__text">${esc(sum)}</p><button type="button" class="px-clamp__toggle" aria-expanded="false" data-label="Ver o resumo inteiro (${esc(lineSize(sum))})">Ver o resumo inteiro (${esc(lineSize(sum))})</button></div>`:'')+
+    (marks?`<div class="px-row">${marks}</div>`:''));
+}
+// The rail: the data of the demand (Praxis 2 DS, px-facts). Technical values break, never cut.
+function factsHTML(d,c){
+  const x=d.external,url=x&&/^https?:\/\//.test(x.url||'')?x.url:'',col=boardPlace(c);
+  const mono=(v,full)=>`<span class="px-mono"${full?` title="${esc(full)}"`:''}>${esc(v)}</span>`;
+  const facts=[
+    ['Produto',esc(d.product.name)],
+    ['Tipo',esc(demandKinds[d.kind]||'Não informado')+(d.kind==='improvement'?` · proposta visual ${d.visual_proposal?'pedida':'não pedida'}`:'')],
+    ['Ciclo',`${esc(d.iteration)} de ${esc(d.product.max_iterations)}`],
+    ['Solicitante',esc(d.requested_by||'Não informado')],
+    ['Recebida em',esc(date(d.created_at))],
+    d.priority&&['Prioridade','Atende antes das demandas sem prioridade'],
+    c?.score&&['Score',`${esc(scoreText(c.score))} (ordena a fila entre demandas da mesma prioridade)`],
+    x&&['Origem',(url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Card ${esc(x.id)} do Azure DevOps</a>`:`Card ${esc(x.id)} do Azure DevOps`)+(x.type?' · '+esc(x.type):'')],
+    d.linked_from&&['Demanda de origem',`<a href="${esc(demandHref(d.linked_from.demand_id||''))}">${esc(d.linked_from.title)}</a>`],
+    col&&['No quadro',esc(col)],
+    d.pr_url&&['Pull request',`<a href="${esc(safeURL(d.pr_url))}" target="_blank" rel="noopener noreferrer">${esc(d.pr_url)}</a>`],
+    ['Branch',mono(d.branch||'Criada ao iniciar')],
+    ['Destino',mono(d.product.target_branch)],
+    d.candidate_sha&&['Commit em validação',mono(d.candidate_sha.slice(0,12),d.candidate_sha)],
+  ].filter(Boolean);
+  return pxPanel('facts','Dados da demanda','','',`<dl class="px-facts">${facts.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`);
+}
+const wordCount=t=>String(t||'').split(/\s+/).filter(Boolean).length;
+function requestSummaryHTML(d){
+  const n=wordCount(d.description)+wordCount(d.acceptance);
+  return pxPanel('request-summary','Pedido original','','',`<div class="px-clamp detail-clamp detail-clamp--long"><p class="px-clamp__text">${esc(d.description)}</p><a class="px-clamp__toggle" href="${esc(demandHref(d.id,'pedido'))}">Ver o pedido inteiro (${n.toLocaleString('pt-BR')} ${n===1?'palavra':'palavras'})</a></div>`);
+}
+// Pedido e proposta: the request, the proposal, the business rule, the linked demand, the problems
+// older than the demand and the sources, one panel each, with what their blocks always showed. A
+// decision button here leads to the decision in Agora (demandAction).
+function requestTabHTML(d,c,runs){
+  const backlog=state.detail.column==='backlog',decide=a=>demandActs(d,c).includes(a);
+  const harness=Object.keys(stageNames).filter(s=>s!=='publish').map(s=>`<dt>${stageNames[s]}</dt><dd>${esc(d.stage_harness?.[s]&&d.stage_harness[s]!=='random'?harnessNames[d.stage_harness[s]]||d.stage_harness[s]:'Sorteio automático')}</dd>`).join('');
+  const sources=sourcesBlock(d,can('demands.operate')&&sourcesChangeable(d));
+  return pxPanel('request-panel','Pedido original',backlog?'EDITÁVEL NO BACKLOG':'PRESERVADO',decide('edit')?'<button type="button" class="px-btn px-btn--sm" data-request-edit>Editar</button>':'',
+      `<div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div>${requestKind(d)}<div class="detail-label">Harness por etapa</div><dl class="px-facts">${harness}</dl>`)+
+    (d.proposal?pxPanel('proposal-panel','Proposta',proposalPill(d),'',proposalBlock(d,decide('approve_proposal')||decide('return_proposal'),runs)):'')+
+    (hasRule(d)?pxPanel('rule-panel','Regra de negócio',rulePill(d),'',ruleBlock(d,decide('accept_rule')&&!!d.rule_block)):'')+
+    (hasLink(d)?pxPanel('link-panel','Demanda ligada',linkPill(d),'',linkBlock(d,state.detail.link,decide('skip_link')||decide('create_link'),decide('create_link'))):'')+
+    (hasPre(d)?pxPanel('pre-panel','Problemas preexistentes',prePill(d),'',preBlock(d,decide('decide_preexisting')&&preUndecided(d).length>0)):'')+
+    (sources?pxPanel('sources-panel','Fontes de consulta',sourcesPill(d),'',`<div class="att">${sources}</div>`):'');
+}
+function bindRequestTab(d,runs){
+  const b=$('[data-request-edit]');if(b)b.onclick=()=>demandAction('edit',d,runs,{button:b});
+  bindProposal($('#proposal-panel'),d,refresh,runs);
+  bindRule($('#rule-panel'),d,runs);
+  bindLink($('#link-panel'),d,runs);
+  bindPre($('#pre-panel'),d,runs);
+  bindSources($('#sources-panel'),d,refresh);
+}
+// Execuções: one per stage and cycle, the latest first and open, with what the run reported.
+// Artifacts of a run that ended do not change: they are read once.
+const runFilesCache=new Map();
+function runFiles(r){
+  if(runFilesCache.has(r.id))return runFilesCache.get(r.id);
+  const p=request('/runs/'+encodeURIComponent(r.id)+'/artifacts');
+  if(r.finished_at){runFilesCache.set(r.id,p);p.catch(()=>runFilesCache.delete(r.id));}
+  return p;
+}
+function runsTabHTML(d,runs){
+  if(!runs.length)return pxNotice('Nenhuma execução ainda. A primeira aparece aqui quando um agente assumir a demanda.');
+  return runsByStart(runs).reverse().map((r,i)=>runHTML(d,r,i===0)).join('');
+}
+function runHTML(d,r,open){
+  const took=r.finished_at?`duração ${esc(span(Date.parse(r.finished_at)-Date.parse(r.started_at)))}`:`em andamento há <span data-since="${esc(r.started_at)}"></span>`,s=state.detail.screen;
+  return `<details class="px-panel detail-run" data-run-id="${esc(r.id)}" data-more="run"${open?' open':''}><summary class="px-panel__head">${icon('chev')}<span class="detail-run__title"><strong>${esc(stageLabel(r.stage))} · ciclo ${esc(r.iteration)}</strong><span class="px-muted">${esc(runWho(r))} · ${esc(date(r.started_at))} · ${took}</span></span>${runPill(r.status)}</summary><div class="px-panel__body">`+
+    (r.status==='running'?`<p class="px-muted">Em execução agora: a atividade ao vivo e a verificação em curso estão na aba Agora.</p>${s?.kind==='stage'?screenButton(s,`${stageNames[r.stage]} · ${d.title}`):''}`:'')+
+    runFindings(r)+(r.error?`<p class="form-error">${esc(r.error)}</p>`:'')+
+    (r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:'')+
+    (r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:'')+
+    ruleDetails(r)+runChecks(r,true)+(r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:'')+guidanceLine(r.guidance)+
+    `<div class="px-row detail-run__actions"><button type="button" class="px-btn px-btn--sm" data-activity="${esc(r.id)}">${icon('terminal')}Linha do tempo da atividade</button><button type="button" class="px-btn px-btn--sm" data-run-files="${esc(r.id)}">${icon('file')}Arquivos e evidências da execução</button></div></div></details>`;
+}
+function bindRunsTab(d,runs){
+  for(const r of runs){
+    const box=$(`details.detail-run[data-run-id="${CSS.escape(r.id)}"]`);if(!box)continue;
+    $('[data-run-files]',box).onclick=async()=>{try{
+      const files=await runFiles(r);
       formDialog('Arquivos da execução','Evidências produzidas pelo agente nesta etapa.',files.length?files.map(f=>`<p><a href="${esc(f.url)}" download>${esc(f.name)}</a> <span class="muted small">${Math.ceil(f.size/1024)} KB</span></p>`).join(''):'<p class="muted">Nenhum arquivo disponível nesta execução.</p>',async()=>{},'Fechar');
     }catch(err){toast(err.message)}};
     // Screenshots of the run, when there are any: the button appears only then.
-    const run=runs[index];
-    request('/runs/'+run.id+'/artifacts').then(files=>{
-      const images=files.filter(f=>f.image);if(!images.length||!article.isConnected)return;
-      const g=document.createElement('button');g.className='btn text small';g.textContent=`Imagens da execução (${images.length})`;
-      g.onclick=()=>openGallery(`${stageNames[run.stage]||run.stage} · ciclo ${run.iteration}`,images);article.append(g);
+    runFiles(r).then(files=>{
+      const images=files.filter(f=>f.image),row=$('.detail-run__actions',box);if(!images.length||!box.isConnected||$('[data-run-images]',row))return;
+      row.insertAdjacentHTML('beforeend',`<button type="button" class="px-btn px-btn--sm" data-run-images>${icon('image')}Imagens da execução (${images.length})</button>`);
+      $('[data-run-images]',row).onclick=()=>openGallery(`${stageNames[r.stage]||r.stage} · ciclo ${r.iteration}`,images);
     }).catch(()=>{});
+  }
+}
+// Histórico (Praxis 2 DS, LinhaDoTempo): every event and every run, the newest first, under the run
+// they happened in. Stage events are told by the runs; a gate event only while its run has not saved
+// its results; an error that repeats the error of a run, by the run. It opens on the decisions and
+// failures, and "Tudo" shows the rest: nothing is cut. A notice that did not go out is a failure of
+// the delivery, not a step of the demand, and it repeats on every attempt: it stays in "Tudo".
+const historyHuman=['guided','moved','control','priority','edited','cycles','limits','sources','source_included','proposal_approved','proposal_returned','rule_accepted','converted','link_created','link_skipped','preexisting_decided','card_link_retry','card_refine_retry'];
+const historyFail=['error','cycle_limit','impasse','vm_retry','card_link_failed','card_refine_failed','link_cancelled','target_conflict'];
+const historyKey=['created','pr_open','closed','awaiting_approval','rule_blocked','link_pending','preexisting_pending',...historyHuman,...historyFail];
+const historyAll={};
+function historyItems(data){
+  const runs=data.runs,runErrors=new Set(runs.map(r=>r.error).filter(Boolean)),items=[];
+  for(const e of data.events){
+    if(['stage_started','stage_completed'].includes(e.kind))continue;
+    if(e.kind==='error'&&runErrors.has(e.message))continue;
+    if(e.kind==='check'&&runs.some(r=>r.stage==='testing'&&r.checks?.length&&r.started_at&&Date.parse(r.started_at)<=Date.parse(e.created_at)&&(!r.finished_at||Date.parse(e.created_at)<=Date.parse(r.finished_at)+1000)))continue;
+    items.push({at:Date.parse(e.created_at),e});
+  }
+  for(const r of runs)items.push({at:Date.parse(r.started_at),r});
+  items.sort((a,b)=>a.at-b.at);
+  let g='Antes das execuções';
+  for(const it of items){if(it.r)g=`${stageLabel(it.r.stage)} · ciclo ${it.r.iteration}`;it.group=g;}
+  return items.reverse();
+}
+// The message of an event. A raw reason (the error of a stop, findings joined in one text, a problem
+// declared) gives its first sentence and the count of its findings, with the whole text behind a
+// control; what a person wrote goes whole.
+function eventText(e){
+  const m=String(e.message||'');
+  if(e.kind==='pr_open')return {text:`<a href="${esc(safeURL(m))}" target="_blank" rel="noopener noreferrer">${esc(m)}</a>`};
+  const chk=e.kind==='check'&&/^(.*): (true|false)$/.exec(m);
+  if(chk)return {text:`${esc(chk[1])} · ${chk[2]==='true'?'passou':'falhou'}`,fail:chk[2]!=='true',ok:chk[2]==='true'};
+  if(historyHuman.includes(e.kind)||(m.length<=280&&m.split('\n').length<=3))return {text:esc(m)};
+  const n=leadEnd(m),k=markCounts(m),counts=Object.keys(findingKinds).filter(x=>k[x]).map(x=>count(k[x],findingKinds[x][3],findingKinds[x][4])).join(', ');
+  return {text:esc([n?m.substring(0,n):'',counts].filter(Boolean).join(' ')||'Registro longo, inteiro abaixo.'),
+    more:`<details class="px-more" data-more="ev${esc(e.id)}"><summary>${icon('chev')}Ver o texto completo (${esc(lineSize(m))})</summary><div class="detail-event-text">${pxProse(m,'px-prose','ev'+e.id)}</div></details>`};
+}
+function historyEntry(d,it){
+  if(it.r){
+    const r=it.r,s=runSituation(r.status),cls=s.family==='done'?'is-ok':s.family==='fail'?'is-fail':'',key=s.family==='fail'||r.status==='interrupted';
+    const took=r.finished_at?'duração '+span(Date.parse(r.finished_at)-Date.parse(r.started_at)):'em andamento';
+    return `<li class="${cls}${key?' is-key':''}"><span class="px-timeline__icon">${icon(stageIcons[r.stage]||'info')}</span><div class="px-timeline__what">${esc(stageLabel(r.stage))} · ciclo ${esc(r.iteration)}: ${esc(s.label.toLowerCase())}<span>${esc(agentName(r.agent_id)||'Conta removida')} · ${esc(took)} · <a href="${esc(demandHref(d.id,'execucoes'))}" data-open-run="${esc(r.id)}">Ver a execução</a></span></div><time datetime="${esc(r.started_at)}">${esc(date(r.started_at))}</time></li>`;
+  }
+  const e=it.e,t=eventText(e),human=historyHuman.includes(e.kind),fail=t.fail||historyFail.includes(e.kind);
+  const cls=human?'is-human':fail?'is-fail':t.ok?'is-ok':'',key=fail||historyKey.includes(e.kind);
+  return `<li class="${cls}${key?' is-key':''}"><span class="px-timeline__icon">${icon(eventIcons[e.kind]||'info')}</span><div class="px-timeline__what">${esc(eventTitles[e.kind]||e.kind)}${t.text?`<span>${t.text}</span>`:''}${t.more||''}</div><time datetime="${esc(e.created_at)}">${esc(date(e.created_at))}</time></li>`;
+}
+const historyIsKey=it=>it.r?['changes_requested','blocked','failed','interrupted'].includes(it.r.status):historyKey.includes(it.e.kind)||(it.e.kind==='check'&&/: false$/.test(it.e.message||''));
+function historyHTML(d,items){
+  if(!items.length)return pxNotice('Nenhum registro ainda. Cada passo da demanda, de quem a recebeu às decisões e execuções, aparece aqui.');
+  const all=!!historyAll[d.id],keys=items.filter(historyIsKey).length;
+  let html='',g=null;
+  items.forEach((it,i)=>{
+    if(it.group!==g){g=it.group;const any=items.some((x,j)=>j>=i&&x.group===g&&historyIsKey(x));html+=`<li class="px-timeline__group${any?' is-key':''}"><p class="px-overline">${esc(g)}</p></li>`;}
+    html+=historyEntry(d,it);
   });
-  attachmentPanel(d,state.detail.column==='backlog');
-  sourcesPanel(d);
-  rulePanel(d);
-  linkPanel(d);
-  prePanel(d);
-  proposalPanel(d);
-  watchNote();
+  return pxPanel('history','Histórico','',`<div class="px-row" role="group" aria-label="O que mostrar"><button type="button" class="px-btn px-btn--sm" data-history="key" aria-pressed="${!all}">Decisões e falhas (${keys})</button><button type="button" class="px-btn px-btn--sm" data-history="all" aria-pressed="${all}">Tudo (${items.length})</button></div>`,
+    `<p class="px-muted" data-history-none${all||keys?' hidden':''}>Nenhuma decisão ou falha registrada. Veja tudo para os outros ${items.length} registros.</p><ol class="px-timeline detail-history${all?'':' is-filtered'}">${html}</ol>`);
+}
+function bindHistory(d){
+  const root=$('#history');if(!root)return;
+  $$('[data-history]',root).forEach(b=>b.onclick=()=>{
+    const all=b.dataset.history==='all';historyAll[d.id]=all;
+    $$('[data-history]',root).forEach(x=>x.setAttribute('aria-pressed',String((x.dataset.history==='all')===all)));
+    $('.detail-history',root).classList.toggle('is-filtered',!all);
+    $('[data-history-none]',root).hidden=all||!!$('.detail-history > li.is-key:not(.px-timeline__group)',root);
+  });
+}
+// Anexos: the zip of the request, which can be swapped or removed when the state allows (the server
+// checks again), and the images people sent with the returns of the proposal.
+const returnImages=d=>(d.proposal_returns||[]).reduce((n,r)=>n+(r.images?.length||0),0);
+const attachmentCount=d=>(d.attachment?1:0)+returnImages(d);
+function attachmentsTabHTML(d){
+  const backlog=state.detail.column==='backlog',returns=d.proposal_returns||[];
+  const att=attachmentShown(d,backlog)?pxPanel('attachment-panel','Anexo do pedido',attachmentPill(d,backlog),'',`<div class="att">${attachmentBlock(d,backlog)}</div>`):'';
+  const imgs=returnImages(d)?pxPanel('return-images','Imagens das devoluções da proposta','','',returns.map((r,k)=>r.images?.length?pxGroup(`Devolução ${k+1} · ${esc(r.by)} · ${esc(date(r.at))}`,`<div class="gallery-grid rimg-thumbs">${r.images.map((img,j)=>`<button type="button" class="thumb" data-rimg="${k}:${j}" title="Ampliar"><img loading="lazy" src="${esc(returnImageURL(d,r,img))}" alt="${esc(img.name)}"><span>${esc(img.name)}</span></button>`).join('')}</div>`):'').join('')):'';
+  return (att||imgs?att+imgs:pxNotice('Nenhum anexo nesta demanda. O material de apoio (um .zip) só pode ser incluído enquanto a demanda está no Backlog; as imagens de uma devolução da proposta também aparecem aqui.'))+
+    (state.detail.runs.length?`<p class="px-muted">As imagens e os arquivos que cada execução produziu ficam na execução, na aba Execuções.</p>`:'');
+}
+function bindAttachments(d){
+  bindAttachment($('#attachment-panel'),d,refresh);
+  bindReturnImages($('#return-images'),d);
 }
 // Gallery of the screenshots of one run: thumbnails grouped by folder (one per gate) and,
 // on click, the image enlarged with previous/next. Images come from the artifacts route (or the
-// images of a returned proposal). back, when given, returns to the dialog that opened it (the card).
-function openGallery(title,images,back){
+// images of a returned proposal).
+function openGallery(title,images){
   let current=-1;
   const src=f=>esc(f.url)+'?inline=1',label=f=>f.name.split('/').pop().replace(/\.[a-z]+$/i,'').replace(/_/g,' ');
   const folder=f=>f.name.split('/').slice(0,-1).filter(p=>p!=='prints').join(' / ')||'Execução';
-  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Imagens da execução</h2><p id="gallery-sub"></p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body gallery-body" id="gallery-body"></div><div class="modal-foot" id="gallery-foot"></div>`;
+  modal.className='';modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Imagens da execução</h2><p id="gallery-sub"></p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body gallery-body" id="gallery-body"></div><div class="modal-foot" id="gallery-foot"></div>`;
   $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
   const body=$('#gallery-body'),foot=$('#gallery-foot'),sub=$('#gallery-sub');
   const grid=()=>{
     current=-1;sub.textContent=`${title} · ${images.length} imagem(ns). Clique para ampliar.`;
     const groups=[];images.forEach((f,i)=>{const k=folder(f);let g=groups.find(x=>x.k===k);if(!g)groups.push(g={k,items:[]});g.items.push([f,i]);});
     body.innerHTML=groups.map(g=>`<h3 class="gallery-group">${esc(g.k)}</h3><div class="gallery-grid">${g.items.map(([f,i])=>`<button type="button" class="thumb" data-shot="${i}" title="${esc(f.name)}"><img loading="lazy" src="${src(f)}" alt="${esc(label(f))}"><span>${esc(label(f))}</span></button>`).join('')}</div>`).join('');
-    foot.innerHTML=(back?`<button class="btn" type="button" data-back>${icon('back')}Voltar ao card</button>`:'')+'<button class="btn" type="button" data-dismiss>Fechar</button>';
+    foot.innerHTML='<button class="btn" type="button" data-dismiss>Fechar</button>';
     $$('[data-shot]',body).forEach(b=>b.onclick=()=>show(Number(b.dataset.shot)));
     $$('[data-dismiss]',foot).forEach(b=>b.onclick=()=>modal.close());
-    if(back)$('[data-back]',foot).onclick=back;
   };
   const show=i=>{
     current=(i+images.length)%images.length;const f=images[current];
@@ -337,11 +1040,229 @@ let controlID=0;
 function select(label,name,options,value){const id='control-'+(++controlID);return `<div class="field"><label for="${id}">${label}</label><select id="${id}" name="${name}">${options.map(([v,l])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(l)}</option>`).join('')}</select></div>`;}
 function routingFields(value,inherit=false){value=value||{};return `<div class="routing">${Object.keys(stageNames).filter(s=>s!=='publish').map(s=>select(stageNames[s],'route_'+s,[...(inherit?[['','Usar configuração do produto']]:[]),['random','Sorteio automático'],['claude','Claude Code'],['codex','Codex']],value[s]||(inherit?'':'random'))).join('')}</div>`;}
 function routingData(fd,overrides=false){return Object.fromEntries(Object.keys(stageNames).filter(s=>s!=='publish').map(s=>[s,fd.get('route_'+s)||(overrides?'':'random')]).filter(([,h])=>h!==''));}
+// The one <dialog> serves every dialog: the ones still on the older look clear the px classes a
+// decision dialog leaves on it.
 function formDialog(title,subtitle,body,save,button='Salvar'){
-  modal.innerHTML=`<form id="modal-form"><div class="modal-head"><div><h2 id="modal-title">${title}</h2><p>${subtitle}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body">${body}<p class="form-error" id="form-error" role="alert"></p></div><div class="modal-foot"><button class="btn" type="button" data-dismiss>Cancelar</button><button class="btn primary" type="submit">${button}</button></div></form>`;
+  modal.className='';modal.innerHTML=`<form id="modal-form"><div class="modal-head"><div><h2 id="modal-title">${title}</h2><p>${subtitle}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body">${body}<p class="form-error" id="form-error" role="alert"></p></div><div class="modal-foot"><button class="btn" type="button" data-dismiss>Cancelar</button><button class="btn primary" type="submit">${button}</button></div></form>`;
   $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());if(!modal.open)modal.showModal();
   $('#modal-form').onsubmit=async e=>{e.preventDefault();const b=$('button[type=submit]',e.target);b.disabled=true;$('#form-error').textContent='';try{await save(new FormData(e.target),e.target);modal.close();await refresh()}catch(err){$('#form-error').textContent=err.message;$('#form-error').scrollIntoView({block:'nearest'})}finally{b.disabled=false}};
 }
+// Confirmation of an action (Praxis 2 DS, Dialogo), in place of the confirmation of the browser,
+// which showed no product, named nothing and was confirmed without reading. It has a <dialog> of its own
+// (#ask) stacked by showModal over whatever is open: the form or decision under it keeps what was
+// marked and typed, Esc closes only the confirmation, and the redraws wait for it (redrawDetail,
+// refresh). o: title (the verb and the object: "Cancelar a demanda 4812?"), name (what is affected,
+// whole), text (paragraphs: what happens, what is kept, whether it can be undone), list (what
+// changes), after (paragraphs under the list), button (the verb of the action, never "OK"), back
+// (the way out), danger (destructive or irreversible: danger-solid, and the focus starts on the
+// way out). Texts are plain: escaped here. Resolves true only when confirmed; the way out, Esc and
+// closing change nothing and give the focus back to the control that opened it.
+function confirmDialog({title,name='',text=[],list=[],after=[],button,back='Voltar',danger=false}){
+  if(ask.open)return Promise.resolve(false);
+  const from=document.activeElement;
+  ask.className='px px-dialog';ask.returnValue='';
+  ask.innerHTML=`<header class="px-dialog__head"><div class="px-dialog__heading"><h2 class="px-dialog__title" id="ask-title">${esc(title)}</h2>${name?`<p class="px-dialog__sub">${esc(name)}</p>`:''}</div><button type="button" class="px-icon-btn" data-ask="" aria-label="Fechar">${icon('close')}</button></header>`+
+    `<div class="px-dialog__body px-stack" id="ask-text">${[].concat(text).map(pxText).join('')}${list.length?pxList(list):''}${[].concat(after).map(pxText).join('')}</div>`+
+    `<footer class="px-dialog__foot"><button type="button" class="px-btn" data-ask="">${esc(back)}</button><button type="button" class="px-btn ${danger?'px-btn--danger-solid':'px-btn--primary'}" data-ask="yes">${esc(button)}</button></footer>`;
+  $$('[data-ask]',ask).forEach(b=>b.onclick=()=>ask.close(b.dataset.ask));
+  ask.showModal();
+  $(danger?'.px-dialog__foot [data-ask=""]':'[data-ask="yes"]',ask).focus();
+  return new Promise(done=>ask.addEventListener('close',()=>{
+    ask.innerHTML='';ask.className='';done(ask.returnValue==='yes');
+    // The browser gives the focus back as the dialog closes; a control disabled at that moment (a
+    // form being sent under it) gets it once enabled again.
+    setTimeout(()=>{if(!ask.open&&(!document.activeElement||document.activeElement===document.body)&&from?.isConnected&&!from.disabled)from.focus({preventScroll:true});},0);
+  },{once:true}));
+}
+// Tab stays in the confirmation: from the last control to the first and back.
+ask.addEventListener('keydown',e=>{
+  if(e.key!=='Tab')return;
+  const f=$$('button',ask),i=f.indexOf(document.activeElement);
+  if(e.shiftKey?i<=0:i===f.length-1){e.preventDefault();f.at(e.shiftKey?-1:0).focus();}
+});
+// The demand as a confirmation names it: its number when it has one.
+const demandNo=(d,of='')=>({'':['a demanda ','esta demanda'],de:['da demanda ','desta demanda'],a:['à demanda ','a esta demanda'],em:['na demanda ','nesta demanda']}[of])[d.ref?0:1]+(d.ref||'');
+// Decision (Praxis 2 DS, Decisao) in two containers with the same content: the decision dialog, for
+// whoever decides from outside the page of the demand (the board, the list), and the block in Agora,
+// on the page. A builder (decisionFor) gives the content: {d,verb,evidence,choice,body,button,ready,
+// note,save,bind,left}; the evidence goes whole beside the options, each with what it does, and the
+// footer says what the marked choice will do. o.body takes one column instead (decisions stacked one
+// per problem). Options named "choice" show the <fieldset data-when> of the marked one; a hidden
+// fieldset is disabled, so its fields neither validate nor reach the FormData. bindDecision runs a
+// form of either container; after(form) shows the result once saved.
+function bindDecision(form,o,after,synced){
+  const submit=$('[type=submit]',form),error=$('[data-decision-error]',form),note=$('[data-decision-note]',form),radios=$$('input[name=choice]',form);
+  // Nothing is decided without a choice: the page opens with none marked.
+  radios.forEach(r=>r.required=true);
+  const sync=()=>{
+    const pick=$('input[name=choice]:checked',form)?.value;
+    $$('fieldset[data-when]',form).forEach(f=>f.disabled=f.hidden=f.dataset.when!==pick);
+    const none=radios.length>0&&!pick;
+    submit.textContent=none?'Confirmar decisão':typeof o.button==='function'?o.button(pick):o.button||'Confirmar decisão';
+    note.textContent=none?'Escolha o que fazer para confirmar.':o.note?o.note(form,pick):'';
+    // Inactive until every choice is made, but still focusable: a click shows what is missing.
+    if(o.ready||radios.length)submit.setAttribute('aria-disabled',String(none||(!!o.ready&&!o.ready(form,pick))));
+    synced?.(form,pick);
+  };
+  form.addEventListener('change',sync);form.addEventListener('input',sync);sync();
+  o.bind?.(form);
+  form.onsubmit=async e=>{e.preventDefault();error.textContent='';
+    // A choice that destroys asks first, over the form (o.ask, confirmDialog): giving up leaves the
+    // form as it was, with the focus back on its button, and sends nothing.
+    if(o.ask&&!await o.ask(new FormData(form),form))return;
+    submit.disabled=true;
+    try{await o.save(new FormData(form),form);await after(form)}catch(err){error.textContent=err.message;error.scrollIntoView({block:'nearest'})}finally{submit.disabled=false}};
+}
+// The dialog: the header says whose turn it is and what is decided. Closing (the button, "Decidir
+// depois", Esc) and deciding both take the person back: o.back, when given, opens what the dialog
+// replaced; without it, what was under the dialog stays where it was and gets the focus back. Once
+// decided, o.done shows the result (a refresh by default).
+function decisionDialog(o){
+  const {d}=o,c=cardOf(d.id),wide=!!(o.evidence||o.body),opener=modal.open?null:document.activeElement;
+  live.viewing=null;
+  modal.className='px px-dialog'+(wide?' px-dialog--wide':'');
+  modal.innerHTML=`<form id="modal-form"><header class="px-dialog__head"><div class="px-dialog__heading"><div class="px-row px-dialog__meta">${statusPill(situation(c,d.status))}${d.ref?`<span class="px-tag px-tag--strong">#${esc(d.ref)}</span>`:''}<span class="px-tag">${esc(stageLabel(stageOf(d,c)))} · ciclo ${esc(d.iteration)} de ${esc(d.product.max_iterations)}</span>${c?.waiting_since?`<span class="px-tag">Esperando há ${waitText(now()-Date.parse(c.waiting_since))}</span>`:''}</div><h2 class="px-dialog__title" id="modal-title">${esc(o.verb)}</h2><p class="px-dialog__sub">${esc(d.title)}</p></div><button type="button" class="px-icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></header>`+
+    (o.body?`<div class="px-dialog__body">${o.body}</div>`:wide?`<div class="px-dialog__split"><div class="px-stack">${o.evidence}</div><div class="px-stack">${o.choice}</div></div>`:`<div class="px-dialog__body px-stack">${o.choice}</div>`)+
+    '<footer class="px-dialog__foot"><p class="px-field__error" id="form-error" data-decision-error role="alert"></p><p class="px-dialog__note" id="decision-note" data-decision-note aria-live="polite"></p><button class="px-btn" type="button" data-dismiss>Decidir depois</button><button class="px-btn px-btn--primary" type="submit"></button></footer></form>';
+  const form=$('#modal-form');let sent=false;
+  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
+  modal.addEventListener('close',()=>{if(!form.isConnected)return;modal.className='';if(o.back)o.back();else if(!sent&&opener?.isConnected)opener.focus();},{once:true});
+  if(!modal.open)modal.showModal();
+  bindDecision(form,o,async()=>{sent=true;modal.close();await (o.done||refresh)();});
+  // Stacked on a narrow screen the options come after the evidence: the focus does not scroll past it.
+  ($('input[name=choice]:checked',form)||$('.px-option input:not(:disabled)',form)||$('[required]:not(:disabled)',form)||$('textarea,input,select',form))?.focus({preventScroll:true});
+  return form;
+}
+// The decisions of a demand and their builders. pick: the option already marked (the action the
+// person chose); the page marks none.
+const decisionPick={approve_proposal:'approve',return_proposal:'return',accept_rule:'accept',convert_rule:'convert',create_link:'create',skip_link:'skip'};
+const decisionActs=[...Object.keys(decisionPick),'decide_preexisting','cycles','guide'];
+function decisionFor(act,d,runs,c=cardOf(d.id),pick=decisionPick[act]){
+  if(act.endsWith('_proposal'))return proposalDecision(d,runs,pick);
+  if(act.endsWith('_rule'))return ruleDecision(d,runs,pick);
+  if(act.endsWith('_link'))return linkDecision(d,runs,pick,(c?c.actions:pageActs(d)).includes('create_link'));
+  if(act==='decide_preexisting')return preDecision(d,runs);
+  if(act==='cycles')return cyclesDecision(d,runs);
+  if(act==='guide')return guideDecision(d,runs);
+  return null;
+}
+// The decision Agora holds when the next step is a decision (guiding a stopped demand included; a
+// guide offered only in "Mais ações" keeps its dialog). acts: the actions of the next step this
+// block answers.
+function pageDecision(d,runs,c,step){
+  const acts=step.used.filter(a=>decisionActs.includes(a));if(!acts.length)return null;
+  const o=decisionFor(acts[0],d,runs,c,'');
+  return o?{o,acts}:null;
+}
+function decisionBlock(d,o,acts){
+  const stack=!!o.body,split=!stack&&!!o.evidence;
+  const html=`<header class="px-decision__head"><h2 class="px-decision__title" id="decision-title">${esc(o.verb)}</h2><span class="px-tag">${esc(stageLabel(stageOf(d)))} · ciclo ${esc(d.iteration)} de ${esc(d.product.max_iterations)}</span></header>`+
+    (stack?`<div class="detail-decision__stack">${o.body}</div>`:split?`<div class="px-decision__body"><div class="px-decision__evidence px-stack">${o.evidence}</div><div class="px-decision__choice">${o.choice}</div></div>`:`<div class="px-decision__choice">${o.choice}</div>`)+
+    '<footer class="px-decision__foot"><p class="px-field__error" data-decision-error role="alert"></p><p class="px-decision__note" data-decision-note aria-live="polite"></p><button class="px-btn px-btn--primary" type="submit"></button></footer>';
+  // The signature tells a redraw whether the decision on screen still asks the same (renderKeeping).
+  return `<form class="px-decision detail-decision${stack?' detail-decision--stack':''}" id="decision" tabindex="-1" aria-labelledby="decision-title" data-demand="${esc(d.id)}" data-acts="${esc(acts.join(' '))}" data-sig="${hashText(html.replace(/decision-field-\d+/g,''))}">${html}</form>`;
+}
+// With several problems the next step says how many are still without a choice.
+function bindPageDecision(d,dec){
+  const n=dec.o.left?preUndecided(d).length:0;
+  if(n>1)$('#next-step .px-next__main')?.insertAdjacentHTML('beforeend','<p class="px-next__text" id="next-left" aria-live="polite"></p>');
+  // Once decided, the page opens at its top: the next step and the stages say the new state.
+  bindDecision($('#decision'),dec.o,async()=>{await refresh();if(!$('#decision')){scrollTo(scrollX,0);$('#next-step')?.focus({preventScroll:true});}},f=>{
+    const el=$('#next-left'),left=dec.o.left?.(f);if(!el)return;
+    el.textContent=left?`Falta escolher o que fazer com ${left} de ${n}.`:`Os ${n} têm escolha: confirme no fim do bloco.`;
+  });
+}
+// On the page, an action that the block in Agora decides leads to it (marking the option the person
+// chose) instead of opening a dialog over the evidence.
+function decideHere(act,d){
+  const form=$('#decision');if(!form||form.dataset.demand!==d.id||!form.dataset.acts.split(' ').includes(act))return false;
+  goTab(d.id,'agora');
+  const r=decisionPick[act]&&$(`input[name=choice][value="${decisionPick[act]}"]`,form);
+  if(r&&!r.disabled&&!r.checked){r.checked=true;r.dispatchEvent(new Event('change',{bubbles:true}));}
+  scrollUnder(form);(r||form).focus({preventScroll:true});
+  return true;
+}
+// How long the demand has waited, from waiting_since of its card (api/board.go).
+const waitText=ms=>{const m=Math.max(1,Math.floor(ms/60000)),h=Math.floor(m/60),days=Math.floor(h/24);return days>=2?days+' dias':h?h+' h':m+' min';};
+// Pieces of a decision dialog. label and then are HTML: the caller escapes what came from people.
+const pxOption=(name,value,label,then,attrs='')=>`<label class="px-option"><input type="radio" name="${name}" value="${value}" ${attrs}><span><span class="px-option__label">${label}</span>${then?`<span class="px-option__then">${then}</span>`:''}</span></label>`;
+const pxChoices=(id,question,options)=>`<div class="px-stack" role="radiogroup" aria-labelledby="${id}"><p class="px-overline" id="${id}">${question}</p>${options}</div>`;
+let pxFieldID=0;
+// The label names only the control (people and tests find the field by it); the hint follows it.
+function pxField(label,control,hint='',optional=false){
+  const id='decision-field-'+(++pxFieldID);
+  return `<div class="px-field"><label class="px-field__label" for="${id}">${label}${optional?' <span class="px-muted">(opcional)</span>':''}</label>${control(id)}${hint?`<span class="px-field__hint">${hint}</span>`:''}</div>`;
+}
+const pxGroup=(label,html)=>`<div class="px-group"><p class="px-overline">${label}</p>${html}</div>`;
+const pxText=t=>`<p class="px-prose">${esc(t)}</p>`;
+const pxList=(items,ordered)=>(items||[]).length?`<${ordered?'ol':'ul'} class="px-list">${items.map(x=>`<li>${esc(x)}</li>`).join('')}</${ordered?'ol':'ul'}>`:'<p class="px-muted">Nada informado.</p>';
+// Tool output inside what an agent wrote (a log, a stack trace, a terminal excerpt) is folded and
+// the rest stays as prose (logParts). Display only: every line goes to one part, in order, and only
+// blank lines at the edges of a part are dropped. A line looks like output when it is indented as
+// code (4 spaces or a tab, but not a list item) or starts like a log, a prompt, a stack frame or a
+// test runner; a part is output only from two such lines on (blank lines between them included) or
+// between ``` fences, so a lone line, and anything in doubt, stays visible as prose.
+const logLine=/^(?:\t|    )\s*(?!(?:[-*•]|\d+[.)])\s)\S|^\s*(?:\$ |at \S.*[:(]\d|\d{4}-\d\d-\d\d[ T]\d\d:\d\d|\d\d:\d\d:\d\d[.,]\d|\[[a-z][\w.:-]*\] |(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL)\b|=== RUN|--- (?:FAIL|PASS)|(?:FAIL|PASS|ok)\s|Traceback \(|File ".*", line \d|\S+\(\d+(?:,\d+)?\):? (?:error|warning|erro|aviso|fatal)|\S+:\d+:\d+: (?:error|warning))/;
+function logParts(text){
+  const lines=String(text??'').replace(/\r\n?/g,'\n').split('\n'),parts=[],fence=/^\s*```/;
+  let prose=[];
+  const put=(log,ls)=>{
+    let a=0,b=ls.length;while(a<b&&!ls[a].trim())a++;while(b>a&&!ls[b-1].trim())b--;
+    if(a<b)parts.push({log,text:ls.slice(a,b).join('\n')});
+  };
+  const flush=()=>{put(false,prose);prose=[];};
+  for(let i=0;i<lines.length;){
+    if(fence.test(lines[i])){let j=i+1;while(j<lines.length&&!fence.test(lines[j]))j++;flush();put(true,lines.slice(i,j+1));i=j+1;continue;}
+    if(logLine.test(lines[i])){
+      let j=i,n=0,end=i;
+      for(;j<lines.length&&!fence.test(lines[j])&&(!lines[j].trim()||logLine.test(lines[j]));j++)if(lines[j].trim()){n++;end=j+1;}
+      if(n>=2){flush();put(true,lines.slice(i,end));i=end;continue;}
+    }
+    prose.push(lines[i++]);
+  }
+  flush();
+  return parts;
+}
+const lineSize=t=>{const n=String(t||'').split('\n').length;return n>1?count(n,'linha','linhas'):count(String(t||'').length,'caractere','caracteres');};
+// Raw output folded in place (Praxis 2 DS, Achados): the label says what it is and how long. key
+// (data-more) finds it again when the page redraws (detailsKey).
+const pxMore=(label,text,key='')=>`<details class="px-more"${key?` data-more="${esc(key)}"`:''}><summary>${icon('chev')}${esc(label)}</summary><pre class="px-log">${esc(text)}</pre></details>`;
+// Text of an agent or of the controller, whole: prose in cls, tool output folded (logParts).
+// Length of the first sentence of a finding, its title (0: none): up to the first period followed
+// by a space and a capital letter or by the end of a line, or up to the first line break, within
+// 200 characters. A period inside a number ("R$ 0,03", "4.2", "1.1.04.001") does not end it.
+const leadEnd=t=>{const m=/\.(?= \p{Lu}|\n|$)|\n/u.exec(t);const n=!m?0:m[0]==='\n'?m.index:m.index+1;return n<=200?n:0;};
+// lead: the first sentence of the first prose part gets the emphasis of a title; nothing moves.
+// A prose part followed by tool output ended in a line break in the text (logParts takes it).
+const pxProse=(text,cls='px-prose',key='t',lead=false)=>logParts(text).map((p,j,all)=>{
+  if(p.log)return pxMore(`Ver a saída de ferramenta (${lineSize(p.text)})`,p.text,key+'-'+j);
+  const n=lead&&j===0?leadEnd(all.length>1?p.text+'\n':p.text):0;
+  return `<div class="${cls}">${n?`<strong class="finding-lead">${esc(p.text.substring(0,n))}</strong>`:''}${esc(p.text.substring(n))}</div>`;
+}).join('');
+// Findings of an agent (Praxis 2 DS, Achados; the prompt marks each one, findingClassNote in
+// internal/runner/prompts.go): the count by kind, then one per line, defects first. A finding
+// without a mark (older reports, a failed check) is shown as an observation: no kind is guessed.
+// Only a defect sends the demand back, so only it is red. Nothing is cut: the text goes whole,
+// with its tool output folded. findingsHTML(items, {summary, label, key}) gives the px-findings
+// block ('' with neither findings nor summary); markCounts(text) counts the marks of findings
+// joined in one text (d.error), for the short reason of the board (reasonLine).
+const findingKinds={defect:['Defeito','alert','fail','defeito','defeitos'],pre:['Preexistente','shield','','preexistente','preexistentes'],obs:['Observação','info','','observação','observações']};
+const findingMark=/^\s*\[(DEFEITO|PREEXISTENTE|OBSERVA[ÇC][ÃA]O)\]\s*/i;
+const markKind=m=>({D:'defect',P:'pre'})[m[0].toUpperCase()]||'obs';
+const findingOf=text=>{const t=String(text??''),m=findingMark.exec(t);return {kind:m?markKind(m[1]):'obs',text:m?t.replace(findingMark,''):t};};
+const findingPill=(k,text,withIcon=true)=>`<span class="px-status${findingKinds[k][2]?' px-status--'+findingKinds[k][2]:''}">${withIcon?icon(findingKinds[k][1]):''}${esc(text)}</span>`;
+function findingsHTML(items,{summary='',label='',key='f'}={}){
+  const order=Object.keys(findingKinds),list=(items||[]).map((x,i)=>({...findingOf(x),i})).sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind)||a.i-b.i);
+  if(!list.length&&!summary)return '';
+  const n=k=>list.filter(f=>f.kind===k).length;
+  const counts=order.filter(n).map(k=>findingPill(k,count(n(k),findingKinds[k][3],findingKinds[k][4]),k==='defect')).join('');
+  // The count comes first, before a summary that may be long: it is what the person needs to see.
+  return `<div class="px px-findings">${label?`<p class="px-overline">${esc(label)}</p>`:''}`+
+    (list.length?`<div class="px-row" role="group" aria-label="${esc(order.filter(n).map(k=>count(n(k),findingKinds[k][3],findingKinds[k][4])).join(', '))}">${counts}</div>`:'')+
+    (summary?pxProse(summary,'px-findings__summary',key+'s'):'')+
+    (list.length?`<div>${list.map(f=>`<div class="px-finding" data-finding="${f.kind}"><span>${findingPill(f.kind,findingKinds[f.kind][0])}</span><div class="finding-body">${pxProse(f.text,'px-finding__text',key+f.i,true)}</div></div>`).join('')}</div>`:'')+'</div>';
+}
+const markCounts=text=>{const n={defect:0,pre:0,obs:0};for(const m of String(text||'').matchAll(/(?:^|; )\[(DEFEITO|PREEXISTENTE|OBSERVA[ÇC][ÃA]O)\]/gi))n[markKind(m[1])]++;return n;};
 // Kind of demand (required, no default) and the visual proposal, offered only for improvements.
 function kindFields(kind='',visual=false){
   return select('Tipo da demanda','kind',[['','Selecione o tipo'],['bug',demandKinds.bug],['improvement',demandKinds.improvement]],kind)+
@@ -459,33 +1380,27 @@ document.addEventListener('click',async e=>{
   try{await send('/demands/'+encodeURIComponent(b.dataset.cardRefinement)+'/card-refinement',{});toast('Nova tentativa pedida: o refinamento sai para o card em alguns segundos.')}catch(err){toast(err.message);b.disabled=false}
 });
 const proposalPill=d=>d.proposal?.approved_at?'APROVADA':d.status==='awaiting_approval'?'AGUARDANDO APROVAÇÃO':'EM REVISÃO';
-function proposalPanel(d){
-  const anchor=$('.detail-grid > div > section');if(!anchor||!d.proposal)return;
-  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="proposal-panel"><div class="panel-head"><h2>Proposta</h2><span class="pill">${proposalPill(d)}</span></div><div class="panel-body">${proposalBlock(d,can('demands.decide')&&d.status==='awaiting_approval',state.detail.runs)}</div></section>`);
-  bindProposal($('#proposal-panel'),d,refresh,null,state.detail.runs);
-}
-// back reopens the dialog the action came from (the board card); done refreshes the view.
-function bindProposal(root,d,done,back,runs){
+// The buttons of the proposal lead to its decision (demandAction); the versions, the screens and the
+// images of the returns open in place. done redraws the view.
+function bindProposal(root,d,done,runs){
   if(!root||!d.proposal)return;
-  const path='/demands/'+encodeURIComponent(d.id)+'/proposal/';
-  $$('[data-proposal]',root).forEach(b=>b.onclick=async()=>{
-    if(b.dataset.proposal==='return')return returnProposalForm(d,back);
-    if(preUndecided(d).length)return formDialog('Aprovar proposta','A demanda segue para o desenvolvimento e a proposta passa a fazer parte do pedido, também para o teste e a homologação. Antes, decida cada problema anterior à demanda que a análise encontrou.',
-      preChoices(d)+preHint,async fd=>{await send(path+'approve',{preexisting:preRead(d,fd)});toast('Proposta aprovada. A demanda segue para o desenvolvimento.');if(back)setTimeout(back,0);},'Aprovar proposta');
-    if(!confirm('Aprovar a proposta? A demanda segue para o desenvolvimento e a proposta passa a fazer parte do pedido, também para o teste e a homologação.'))return;
-    b.disabled=true;try{await send(path+'approve',{});toast('Proposta aprovada. A demanda segue para o desenvolvimento.');await done()}catch(err){toast(err.message)}finally{b.disabled=false}
-  });
+  $$('[data-proposal]',root).forEach(b=>b.onclick=()=>demandAction(b.dataset.proposal==='approve'?'approve_proposal':'return_proposal',d,runs,{button:b}));
   const vs=proposalVersions(d,runs),shown=()=>vs[Math.min(proposalView[d.id]??vs.length-1,vs.length-1)];
   $$('[data-pversion]',root).forEach(b=>b.onclick=()=>{const k=Number(b.dataset.pversion);proposalView[d.id]=k===vs.length-1?null:k;done();});
-  $$('[data-pshot]',root).forEach(b=>b.onclick=()=>{const [k,side]=b.dataset.pshot.split(':');openProposalShot(shown(),Number(k),side,back,vs.indexOf(shown())+1);});
+  $$('[data-pshot]',root).forEach(b=>b.onclick=()=>{const [k,side]=b.dataset.pshot.split(':');openProposalShot(shown(),Number(k),side,vs.indexOf(shown())+1);});
+  bindReturnImages(root,d);
+}
+// The images of a return of the proposal open in the gallery, on the one clicked.
+function bindReturnImages(root,d){
+  if(!root)return;
   $$('[data-rimg]',root).forEach(b=>b.onclick=()=>{const [k,j]=b.dataset.rimg.split(':').map(Number),r=(d.proposal_returns||[])[k];if(!r)return;
-    const images=r.images.map(img=>({name:img.name,url:returnImageURL(d,r,img)}));openGallery(`Devolução ${k+1} · ${r.by}`,images,back);setTimeout(()=>$(`[data-shot="${j}"]`,modal)?.click(),0);});
+    const images=r.images.map(img=>({name:img.name,url:returnImageURL(d,r,img)}));openGallery(`Devolução ${k+1} · ${r.by}`,images);setTimeout(()=>$(`[data-shot="${j}"]`,modal)?.click(),0);});
 }
 // One screen of a visual proposal, enlarged: before or after, the marks over the after image (placed
 // by script: the CSP forbids style attributes) and the list tied to the impacts.
-function openProposalShot(v,index,side,back,number){
+function openProposalShot(v,index,side,number){
   let cur=index,face=side;
-  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Proposta visual · v${esc(number)}</h2><p id="pv-sub"></p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body gallery-body" id="pv-body"></div><div class="modal-foot" id="pv-foot"></div>`;
+  modal.className='';modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Proposta visual · v${esc(number)}</h2><p id="pv-sub"></p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body gallery-body" id="pv-body"></div><div class="modal-foot" id="pv-foot"></div>`;
   $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
   const body=$('#pv-body'),foot=$('#pv-foot'),sub=$('#pv-sub');
   const draw=()=>{
@@ -494,11 +1409,10 @@ function openProposalShot(v,index,side,back,number){
     sub.textContent=`Tela ${cur+1} de ${v.screens.length} · ${s.title} · ${after?'Depois':'Antes'}`;
     body.innerHTML=`<div class="pv-view"><figure class="shot"><div class="pv-stage"><img src="${esc(shotURL(v.run,after?s.after:s.before))}" alt="${esc(s.title+(after?' (depois)':' (antes)'))}">${pins.map(m=>`<span class="pv-pin" data-x="${esc(m.x)}" data-y="${esc(m.y)}" title="${esc(m.text)}">${esc(m.n)}</span>`).join('')}</div><figcaption>${esc(s.description)}${!after&&s.marks?.length?' · as marcações aparecem na imagem Depois':''}</figcaption></figure>${marksList(s,v.proposal.impacts,true)}</div>`;
     $$('.pv-pin',body).forEach(p=>{p.style.left=p.dataset.x+'%';p.style.top=p.dataset.y+'%';});
-    foot.innerHTML=(back?`<button class="btn" type="button" data-back>${icon('back')}Voltar ao card</button>`:'')+(s.before?`<span class="gallery-nav"><button class="btn${after?'':' primary'}" type="button" data-face="before">Antes</button><button class="btn${after?' primary':''}" type="button" data-face="after">Depois</button></span>`:'<span class="gallery-nav small muted">Tela nova</span>')+(v.screens.length>1?`<button class="btn" type="button" data-step="-1">Tela anterior</button><button class="btn" type="button" data-step="1">Próxima tela</button>`:'')+'<button class="btn" type="button" data-dismiss>Fechar</button>';
+    foot.innerHTML=(s.before?`<span class="gallery-nav"><button class="btn${after?'':' primary'}" type="button" data-face="before">Antes</button><button class="btn${after?' primary':''}" type="button" data-face="after">Depois</button></span>`:'<span class="gallery-nav small muted">Tela nova</span>')+(v.screens.length>1?`<button class="btn" type="button" data-step="-1">Tela anterior</button><button class="btn" type="button" data-step="1">Próxima tela</button>`:'')+'<button class="btn" type="button" data-dismiss>Fechar</button>';
     $$('[data-face]',foot).forEach(b=>b.onclick=()=>{face=b.dataset.face;draw();});
     $$('[data-step]',foot).forEach(b=>b.onclick=()=>{cur=(cur+Number(b.dataset.step)+v.screens.length)%v.screens.length;draw();});
     $$('[data-dismiss]',foot).forEach(b=>b.onclick=()=>modal.close());
-    if(back)$('[data-back]',foot).onclick=back;
   };
   draw();if(!modal.open)modal.showModal();
 }
@@ -506,24 +1420,50 @@ function openProposalShot(v,index,side,back,number){
 let returnLimitsCache=null;
 async function loadReturnLimits(){if(!returnLimitsCache){try{returnLimitsCache=(await request('/limits')).return_images}catch{}}return returnLimitsCache||{max_files:6,max_file:5<<20,max_total:20<<20,text:'até 6 imagens PNG, JPG, WebP ou GIF'};}
 const returnImageTypes={'image/png':'.png','image/jpeg':'.jpg','image/webp':'.webp','image/gif':'.gif'};
-function returnProposalForm(d,back){
+// The latest proposal, whole, as the evidence of its decision.
+function proposalEvidence(d,v,count){
+  const p=v.proposal,story=userStory(p.user_story),returns=d.proposal_returns||[];
+  const item=(r,k)=>`<li><p class="px-muted">${esc(r.by)} · ${esc(date(r.at))}${k<count?` · sobre a v${k+1}`:''}${r.visual?' · pediu proposta visual':''}</p><p class="px-prose">${esc(r.text)}</p>${r.images?.length?`<div class="gallery-grid rimg-thumbs">${r.images.map((img,j)=>`<button type="button" class="thumb" data-rimg="${k}:${j}" title="Abrir em outra aba"><img loading="lazy" src="${esc(returnImageURL(d,r,img))}" alt="${esc(img.name)}"><span>${esc(img.name)}</span></button>`).join('')}</div>`:''}</li>`;
+  return (count>1?`<p class="px-overline">Versão atual: v${count}, de ${esc(date(v.at))}</p>`:'')+
+    pxGroup('Entendimento do pedido',pxText(p.understanding))+(story?pxGroup('História do usuário',pxText(story)):'')+pxGroup('Proposta',pxText(p.proposal))+
+    ((p.requirements||[]).length?pxGroup('Requisitos',pxList(p.requirements)):'')+pxGroup('Impactos',pxList(p.impacts,true))+
+    pxGroup('Rotinas, telas e relatórios afetados',pxList(p.affected_routines))+pxGroup('Critérios de aceite',pxList(p.acceptance_criteria))+
+    screensBlock(v)+(returns.length?pxGroup(`Devoluções (${returns.length})`,`<ol class="px-list">${returns.map(item).join('')}</ol>`):'');
+}
+// Approve or return the proposal of an improvement (pick: the option the person clicked). Approving
+// also decides the problems older than the demand that the analysis declared. The screens and the
+// images of the returns open in another tab: a dialog over the decision would lose it.
+function proposalDecision(d,runs,pick){
+  const vs=proposalVersions(d,runs),v=vs[vs.length-1],pre=preUndecided(d),n=pre.length,path='/demands/'+encodeURIComponent(d.id)+'/proposal/';
   const images=[],previews=new Map();
-  formDialog('Devolver a proposta','A análise volta a trabalhar na proposta, de preferência com o mesmo analista, sem contar ciclo de desenvolvimento.',
-    area('O que faltou na proposta?','text','','Ex.: Não considerou o relatório de comissões, que usa o mesmo cálculo. Detalhe o impacto na integração com o financeiro.')+
-    `<div class="field"><span>Prints (opcional)</span><div class="rimg-drop" id="rimg-drop" tabindex="0">${icon('image')}<div>Cole um print com <strong>Ctrl+V</strong> (aqui ou no texto), arraste imagens ou <button type="button" class="btn small" id="rimg-pick">escolha arquivos</button><small data-rlimits></small></div></div><div class="rimg-list" id="rimg-list"></div></div>`+
-    (d.visual_proposal?'':'<label class="checkbox-label"><input type="checkbox" name="visual_proposal">Pedir proposta visual na próxima rodada (telas reais do produto; consome mais tokens)</label>')+
-    '<div class="form-hint">O analista recebe a proposta anterior e todas as devoluções, com os prints, responde a cada ponto e entrega a proposta completa atualizada.</div>',
-    async fd=>{
-      const value={text:fd.get('text'),visual_proposal:fd.has('visual_proposal')},path='/demands/'+encodeURIComponent(d.id)+'/proposal/return';
-      if(images.length){const body=new FormData();body.append('text',value.text);body.append('visual_proposal',String(value.visual_proposal));images.forEach(f=>body.append('images',f,f.name));await upload(path,body);}
-      else await send(path,value);
-      toast('Proposta devolvida para a análise.');if(back)setTimeout(back,0);
-    },'Devolver para a análise');
-  const t=$('[name=text]',modal);t.required=true;t.maxLength=10000;
-  const list=$('#rimg-list'),drop=$('#rimg-drop'),err=$('#form-error');
-  loadReturnLimits().then(l=>{const el=$('[data-rlimits]',modal);if(el)el.textContent='Limite: '+l.text+'.';});
+  return {d,verb:'Aprovar ou devolver a proposta',evidence:proposalEvidence(d,v,vs.length),
+    choice:pxChoices('choice-q','O que fazer com a proposta',
+      pxOption('choice','approve','Aprovar proposta',`A demanda segue para o desenvolvimento e a proposta passa a fazer parte do pedido, também para o teste e a homologação${v.screens.length?', inclusive as telas, que a homologação compara com as telas finais':''}.`,pick==='approve'?'checked':'')+
+      pxOption('choice','return','Devolver com orientação','A análise volta a trabalhar na proposta, de preferência com o mesmo analista, sem contar ciclo de desenvolvimento.',pick==='return'?'checked':''))+
+      `<fieldset class="px-when" data-when="approve">${n?`<p class="px-overline">Antes, decida ${n>1?`os ${n} problemas anteriores`:'o problema anterior'} à demanda que a análise encontrou</p>`+pre.map((it,k)=>preCard(d,it,k,n)).join(''):''}</fieldset>`+
+      `<fieldset class="px-when" data-when="return">`+
+        pxField('O que faltou na proposta?',id=>`<textarea class="px-textarea" id="${id}" name="text" required maxlength="10000" placeholder="Ex.: Não considerou o relatório de comissões, que usa o mesmo cálculo. Detalhe o impacto na integração com o financeiro."></textarea>`)+
+        `<div class="px-field"><span class="px-field__label">Prints <span class="px-muted">(opcional)</span></span><div class="rimg-drop" data-rimg-drop tabindex="0">${icon('image')}<div>Cole um print com <strong>Ctrl+V</strong> (aqui ou no texto), arraste imagens ou <button type="button" class="px-btn px-btn--sm" data-rimg-pick>escolha arquivos</button><small data-rlimits></small></div></div><div class="rimg-list" data-rimg-list></div></div>`+
+        (d.visual_proposal?'':'<label class="px-option"><input type="checkbox" name="visual_proposal"><span><span class="px-option__label">Pedir proposta visual na próxima rodada</span><span class="px-option__then">Telas reais do produto; consome mais tokens.</span></span></label>')+
+        '<p class="px-field__hint">O analista recebe a proposta anterior e todas as devoluções, com os prints, responde a cada ponto e entrega a proposta completa atualizada.</p></fieldset>',
+    button:c=>c==='return'?'Devolver para a análise':'Aprovar proposta',
+    ready:(f,c)=>c==='return'||preLeft(f,n)===0,left:n?f=>preLeft(f,n):null,
+    note:(f,c)=>c==='return'?'Depois de confirmar: a proposta volta para a análise, que entrega uma versão completa atualizada.':
+      preLeft(f,n)?`Falta decidir ${preLeft(f,n)} de ${n} ${n>1?'problemas anteriores':'problema anterior'} à demanda.`:'Depois de confirmar: a demanda segue para o desenvolvimento.'+linkWait(d),
+    save:async fd=>{
+      if(fd.get('choice')!=='return'){await send(path+'approve',n?{preexisting:preRead(d,fd)}:{});toast('Proposta aprovada. A demanda segue para o desenvolvimento.');return;}
+      const value={text:fd.get('text'),visual_proposal:fd.has('visual_proposal')};
+      if(images.length){const body=new FormData();body.append('text',value.text);body.append('visual_proposal',String(value.visual_proposal));images.forEach(f=>body.append('images',f,f.name));await upload(path+'return',body);}
+      else await send(path+'return',value);
+      toast('Proposta devolvida para a análise.');
+    },
+    bind:form=>{
+  $$('[data-pshot]',form).forEach(b=>b.onclick=()=>{const [k,side]=b.dataset.pshot.split(':'),s=v.screens[Number(k)];window.open(shotURL(v.run,side==='before'?s.before:s.after),'_blank','noopener');});
+  $$('[data-rimg]',form).forEach(b=>b.onclick=()=>{const [k,j]=b.dataset.rimg.split(':').map(Number),r=(d.proposal_returns||[])[k];if(r)window.open(returnImageURL(d,r,r.images[j]),'_blank','noopener');});
+  const list=$('[data-rimg-list]',form),drop=$('[data-rimg-drop]',form),err=$('[data-decision-error]',form);
+  loadReturnLimits().then(l=>{const el=$('[data-rlimits]',form);if(el)el.textContent='Limite: '+l.text+'.';});
   const draw=()=>{
-    list.innerHTML=images.map((f,i)=>`<figure class="rimg"><img alt="${esc(f.name)}" data-preview="${i}"><figcaption>${esc(f.name)} · ${esc(fileSize(f.size))}</figcaption><button type="button" class="btn text small danger" data-rm="${i}">Remover</button></figure>`).join('');
+    list.innerHTML=images.map((f,i)=>`<figure class="rimg"><img alt="${esc(f.name)}" data-preview="${i}"><figcaption>${esc(f.name)} · ${esc(fileSize(f.size))}</figcaption><button type="button" class="px-btn px-btn--quiet px-btn--sm" data-rm="${i}">Remover</button></figure>`).join('');
     $$('[data-preview]',list).forEach(img=>{img.src=previews.get(images[Number(img.dataset.preview)])||'';});
     $$('[data-rm]',list).forEach(b=>b.onclick=()=>{images.splice(Number(b.dataset.rm),1);draw();});
   };
@@ -544,8 +1484,9 @@ function returnProposalForm(d,back){
     draw();
   };
   // A screenshot pastes as an image only. Text copied from a spreadsheet may carry a picture of
-  // itself too: in the text box, text wins.
-  $('#modal-form').addEventListener('paste',e=>{
+  // itself too: in the text box, text wins. Prints belong to the return only.
+  form.addEventListener('paste',e=>{
+    if($('[data-when=return]',form).disabled)return;
     const files=[...(e.clipboardData?.files||[])].filter(f=>f.type.startsWith('image/'));if(!files.length)return;
     if([...(e.clipboardData.types||[])].includes('text/plain')&&e.target.closest?.('textarea,input'))return;
     e.preventDefault();add(files);
@@ -553,7 +1494,8 @@ function returnProposalForm(d,back){
   drop.ondragover=e=>{e.preventDefault();drop.classList.add('over');};
   drop.ondragleave=()=>drop.classList.remove('over');
   drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');add([...(e.dataTransfer?.files||[])]);};
-  $('#rimg-pick').onclick=()=>{const input=document.createElement('input');input.type='file';input.multiple=true;input.accept='image/png,image/jpeg,image/webp,image/gif';input.onchange=()=>add([...input.files]);input.click();};
+  $('[data-rimg-pick]',form).onclick=()=>{const input=document.createElement('input');input.type='file';input.multiple=true;input.accept='image/png,image/jpeg,image/webp,image/gif';input.onchange=()=>add([...input.files]);input.click();};
+  }};
 }
 // Business rule of a bug: the declaration that blocked it (analysis or review), the developer's
 // flag and the human decisions. actions: whether the accept and convert buttons are offered.
@@ -574,15 +1516,9 @@ function ruleBlock(d,actions){
     (actions?`<div class="actions proposal-actions"><button type="button" class="btn primary" data-rule="accept">${icon('check')}Aceitar proposta</button><button type="button" class="btn" data-rule="convert">${icon('back')}Converter em melhoria</button></div>`:'');
 }
 const rulePill=d=>d.status==='rule_blocked'?'BLOQUEADA':d.rule_decisions?.length?'DECIDIDA':'SINALIZADA';
-function rulePanel(d){
-  const anchor=$('.detail-grid > div > section');if(!anchor||!hasRule(d))return;
-  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="rule-panel"><div class="panel-head"><h2>Regra de negócio</h2><span class="pill">${rulePill(d)}</span></div><div class="panel-body">${ruleBlock(d,can('demands.decide')&&d.status==='rule_blocked'&&!!d.rule_block)}</div></section>`);
-  bindRule($('#rule-panel'),d,null);
-}
-// back reopens the dialog the action came from (the board card).
-function bindRule(root,d,back){
+function bindRule(root,d,runs){
   if(!root)return;
-  $$('[data-rule]',root).forEach(b=>b.onclick=()=>b.dataset.rule==='accept'?acceptRuleForm(d,back):convertRuleForm(d,back));
+  $$('[data-rule]',root).forEach(b=>b.onclick=()=>demandAction(b.dataset.rule+'_rule',d,runs,{button:b}));
 }
 // Preexisting problems (decision 35): what the analysis found that is older than the demand and
 // makes a mandatory check fail or gets in the way of the request, with the human decision on each
@@ -597,7 +1533,6 @@ const preWho=d=>preStageNames[d.preexisting?.stage]||'A análise';
 const preNext=d=>preStageNames[d.preexisting?.stage]?'Ignorados todos, a demanda segue '+(d.stage==='testing'?'para o teste':d.stage==='review'?'para a homologação':'no desenvolvimento')+'; com algum a resolver, volta ao desenvolvimento (novo ciclo).':'A demanda segue para o desenvolvimento.';
 const preUndecided=d=>(d.preexisting?.items||[]).filter(x=>!x.decision);
 const preNames={ignore:'Ignorar e focar no objetivo (tratado fora do Praxis)',resolve:'Resolver nesta demanda (entra no escopo)'};
-const preHint='<div class="form-hint">Ignorar: a demanda não corrige o problema e as verificações que ele faz falhar ficam dispensadas nesta demanda (outra falha nelas continua barrando). Resolver: a correção passa a fazer parte do pedido, também para o teste e a homologação. A decisão fica no histórico e no texto do PR/MR.</div>';
 const preFields=it=>`<div class="prose">${esc(it.problem)}</div>`+(it.where?`<div class="small"><strong>Onde:</strong> ${esc(it.where)}</div>`:'')+`<div class="small"><strong>O que impede:</strong> ${esc(it.impact)}</div>`+(it.checks?.length?`<div class="small"><strong>Faz falhar:</strong> ${it.checks.map(esc).join(', ')}</div>`:'')+(it.reproduce?`<details><summary>Como reproduzir</summary><div class="prose">${esc(it.reproduce)}</div></details>`:'');
 function preBlock(d,actions){
   if(!hasPre(d))return '';
@@ -609,24 +1544,60 @@ function preBlock(d,actions){
     (actions?`<div class="actions proposal-actions"><button type="button" class="btn primary" data-pre="decide">${icon('check')}Decidir</button></div>`:'');
 }
 const prePill=d=>preUndecided(d).length?'AGUARDANDO DECISÃO':'DECIDIDOS';
-function prePanel(d){
-  const anchor=$('.detail-grid > div > section');if(!anchor||!hasPre(d))return;
-  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="pre-panel"><div class="panel-head"><h2>Problemas preexistentes</h2><span class="pill">${prePill(d)}</span></div><div class="panel-body">${preBlock(d,can('demands.decide')&&d.status==='preexisting_pending'&&preUndecided(d).length>0)}</div></section>`);
-  bindPre($('#pre-panel'),d,null);
-}
-function bindPre(root,d,back){
+function bindPre(root,d,runs){
   if(!root)return;
-  $$('[data-pre]',root).forEach(b=>b.onclick=()=>decidePreForm(d,back));
+  $$('[data-pre]',root).forEach(b=>b.onclick=()=>demandAction('decide_preexisting',d,runs,{button:b}));
 }
-// One choice per undecided problem, in order (the server receives them in that order).
-const preChoices=d=>preUndecided(d).map((it,k)=>`<fieldset class="pre-choice"><legend>${k+1}. ${esc(it.problem.length>200?it.problem.slice(0,200)+'…':it.problem)}</legend>${it.checks?.length?`<div class="small muted">Faz falhar: ${it.checks.map(esc).join(', ')}</div>`:''}${['ignore','resolve'].map(v=>`<label class="checkbox-label"><input type="radio" name="pre${k}" value="${v}" required>${esc(preNames[v])}</label>`).join('')}</fieldset>`).join('');
+// One choice per undecided problem, named pre0, pre1... in the order shown: the server receives
+// them in that order.
 const preRead=(d,fd)=>preUndecided(d).map((_,k)=>fd.get('pre'+k));
-function decidePreForm(d,back){
-  if(!preUndecided(d).length)return;
-  formDialog('Problemas preexistentes',preWho(d)+' encontrou problemas anteriores à demanda que impedem a entrega. Decida cada um. '+preNext(d),
-    preChoices(d)+preHint+area('Observação (opcional)','text','','Ex.: O ProdutoIT será corrigido no card 1890.'),
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/preexisting',{preexisting:preRead(d,fd),text:fd.get('text')});toast('Decisão registrada.');if(back)setTimeout(back,0);},'Confirmar decisão');
-  $('[name=text]',modal).maxLength=10000;
+const preLeft=(form,n)=>Array.from({length:n},(_,k)=>k).filter(k=>!$(`input[name=pre${k}]:checked`,form)).length;
+const preLater=d=>!!preStageNames[d.preexisting?.stage];
+const preFound={analysis:'pela análise',development:'pelo desenvolvimento',testing:'pelo teste',review:'pela homologação'};
+// A demand whose linked demand was created waits for its PR before development.
+const linkWait=d=>d.link?.decision?.action==='created'&&!d.link.commit?' O desenvolvimento só começa quando a demanda ligada tiver PR aberto.':'';
+// What each choice does (engine.DecidePreexisting and core.WaivedChecks): ignoring waives the
+// checks the problem makes fail; resolving puts its fix in the request and, after the analysis,
+// sends the demand back to development as a new cycle, unless that cycle is past the limit.
+function preThen(d,it,v){
+  const c=it.checks||[],max=d.product.max_iterations,many=c.length>1;
+  if(v==='ignore')return 'Tratado fora do Praxis: a demanda não corrige o problema. '+(c.length?`${many?'As verificações':'A verificação'} ${c.join(', ')} ${many?'ficam dispensadas':'fica dispensada'} só nesta demanda; outra falha ${many?'nelas':'nela'} continua barrando.`:'Nenhuma verificação é dispensada.');
+  return 'A correção entra no pedido, também para o teste e a homologação.'+(!preLater(d)?'':d.iteration<max?` Volta ao desenvolvimento e gasta o ciclo ${d.iteration+1} de ${max}.`:` Como o ciclo ${d.iteration} de ${max} é o último, a demanda para no limite de ciclos e espera um humano.`);
+}
+function preGo(d,resolve){
+  const max=d.product.max_iterations;
+  if(!preLater(d))return 'a demanda segue para o desenvolvimento.'+linkWait(d);
+  if(resolve)return d.iteration<max?`a demanda volta ao desenvolvimento e gasta o ciclo ${d.iteration+1} de ${max}.`:`a demanda para no limite de ciclos (ciclo ${d.iteration} de ${max}) e espera um humano.`;
+  return 'a demanda segue '+(d.stage==='testing'?'para o teste':d.stage==='review'?'para a homologação':'no desenvolvimento')+'.';
+}
+// One problem, whole: the first sentence as its title and the rest after it, nothing cut.
+function preParts(it){
+  const s=String(it.problem||'').trim(),m=/^[^\n]*?[.!?](?=\s)/.exec(s);
+  const [title,rest]=m?[m[0],s.slice(m[0].length).trim()]:[s,''];
+  return {title:esc(title),body:(rest?pxText(rest):'')+`<dl class="px-facts">${it.where?`<dt>Onde</dt><dd>${esc(it.where)}</dd>`:''}<dt>O que impede</dt><dd>${esc(it.impact)}</dd>${it.checks?.length?`<dt>Faz falhar</dt><dd class="px-row">${it.checks.map(c=>`<span class="px-tag">${esc(c)}</span>`).join('')}</dd>`:''}</dl>`+
+    (it.reproduce?`<details class="px-more"><summary>${icon('chev')}Como reproduzir</summary><pre class="px-log">${esc(it.reproduce)}</pre></details>`:'')};
+}
+const prePair=(d,it,k,n)=>pxChoices('pre-q'+k,n>1?`O que fazer com o problema ${k+1}`:'O que fazer com este problema',['ignore','resolve'].map(v=>pxOption('pre'+k,v,v==='ignore'?'Ignorar e focar no objetivo':'Resolver nesta demanda',esc(preThen(d,it,v)),'required')).join(''));
+// A problem and its pair of options in one block: stacked in the dialog of the problems, or in the
+// column of the choice when it is decided with the proposal or the rule.
+function preCard(d,it,k,n,split){
+  const p=preParts(it);
+  return `<section class="px-decision" aria-labelledby="pre-t${k}"><header class="px-decision__head"><span class="px-decision__n" aria-hidden="true">${k+1}</span><h3 class="px-decision__title" id="pre-t${k}">${p.title}</h3>${n>1?`<span class="px-tag">Problema ${k+1} de ${n}</span>`:''}</header>`+
+    (split?`<div class="px-decision__body"><div class="px-decision__evidence px-stack">${p.body}</div><div class="px-decision__choice">${prePair(d,it,k,n)}</div></div>`:`<div class="px-decision__choice">${p.body}${prePair(d,it,k,n)}</div>`)+'</section>';
+}
+const preObservation=()=>pxField('Observação',id=>`<textarea class="px-textarea" id="${id}" name="text" maxlength="10000" placeholder="Ex.: O ProdutoIT será corrigido no card 1890."></textarea>`,'Fica no histórico e no texto do PR/MR, com a decisão.',true);
+// Problems older than the demand, decided on their own: one problem beside its options; several
+// stacked, numbered, each with its pair, and the footer counts what is left.
+function preDecision(d,runs){
+  const items=preUndecided(d),n=items.length;if(!n)return null;
+  const found=`${n>1?`${n} problemas achados`:'Problema 1 de 1 · achado'} ${preFound[d.preexisting.stage]||'pela análise'}`;
+  const one=n===1&&preParts(items[0]);
+  return {d,verb:`Decidir ${n} problema${n>1?'s':''} preexistente${n>1?'s':''}`,
+    ...(one?{evidence:`<p class="px-overline">${found}</p><h3 class="px-decision__title">${one.title}</h3>${one.body}`,choice:prePair(d,items[0],0,1)+preObservation()}:
+      {body:`<div class="px-stack"><p class="px-overline">${found}</p>${items.map((it,k)=>preCard(d,it,k,n,true)).join('')}${preObservation()}</div>`}),
+    ready:f=>preLeft(f,n)===0,left:f=>preLeft(f,n),
+    note:f=>{const left=preLeft(f,n);return left?(n>1?`Falta decidir ${left} de ${n} problemas.`:'Escolha o que fazer com o problema.'):'Depois de confirmar: '+preGo(d,items.some((_,k)=>$(`input[name=pre${k}]:checked`,f).value==='resolve'));},
+    save:async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/preexisting',{preexisting:preRead(d,fd),text:fd.get('text')});toast('Decisão registrada.');}};
 }
 // Linked demand (decision 31, phase 5): the change the analysis declared in another product, the
 // human decision on it (create the linked demand, or go on without it with a text) and the other
@@ -635,8 +1606,7 @@ function decidePreForm(d,back){
 // product can receive the linked demand (not reference-only). The server checks both again.
 const hasLink=d=>!!(d.link||d.linked_from);
 const linkPill=d=>d.status==='link_pending'?'AGUARDANDO DECISÃO':d.linked_from&&!d.link?'LIGADA':d.link?.commit?'PR DA LIGADA ABERTO':d.link?.decision?.action==='skipped'?'SEM DEMANDA LIGADA':d.link?.decision?'ESPERANDO A LIGADA':'DECLARADA';
-const linkTags=c=>(c.waiting_link?`<span class="tag approval">${icon('clock')}Esperando a demanda ligada</span>`:'')+(c.link&&!c.waiting_link?`<span class="tag">${icon('layers')}${c.link.role==='origin'?'Demanda ligada':'Com demanda ligada'}</span>`:'');
-const linkOther=v=>v?`<p class="small"><a href="#/demands/${esc(v.demand_id)}" data-link-open>${esc(v.title)}</a>${v.product?` · ${esc(v.product)}`:''}${v.status?` · ${esc(statusNames[v.status]||v.status)}`:''}${v.pr_url?` · <a href="${esc(safeURL(v.pr_url))}" target="_blank" rel="noopener noreferrer">PR/MR</a>`:''}</p>`:'';
+const linkOther=v=>v?`<p class="small"><a href="#/demands/${esc(v.demand_id)}" data-link-open>${esc(v.title)}</a>${v.product?` · ${esc(v.product)}`:''}${v.status?` · ${demandPill(v.demand_id,v.status)}`:''}${v.pr_url?` · <a href="${esc(safeURL(v.pr_url))}" target="_blank" rel="noopener noreferrer">PR/MR</a>`:''}</p>`:'';
 function linkBlock(d,other,decide,create){
   let html='';
   if(d.linked_from){
@@ -657,17 +1627,9 @@ function linkBlock(d,other,decide,create){
 }
 // The product of the declaration can receive the linked demand: active and not reference-only.
 const linkCreatable=d=>state.products.some(p=>p.id===d.link?.product_id&&p.enabled!==false&&!p.reference_only);
-function linkPanel(d){
-  const anchor=$('.detail-grid > div > section');if(!anchor||!hasLink(d))return;
-  const decide=can('demands.decide')&&d.status==='link_pending'&&!!d.link&&!d.link.decision;
-  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="link-panel"><div class="panel-head"><h2>Demanda ligada</h2><span class="pill">${linkPill(d)}</span></div><div class="panel-body">${linkBlock(d,state.detail.link,decide,linkCreatable(d))}</div></section>`);
-  bindLink($('#link-panel'),d,null);
-}
-// back reopens the dialog the action came from (the board card).
-function bindLink(root,d,back){
+function bindLink(root,d,runs){
   if(!root)return;
-  $$('[data-link]',root).forEach(b=>b.onclick=()=>b.dataset.link==='create'?createLinkForm(d,back):skipLinkForm(d,back));
-  $$('[data-link-open]',root).forEach(a=>a.addEventListener('click',()=>{if(modal.open)modal.close();}));
+  $$('[data-link]',root).forEach(b=>b.onclick=()=>demandAction(b.dataset.link+'_link',d,runs,{button:b}));
 }
 // Import of cards of the board of a product (Azure DevOps): the list comes from the provider
 // with the token of the product, and each chosen card becomes one demand in the backlog. The
@@ -716,43 +1678,63 @@ function cardImportForm(productID){
   $('#cards-list',modal).onclick=list;
   $('[name=product_id]',modal).onchange=()=>{$('#cards-result',modal).innerHTML='';};
 }
-function createLinkForm(d,back){
-  const l=d.link;if(!l)return;
-  formDialog('Criar a demanda ligada',`No produto ${esc(l.product_name)}, no Backlog. O título, o contrato e os critérios de aceite abaixo formam o pedido dela; você escolhe o tipo.`,
-    `<div class="banner">Esta demanda só entra em desenvolvimento quando a ligada tiver PR aberto; até lá espera na fila, sem falhar. As duas guardam a ligação, os PRs se citam e o merge continua humano.</div><div class="detail-label">Título</div><p class="small">${esc(l.title)}</p><div class="detail-label">Contrato</div><div class="prose">${esc(l.contract)}</div><div class="detail-label">Critérios de aceite</div><ul class="proposal-list">${(l.acceptance_criteria||[]).map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`+
-    select('Tipo da demanda ligada','kind',[['','Selecione o tipo'],['bug',demandKinds.bug],['improvement',demandKinds.improvement]],''),
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/link/create',{kind:fd.get('kind')});toast('Demanda ligada criada no produto '+l.product_name+'.');if(back)setTimeout(back,0);},'Criar demanda ligada');
-  $('[name=kind]',modal).required=true;
+// The linked demand the analysis declared (decision 31): create it in the other product or go on
+// without it, with a text. then: the status the demand goes to once decided (engine.resumeLink).
+function linkDecision(d,runs,pick,create){
+  const l=d.link;if(!l)return null;
+  if(!create)pick='skip';
+  const then={awaiting_approval:' A proposta desta demanda passa a esperar aprovação.',rule_blocked:' Esta demanda volta ao bloqueio de regra de negócio, à espera de um humano.',preexisting_pending:' Esta demanda passa à decisão dos problemas preexistentes.'}[l.then]||'';
+  return {d,verb:'Decidir a demanda ligada',
+    evidence:pxText(`${l.undone?.length?'A demanda ligada foi cancelada: a decisão voltou para um humano. ':''}A análise declarou que o pedido exige mudança em outro produto.`)+
+      `<dl class="px-facts"><dt>Produto</dt><dd>${esc(l.product_name)} (@${esc(l.source)})</dd><dt>Título</dt><dd>${esc(l.title)}</dd></dl>`+
+      pxGroup('Contrato',pxText(l.contract))+pxGroup('Critérios de aceite',pxList(l.acceptance_criteria)),
+    choice:pxChoices('choice-q','O que fazer com a mudança no outro produto',
+      pxOption('choice','create','Criar demanda ligada',create?`No produto ${esc(l.product_name)}, no Backlog. O título, o contrato e os critérios de aceite formam o pedido dela; você escolhe o tipo. Esta demanda só entra em desenvolvimento quando a ligada tiver PR aberto; até lá espera na fila, sem falhar. As duas guardam a ligação, os PRs se citam e o merge continua humano.`:'Esse produto é só de referência (ou não está ativo) e não recebe demandas: siga sem ela ou cancele esta demanda.',create?(pick==='create'?'checked':''):'disabled')+
+      pxOption('choice','skip','Seguir sem ela','A demanda segue sem a demanda ligada. O texto vira orientação humana, entregue a todas as etapas seguintes (inclusive testes e homologação), e vai para o texto do PR/MR.',pick==='skip'?'checked':''))+
+      `<fieldset class="px-when" data-when="create">${pxField('Tipo da demanda ligada',id=>`<select class="px-select" id="${id}" name="kind" required><option value="">Selecione o tipo</option><option value="bug">${esc(demandKinds.bug)}</option><option value="improvement">${esc(demandKinds.improvement)}</option></select>`)}</fieldset>`+
+      `<fieldset class="px-when" data-when="skip">${pxField('Por que seguir sem ela? (orientação para as etapas)',id=>`<textarea class="px-textarea" id="${id}" name="text" required maxlength="10000" placeholder="Ex.: A API já devolve o status no campo situacao; use esse campo."></textarea>`,'Obrigatório. Ele orienta, mas não muda as regras da plataforma.')}</fieldset>`,
+    button:c=>c==='create'?'Criar demanda ligada':'Seguir sem ela',
+    note:(f,c)=>'Depois de confirmar: '+(c==='create'?`a demanda ligada é criada no Backlog do produto ${l.product_name}.`:'a demanda segue sem a demanda ligada.')+then,
+    save:async fd=>{
+      if(fd.get('choice')==='create'){await send('/demands/'+encodeURIComponent(d.id)+'/link/create',{kind:fd.get('kind')});toast('Demanda ligada criada no produto '+l.product_name+'.');return;}
+      await send('/demands/'+encodeURIComponent(d.id)+'/link/skip',{text:fd.get('text')});toast('A demanda segue sem a demanda ligada.');
+    }};
 }
-function skipLinkForm(d,back){
-  const l=d.link;if(!l)return;
-  formDialog('Seguir sem a demanda ligada',`A análise declarou mudança no produto ${esc(l.product_name)}: ${esc(l.title)}. A demanda segue sem ela.`,
-    area('Por que seguir sem ela? (orientação para as etapas)','text','','Ex.: A API já devolve o status no campo situacao; use esse campo.')+
-    '<div class="form-hint">O texto é obrigatório: vira orientação humana, entregue a todas as etapas seguintes (inclusive testes e homologação), e vai para o texto do PR/MR. Ele orienta, mas não muda as regras da plataforma.</div>',
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/link/skip',{text:fd.get('text')});toast('A demanda segue sem a demanda ligada.');if(back)setTimeout(back,0);},'Seguir sem ela');
-  const t=$('[name=text]',modal);t.required=true;t.maxLength=10000;
-}
-function acceptRuleForm(d,back){
-  const b=d.rule_block;if(!b)return;
-  const next=b.stage==='review'?'A demanda segue para a publicação do mesmo commit homologado: o PR/MR leva esta declaração e o seu aceite, e o merge continua no provedor.':'A demanda segue para o desenvolvimento como correção, com esta mudança de regra aceita.';
-  formDialog('Aceitar a mudança de regra','Você está aceitando que esta correção mude a regra de negócio abaixo, sem convertê-la em melhoria.',
-    `<div class="banner">${esc(next)}</div>${ruleFields(b)}`+(preUndecided(d).length?'<h4 class="rule-title">Problemas anteriores à demanda</h4>'+preChoices(d)+preHint:'')+area('Observação (opcional)','text','','Ex.: Aceito para o atacado; o varejo continua com 10%.')+
-    '<div class="form-hint">A observação fica no histórico, vai para as próximas etapas e para o texto do PR/MR. Ela orienta, mas não muda as regras da plataforma.</div>',
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/rule/accept',{text:fd.get('text'),preexisting:preRead(d,fd)});toast('Mudança de regra aceita.');if(back)setTimeout(back,0);},'Aceitar proposta');
-  $('[name=text]',modal).maxLength=10000;
-}
-function convertRuleForm(d,back){
-  const b=d.rule_block;if(!b)return;
-  const review=b.stage==='review';
-  formDialog('Converter em melhoria','A demanda passa a ser melhoria e volta para a análise de produto, que escreve a proposta para um humano aprovar antes do desenvolvimento.',
-    (review?select('O que fazer com as alterações já feitas','keep',[['','Selecione'],['true','Manter as alterações (todas ou parte, dizendo no texto o que fica)'],['false','Descartar tudo e recomeçar do zero (a branch volta ao commit de origem)']],''):'')+
-    area(review?'Por que converter e o que manter':'Por que converter','text','',review?'Ex.: Fica só o cálculo do desconto; a mudança na tela de pedidos sai.':'Ex.: A regra de desconto do atacado precisa da opinião do comercial.')+
-    `<div class="form-hint">A análise recebe como rascunho o parecer anterior, a declaração que bloqueou${review?', o diff das alterações (se mantidas)':''} e este texto.</div>`,
-    async fd=>{const value={text:fd.get('text')};if(review)value.keep=fd.get('keep')==='true';
-      if(review&&!value.keep&&!confirm('Descartar todas as alterações já feitas nesta demanda? A branch volta ao commit de origem e o ciclo recomeça.'))throw new Error('Nada foi descartado. Escolha manter as alterações ou confirme o descarte.');
-      await send('/demands/'+encodeURIComponent(d.id)+'/rule/convert',value);toast('Convertida em melhoria. A análise prepara a proposta.');if(back)setTimeout(back,0);},'Converter em melhoria');
-  const t=$('[name=text]',modal);t.required=true;t.maxLength=10000;
-  const k=$('[name=keep]',modal);if(k)k.required=true;
+// A business rule declaration, whole, in the evidence of its decision.
+const ruleGroup=(title,r,lead='')=>pxGroup(title,(lead?`<p class="px-prose px-muted">${lead}</p>`:'')+`<dl class="px-facts"><dt>Muda regra de negócio?</dt><dd>${esc(ruleAnswers[r.changes]||r.changes)}</dd><dt>Regra atual</dt><dd class="px-prose">${esc(r.current_rule)}</dd><dt>De onde vem</dt><dd class="px-prose">${esc(r.source)}</dd><dt>O que muda</dt><dd class="px-prose">${esc(r.change)}</dd></dl>`);
+// Accept the business rule change of a blocked bug (deciding with it the problems older than the
+// demand) or convert the bug into an improvement (engine.AcceptRule, engine.ConvertRule).
+function ruleDecision(d,runs,pick){
+  const b=d.rule_block;if(!b)return null;
+  const review=b.stage==='review',pre=preUndecided(d),n=pre.length,decisions=d.rule_decisions||[];
+  const next=review?'A demanda segue para a publicação do mesmo commit homologado: o PR/MR leva esta declaração e o seu aceite, e o merge continua no provedor.':'A demanda segue para o desenvolvimento como correção, com esta mudança de regra aceita.';
+  return {d,verb:'Aceitar ou converter a mudança de regra',
+    evidence:pxText(`Bloqueada na ${stageNames[b.stage]||b.stage}: ${review?'a homologação concluiu que as alterações mudam regra de negócio além de uma correção':'a análise concluiu que a correção muda regra de negócio ou tem dúvida'}.`)+ruleGroup('Declaração que bloqueou',b)+
+      (d.rule_flag?ruleGroup('Bandeira do desenvolvimento',d.rule_flag,'O desenvolvedor sinalizou que a correção mexeu em regra de negócio. A homologação confere contra o diff.'):'')+
+      (decisions.length?pxGroup(`Decisões humanas anteriores (${decisions.length})`,`<ol class="px-list">${decisions.map(r=>`<li><p class="px-muted">${r.action==='accepted'?'Aceita':'Convertida em melhoria'} por ${esc(r.by)} · ${esc(date(r.at))} · bloqueio na ${esc(stageNames[r.stage]||r.stage)}</p><p class="px-prose">${esc(r.rule?.change)}</p>${r.text?`<p class="px-prose">${esc(r.text)}</p>`:''}</li>`).join('')}</ol>`):''),
+    choice:pxChoices('choice-q','O que fazer com a mudança de regra',
+      pxOption('choice','accept','Aceitar e seguir como correção',esc(next),pick==='accept'?'checked':'')+
+      pxOption('choice','convert','Converter em melhoria','A demanda passa a ser melhoria e volta para a análise, que escreve a proposta para um humano aprovar antes do desenvolvimento.',pick==='convert'?'checked':''))+
+      `<fieldset class="px-when" data-when="accept">${n?`<p class="px-overline">Antes, decida ${n>1?`os ${n} problemas anteriores`:'o problema anterior'} à demanda</p>`+pre.map((it,k)=>preCard(d,it,k,n)).join(''):''}`+
+        pxField('Observação',id=>`<textarea class="px-textarea" id="${id}" name="text" maxlength="10000" placeholder="Ex.: Aceito para o atacado; o varejo continua com 10%."></textarea>`,'Fica no histórico, vai para as próximas etapas e para o texto do PR/MR. Ela orienta, mas não muda as regras da plataforma.',true)+'</fieldset>'+
+      `<fieldset class="px-when" data-when="convert">`+
+        (review?pxChoices('keep-q','O que fazer com as alterações já feitas',pxOption('keep','true','Manter as alterações','Todas ou parte, dizendo no texto o que fica. A análise recebe o diff delas.','required')+pxOption('keep','false','Descartar tudo e recomeçar do zero','A branch volta ao commit de origem e a demanda recomeça no ciclo 1.','required')):'')+
+        pxField(review?'Por que converter e o que manter':'Por que converter',id=>`<textarea class="px-textarea" id="${id}" name="text" required maxlength="10000" placeholder="${review?'Ex.: Fica só o cálculo do desconto; a mudança na tela de pedidos sai.':'Ex.: A regra de desconto do atacado precisa da opinião do comercial.'}"></textarea>`,`A análise recebe como rascunho o parecer anterior, a declaração que bloqueou${review?', o diff das alterações (se mantidas)':''} e este texto.`)+
+        (n?`<p class="px-field__hint">${n>1?`Os ${n} problemas anteriores à demanda ainda sem decisão são descartados`:'O problema anterior à demanda ainda sem decisão é descartado'} com a conversão.</p>`:'')+'</fieldset>',
+    button:c=>c==='convert'?'Converter em melhoria':'Aceitar proposta',
+    ready:(f,c)=>c==='convert'||preLeft(f,n)===0,left:n?f=>preLeft(f,n):null,
+    // Discarding resets the branch to its origin commit (gitops.Restart, git reset --hard): nothing
+    // in the panel brings the changes back.
+    ask:fd=>!review||fd.get('choice')!=='convert'||fd.get('keep')!=='false'||confirmDialog({title:`Descartar as alterações ${demandNo(d,'de')}?`,name:d.title,
+      text:['A branch volta ao commit de origem: as alterações de código já feitas nesta demanda são apagadas, e o painel não tem como desfazer.','A demanda vira melhoria e recomeça do zero, no ciclo 1, pela análise, que escreve a proposta para um humano aprovar antes do desenvolvimento.'],
+      button:'Descartar e converter',back:'Voltar à decisão',danger:true}),
+    note:(f,c)=>c==='convert'?'Depois de confirmar: a demanda vira melhoria e volta para a análise'+($('input[name=keep]:checked',f)?.value==='false'?', com a branch de volta ao commit de origem.':'.'):
+      preLeft(f,n)?`Falta decidir ${preLeft(f,n)} de ${n} ${n>1?'problemas anteriores':'problema anterior'} à demanda.`:'Depois de confirmar: '+(review?'a demanda segue para a publicação do mesmo commit homologado.':'a demanda segue para o desenvolvimento como correção.'+linkWait(d)),
+    save:async fd=>{
+      if(fd.get('choice')!=='convert'){await send('/demands/'+encodeURIComponent(d.id)+'/rule/accept',{text:fd.get('text'),preexisting:preRead(d,fd)});toast('Mudança de regra aceita.');return;}
+      const value={text:fd.get('text')};if(review)value.keep=fd.get('keep')==='true';
+      await send('/demands/'+encodeURIComponent(d.id)+'/rule/convert',value);toast('Convertida em melhoria. A análise prepara a proposta.');
+    }};
 }
 function demandForm(){
   // A reference-only product serves as a source of consultation of others and receives no demand.
@@ -904,7 +1886,13 @@ function integrationsView(){
   },'Criar chave');bindRoleHint();};
   const tokens=state.tokens||[];
   $('#tokens-list').innerHTML=tokens.length?tokens.map(t=>`<div class="principle">${icon('shield')}<div><strong>${esc(t.name)}</strong><p>${esc(t.role_name||t.role)} · ${date(t.created_at)}</p></div>${t.id!==state.user.id?`<button class="btn text small danger" data-revoke="${esc(t.id)}">Revogar</button>`:'<span class="small muted">Em uso agora</span>'}</div>`).join(''):'<p class="muted small">Nenhuma chave de acesso.</p>';
-  $$('[data-revoke]').forEach(b=>b.onclick=async()=>{if(!confirm('Revogar este acesso e encerrar suas sessões?'))return;try{await request('/tokens/'+encodeURIComponent(b.dataset.revoke),{method:'DELETE'});await refresh()}catch(e){toast(e.message)}});
+  // A revoked key is deleted with its sessions (api.deleteToken, ON DELETE CASCADE): it cannot be
+  // brought back, only replaced by a new one, with another value.
+  $$('[data-revoke]').forEach(b=>b.onclick=async()=>{const t=tokens.find(x=>x.id===b.dataset.revoke);
+    if(!await confirmDialog({title:`Revogar a chave ${t.name}?`,name:`${t.name} · ${t.role_name||t.role}`,
+      text:['A chave deixa de valer na hora e as sessões abertas com ela são encerradas: quem a usa, pessoa ou integração, passa a ter o acesso recusado.','Não dá para reativá-la. Para dar acesso de novo, crie outra chave, que terá outro valor.'],
+      button:'Revogar chave',back:'Manter a chave',danger:true}))return;
+    try{await request('/tokens/'+encodeURIComponent(b.dataset.revoke),{method:'DELETE'});await refresh()}catch(e){toast(e.message)}});
 }
 // Roles (GET /roles): the catalog of permissions gives the label and description of each one.
 const permCatalog=()=>state.roles?.permissions||[];
@@ -937,10 +1925,15 @@ function usersView(){
   $$('[data-edit-user]').forEach(b=>b.onclick=()=>userForm(us.find(u=>u.id===b.dataset.editUser)));
   $$('[data-edit-role]').forEach(b=>b.onclick=()=>roleForm(rs.find(r=>r.id===b.dataset.editRole)));
   $$('[data-delete-user]').forEach(b=>b.onclick=async()=>{const u=us.find(x=>x.id===b.dataset.deleteUser);
-    if(!confirm(`Apagar o usuário ${u.name} (${u.email})? As sessões abertas são encerradas. Para só bloquear o acesso, desative-o em Editar.`))return;
+    if(!await confirmDialog({title:`Apagar o usuário ${u.name}?`,name:`${u.name} · ${u.email}`,
+      text:['O cadastro é apagado e as sessões abertas dele são encerradas na hora. Não dá para desfazer: para dar acesso de novo, cadastre a pessoa outra vez.','Para só bloquear o acesso, desative o usuário em Editar.'],
+      button:'Apagar usuário',back:'Manter o usuário',danger:true}))return;
     b.disabled=true;try{await request('/users/'+encodeURIComponent(u.id),{method:'DELETE'});toast('Usuário apagado.');await refresh()}catch(err){toast(err.message)}finally{b.disabled=false}});
   $$('[data-delete-role]').forEach(b=>b.onclick=async()=>{const r=rs.find(x=>x.id===b.dataset.deleteRole);
-    if(!confirm(`Apagar o papel ${r.name}? Só é possível quando nenhum usuário ou chave de acesso o usa.`))return;
+    const used=r.users+r.keys;
+    if(!await confirmDialog({title:`Apagar o papel ${r.name}?`,name:r.description?`${r.name} · ${r.description}`:r.name,
+      text:['O papel é apagado e não pode ser recuperado: para tê-lo de novo, crie outro com as mesmas permissões.',used?`Só é possível quando nenhum usuário ou chave de acesso o usa, e hoje ${r.users} usuário(s) e ${r.keys} chave(s) o usam: o servidor vai recusar.`:'Nenhum usuário ou chave de acesso o usa.'],
+      button:'Apagar papel',back:'Manter o papel',danger:true}))return;
     b.disabled=true;try{await request('/roles/'+encodeURIComponent(r.id),{method:'DELETE'});toast('Papel apagado.');await refresh()}catch(err){toast(err.message)}finally{b.disabled=false}});
 }
 // A password set here is temporary: the person changes it on the first access (must_change).
@@ -970,191 +1963,371 @@ function roleForm(r={}){
     async fd=>{await send('/roles'+(r.id?'/'+encodeURIComponent(r.id):''),{name:fd.get('name'),description:fd.get('description'),permissions:fd.getAll('perm')},r.id?'PUT':'POST');toast('Papel salvo.');},r.id?'Salvar':'Criar papel');
   $('[name=name]',modal).required=true;
 }
-// Board: columns, cards and allowed actions come from GET /board (the backend derives
-// them). Columns are engine states: cards are never dragged between them.
+// Board (Praxis 2 DS, CartaoQuadro): the band "Sua vez" above five lanes, one per stage. The lane and
+// the group of each card (core.Lane), its family (whose move it is) and its allowed actions come
+// from GET /board: the panel only sorts and draws. Each demand shows once: in the band while it waits
+// for a person (family you or fail), in its lane the rest of the time; closed and cancelled ones only
+// under "Mostrar encerradas". Cards are never dragged: moving one is a decision on its page.
 const attentionNames={awaiting_approval:'Aguardando aprovação',preexisting_pending:'Decidir problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',link_pending:'Decidir a demanda ligada',cycle_limit:'Limite de ciclos',impasse:'Impasse entre etapas',publish_failed:'Publicação falhou',failed:'Precisa de atenção',no_agent:'Sem conta disponível',product_disabled:'Produto inativo'};
-const shortStage={analysis:'Análise',development:'Dev',testing:'Teste',review:'Homolog.',publish:'PR'};
-const boardEmpty={backlog:'Nenhuma demanda esperando início.',done:'Nenhuma demanda concluída ainda.',cancelled:'Nenhuma demanda cancelada.'};
+// Short reason of a card that needs attention, written by the panel: the line "agora" of the board
+// card (and the lists, which reuse the card) shows it instead of the raw reason, in one phrase. A stop
+// whose reason is d.error (cycle limit, impasse, failure) gets a phrase from the kind, the cycle and
+// the count of the findings marked in it (markCounts); the full text, structured, is on the page of
+// the demand. The waits for a person get a phrase of their own; only a linked demand keeps the
+// sentence the controller wrote (api/link.go), which names the product and whether it can receive it.
+const stageIn={analysis:'na análise',development:'no desenvolvimento',testing:'nos testes',review:'na homologação',publish:'na publicação'};
+function reasonLine(c){
+  const a=c.attention;if(!a)return '';
+  const at=stageIn[c.stage]?' '+stageIn[c.stage]:'',r=a.reason||'';
+  const n=markCounts(r.replace(/^Limite de ciclos atingido\. /,'')),open=n.defect?': '+count(n.defect,'defeito aberto','defeitos abertos'):'';
+  switch(a.kind){
+    case 'awaiting_approval':return 'A análise entregou a proposta da melhoria';
+    case 'rule_blocked':return c.stage==='review'?'A homologação viu mudança de regra de negócio além da correção':'Segundo a análise, a correção muda regra de negócio';
+    // The column of a pending problem is the stage that declared it (core.Column).
+    case 'preexisting_pending':return `${stageWho[c.column]||'Uma etapa'} encontrou problema anterior à demanda`;
+    case 'no_agent':return `Nenhuma conta disponível pode assumir ${stageThe[c.stage]||'a etapa'}`;
+    case 'product_disabled':return 'O produto está inativo: a demanda só avança quando ele for reativado';
+    case 'cycle_limit':return `Limite de ciclos (${c.iteration} de ${c.max_iterations})`+(open||`: ${(stageWho[c.stage]||'a etapa').toLowerCase()} reprovou de novo`);
+    case 'impasse':return `Impasse${at}: a sua orientação decide`;
+    case 'publish_failed':return 'A publicação falhou: o pull request não foi aberto';
+    case 'failed':return /^Reprovada na etapa/.test(r)?`Reprovada${at}`+(open||': um humano decide o próximo passo'):`Parou com erro${at}`;
+  }
+  return r;
+}
 // Permission of each board action (the routes check the same).
 const actionPerm=a=>a==='edit'?'demands.create':a.endsWith('_proposal')||a.endsWith('_rule')||a.endsWith('_link')||a.endsWith('_preexisting')||a==='guide'||a==='move'?'demands.decide':'demands.operate';
 const actionNames={prioritize:'Priorizar',deprioritize:'Remover prioridade',pause:'Pausar',edit:'Editar pedido',cycles:'Permitir mais ciclos',limits:'Aplicar limites do cadastro',sources:'Atualizar fontes',include_source:'Incluir fonte',approve_proposal:'Aprovar proposta',return_proposal:'Devolver',accept_rule:'Aceitar proposta',decide_preexisting:'Decidir problemas preexistentes',convert_rule:'Converter em melhoria',create_link:'Criar demanda ligada',skip_link:'Seguir sem ela',guide:'Orientar e retomar',move:'Mover card',cancel:'Cancelar demanda'};
-// Waiting for a human decision (proposal, business rule) is not a failure: amber instead of red.
-const humanWait=c=>['awaiting_approval','rule_blocked','link_pending','preexisting_pending'].includes(c.attention?.kind);
-const attentionTone=c=>humanWait(c)?'approval':'attention';
-const boardCache={};
-function boardTags(c){
-  return kindTag(c.kind)+(c.priority?`<span class="tag priority">${icon('flag')}Prioridade</span>`:'')+(c.score?`<span class="tag score" title="Score da triagem: ordena a fila entre demandas da mesma prioridade">Score ${scoreText(c.score)}</span>`:'')+(c.paused?`<span class="tag paused">${icon('pause')}Pausada</span>`:'')+(c.attention?`<span class="tag ${attentionTone(c)}">${icon(c.attention.kind==='awaiting_approval'?'clock':c.attention.kind==='rule_blocked'?'shield':c.attention.kind==='link_pending'?'layers':c.attention.kind==='preexisting_pending'?'shield':'alert')}${esc(attentionNames[c.attention.kind]||'Atenção')}</span>`:'')+linkTags(c);
+// The band "Sua vez" takes the demands that wait for a person, stopped ones included, from the one
+// that has waited longest (waiting_since of the card); the order of the board breaks ties. The list
+// and the page "Sua vez" use the same two.
+const yourTurn=c=>c.family==='you'||c.family==='fail';
+// The groups of the board, in which each demand is exactly once: you (the band "Sua vez", yourTurn),
+// running, queued and merge (the groups of the lanes, core.Lane) and closed (closed or cancelled:
+// out of the flow, no lane). The board, the tabs of the list and the page "Sua vez" count and sort
+// with these three, so there is one rule of whose move it is. inGroup gives the cards of a group in
+// the order of the board: "Sua vez" and the open PRs from the longest wait, the others as GET /board
+// sends them (priority first, then nearest to delivery).
+const cardGroup=c=>yourTurn(c)?'you':!c.lane?'closed':c.group;
+const groupCount=cards=>cards.reduce((n,c)=>{const g=cardGroup(c);n[g]=(n[g]||0)+1;return n;},{you:0,running:0,queued:0,merge:0,closed:0});
+const inGroup=(cards,g)=>{const l=cards.filter(c=>cardGroup(c)===g);return g==='you'||g==='merge'?l.sort(byWait):l;};
+// Where the card of a demand is on the board, in words (the page of the demand says it).
+const groupNames={running:'Em execução',queued:'Na fila',merge:'Falta o merge'};
+function boardPlace(c){
+  const lane=c&&state.board?.lanes?.find(l=>l.id===c.lane)?.name;
+  return !c?'':yourTurn(c)?'Sua vez'+(lane?' · '+lane:''):lane?lane+' · '+(groupNames[c.group]||'').toLowerCase():'Encerradas';
 }
-function holderLine(c){
+const byWait=(a,b)=>(Date.parse(a.waiting_since)||0)-(Date.parse(b.waiting_since)||0);
+// The one action of a card that waits for a person: a decision opens its dialog over the screen
+// (decideFromCard), a stop that only an administrator unblocks leads to its page. null when the
+// identity may not take it: the card still opens the page of the demand.
+function cardAction(c){
+  const reason=c.attention?.reason||'',act=(a,label,primary=false)=>c.actions.includes(a)&&can(actionPerm(a))?{act:a,label,primary}:null;
+  switch(c.attention?.kind){
+    case 'awaiting_approval':return act('approve_proposal','Ler proposta',true);
+    case 'rule_blocked':return act('accept_rule','Decidir',true);
+    case 'link_pending':return act('create_link','Decidir',true)||act('skip_link','Decidir',true);
+    case 'preexisting_pending':return act('decide_preexisting','Decidir',true);
+    case 'impasse':return act('cycles','Decidir',true);
+    case 'cycle_limit':return act('cycles','Ver defeitos');
+    case 'failed':case 'publish_failed':return act('guide',/^Reprovada na etapa/.test(reason)?'Ver defeitos':'Ver o erro');
+    case 'no_agent':return can('agents.manage')?{href:'#/agents',label:'Abrir agentes'}:null;
+    case 'product_disabled':return can('products.manage')?{href:'#/products',label:'Abrir produtos'}:null;
+  }
+  return null;
+}
+// The line "agora" of a card: who has it and what is missing, written by the panel from the card
+// (never the text of an agent). [icon, title, text]; title and text are HTML, already escaped. A stop
+// whose short reason says its kind before a colon (reasonLine) shows that part as the title. inLane:
+// the card sits in the lane of its stage, which already names the stage.
+const capital=t=>t.charAt(0).toUpperCase()+t.substring(1);
+function cardNow(c,inLane=false){
   const h=c.holder;
+  if(c.attention){
+    const r=reasonLine(c),i=['cycle_limit','impasse','publish_failed','failed'].includes(c.attention.kind)?r.indexOf(': '):-1;
+    return [c.family==='you'?'user':'alert',esc(i>0?r.substring(0,i):attentionNames[c.attention.kind]||'Precisa de atenção'),esc(i>0?capital(r.substring(i+2)):r)];
+  }
   if(h){
     const who=h.state==='publishing'?'Controlador':h.agent||'Agente';
-    const what=h.gate?`verificação “${h.gate}”`:h.state==='preparing'?'preparando o ambiente':h.state==='publishing'?'abrindo o PR/MR':stageNames[h.stage]||h.stage;
-    return `<div class="kc-holder"><span class="team-avatar small ${esc(h.state==='publishing'?'gate':h.harness)}">${h.state==='publishing'?icon('branch'):esc(initials(who))}</span><div><strong>${esc(who)}</strong><span>${esc(what)} · há <span data-since="${esc(h.started_at)}"></span></span></div></div>${screenButton(h.screen,`${who} · ${what} · ${c.title}`)}`;
+    const what=h.gate?`Verificação “${h.gate}”`:h.state==='preparing'?'Preparando o ambiente':h.state==='publishing'?'Abrindo o pull request':inLane?'':stageLabel(h.stage);
+    return ['bot',`${esc(who)}, há ${waitSpan(h.started_at)}`,(what?esc(what)+' · ciclo':'Ciclo')+` ${esc(c.iteration)} de ${esc(c.max_iterations)}`];
   }
-  if(c.column==='done')return `<div class="kc-wait done">${icon('branch')}PR/MR aberto · aceite no provedor</div>`;
-  if(c.column==='cancelled')return `<div class="kc-wait">Fora do fluxo</div>`;
-  return `<div class="kc-wait">${icon(c.paused?'pause':'clock')}${c.paused?'Em espera':c.attention?.kind==='awaiting_approval'?'Aguardando aprovação humana':['rule_blocked','link_pending','preexisting_pending'].includes(c.attention?.kind)?'Aguardando decisão humana':c.attention?'Parada':c.waiting_link?'Esperando o PR da ligada':'Aguardando agente'} · há <span data-since="${esc(c.waiting_since)}"></span></div>`;
+  switch(c.status){
+    case 'paused':return ['pause','Em espera','Começa quando alguém liberar'];
+    case 'queued':return c.waiting_link?['clock','Esperando a demanda ligada','Começa quando a ligada tiver PR aberto']:['clock','Na fila','Começa quando houver vaga e uma conta livre'];
+    case 'waiting_agent':return ['clock','Aguardando agente','Começa quando uma conta ficar livre'];
+    case 'pr_open':return ['branch','PR aberto','O merge é seu, no provedor'];
+    case 'closed':return ['check','Concluída sem PR','Um humano moveu o card para Concluída'];
+    case 'cancelled':return ['close','Cancelada',`Saiu do fluxo ${stageIn[c.stage]||''}`];
+  }
+  return ['info',esc(statusNames[c.status]||c.status),''];
 }
-function boardCard(c){
-  const steps=c.steps.length?`<ul class="kc-steps">${c.steps.map(s=>`<li><span>${esc(shortStage[s.stage]||s.stage)}</span>${esc(s.agents.join(', ')||'—')}</li>`).join('')}</ul>`:'';
-  return `<article class="kcard${c.attention?' '+attentionTone(c):''}${c.priority?' priority':''}${c.paused?' paused':''}" role="button" tabindex="0" data-card="${esc(c.id)}" aria-label="Abrir ${esc(c.title)}">${c.kind||c.priority||c.paused||c.score||c.attention||c.link||c.waiting_link?`<div class="kc-tags">${boardTags(c)}</div>`:''}<h3>${esc(c.title)}</h3><div class="kc-meta">${esc(c.product)} · Ciclo ${esc(c.iteration)}/${esc(c.max_iterations)}${c.attachment?` · <span class="kc-att" title="Anexo: ${esc(c.attachment.name)}">${icon('clip')}anexo</span>`:''}</div>${holderLine(c)}${c.attention?`<p class="kc-reason ${attentionTone(c)}">${esc(c.attention.reason)}</p>`:''}${steps}</article>`;
+// Where the demand is among the five stages (px-dots); a card outside the flow keeps its stage.
+function stageDots(c){
+  const ls=state.board?.lanes||[],i=ls.findIndex(l=>l.id===(c.lane||c.stage));if(i<0)return '';
+  return `<span class="px-dots" role="img" aria-label="Etapa ${i+1} de ${ls.length}: ${esc(ls[i].name)}">${ls.map((_,j)=>`<i${j<i?' class="is-done"':j===i?' class="is-now"':''}></i>`).join('')}</span>`;
 }
+// Marks a demand already had on the board: kind, priority, score of the triage, pause, attachment, link.
+function cardMarks(c){
+  const tag=(ic,text,title='')=>`<span class="px-tag"${title?` title="${esc(title)}"`:''}>${ic?icon(ic):''}${esc(text)}</span>`;
+  return [demandKinds[c.kind]&&tag(c.kind==='bug'?'edit':'plus',demandKinds[c.kind]),c.priority&&tag('flag','Prioridade'),
+    c.score&&tag('','Score '+scoreText(c.score),'Score da triagem: ordena a fila entre demandas da mesma prioridade'),c.paused&&tag('pause','Pausada'),
+    c.attachment&&tag('clip','Anexo','Anexo: '+c.attachment.name),c.link&&!c.waiting_link&&tag('layers',c.link.role==='origin'?'Demanda ligada':'Com demanda ligada')].filter(Boolean).join('');
+}
+// The card of a demand (Praxis 2 DS, CartaoQuadro): number, product and how long it waits; the
+// whole title (three lines at most on screen, whole in the link and in title); the marks; the line
+// "agora"; the stage, which the lane of the stage already says (inLane); the action of the band (action)
+// or the screen of the agent at work. The title is the link that opens the page of the demand, and a
+// click anywhere else on the card does the same (bindCards).
+// The action of a card or of a row that waits for a person (cardAction): a button that opens the
+// decision over the screen (data-decide, decideFromCard) or a link to the page that unblocks it.
+const cardButton=a=>!a?'':a.href?`<a class="px-btn px-btn--sm" href="${esc(a.href)}">${esc(a.label)}</a>`:`<button type="button" class="px-btn px-btn--sm${a.primary?' px-btn--primary':''}" data-decide="${esc(a.act)}">${esc(a.label)}</button>`;
+function boardCard(c,{inLane=false,action=false}={}){
+  const fam=['you','run','fail','done'].includes(c.family)?' px-card--'+c.family:'',[ic,title,text]=cardNow(c,inLane),marks=cardMarks(c),a=action?cardAction(c):null;
+  const wait=(['you','fail','done'].includes(c.family)||c.paused)&&waitSpan(c.waiting_since);
+  const btn=cardButton(a);
+  const h=c.holder,screen=h?screenButton(h.screen,`${h.state==='publishing'?'Controlador':h.agent||'Agente'} · ${stageLabel(h.stage)} · ${c.title}`,'px-btn px-btn--sm'):'';
+  const foot=(inLane?'':stageDots(c))+btn+screen;
+  // The separator before the wait is drawn by app.css (board-card__wait): it never ends a line.
+  return `<article class="px-card${fam} board-card" data-card="${esc(c.id)}"><div class="px-card__meta">${c.ref?`<span class="px-tag px-tag--strong">#${esc(c.ref)}</span>`:''}<span>${esc(c.product)}</span>${wait?`<span class="board-card__wait">há ${wait}</span>`:''}</div>`+
+    `<h3 class="px-card__title board-card__title" title="${esc(c.title)}"><a href="${esc(demandHref(c.id))}" data-card-open>${esc(c.title)}</a></h3>${marks?`<div class="px-row board-card__marks">${marks}</div>`:''}`+
+    `<div class="px-card__now">${icon(ic)}<span><strong>${title}</strong>${text}</span></div>${foot?`<div class="px-card__foot">${foot}</div>`:''}</article>`;
+}
+// A demand in a row of a table (Praxis 2 DS, Tabela), the same card the board draws, so the list
+// and the page "Sua vez" say what the board says: number, whole title (it breaks, never cut), product
+// and kind; the stage among the five; whose move it is with the line "agora" of the card (cardNow;
+// the column already names the stage); how long it is in this state, running (tick); and the action
+// of the band (cardButton), or the way to the page when no action waits for a person. The row is a
+// [data-card] like the card: a click anywhere on it opens the page (bindCards), its button opens the
+// decision (decideFromCard), and a redraw finds its focus again (cardFocus). A demand out of the flow
+// says where it ended instead of a stage: "Concluída", or "Cancelada" and the stage it was in.
+function cardRow(c){
+  const s=situation(c),[,title,text]=cardNow(c,true),a=cardAction(c),t='row-'+c.id;
+  const sub=[c.ref&&'#'+c.ref,c.product,demandKinds[c.kind]].filter(Boolean).map(esc).join(' · ');
+  const now=(title===esc(s.label)?'':`<strong>${title}</strong>`)+text;
+  return `<tr class="list-row" data-card="${esc(c.id)}"><th scope="row"><a class="px-table__title" id="${esc(t)}" href="${esc(demandHref(c.id))}" data-card-open>${esc(c.title)}</a><span class="px-table__sub">${sub}</span></th>`+
+    `<td>${esc(cardGroup(c)!=='closed'?stageNames[c.lane]||stageLabel(c.stage):c.status==='closed'?'Concluída':('Cancelada '+(stageIn[c.stage]||'')).trim())}</td><td>${statusPill(s)}${now?`<span class="px-table__sub list-now">${now}</span>`:''}</td><td class="list-wait">${waitSpan(c.waiting_since)}</td>`+
+    `<td>${a?cardButton(a):`<a class="px-btn px-btn--sm" href="${esc(demandHref(c.id))}" aria-describedby="${esc(t)}">Abrir</a>`}</td></tr>`;
+}
+// The table of rows; the widths of the columns are in app.css (list-table), so it takes the width of
+// the panel and does not scroll sideways on the desktop. now names the column of what is missing.
+const cardTable=(cards,now='O que falta')=>`<div class="list-scroll"><table class="px-table list-table"><thead><tr><th scope="col" class="list-col--demand">Demanda</th><th scope="col" class="list-col--stage">Etapa</th><th scope="col" class="list-col--now">${esc(now)}</th><th scope="col" class="list-col--wait">Espera</th><th scope="col" class="list-col--act"><span class="visually-hidden">Ação</span></th></tr></thead><tbody>${cards.map(cardRow).join('')}</tbody></table></div>`;
+// Pages of a list already loaded (Praxis 2 DS, Tabela): the range in words and the first, previous,
+// next and last page. Drawn once (pagerHTML) and patched (setPager): a button that cannot go stays
+// in place, aria-disabled, so the focus is not lost on the first or the last page. go(page) opens one.
+const pagerHTML=(id,label)=>`<div class="list-foot" id="${esc(id)}"><p class="list-range" role="status" data-range></p><nav class="list-pager" aria-label="${esc(label)}"><button type="button" class="px-btn px-btn--sm" data-page="first">Primeira</button><button type="button" class="px-btn px-btn--sm" data-page="prev">Anterior</button><span class="px-muted" data-pages></span><button type="button" class="px-btn px-btn--sm" data-page="next">Próxima</button><button type="button" class="px-btn px-btn--sm" data-page="last">Última</button></nav></div>`;
+function setPager(root,page,pages,total,size){
+  root.dataset.at=page;root.dataset.pages=pages;
+  $('[data-range]',root).textContent=total?`${(page-1)*size+1}–${Math.min(page*size,total)} de ${total}`:'';
+  $('nav',root).hidden=pages<2;$('[data-pages]',root).textContent=`Página ${page} de ${pages}`;
+  $$('[data-page]',root).forEach(b=>b.setAttribute('aria-disabled',String(['first','prev'].includes(b.dataset.page)?page<=1:page>=pages)));
+}
+function bindPager(root,go){
+  root.onclick=e=>{
+    const b=e.target.closest('[data-page]');if(!b||b.getAttribute('aria-disabled')==='true')return;
+    const at=Number(root.dataset.at),pages=Number(root.dataset.pages);
+    go({first:1,prev:at-1,next:at+1,last:pages}[b.dataset.page]);
+  };
+}
+// The control of a card or a row that has the focus, found again after a redraw of root: the same
+// control of the same demand; when the demand left (a decision took it to another tab), the same
+// control of the one that took its place in its list ([data-list]). Returns what puts it back.
+function cardFocus(root){
+  const el=document.activeElement,from=root.contains(el)&&el.closest('[data-card]');if(!from)return ()=>{};
+  const id=from.dataset.card,sel=['data-decide','data-screen','data-card-open'].find(a=>el.hasAttribute(a))||'data-card-open',list=from.closest('[data-list]'),at=list?$$('[data-card]',list).indexOf(from):-1;
+  return ()=>{
+    if(root.contains(document.activeElement))return;
+    const rest=list?.isConnected?$$('[data-card]',list):[],item=$(`[data-card="${CSS.escape(id)}"]`,root)||rest[at]||rest.at(-1);
+    (item&&($(`[${sel}]`,item)||$('[data-card-open]',item)))?.focus({preventScroll:true});
+  };
+}
+// Cards and rows open the page of their demand: the title is a link (keyboard), and a click on the
+// rest of the card or row follows it; its buttons and links do what they say. Bound once to a
+// container that keeps its cards across redraws. decided: the step after a decision confirmed from
+// it (decideFromCard).
+function bindCards(root,decided){
+  root.addEventListener('click',e=>{
+    const b=e.target.closest('[data-decide]');if(b){decideFromCard(b,decided);return;}
+    if(e.target.closest('a,button,input,select,label'))return;
+    const card=e.target.closest('[data-card]');if(card&&!getSelection().toString())location.hash=demandHref(card.dataset.card);
+  });
+}
+// The button of a card or of a row of a list (any [data-card] that holds a [data-decide]) opens the
+// decision over the screen, with the demand and its runs (GET /demands/{id}): the same dialog as the
+// tab Agora. Closing it ("Decidir depois", Esc) or deciding gives the focus back to the card or row,
+// wherever the refresh put it (cardFocus, when the decision took it elsewhere). decided(id, said)
+// is one step more once a decision is confirmed, on the screen already updated, with what the toast
+// of the decision said ("Sua vez": youNext).
+async function decideFromCard(b,decided){
+  if(b.getAttribute('aria-busy'))return;
+  const id=b.closest('[data-card]').dataset.card,act=b.dataset.decide,shown=toasts;
+  const back=()=>{const card=$(`[data-card="${CSS.escape(id)}"]`,$('#content'));(card&&($('[data-decide]',card)||$('[data-card-open]',card)))?.focus({preventScroll:true});};
+  // A refresh already running when the decision is confirmed runs again after it (refreshAgain):
+  // the step waits for that one too, so it sees the new state.
+  const done=!decided?refresh:async()=>{
+    const said=toasts!==shown?$('#toast').textContent:'';
+    await refresh();for(let i=0;refreshBusy&&i<200;i++)await new Promise(r=>setTimeout(r,50));
+    decided(id,said);
+  };
+  b.setAttribute('aria-busy','true');
+  try{const data=await request('/demands/'+encodeURIComponent(id));await demandAction(act,data.demand,data.runs,{c:cardOf(id),pick:'',back,done});}
+  catch(err){toast(err.message)}finally{b.removeAttribute('aria-busy')}
+}
+const boardCache={},boardOpen={merge:false};
+// In the lane Pull request the oldest PRs show first, up to this many until "Ver os N".
+const mergeShown=3;
 function boardView(){
-  $('#content').innerHTML=head('Quadro','Cada demanda na etapa em que está agora. O time move os cards; aqui você acompanha, prioriza, pausa e libera.',demandButtons())+
-    `<div class="board-tools"><label class="search">${icon('search')}<input id="board-search" placeholder="Buscar por título" aria-label="Buscar no quadro" value="${esc(state.boardSearch)}"></label><select id="board-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${state.products.map(p=>`<option value="${esc(p.id)}" ${state.boardProduct===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><label class="checkbox-label"><input type="checkbox" id="board-cancelled" ${state.boardCancelled?'checked':''}>Mostrar canceladas</label></div>`+
-    `<div class="board" id="board-cols"></div><p class="team-foot">Prioridade primeiro; depois, o que está mais perto da entrega. Atualização automática a cada 5 segundos.</p>`;
+  const products=state.products.map(p=>`<option value="${esc(p.id)}" ${state.boardProduct===p.id?'selected':''}>${esc(p.name)}</option>`).join('');
+  const lane=l=>`<section class="px-lane board-lane" data-lane="${esc(l.id)}" aria-labelledby="lane-${esc(l.id)}"><div class="px-lane__head"><h2 class="px-lane__title" id="lane-${esc(l.id)}">${esc(l.name)}</h2><span class="px-count" data-count></span></div><div class="board-lane__body" data-list></div>${l.id==='publish'?'<button type="button" class="px-btn px-btn--sm px-btn--quiet board-more" data-more="merge" aria-expanded="false" hidden></button>':''}</section>`;
+  $('#content').innerHTML=`<div class="px board-page"><header class="board-head"><h1 class="px-display board-title">Quadro</h1>`+
+    `<div class="board-filters"><label class="search board-search">${icon('search')}<input id="board-search" placeholder="Buscar por título" aria-label="Buscar no quadro" value="${esc(state.boardSearch)}"></label><select class="px-select board-product" id="board-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${products}</select><label class="px-row board-check"><input type="checkbox" id="board-closed" ${state.boardClosed?'checked':''}>Mostrar encerradas</label></div>`+
+    `<div class="head-actions">${importCardsButton('px-btn')}${newDemandButton('px-btn px-btn--primary')}</div></header>`+
+    `<div id="board-root">${state.board?`<section class="px-lane px-lane--wide board-band" data-section="band" aria-labelledby="band-title"><div class="px-lane__head"><h2 class="px-lane__title" id="band-title">Sua vez</h2><div class="px-row"><span class="px-count" data-count></span><a class="px-btn px-btn--sm px-btn--quiet" href="#/sua-vez" data-band-more hidden></a></div></div><div class="px-lane__cards" data-list></div></section>`+
+    `<div class="px-board">${state.board.lanes.map(lane).join('')}</div>`+
+    `<section class="px-lane board-closed" data-section="closed" aria-labelledby="closed-title" hidden><div class="px-lane__head"><h2 class="px-lane__title" id="closed-title">Encerradas</h2><span class="px-count" data-count></span></div><div data-list></div></section>`:'<p class="px-muted">Carregando o quadro…</p>'}</div>`+
+    '<p class="px-caption px-muted board-foot">Sua vez: da espera mais longa para a mais curta. Nas raias, prioridade primeiro; depois, o que está mais perto da entrega. Atualização automática a cada 5 segundos.</p></div>';
   for(const k in boardCache)delete boardCache[k];
   $('#board-search').oninput=e=>{state.boardSearch=e.target.value;drawBoard()};
   $('#board-product').onchange=e=>{state.boardProduct=e.target.value;drawBoard()};
-  $('#board-cancelled').onchange=e=>{state.boardCancelled=e.target.checked;drawBoard()};
+  $('#board-closed').onchange=e=>{state.boardClosed=e.target.checked;drawBoard()};
+  const root=$('#board-root');bindCards(root);
+  root.addEventListener('click',e=>{const m=e.target.closest('[data-more]');if(!m)return;boardOpen[m.dataset.more]=!boardOpen[m.dataset.more];drawBoard();m.focus({preventScroll:true});});
   bindNew();drawBoard();
 }
+// The board is patched in place every 5 s: a part is redrawn only when its cards changed (the time
+// that runs is left out of the comparison: tick keeps it), so the scroll stays and the focus comes
+// back to the same control of the same card.
+const boardSame=html=>html.replace(/(<span data-wait="[^"]*">)[^<]*/g,'$1');
 function drawBoard(){
-  const root=$('#board-cols'),b=state.board;if(!root)return;
-  if(!b){root.innerHTML='<p class="muted">Carregando o quadro…</p>';return;}
+  const root=$('#board-root'),b=state.board;if(!root)return;
+  if(!$('[data-section="band"]',root)){if(b)boardView();return;}
   const term=state.boardSearch.trim().toLowerCase();
-  const cols=b.columns.filter(c=>c.flow||state.boardCancelled);
   const cards=b.cards.filter(c=>(!term||c.title.toLowerCase().includes(term))&&(!state.boardProduct||c.product_id===state.boardProduct));
-  const key=cols.map(c=>c.id).join();
-  if(root.dataset.key!==key){
-    root.innerHTML=cols.map(c=>`<section class="board-col ${c.flow?'':'outside'}" data-col="${esc(c.id)}" aria-label="${esc(c.name)}"><header class="board-col-head"><h2>${esc(c.name)}</h2><span class="count" data-count></span></header><div class="board-list" data-list></div></section>`).join('');
-    root.dataset.key=key;for(const k in boardCache)delete boardCache[k];
+  const restore=cardFocus(root);
+  const put=(sec,html,n)=>{
+    $('[data-count]',sec).textContent=n;
+    const list=$('[data-list]',sec),key=boardSame(html);
+    if(boardCache[sec.dataset.lane||sec.dataset.section]===key)return;
+    list.innerHTML=html;boardCache[sec.dataset.lane||sec.dataset.section]=key;
+  };
+  const more=(name,n,shown,label)=>{const m=$(`[data-more="${name}"]`,root);m.hidden=n<=shown;m.textContent=boardOpen[name]?'Ver menos':label;m.setAttribute('aria-expanded',String(!!boardOpen[name]));};
+  const group=(label,list,opts,n=list.length)=>list.length?`<p class="px-overline px-lane__group">${esc(label)} · ${n}</p><div class="px-lane__cards">${list.map(c=>boardCard(c,opts)).join('')}</div>`:'';
+  // The count of the band is the one of the menu, the list and "Sua vez" (groupCount).
+  const band=inGroup(cards,'you');
+  put($('[data-section="band"]',root),band.length?band.map(c=>boardCard(c,{action:true})).join(''):'<p class="px-muted board-empty">Nada depende de você agora.</p>',groupCount(cards).you);
+  for(const l of b.lanes){
+    const mine=cards.filter(c=>c.lane===l.id&&cardGroup(c)!=='you'),running=inGroup(mine,'running'),queued=inGroup(mine,'queued');
+    const merge=inGroup(mine,'merge'),shown=boardOpen.merge?merge:merge.slice(0,mergeShown);
+    put($(`[data-lane="${l.id}"]`,root),mine.length?group(groupNames.running,running,{inLane:true})+group(groupNames.queued,queued,{inLane:true})+group(groupNames.merge,shown,{inLane:true},merge.length):'<p class="px-muted board-empty">Nada nesta etapa agora.</p>',mine.length);
+    if(l.id==='publish')more('merge',merge.length,mergeShown,`Ver os ${merge.length}`);
   }
-  const focused=document.activeElement?.closest?.('[data-card]')?.dataset.card;
-  for(const c of cols){
-    const col=$(`[data-col="${c.id}"]`,root),list=$('[data-list]',col),mine=cards.filter(x=>x.column===c.id);
-    $('[data-count]',col).textContent=mine.length;
-    const html=mine.length?mine.map(boardCard).join(''):`<p class="board-empty">${esc(boardEmpty[c.id]||'Nada aqui agora.')}</p>`;
-    if(boardCache[c.id]===html)continue;
-    const top=list.scrollTop;list.innerHTML=html;list.scrollTop=top;boardCache[c.id]=html;
-    $$('[data-card]',list).forEach(el=>{el.onclick=()=>openCard(el.dataset.card);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCard(el.dataset.card)}}});
-  }
-  if(focused&&!document.activeElement?.closest?.('[data-card]'))$(`[data-card="${CSS.escape(focused)}"]`,root)?.focus({preventScroll:true});
+  const closedSec=$('[data-section="closed"]',root),ended=inGroup(cards,'closed');
+  closedSec.hidden=!state.boardClosed;
+  put(closedSec,state.boardClosed?(ended.length?group('Concluídas sem PR',ended.filter(c=>c.status==='closed'))+group('Canceladas',ended.filter(c=>c.status!=='closed')):'<p class="px-muted board-empty">Nenhuma demanda encerrada.</p>'):'',ended.length);
+  fitBand();
+  restore();
   tick();
 }
+// The band shows one row of cards: the cards below the first row are hidden, so neither the eye nor
+// the keyboard reaches them, and "Ver as N em Sua vez" leads to the page that holds them all. Without
+// a second row there is no link. Measured again when the window changes size.
+function fitBand(){
+  const sec=$('#board-root [data-section="band"]');if(!sec)return;
+  const cards=$$('[data-card]',sec);cards.forEach(el=>el.hidden=false);
+  const top=cards[0]?.offsetTop,over=cards.filter(el=>el.offsetTop>top+2);
+  over.forEach(el=>el.hidden=true);
+  const m=$('[data-band-more]',sec);m.hidden=!over.length;m.textContent=`Ver as ${cards.length} em Sua vez`;
+}
+let fitFrame=0;
+window.addEventListener('resize',()=>{cancelAnimationFrame(fitFrame);fitFrame=requestAnimationFrame(fitBand);});
 const eventTitles={awaiting_approval:'Proposta aguardando aprovação',preexisting_pending:'Aguardando decisão sobre problema preexistente',preexisting_decided:'Problemas preexistentes decididos',preexisting:'Parecer com problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',link_pending:'Aguardando decisão sobre demanda ligada',link_created:'Demanda ligada criada',link_skipped:'Seguiu sem a demanda ligada',link_followed:'Fonte no commit da demanda ligada',card_linked:'PR vinculado ao card',card_link_failed:'PR não vinculado ao card',card_link_retry:'Nova tentativa de vínculo com o card',card_refined:'Refinamento escrito no card',card_refine_failed:'Refinamento não escrito no card',card_refine_retry:'Nova tentativa de escrever o refinamento',triage_returned:'Card de volta à triagem',link_cancelled:'Demanda ligada cancelada',link_ignored:'Declaração de demanda ligada ignorada',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta',ref:'ID do card preenchido',guided:'Orientação humana e retomada',moved:'Card movido por um humano',closed:'Concluída sem PR',target_conflict:'Conflito com a branch de destino'};
 const eventIcons={preexisting_pending:'shield',preexisting_decided:'check',preexisting:'info',link_pending:'layers',link_created:'layers',link_skipped:'layers',link_followed:'layers',card_linked:'branch',card_link_failed:'info',card_link_retry:'branch',card_refined:'edit',card_refine_failed:'info',card_refine_retry:'edit',triage_returned:'back',link_cancelled:'alert',link_ignored:'info',guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message',ref:'branch',guided:'message',moved:'team',closed:'check',target_conflict:'branch'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
-function eventItem(e){
-  let text=esc(e.message),tone=['error','cycle_limit','impasse'].includes(e.kind)?'failed':['rework','vm_retry','awaiting_approval','rule_blocked','link_pending','preexisting_pending','link_cancelled','rule_flag','notice_failed'].includes(e.kind)?'warn':'';
-  if(e.kind==='pr_open')text=`<a href="${esc(safeURL(e.message))}" target="_blank" rel="noopener noreferrer">${esc(e.message)}</a>`;
-  if(e.kind==='check'){const m=/^(.*): (true|false)$/.exec(e.message);if(m){text=`${esc(m[1])} · ${m[2]==='true'?'passou':'falhou'}`;tone=m[2]==='true'?'ok':'failed';}}
-  const human=['guided','moved','control','priority','edited','cycles','limits','sources','source_included','proposal_approved','proposal_returned','rule_accepted','converted','link_created','link_skipped'].includes(e.kind);
-  return `<li class="ctl ${tone}${human?' human':''}"><span class="act-icon">${icon(eventIcons[e.kind]||'info')}</span><div class="ctl-main"><div class="ctl-head"><strong>${esc(eventTitles[e.kind]||e.kind)}</strong><time>${esc(date(e.created_at))}</time></div><p>${text}</p></div></li>`;
+// The report of a run in Execuções: its summary and findings (findingsHTML), then the checks, each
+// with how it went; the output of a failed one is folded under the list (all, with the command).
+const runFindings=r=>findingsHTML(r.report?.findings,{summary:r.report?.summary||'',key:'r'});
+function runChecks(r,all){
+  const cs=r.checks||[];if(!cs.length)return '';
+  const how=c=>c.skipped?'não se aplica':c.passed?'passou':c.waived?'falhou, dispensada por decisão humana':'falhou';
+  return `<div class="px run-checks"><ul class="ctl-checks">${cs.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${how(c)}${c.skipped?'':' · '+(c.duration_ms/1000).toFixed(1)+' s'}${all&&c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</span></li>`).join('')}</ul>`+
+    cs.map((c,i)=>all||!c.passed?pxMore(`Ver a saída de ${c.name}${c.passed?'':', que falhou'} (${lineSize(c.output)})`,(c.command?'$ '+c.command+'\n\n':'')+(c.output||''),'c'+i):'').join('')+'</div>';
 }
-function runItem(r,names){
-  const a=names[r.agent_id]||{},start=Date.parse(r.started_at),end=Date.parse(r.finished_at);
-  const when=r.finished_at?`duração ${span(end-start)}`:`em andamento há <span data-since="${esc(r.started_at)}"></span>`;
-  const tone=r.status==='passed'?'ok':['failed','blocked','interrupted'].includes(r.status)?'failed':r.status==='changes_requested'?'warn':r.status==='running'?'running':'';
-  const checks=r.checks?.length?`<ul class="ctl-checks">${r.checks.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${c.skipped?'não se aplica':c.passed?'passou':c.waived?'falhou, dispensada por decisão humana':'falhou'}${c.skipped?'':' · '+(c.duration_ms/1000).toFixed(1)+' s'}</span></li>`).join('')}</ul>${r.checks.some(c=>!c.passed)?`<details><summary>Saída das verificações que falharam</summary>${r.checks.filter(c=>!c.passed).map(c=>`<pre>${esc(c.output)}</pre>`).join('')}</details>`:''}`:'';
-  return `<li class="ctl run-entry ${tone}"><span class="act-icon">${icon(stageIcons[r.stage]||'info')}</span><div class="ctl-main"><div class="ctl-head"><strong>${esc(stageNames[r.stage]||r.stage)} · ciclo ${esc(r.iteration)}</strong>${badge(r.status)}</div><p class="ctl-meta">${esc(a.name||'Conta removida')}${a.name&&a.name.toLowerCase().includes(r.harness)?'':' · '+esc(harnessNames[r.harness]||r.harness)} · ${esc(date(r.started_at))} · ${when}</p>${r.report?.summary?`<p>${esc(r.report.summary)}</p>`:''}${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}${r.report?.findings?.length?`<details><summary>Achados (${r.report.findings.length})</summary><ul>${r.report.findings.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:''}${ruleDetails(r)}${checks}<button type="button" class="btn text small" data-activity="${esc(r.id)}">${icon('terminal')}Ver atividade da execução</button></div></li>`;
+// One action of a demand, the same from its page and from outside it (the board, the list). On the
+// page a decision of the next step leads to its block in Agora (decideHere); elsewhere it opens the
+// decision dialog. The others are posted. back reopens what a dialog replaced;
+// done shows the result; pick is the option the dialog marks ('' for none; by default the one the
+// action names).
+// The actions that ask first (confirmDialog), with what the engine does: Control (cancel), ApplyLimits
+// (limits), RefreshSources (sources). Cancelling has no way back: nothing resumes, frees or moves a
+// cancelled demand.
+function actionAsk(act,d,c){
+  if(act==='cancel')return {title:`Cancelar ${demandNo(d)}?`,name:d.title,
+    text:['A demanda sai do fluxo de vez: cancelada, ela não pode ser retomada, liberada nem movida.'+(d.status==='running'?' A etapa em execução é interrompida.':''),'Artefatos e branch ficam preservados para um desenvolvedor humano continuar por outros meios.'],
+    button:'Cancelar demanda',back:'Manter a demanda',danger:true};
+  if(act==='limits')return {title:`Aplicar os limites de tempo do cadastro ${demandNo(d,'a')}?`,name:d.title,
+    text:'Os limites de tempo atuais do cadastro do produto passam a valer para esta demanda:',list:c?.limit_changes||[],
+    after:['O restante do produto continua como estava quando a demanda foi criada.','Uma demanda parada por falha volta para a fila, a menos que tenha parado pelo limite de ciclos.'],
+    button:'Aplicar limites'};
+  if(act==='sources')return sourcesAsk(d);
+  return null;
 }
-// Full path of the demand: events and runs merged in time order. Stage events are
-// covered by the runs; gate events only while the run has not saved its results.
-function cardTimeline(data,names){
-  const runs=data.runs.slice(),runErrors=new Set(runs.map(r=>r.error).filter(Boolean)),items=[];
-  for(const e of data.events){
-    if(['stage_started','stage_completed'].includes(e.kind))continue;
-    if(e.kind==='error'&&runErrors.has(e.message))continue;
-    if(e.kind==='check'&&runs.some(r=>r.stage==='testing'&&r.checks?.length&&r.started_at&&Date.parse(r.started_at)<=Date.parse(e.created_at)&&(!r.finished_at||Date.parse(e.created_at)<=Date.parse(r.finished_at)+1000)))continue;
-    items.push([Date.parse(e.created_at),eventItem(e)]);
+const actionDone={prioritize:'Demanda priorizada.',deprioritize:'Prioridade removida.',pause:'Demanda pausada.',limits:'Limites do cadastro aplicados.',sources:'Fontes atualizadas.',cancel:'Demanda cancelada.'};
+async function demandAction(act,d,runs,{c=cardOf(d.id),button=null,back=null,done=refresh,pick}={}){
+  if(decisionActs.includes(act)){
+    if(decideHere(act,d))return;
+    const o=decisionFor(act,d,runs,c,pick);return o&&decisionDialog({...o,back,done});
   }
-  for(const r of runs)items.push([Date.parse(r.started_at),runItem(r,names)]);
-  items.sort((a,b)=>a[0]-b[0]);
-  return items.length?`<ol class="card-timeline">${items.map(i=>i[1]).join('')}</ol>`:'<p class="muted small">Nenhum registro ainda.</p>';
+  if(act==='edit')return editDemandForm(d,back);
+  if(act==='move')return moveForm(d,back||(()=>{}));
+  if(act==='include_source')return includeSourceForm(d,back);
+  const asking=actionAsk(act,d,c);
+  if(asking&&!await confirmDialog(asking))return;
+  const paused=c?c.paused:d.status==='paused';
+  if(button)button.disabled=true;
+  try{await send('/demands/'+encodeURIComponent(d.id)+'/'+act,{});toast(act==='retry'?(paused?'Demanda liberada.':'Demanda retomada.'):actionDone[act]||'Feito.');await done()}catch(err){toast(err.message)}finally{if(button)button.disabled=false}
+  // The button of an action the new state no longer offers is gone with the focus it had: the next
+  // step of the page takes it, saying what changed.
+  if(button&&!button.isConnected&&document.activeElement===document.body)$('#next-step')?.focus({preventScroll:true});
 }
-async function openCard(id){
-  live.card=id;live.viewing=null;live.cardHTML='';
-  modal.innerHTML=`<div id="card-dialog"><div class="modal-head"><div><h2 id="modal-title">Carregando…</h2><p id="card-sub"></p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body" id="card-body"><p class="muted">Carregando…</p></div><div class="modal-foot"><span class="live-note"><i class="live-dot"></i>Atualiza sozinho enquanto aberto</span><a class="btn" href="#/demands/${esc(id)}" id="card-page">Página da demanda</a><button class="btn" type="button" data-dismiss>Fechar</button></div></div>`;
-  $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
-  $('#card-page').onclick=()=>modal.close();
-  modal.onclose=()=>{live.card=null;modal.onclose=null;};
-  if(!modal.open)modal.showModal();
-  try{await refreshCard()}catch(err){toast(err.message)}
-}
-async function refreshCard(){
-  const id=live.card;if(!id||!$('#card-dialog'))return;
-  const [board,data]=await Promise.all([request('/board'),request('/demands/'+encodeURIComponent(id))]);
-  state.board=board;drawBoard();
-  if(live.card!==id||!$('#card-dialog'))return;
-  const c=board.cards.find(x=>x.id===id),d=data.demand;if(!c)return;
-  const col=board.columns.find(x=>x.id===c.column)?.name||c.column;
-  // Approving or returning the proposal, accepting or converting a rule block and deciding on a
-  // linked demand are offered under what they decide on, after reading it.
-  const acts=c.actions.filter(a=>!a.endsWith('_proposal')&&!a.endsWith('_rule')&&!a.endsWith('_link')&&!a.endsWith('_preexisting')&&can(actionPerm(a))).map(a=>`<button type="button" class="btn small ${a==='cancel'?'danger':a==='cycles'||(a==='retry'&&c.paused)?'primary':''}" data-act="${esc(a)}">${esc(a==='retry'?(c.paused?'Liberar':'Retomar'):a==='cycles'&&c.attention?.kind==='impasse'?'Decidir o impasse':actionNames[a]||a)}</button>`).join('');
-  const html=(c.attention?`<div class="banner ${attentionTone(c)==='attention'?'error':''}"><strong>${esc(attentionNames[c.attention.kind]||'Atenção')}.</strong> ${esc(c.attention.reason)}</div>`:c.note?`<div class="banner">${esc(c.note)}</div>`:'')+
-    (c.pr_url?`<div class="banner success">PR/MR aberto: <a href="${esc(safeURL(c.pr_url))}" target="_blank" rel="noopener noreferrer">${esc(c.pr_url)}</a>. A aprovação e o merge continuam no provedor.</div>`:'')+
-    `<div class="card-facts"><div><span>Coluna</span><strong>${esc(col)}</strong></div><div><span>Ciclo</span><strong>${esc(c.iteration)} de ${esc(c.max_iterations)}</strong></div><div><span>Solicitado por</span><strong>${esc(c.requested_by||'—')}</strong></div><div><span>Recebida em</span><strong>${esc(date(c.created_at))}</strong></div></div>`+
-    `<div class="card-now">${holderLine(c)}${c.kind||c.priority||c.paused||c.score?`<div class="kc-tags">${boardTags({...c,attention:null})}</div>`:''}</div>`+
-    (acts?`<div class="actions card-actions">${acts}</div>`:'')+
-    `<h3 class="card-section">Pedido${c.column==='backlog'?' <span class="pill">EDITÁVEL NO BACKLOG</span>':' <span class="pill">PRESERVADO</span>'}</h3><div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados.')}</div>${requestKind(d)}`+
-    (hasRule(d)?`<h3 class="card-section">Regra de negócio <span class="pill">${rulePill(d)}</span></h3>${ruleBlock(d,can('demands.decide')&&c.actions.includes('accept_rule'))}`:'')+
-    (hasLink(d)?`<h3 class="card-section">Demanda ligada <span class="pill">${linkPill(d)}</span></h3>${linkBlock(d,data.link,can('demands.decide')&&c.actions.includes('skip_link'),c.actions.includes('create_link'))}`:'')+
-    (hasPre(d)?`<h3 class="card-section">Problemas preexistentes <span class="pill">${prePill(d)}</span></h3>${preBlock(d,can('demands.decide')&&c.actions.includes('decide_preexisting'))}`:'')+
-    (d.proposal?`<h3 class="card-section">Proposta <span class="pill">${proposalPill(d)}</span></h3>${proposalBlock(d,can('demands.decide')&&c.actions.includes('approve_proposal'),data.runs)}`:'')+
-    attachmentSection(d,c.actions.includes('edit'))+
-    sourcesSection(d,false)+
-    `<h3 class="card-section">Linha do tempo</h3>${cardTimeline(data,board.agents||{})}`;
-  $('#modal-title').textContent=d.title;
-  $('#card-sub').textContent=`${c.product} · ${col}`;
-  if(html===live.cardHTML){tick();return;}
-  const body=$('#card-body'),top=body.scrollTop,open=$$('details',body).map(x=>x.open);
-  body.innerHTML=html;live.cardHTML=html;
-  $$('details',body).forEach((x,i)=>{if(open[i])x.open=true});body.scrollTop=top;
-  $$('[data-activity]',body).forEach(b=>b.onclick=()=>openActivity(b.dataset.activity,()=>openCard(id)));
-  $$('[data-act]',body).forEach(b=>b.onclick=()=>cardAction(c,d,b.dataset.act,b));
-  bindAttachment(body,d,()=>{live.cardHTML='';return refreshCard()});
-  bindProposal(body,d,()=>{live.cardHTML='';return refreshCard()},()=>openCard(id),data.runs);
-  bindRule(body,d,()=>openCard(id));
-  bindPre(body,d,()=>openCard(id));
-  bindLink(body,d,()=>openCard(id));
-  tick();
-}
-async function cardAction(c,d,act,button){
-  if(act==='edit')return editDemandForm(d);
-  if(act==='cycles')return cyclesForm(d);
-  if(act==='guide')return guideForm(d,()=>openCard(d.id));
-  if(act==='move')return moveForm(d,()=>openCard(d.id));
-  if(act==='include_source')return includeSourceForm(d);
-  if(act==='limits'&&!confirm(`Aplicar a esta demanda os limites de tempo atuais do cadastro do produto?\n\n${(c.limit_changes||[]).join('\n')}\n\nO restante do produto continua como estava quando a demanda foi criada. Uma demanda parada por falha é retomada.`))return;
-  if(act==='sources'&&!confirm(sourcesConfirm))return;
-  if(act==='cancel'&&!confirm('Cancelar esta demanda? Ela sai do fluxo; artefatos e branch são preservados para um desenvolvedor humano continuar por outros meios.'))return;
-  button.disabled=true;
-  try{await send('/demands/'+encodeURIComponent(c.id)+'/'+act,{});live.cardHTML='';await refreshCard()}catch(err){toast(err.message)}finally{button.disabled=false}
-}
-function editDemandForm(d){
+function editDemandForm(d,back){
   formDialog('Editar pedido','Possível somente enquanto a demanda está no Backlog. A alteração fica registrada na linha do tempo.',
     kindFields(d.kind||'',!!d.visual_proposal)+
     (d.external&&!d.linked_from?'':refField(d.ref||''))+
     field('Título','title',d.title)+area('O que precisa mudar?','description',d.description)+area('Critérios de aceite (requisitos adicionais, regras de teste, escopo)','acceptance',d.acceptance)+
     mentionBox+
     '<details open><summary>Preferência de harness por etapa</summary>'+routingFields(d.stage_harness)+'</details>',
-    async fd=>{const value={kind:fd.get('kind'),visual_proposal:fd.has('visual_proposal'),title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd),mentions:mentions.kept};if(fd.has('ref'))value.ref=fd.get('ref');await send('/demands/'+encodeURIComponent(d.id),value,'PUT');toast('Pedido atualizado.');setTimeout(()=>openCard(d.id),0);},'Salvar pedido');
+    async fd=>{const value={kind:fd.get('kind'),visual_proposal:fd.has('visual_proposal'),title:fd.get('title'),description:fd.get('description'),acceptance:fd.get('acceptance'),stage_harness:routingData(fd),mentions:mentions.kept};if(fd.has('ref'))value.ref=fd.get('ref');await send('/demands/'+encodeURIComponent(d.id),value,'PUT');toast('Pedido atualizado.');if(back)setTimeout(back,0);},'Salvar pedido');
   bindKind();bindRef();
   // The mentions that came only from the structured field (an integration) stay unless removed;
   // the ones of the text follow the text.
   const original=textMentions(d.title,d.description,d.acceptance);
   const mentions=requestMentions(modal,()=>d.product,(d.mentions||[]).filter(m=>!original.includes(m.slug)).map(m=>sourceInfo(m.product_id).slug||m.slug));
 }
-function cyclesForm(d){
-  formDialog(d.impasse?'Decidir o impasse':'Permitir mais ciclos',d.impasse?`As etapas pediram coisas que não cabem juntas, e mais um ciclo sozinho não resolveria. Escreva a decisão: ela vale para todas as etapas daqui em diante, e a demanda volta ao desenvolvimento.`:`Ciclo ${d.iteration} de ${d.product.max_iterations}. A demanda volta ao desenvolvimento com os achados pendentes; o limite muda só para esta demanda.`,
-    (d.impasse&&d.error?`<div class="detail-label">Impasse</div><p class="small">${esc(d.error)}</p>`:'')+
-    (d.feedback?.length?`<div class="detail-label">Achados pendentes</div><ul class="small">${d.feedback.map(f=>`<li>${esc(f)}</li>`).join('')}</ul>`:'')+
-    field('Quantos ciclos a mais?','additional','1','','number')+area(d.impasse?'Orientação que decide o impasse':'Orientação para as etapas (opcional)','text','','Ex.: vale a correção mínima; o caso do cliente X fica para outra demanda')+'<div class="form-hint">Para passar a demanda a um desenvolvedor humano, mova o card para Concluída: a branch é publicada sem PR, com o trabalho feito.</div>',
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/cycles',{additional:Number(fd.get('additional')),text:fd.get('text')||''});toast('Ciclos adicionais permitidos.');setTimeout(()=>openCard(d.id),0);},'Permitir e retomar');
-  const n=$('[name=additional]',modal);n.min=1;n.max=10;n.required=true;if(d.impasse)$('[name=text]',modal).required=true;
+// More cycles for a demand stopped by the cycle limit, or the decision of an impasse, which needs
+// the guidance (engine.MoreCycles): the limit grows only for this demand, and only as far as the
+// cycles asked need; the demand goes back to development with the pending findings.
+function cyclesDecision(d,runs){
+  const it=d.iteration,max=d.product.max_iterations;
+  return {d,verb:d.impasse?'Decidir o impasse':'Permitir mais ciclos',
+    evidence:reproved(d)?stopHTML(d,runs,'Achados pendentes'):d.error?pxGroup(d.impasse?'O impasse':'Por que parou',pxProse(d.error)):'',
+    choice:pxText(d.impasse?'As etapas pediram coisas que não cabem juntas, e mais um ciclo sozinho não resolveria. Escreva a decisão: ela vale para todas as etapas daqui em diante, e a demanda volta ao desenvolvimento.':`Ciclo ${it} de ${max}. A demanda volta ao desenvolvimento com os achados pendentes; o limite muda só para esta demanda.`)+
+      pxField('Quantos ciclos a mais?',id=>`<input class="px-input" id="${id}" type="number" name="additional" value="1" min="1" max="10" required>`,'De 1 a 10.')+
+      pxField(d.impasse?'Orientação que decide o impasse':'Orientação para as etapas',id=>`<textarea class="px-textarea" id="${id}" name="text" ${d.impasse?'required ':''}placeholder="Ex.: vale a correção mínima; o caso do cliente X fica para outra demanda"></textarea>`,'Vale para todas as etapas daqui em diante e vai no texto do PR.',!d.impasse)+
+      '<p class="px-field__hint">Para passar a demanda a um desenvolvedor humano, mova o card para Concluída: a branch é publicada sem PR, com o trabalho feito.</p>',
+    button:'Permitir e retomar',
+    note:f=>{const n=Number($('[name=additional]',f).value);if(!Number.isInteger(n)||n<1||n>10)return 'Informe de 1 a 10 ciclos a mais.';
+      return `Depois de confirmar: a demanda volta ao desenvolvimento no ciclo ${it+1} de ${it+n>max||d.cycle_limit?it+n:max}${d.feedback?.length?', com os achados pendentes':''}.`;},
+    save:async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/cycles',{additional:Number(fd.get('additional')),text:fd.get('text')||''});toast('Ciclos adicionais permitidos.');}};
 }
 // Guide and resume (decision 33): the text goes to every stage from now on and to the PR; the
 // demand goes back to the queue at the stage where it stopped. To direct a running demand,
 // pause it first.
-function guideForm(d,done){
-  formDialog('Orientar e retomar',`A demanda volta para a fila na etapa de ${stageNames[d.stage]||d.stage}, com a sua orientação. Ela vale para esta e para as próximas etapas e vai no texto do PR.`,
-    (d.error?`<div class="detail-label">Por que parou</div><p class="small">${esc(d.error)}</p>`:'')+
-    area('Orientação para o agente','text','','Ex.: a impressora física não existe na VM; aceite como evidência o PDF gerado pelo Microsoft Print to PDF. A impressão física será conferida pelo time antes do merge.')+
-    '<div class="form-hint">A orientação é uma decisão sua e fica registrada com o seu nome. Se ela aceitar outra forma de comprovação ou dispensar uma verificação, quem faz o merge vê isso no PR.</div>',
-    async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/guide',{text:fd.get('text')});toast('Orientação registrada; demanda retomada.');setTimeout(done,0);},'Orientar e retomar');
-  $('[name=text]',modal).required=true;
+function guideDecision(d,runs){
+  const stage=stageNames[d.stage]||d.stage;
+  return {d,verb:'Orientar e retomar',evidence:d.error?pxGroup('Por que parou',stopHTML(d,runs)):'',
+    choice:pxField('Orientação para o agente',id=>`<textarea class="px-textarea" id="${id}" name="text" required placeholder="Ex.: a impressora física não existe na VM; aceite como evidência o PDF gerado pelo Microsoft Print to PDF. A impressão física será conferida pelo time antes do merge."></textarea>`,'A orientação é uma decisão sua e fica registrada com o seu nome. Se ela aceitar outra forma de comprovação ou dispensar uma verificação, quem faz o merge vê isso no PR.'),
+    button:'Orientar e retomar',
+    note:()=>`Depois de confirmar: a demanda volta para a fila na etapa de ${stage}, com a sua orientação, que vale para esta e para as próximas etapas e vai no texto do PR.`,
+    save:async fd=>{await send('/demands/'+encodeURIComponent(d.id)+'/guide',{text:fd.get('text')});toast('Orientação registrada; demanda retomada.');}};
 }
 // Move the card (decision 33): testing runs testing and review; review runs only the review; done
 // closes. A moved demand never opens a PR: its branch is pushed when it has commits.
@@ -1192,22 +2365,18 @@ function attachmentBlock(d,backlog){
 // The block is shown when there is an attachment, a removed one, or one may be included.
 const attachmentShown=(d,backlog)=>!!(d.attachment||d.attachment_removed||(can('demands.create')&&backlog));
 const attachmentPill=(d,backlog)=>backlog?'EDITÁVEL NO BACKLOG':d.attachment?'PRESERVADO':'REMOVIDO';
-function attachmentSection(d,backlog){
-  if(!attachmentShown(d,backlog))return '';
-  return `<h3 class="card-section">Anexo <span class="pill">${attachmentPill(d,backlog)}</span></h3><div class="att">${attachmentBlock(d,backlog)}</div>`;
-}
-function attachmentPanel(d,backlog){
-  const anchor=$('.detail-grid > div > section');
-  if(!anchor||!attachmentShown(d,backlog))return;
-  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="attachment-panel"><div class="panel-head"><h2>Anexo</h2><span class="pill">${attachmentPill(d,backlog)}</span></div><div class="panel-body att">${attachmentBlock(d,backlog)}</div></section>`);
-  bindAttachment($('#attachment-panel'),d,refresh);
-}
 function bindAttachment(root,d,done){
   if(!root)return;
   const path='/demands/'+encodeURIComponent(d.id)+'/attachment';
   $$('[data-att]',root).forEach(b=>b.onclick=async()=>{
     if(b.dataset.att!=='replace'){
-      if(!confirm(b.dataset.att==='remove-late'?'Remover o anexo desta demanda?\n\nO zip será apagado do controlador e as próximas etapas não o receberão. As etapas já concluídas trabalharam com ele, e não é possível enviar outro anexo depois que um agente assumiu a demanda.':'Remover o anexo desta demanda? O zip será apagado do controlador.'))return;
+      // engine.RemoveAttachment: the zip is deleted and the removal goes to the history; in the
+      // Backlog another one may be attached, after it never again.
+      const a=d.attachment,late=b.dataset.att==='remove-late';
+      if(!await confirmDialog({title:`Remover o anexo ${demandNo(d,'de')}?`,name:a?`${a.name} · ${fileSize(a.size)} · ${a.files} arquivo(s)`:'',
+        text:late?['O zip é apagado do controlador e as próximas etapas não o recebem. As etapas já concluídas trabalharam com ele.','Depois que um agente assumiu a demanda não é possível enviar outro anexo: a remoção não tem volta. Ela fica registrada na demanda com o seu nome.']:
+          ['O zip é apagado do controlador, e o painel não tem como recuperá-lo: se precisar dele, baixe antes.','Enquanto a demanda estiver no Backlog, dá para anexar outro zip. A remoção fica no histórico da demanda.'],
+        button:'Remover anexo',back:'Manter o anexo',danger:true}))return;
       b.disabled=true;try{await request(path,{method:'DELETE'});toast('Anexo removido.');await done()}catch(err){toast(err.message)}finally{b.disabled=false}
       return;
     }
@@ -1258,33 +2427,34 @@ function sourcesBlock(d,may){
   return html;
 }
 const includeHint='Incluir resolve o commit da fonte pelo cadastro atual, sem mudar as outras, e invalida os aceites de teste e homologação, porque muda o que as etapas veem.';
-function sourcesSection(d,actions){
-  const html=sourcesBlock(d,actions);
-  return html?`<h3 class="card-section">Fontes de consulta <span class="pill">${sourcesPill(d)}</span></h3><div class="att">${html}</div>`:'';
-}
-function sourcesPanel(d){
-  const anchor=$('.detail-grid > aside > section'),html=sourcesBlock(d,can('demands.operate')&&sourcesChangeable(d));
-  if(!anchor||!html)return;
-  anchor.insertAdjacentHTML('afterend',`<section class="panel" id="sources-panel"><div class="panel-head"><h2>Fontes de consulta</h2><span class="pill">${sourcesPill(d)}</span></div><div class="panel-body att">${html}</div></section>`);
-  bindSources($('#sources-panel'),d,refresh);
-}
-const sourcesConfirm='Atualizar as fontes de consulta desta demanda?\n\nO commit de cada fonte é resolvido de novo pelo cadastro atual. Se algum mudar, os aceites de teste e homologação são invalidados e uma demanda em homologação ou publicação volta aos testes. Sem mudança, nada é alterado.';
-const includeConfirm=slug=>`Incluir a fonte @${slug} nesta demanda?\n\n${includeHint} Uma demanda em homologação ou publicação volta aos testes; uma parada por falha é retomada.`;
+// The confirmations of the sources (engine.RefreshSources, IncludeSource, saveSources): what the
+// stages see changes, so the acceptances of testing and review are lost and the stages run again;
+// nothing in the panel brings the earlier commits back, nor takes an included source out.
+const sourcesThen='Uma demanda em homologação ou publicação volta aos testes, e uma parada por falha volta para a fila, a menos que tenha parado pelo limite de ciclos.';
+const sourcesAsk=d=>({title:`Atualizar as fontes de consulta ${demandNo(d,'de')}?`,name:d.title,
+  text:['O commit de cada fonte é resolvido de novo pelo cadastro atual. Sem nenhuma mudança, nada é alterado.',...(d.sources?.length?['Hoje a demanda lê:']:[])],
+  list:(d.sources||[]).map(s=>`@${s.slug} · ${s.branch} @ ${(s.commit||'').slice(0,12)}`),
+  after:'Se algum commit mudar, os aceites de teste e homologação são invalidados e o painel não volta aos commits anteriores. '+sourcesThen,
+  button:'Atualizar fontes',danger:true});
+const includeAsk=(d,slug,name)=>({title:`Incluir a fonte @${slug} ${demandNo(d,'em')}?`,name:`@${slug} · ${name}`,
+  text:['Só esta fonte é resolvida, pelo commit atual do cadastro; as outras continuam nos mesmos commits. Depois de incluída, ela não sai da demanda.','Os aceites de teste e homologação são invalidados, porque muda o que as etapas veem. '+sourcesThen],
+  button:'Incluir fonte',danger:true});
 const includeSource=(d,id)=>send('/demands/'+encodeURIComponent(d.id)+'/sources/include',{product_id:id});
 function bindSources(root,d,done){
   if(!root)return;
   const b=$('[data-sources-refresh]',root);
-  if(b)b.onclick=async()=>{if(!confirm(sourcesConfirm))return;b.disabled=true;
+  if(b)b.onclick=async()=>{if(!await confirmDialog(sourcesAsk(d)))return;b.disabled=true;
     try{await send('/demands/'+encodeURIComponent(d.id)+'/sources',{});toast('Fontes atualizadas.');await done()}catch(err){toast(err.message)}finally{b.disabled=false}};
-  $$('[data-source-include]',root).forEach(i=>i.onclick=async()=>{if(!confirm(includeConfirm(i.dataset.slug)))return;i.disabled=true;
+  $$('[data-source-include]',root).forEach(i=>i.onclick=async()=>{if(!await confirmDialog(includeAsk(d,i.dataset.slug,sourceInfo(i.dataset.sourceInclude).name)))return;i.disabled=true;
     try{await includeSource(d,i.dataset.sourceInclude);toast('Fonte incluída.');await done()}catch(err){toast(err.message)}finally{i.disabled=false}});
 }
-// The card action: choose one of the "on demand" sources the demand did not receive.
-function includeSourceForm(d){
+// The action of "Mais ações": choose one of the "on demand" sources the demand did not receive. back
+// reopens what the dialog replaced, when there is one.
+function includeSourceForm(d,back){
   const missing=undelivered(d);
   formDialog('Incluir fonte de consulta','Uma fonte "quando pedida" do produto que esta demanda não recebeu. A inclusão fica na linha do tempo com o seu nome.',
     select('Fonte','product_id',missing.map(s=>[s.product_id,`@${s.slug} · ${s.name}`]),missing[0]?.product_id)+`<div class="form-hint">${includeHint} Uma demanda em homologação ou publicação volta aos testes; uma parada por falha é retomada.</div>`,
-    async fd=>{await includeSource(d,fd.get('product_id'));toast('Fonte incluída.');setTimeout(()=>openCard(d.id),0);},'Incluir fonte');
+    async fd=>{await includeSource(d,fd.get('product_id'));toast('Fonte incluída.');if(back)setTimeout(back,0);},'Incluir fonte');
 }
 // Mentions of sources in the request (@slug). The server finds them in the title, the
 // description and the acceptance criteria (core.ExtractMentions) and refuses a mention outside
@@ -1371,7 +2541,7 @@ function bindMentions(fields,sources,changed){
   }
 }
 // Live view: read-only polling of /team and /runs/{id}/activity. Nothing here controls an execution.
-const live={resources:null,resourcesHTML:'',resourcesAt:0,team:null,teamHTML:'',gateHTML:'',runs:{},viewing:null,card:null,cardHTML:'',skew:0,busy:false};
+const live={resources:null,resourcesHTML:'',resourcesAt:0,team:null,teamHTML:'',gateHTML:'',runs:{},viewing:null,skew:0,busy:false};
 const harnessNames={claude:'Claude Code',codex:'Codex'};
 const kindNames={unit:'Testes unitários',api:'API',browser:'Navegação',build:'Build',integration:'Integração'};
 const kindIcons={text:'message',command:'terminal',file:'file',tool:'search',result:'check',error:'alert',info:'info',gate:'shield'};
@@ -1476,7 +2646,7 @@ async function openIntake(id){
     can('demands.decide')&&i.status==='triaged'?'<button class="btn" type="button" data-intake-act="grades">Alterar notas</button>':'',
     can('demands.operate')&&['triaged','failed','rejected'].includes(i.status)?`<button class="btn" type="button" data-intake-act="retriage">${i.status==='rejected'?'Reabrir e triar de novo':'Triar de novo'}</button>`:'',
     can('demands.operate')&&writing&&i.write?.error?'<button class="btn" type="button" data-intake-act="write">Tentar escrever no card de novo</button>':''].join('');
-  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Card ${c.id}: ${esc(c.title)}</h2><p>${esc(i.product_name)}${c.type?' · '+esc(c.type):''}${c.state?' · '+esc(c.state):''} · ${intakeBadge(i)}${c.url?` · <a href="${esc(safeURL(c.url))}" target="_blank" rel="noopener noreferrer">abrir no Azure DevOps</a>`:''}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body intake-body">`+
+  modal.className='';modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Card ${c.id}: ${esc(c.title)}</h2><p>${esc(i.product_name)}${c.type?' · '+esc(c.type):''}${c.state?' · '+esc(c.state):''} · ${intakeBadge(i)}${c.url?` · <a href="${esc(safeURL(c.url))}" target="_blank" rel="noopener noreferrer">abrir no Azure DevOps</a>`:''}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body intake-body">`+
     (i.error?`<div class="banner error">${esc(i.error)}</div>`:'')+
     (i.stale?`<div class="banner">${i.ungraded?.length?`Os critérios da triagem mudaram no cadastro do produto e o parecer abaixo não tem nota para ${esc(i.ungraded.join(', '))}. O score abaixo é o dos critérios anteriores; uma nova triagem está na fila.`:t?'O card mudou no quadro, ou alguém pediu outra triagem, depois do parecer abaixo. Uma nova triagem está na fila.':'Uma nova triagem está na fila.'}</div>`:'')+
     (i.returned?`<div class="banner">Este card voltou para a triagem: a demanda <a href="#/demands/${esc(i.returned.demand_id)}" data-dismiss>${esc(i.returned.demand_id)}</a>${i.returned.approval?`, criada pela aprovação de ${esc(i.returned.approval.by)} em ${date(i.returned.approval.at)},`:''} foi cancelada por ${esc(i.returned.cancelled_by)} em ${date(i.returned.cancelled_at)}. ${t&&i.status==='triaged'?'O parecer abaixo é o que ele já tinha; aprove ou rejeite de novo.':'Ele aguarda uma triagem.'} O que o Praxis já escreveu no card do Azure DevOps (comentário da aprovação, refinamento, tag Refinado_Praxis) continua lá.</div>`:'')+
@@ -1598,7 +2768,7 @@ function bindTeam(){
 }
 function teamView(){
   live.teamHTML=teamBoard();
-  $('#content').innerHTML=head('Time','Quem está trabalhando agora, em quê e há quanto tempo. Abra um agente para acompanhar cada ação.')+`<div id="team-board">${live.teamHTML}</div>`;
+  $('#content').innerHTML=head('Equipe','Quem está trabalhando agora, em quê e há quanto tempo. Abra um agente para acompanhar cada ação.')+`<div id="team-board">${live.teamHTML}</div>`;
   bindTeam();
   if(!live.team)livePoll();
 }
@@ -1742,16 +2912,16 @@ async function refreshActivity(id){
   $$('[data-live]').filter(b=>b.dataset.live===id).forEach(b=>drawActivity(b,c));
   if(live.viewing===id&&modal.open&&$('#activity-sub')){
     $('#activity-sub').textContent=[c.agent,harnessNames[c.harness]||c.harness,stageLabel(c.stage),date(c.started_at)].filter(Boolean).join(' · ');
-    $('#activity-status').innerHTML=c.finished?`Execução encerrada · ${esc(statusNames[c.status]||c.status)}`:'<i class="live-dot"></i>Ao vivo · atualiza a cada 2 segundos';
+    $('#activity-status').innerHTML=c.finished?`Execução encerrada · ${esc(runSituation(c.status).label)}`:'<i class="live-dot"></i>Ao vivo · atualiza a cada 2 segundos';
   }
 }
 function mountActivity(){
   $$('[data-live]').forEach(b=>{const c=live.runs[b.dataset.live];if(c)drawActivity(b,c);else refreshActivity(b.dataset.live).catch(()=>{});});
 }
-// back, when given, returns to the dialog that opened the activity (the board card).
+// back, when given, returns to the dialog that opened the activity (the triage card).
 async function openActivity(id,back){
-  live.viewing=id;live.card=null;
-  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Atividade da execução</h2><p id="activity-sub">Carregando…</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body activity-modal"><div class="activity-box" data-live="${esc(id)}"></div></div><div class="modal-foot"><span class="live-note" id="activity-status"></span>${back?`<button class="btn" type="button" id="activity-back">${icon('back')}Voltar ao card</button>`:''}<button class="btn" type="button" data-dismiss>Fechar</button></div>`;
+  live.viewing=id;
+  modal.className='';modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Atividade da execução</h2><p id="activity-sub">Carregando…</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body activity-modal"><div class="activity-box" data-live="${esc(id)}"></div></div><div class="modal-foot"><span class="live-note" id="activity-status"></span>${back?`<button class="btn" type="button" id="activity-back">${icon('back')}Voltar ao card</button>`:''}<button class="btn" type="button" data-dismiss>Fechar</button></div>`;
   $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
   if(back)$('#activity-back').onclick=back;
   modal.onclose=()=>{live.viewing=null;modal.onclose=null;};
@@ -1763,7 +2933,7 @@ async function livePoll(){
   if(!state.user||state.user.must_change||live.busy)return;
   live.busy=true;
   try{
-    if(modal.open){if(live.viewing)await refreshActivity(live.viewing);else if(live.card)await refreshCard();return;}
+    if(modal.open){if(live.viewing)await refreshActivity(live.viewing);return;}
     const detail=state.detail,watchTeam=(state.page==='team'&&!detail)||detail?.demand.status==='running';
     if(watchTeam){const t=await request('/team');live.skew=Date.parse(t.now)-Date.now();live.team=t;}
     if(state.page==='team'&&!detail)drawTeam();
@@ -1784,23 +2954,22 @@ const screenTexts={
   vm:{title:'Tela da VM Windows',hint:'Ver a área de trabalho da VM, somente visualização',aria:'Área de trabalho da VM, somente visualização',connecting:'Conectando à tela da VM…',only:'Somente visualização: teclado e mouse não chegam à VM',reconnecting:'Reconectando à tela da VM…',starting:'A VM está inicializando. A área de trabalho aparece assim que o Windows começar a desenhar a tela.',gone:'A execução terminou e a VM foi descartada. Acima, a última imagem recebida.',goneEmpty:'Esta execução já terminou e a VM foi descartada.'},
   browser:{title:'Tela do navegador',hint:'Ver o navegador dos testes de navegação, somente visualização',aria:'Navegador dos testes de navegação, somente visualização',connecting:'Conectando à tela do navegador…',only:'Somente visualização: teclado e mouse não chegam ao navegador',reconnecting:'Reconectando à tela do navegador…',starting:'Aguardando o navegador: a imagem aparece quando um teste de navegação (navegar) começar nesta execução.',gone:'A execução terminou e o container foi descartado. Acima, a última imagem recebida.',goneEmpty:'Esta execução já terminou e o container foi descartado.'},
 };
-function screenButton(s,title){
-  return s&&can('screen.view')?`<button type="button" class="btn small screen-btn" data-screen="${esc(s.id)}" data-screen-source="${esc(s.source||'')}" data-screen-title="${esc(title)}" title="${esc(screenTexts[s.source==='browser'?'browser':'vm'].hint)}">${icon('monitor')}Ver tela</button>`:'';
+function screenButton(s,title,cls='btn small screen-btn'){
+  return s&&can('screen.view')?`<button type="button" class="${cls}" data-screen="${esc(s.id)}" data-screen-source="${esc(s.source||'')}" data-screen-title="${esc(title)}" title="${esc(screenTexts[s.source==='browser'?'browser':'vm'].hint)}">${icon('monitor')}Ver tela</button>`:'';
 }
 // Capture phase: the button lives inside clickable cards (agent, board), which must not open.
 document.addEventListener('click',e=>{
   const b=e.target.closest?.('[data-screen]');if(!b)return;
   e.preventDefault();e.stopPropagation();
-  const card=live.card;openScreen(b.dataset.screen,b.dataset.screenTitle,card?()=>openCard(card):null,b.dataset.screenSource);
+  openScreen(b.dataset.screen,b.dataset.screenTitle,b.dataset.screenSource);
 },true);
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.closest?.('[data-screen]'))e.stopPropagation();},true);
 function stopScreen(){screenView.seq++;screenView.ctrl?.abort();screenView.ctrl=null;}
-function openScreen(id,title,back,source){
-  stopScreen();live.viewing=null;live.card=null;
+function openScreen(id,title,source){
+  stopScreen();live.viewing=null;
   const tx=screenTexts[source==='browser'?'browser':'vm'];
-  modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">${esc(tx.title)}</h2><p>${esc(title||'Execução em andamento')}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body screen-body"><div class="screen-frame"><canvas id="screen-canvas" width="1280" height="800" role="img" aria-label="${esc(tx.aria)}"></canvas><div class="screen-state" id="screen-state" role="status">${esc(tx.connecting)}</div></div></div><div class="modal-foot screen-foot"><span class="screen-only">${icon('eye')}${esc(tx.only)}</span><span class="screen-live" id="screen-live"></span>${back?`<button class="btn" type="button" id="screen-back">${icon('back')}Voltar ao card</button>`:''}<button class="btn" type="button" data-dismiss>Fechar</button></div>`;
+  modal.className='';modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">${esc(tx.title)}</h2><p>${esc(title||'Execução em andamento')}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body screen-body"><div class="screen-frame"><canvas id="screen-canvas" width="1280" height="800" role="img" aria-label="${esc(tx.aria)}"></canvas><div class="screen-state" id="screen-state" role="status">${esc(tx.connecting)}</div></div></div><div class="modal-foot screen-foot"><span class="screen-only">${icon('eye')}${esc(tx.only)}</span><span class="screen-live" id="screen-live"></span><button class="btn" type="button" data-dismiss>Fechar</button></div>`;
   $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
-  if(back)$('#screen-back').onclick=()=>{stopScreen();back();};
   modal.onclose=()=>{stopScreen();modal.onclose=null;};
   if(!modal.open)modal.showModal();
   pullScreen(id,screenView.seq,tx);
@@ -1839,10 +3008,15 @@ async function pullScreen(id,seq,tx=screenTexts.vm){
 function tick(){
   $$('[data-since]').forEach(el=>{const t=Date.parse(el.dataset.since);el.textContent=isNaN(t)?'—':span(now()-t);});
   $$('[data-ago]').forEach(el=>{const t=Date.parse(el.dataset.ago);el.textContent=isNaN(t)?'':now()-t<5000?'agora':'há '+span(now()-t);});
+  $$('[data-wait]').forEach(el=>{const t=Date.parse(el.dataset.wait);if(!isNaN(t))el.textContent=waitText(now()-t);});
 }
 setInterval(livePoll,2000);
 setInterval(tick,1000);
-window.addEventListener('hashchange',()=>refresh());
+// Another tab of the demand on screen only shows it (tabRoute), another tab, page or search of the
+// list on screen only redraws it (listRoute); any other address loads its page.
+// Leaving the page (back, a link) gives up a confirmation still open: it asked about what was there.
+window.addEventListener('hashchange',()=>{if(ask.open)ask.close();if(!tabRoute()&&!listRoute())refresh();});
 // The page of a demand is not refreshed on a timer (see watch): it would redraw under the reader.
-setInterval(()=>{if(!modal.open&&!refreshBusy&&!watching()&&state.user&&!state.user.must_change&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refresh()},5000);
+// Neither is a page under a dialog: the board and the list would move the control it goes back to.
+setInterval(()=>{if(!modal.open&&!ask.open&&!refreshBusy&&!watching()&&state.user&&!state.user.must_change&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refresh()},5000);
 (async()=>{try{state.user=await request('/me');await refresh()}catch{loginView()}})();

@@ -11,7 +11,7 @@ import (
 )
 
 // The board is a read-only projection of the demands. Columns come from
-// core.Column; the panel never derives them.
+// core.Column and lanes from core.Lane; the panel never derives them.
 
 type boardHolder struct {
 	State         string     `json:"state"` // working, preparing, publishing
@@ -41,7 +41,10 @@ type boardCard struct {
 	Kind          string          `json:"kind"` // bug, improvement; empty for demands created before the field
 	ProductID     string          `json:"product_id"`
 	Product       string          `json:"product"`
+	Ref           string          `json:"ref,omitempty"` // number of the board card or internal ID (core.Demand.Ref)
 	Column        string          `json:"column"`
+	Lane          string          `json:"lane"`  // core.Lane: the stage; empty for closed and cancelled demands
+	Group         string          `json:"group"` // core.Lane: running, queued or merge inside the lane
 	Status        string          `json:"status"`
 	Stage         core.Stage      `json:"stage"`
 	Iteration     int             `json:"iteration"`
@@ -50,6 +53,7 @@ type boardCard struct {
 	Score         float64         `json:"score,omitempty"` // of the triage of its card; orders the queue after the priority
 	Paused        bool            `json:"paused"`
 	Attention     *boardAttention `json:"attention,omitempty"`
+	Family        string          `json:"family"`         // whose move it is: you, run, idle, fail, done (family)
 	Note          string          `json:"note,omitempty"` // situation message without attention (pause, waiting)
 	Holder        *boardHolder    `json:"holder,omitempty"`
 	Steps         []boardStep     `json:"steps"`
@@ -126,7 +130,8 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		list := byDemand[d.ID]
 		sort.SliceStable(list, func(i, j int) bool { return list[i].StartedAt < list[j].StartedAt })
 		agentID, active := live[d.ID]
-		c := boardCard{ID: d.ID, Title: d.Title, Kind: d.Kind, ProductID: d.ProductID, Product: d.Product.Name, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: d.Product.MaxIterations, Priority: d.Priority, Score: d.Score, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
+		c := boardCard{ID: d.ID, Title: d.Title, Kind: d.Kind, ProductID: d.ProductID, Product: d.Product.Name, Ref: d.Ref, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: d.Product.MaxIterations, Priority: d.Priority, Score: d.Score, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
+		c.Lane, c.Group = core.Lane(d)
 		var current *core.Run
 		steps := map[core.Stage]*boardStep{}
 		for i, run := range list {
@@ -172,6 +177,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		if d.Status == core.LinkPending && d.Link != nil {
 			c.Attention = linkAttention(d, linkReference(d, registered))
 		}
+		c.Family = family(d.Status, c.Attention)
 		if c.Attention == nil && d.Status != "running" && d.Status != "pr_open" {
 			c.Note = d.Error
 		}
@@ -202,7 +208,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		}
 		cards = append(cards, c)
 	}
-	respond(w, 200, map[string]any{"now": time.Now().UTC().Format(time.RFC3339Nano), "columns": core.BoardColumns, "cards": cards, "agents": names})
+	respond(w, 200, map[string]any{"now": time.Now().UTC().Format(time.RFC3339Nano), "columns": core.BoardColumns, "lanes": core.BoardLanes, "cards": cards, "agents": names})
 }
 
 // attention explains why a demand will not move without a human (or a fix).
@@ -235,6 +241,27 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 		return &boardAttention{"no_agent", "Nenhuma conta ativa, com credencial e independente das etapas anteriores pode assumir esta etapa. Cadastre ou ative uma conta."}
 	}
 	return nil
+}
+
+// Families of "whose move it is" (Praxis 2 DS, Situacao): every screen of the panel shows a demand
+// in one of five, and this is the only place that derives them. you: a person decides; run: an
+// agent or a gate is working; idle: nobody acts and nothing depends on a person; fail: it stopped
+// and needs someone to unblock it; done: PR/MR open. A status or an attention without a family
+// does not reach the screen: the test of the families fails first.
+var (
+	attentionFamily = map[string]string{core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you", "impasse": "you",
+		"cycle_limit": "fail", "publish_failed": "fail", "failed": "fail", "no_agent": "fail", "product_disabled": "fail"}
+	statusFamily = map[string]string{core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you",
+		"running": "run", "queued": "idle", "waiting_agent": "idle", "paused": "idle", "cancelled": "idle", core.Closed: "idle", "failed": "fail", "pr_open": "done"}
+)
+
+// family is decided by the attention first (a waiting demand with no eligible account or an
+// inactive product stopped; an impasse waits for a person), then by the status.
+func family(status string, a *boardAttention) string {
+	if a != nil {
+		return attentionFamily[a.Kind]
+	}
+	return statusFamily[status]
 }
 
 // beforeLast puts actions before the ones that close the list (move the card, cancel), which

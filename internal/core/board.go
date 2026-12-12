@@ -127,3 +127,55 @@ func Column(d Demand) string {
 	}
 	return "review" // publish
 }
+
+// BoardLane is a lane of the board as the panel draws it: one per stage, with the name the stage
+// has on every screen. The columns above stay: moving a card and the backlog rules use them.
+type BoardLane struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// BoardLanes lists the lanes in display order.
+var BoardLanes = []BoardLane{
+	{"analysis", "Análise"},
+	{"development", "Desenvolvimento"},
+	{"testing", "Testes"},
+	{"review", "Homologação"},
+	{"publish", "Pull request"},
+}
+
+// Lane derives the lane of a demand and its group inside the lane, next to Column and with the
+// same standing: the panel only draws the result. It is a projection of the board, not a new
+// meaning of the columns.
+//
+// The lane is the stage the demand is in, so the five dots of a card agree with the stages on the
+// page of the demand: the backlog and the queue of the analysis are in Análise; a demand stopped
+// (cycle limit, impasse, a failure) stays in the lane of the stage that stopped it, even when its
+// column is "awaiting development"; publication in progress and an open PR/MR are in Pull request.
+// A demand waiting for the decision on a linked demand is in Análise, as in Column: the analysis
+// declared it, and for a plain bug the stage has already moved on to development by then.
+// Closed and cancelled demands are outside the flow: no lane, no group.
+//
+// The group is "running" while an agent or the controller works on it, "merge" for an open PR/MR
+// waiting for its merge, and "queued" for everything else (waiting for its turn, paused, or
+// waiting for a person). Whoever waits for a person goes to the band "Sua vez" above the lanes by
+// its family (api/board.go); its lane still places it among the stages.
+func Lane(d Demand) (lane, group string) {
+	switch {
+	case d.Status == "cancelled" || d.Status == Closed:
+		return "", ""
+	case d.Status == "pr_open":
+		return string(Publish), "merge"
+	case d.Status == LinkPending:
+		return string(Analysis), "queued"
+	}
+	group = "queued"
+	if d.Status == "running" {
+		group = "running"
+	}
+	switch d.Stage {
+	case Development, Testing, Review, Publish:
+		return string(d.Stage), group
+	}
+	return string(Analysis), group
+}

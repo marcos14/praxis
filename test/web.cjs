@@ -13,8 +13,12 @@ const assert=require('node:assert/strict');
   await page.getByRole('button',{name:'Entrar com chave de acesso'}).click();
   await page.getByLabel('Chave de acesso',{exact:true}).fill(token);
   await page.getByRole('button',{name:'Entrar no espaço de trabalho'}).click();
-  await page.getByRole('heading',{name:'Seu time de agentes, em movimento.'}).waitFor();
-  await page.screenshot({path:'/qa/screens/overview-empty.png',fullPage:true});
+  // Entering lands on Sua vez, the home page; with no demand nothing waits for a person, and the
+  // menu shows no count.
+  await page.getByRole('heading',{level:1,name:'Nada depende de você agora'}).waitFor();
+  assert.equal(await page.locator('#side [aria-current="page"]').innerText(),'Sua vez');
+  assert.equal(await page.locator('#side [data-badge]').isHidden(),true);
+  await page.screenshot({path:'/qa/screens/sua-vez-empty.png',fullPage:true});
   await page.getByRole('link',{name:'Produtos',exact:true}).click();
   await page.getByRole('button',{name:'Cadastrar produto',exact:true}).click();
   await page.getByLabel('Nome do produto',{exact:true}).fill('Produto de validação da interface');
@@ -23,7 +27,7 @@ const assert=require('node:assert/strict');
   await page.getByLabel('Identificador no provedor').fill('org/test');
   await page.getByLabel('Comando no container').fill('node --test');
   await page.getByRole('button',{name:'Salvar',exact:true}).click();
-  await page.locator('dialog').waitFor({state:'hidden'});
+  await page.locator('#modal').waitFor({state:'hidden'});
   await page.getByRole('heading',{name:'Produto de validação da interface'}).waitFor();
   await page.getByRole('link',{name:'Agentes',exact:true}).click();
   await page.getByRole('button',{name:'Cadastrar agente'}).click();
@@ -31,7 +35,7 @@ const assert=require('node:assert/strict');
   await page.getByLabel('Harness',{exact:true}).selectOption('codex');
   await page.getByLabel('Agente ativo').uncheck();
   await page.getByRole('button',{name:'Salvar',exact:true}).click();
-  await page.locator('dialog').waitFor({state:'hidden'});
+  await page.locator('#modal').waitFor({state:'hidden'});
   await page.getByRole('heading',{name:'Conta de validação · inativa'}).waitFor();
   await page.getByRole('link',{name:'Demandas',exact:true}).click();
   await page.getByRole('button',{name:'Nova demanda',exact:true}).first().click();
@@ -41,7 +45,7 @@ const assert=require('node:assert/strict');
   await page.getByLabel('O que precisa mudar?',{exact:true}).fill('O financeiro precisa exportar as vendas em CSV, respeitando os filtros selecionados.');
   await page.getByLabel('Como saberemos que está pronto?',{exact:true}).fill('O arquivo contém somente as vendas do período e seus totais conferem com a tela.');
   await page.getByRole('button',{name:'Enviar para o time'}).click();
-  await page.locator('dialog').waitFor({state:'hidden'});
+  await page.locator('#modal').waitFor({state:'hidden'});
   await page.getByRole('heading',{name:'Exportar as vendas do período'}).waitFor();
   await page.getByRole('heading',{name:'Pedido original'}).waitFor();
   await page.screenshot({path:'/qa/screens/demand-desktop.png',fullPage:true});
@@ -52,11 +56,30 @@ const assert=require('node:assert/strict');
   assert.equal(detail.demand.title,'Exportar as vendas do período');
   assert.equal(detail.demand.product.target_branch,'main');
   assert.equal(detail.demand.kind,'improvement');
-  page.once('dialog',d=>d.accept());
-  await page.getByRole('button',{name:'Cancelar demanda'}).click();
-  await page.getByText('Cancelada',{exact:true}).waitFor();
+  // Cancelling asks in a dialog of the panel (#ask), naming the demand, with the focus on the way
+  // out: Esc gives up and nothing changes; then it is confirmed.
+  const ask=page.locator('#ask');
+  const cancelAsk=async()=>{
+    await page.getByRole('button',{name:'Mais ações'}).click();
+    await page.getByRole('menuitem',{name:'Cancelar demanda'}).click();
+    await ask.getByRole('heading',{name:/^Cancelar a demanda/}).waitFor();
+  };
+  await cancelAsk();
+  await ask.getByText('Exportar as vendas do período',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Manter a demanda');
+  await page.keyboard.press('Escape');
+  await ask.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Mais ações');
+  assert.notEqual((await (await page.request.get(base+'/api/v1/demands/'+id)).json()).demand.status,'cancelled');
+  await cancelAsk();
+  await ask.getByRole('button',{name:'Cancelar demanda',exact:true}).click();
+  // The status of the demand is in its next step (the tabs below hold other texts).
+  await page.locator('#next-step').getByText('Cancelada',{exact:true}).waitFor();
+  // The overview: four numbers, each a link to the list on its tab; cancelled, the demand is in none.
   await page.getByRole('link',{name:'Visão geral',exact:true}).click();
-  await page.getByRole('heading',{name:'Seu time de agentes, em movimento.'}).waitFor();
+  await page.getByRole('heading',{level:1,name:'Visão geral',exact:true}).waitFor();
+  assert.equal(await page.locator('[data-stat="you"] [data-n]').innerText(),'0');
+  assert.equal(await page.locator('[data-stat="running"]').getAttribute('href'),'#/demands?aba=execucao');
   await page.screenshot({path:'/qa/screens/overview-desktop.png',fullPage:true});
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:'/qa/screens/overview-mobile.png',fullPage:true});

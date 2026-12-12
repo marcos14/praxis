@@ -1127,3 +1127,120 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     só para ações seguras. Acelera a resposta humana sem dar autonomia ao coordenador. Ficam exclusivos de humanos: aprovar ou devolver
     proposta, aceitar ou converter regra de negócio, cancelar, mover, decidir cards da triagem e
     o merge. Questões em aberto na seção 15 do plano.
+42. 2026-12-11: painel no design system "Praxis 2 DS", pedido pelo dono do projeto porque o painel
+    não dizia de quem era a vez nem qual era o próximo passo: o motivo de uma parada era um
+    parágrafo bruto de até 5.900 caracteres, o diálogo de problemas preexistentes cortava o texto
+    do problema em 200 caracteres, a mesma demanda aparecia de dois jeitos (card do quadro e
+    página), o quadro tinha nove colunas com rolagem horizontal, a lista não paginava, as
+    confirmações eram o `confirm()` do navegador e a página inicial eram números sem destino. O
+    design system foi proposto e aprovado pelo dono do projeto em 2026-12-11 e aplicado em nove
+    etapas, mais uma de limpeza. Toda tela responde com quem está a bola e qual é o próximo passo.
+    - Modelo: cada demanda tem uma família, que diz com quem está a bola: `you` (Sua vez), `run`
+      (Em execução), `idle` (na fila, aguardando conta, pausada, concluída sem PR ou cancelada,
+      cada uma com o nome do status), `fail` (Parada) e `done` (PR aberto). A família é derivada
+      só no servidor, em internal/api/board.go (family: attentionFamily decide antes de
+      statusFamily, então uma demanda aguardando conta sem combinação possível é `fail` e um
+      impasse é `you`), e vai em cada card de GET /board; TestEveryStatusAndAttentionHasAFamily
+      lê o código e falha se uma situação ou uma atenção não tiver família. A fila "Sua vez" são
+      as famílias `you` e `fail`.
+    - API: GET /board ganhou em cada card `family`, `ref`, `lane` e `group`, e na resposta
+      `lanes` (core.BoardLanes: as cinco raias com id e nome). `lane` e `group` vêm de core.Lane,
+      ao lado de core.Column em internal/core/board.go (TestBoardLaneDerivation): a raia é a etapa
+      (analysis, development, testing, review, publish; o Backlog fica em analysis, o PR aberto
+      em publish), vazia para concluída sem PR e cancelada; a demanda à espera da decisão sobre
+      demanda ligada fica em analysis, como em core.Column, mesmo quando a etapa já avançou (num
+      bug sem regra o motor passa a etapa para desenvolvimento antes de parar); o grupo é
+      `running`, `queued` ou `merge` (PR aberto). A página da demanda usa a raia como etapa
+      atual (stageOf em web/app.js). core.Column e core.BoardColumns continuam para o motor (mover card
+      grava a coluna de origem), para a demanda ligada e para GET /demands/{id}, com os nomes
+      antigos. Sem rota nova, sem permissão nova, sem migração. O painel carrega /board em toda
+      atualização (e a página da demanda a cada aviso do seu fluxo) e tira dele o quadro, a
+      lista, Sua vez, o selo do menu, a Visão geral e o próximo passo da página.
+    - Painel (web/app.css, web/app.js, web/index.html): tokens e classes `px-*` do design system
+      acrescentados ao app.css, sem `@font-face` (a pilha começa por IBM Plex e cai em Inter,
+      Segoe UI e Arial; os arquivos de fonte não foram embutidos), com a CSP de sempre
+      (`style-src 'self'`, nenhum atributo `style=`). TestPanelNamesOnlyDefinedDSClasses falha se
+      o painel citar uma classe `px-` que o CSS não define. Um nome por etapa em todo o painel
+      (stageNames): Análise, Desenvolvimento, Testes, Homologação, Pull request.
+    - Decisão sem corte de texto: um construtor por tipo (proposalDecision, ruleDecision,
+      linkDecision, preDecision, cyclesDecision, guideDecision) e dois recipientes com o mesmo
+      conteúdo: decisionDialog, para quem decide do quadro, da lista ou de Sua vez
+      (decideFromCard), e decisionBlock, na aba Agora da página. Evidência inteira à esquerda,
+      opções à direita, nenhuma pré-marcada, botão inativo (aria-disabled) até haver escolha e
+      uma frase do que acontece depois de confirmar (bindDecision).
+    - Página da demanda: cabeçalho, faixa do próximo passo fixa no topo (nextStep, até dois
+      botões), trilha das cinco etapas e cinco abas com endereço próprio (`#/demands/<id>`,
+      `/pedido`, `/execucoes`, `/historico`, `/anexos`; detailTabs). O que não é o próximo passo
+      fica em "Mais ações" (moreActs), cancelar por último. O diálogo do card do quadro foi
+      removido: o card abre a página. O histórico abre em "Decisões e falhas", com "Tudo" ao
+      lado.
+    - Achados: o parecer aparece por tipo (Defeito, Preexistente, Observação, pelas marcas do
+      prompt; sem marca vira Observação; findingKinds, findingOf), com a contagem antes; a saída de
+      ferramenta é recolhida por uma heurística só de exibição (logParts), sem descartar nada. O
+      card e a linha mostram uma frase curta escrita pelo painel (reasonLine, cardNow); o
+      `d.error` não mudou e vai inteiro na página.
+    - Quadro: faixa "Sua vez" no topo (uma linha de cards e "Ver as N em Sua vez", que leva à
+      página, em vez de expandir no lugar) e cinco raias, cada demanda uma vez só, em "Em
+      execução", "Na fila" e "Falta o merge"; o botão do card na faixa abre a decisão sobre o
+      quadro; "Mostrar encerradas" no lugar de "Mostrar canceladas".
+    - Lista: abas por dono da bola com contagem (os grupos do quadro: cardGroup, groupCount,
+      inGroup), 25 por página, estado no endereço (`#/demands?aba=…&busca=…&produto=…&pagina=N`;
+      listState, listHref). A busca passou a ser por título e número, não mais pela descrição, e
+      o filtro por situação saiu, substituído pelas abas.
+    - Confirmações: nenhum `confirm()` (TestPanelUsesNoBrowserDialogs); um segundo
+      `<dialog id="ask">` (confirmDialog) nomeia o que é afetado e escreve a consequência; ação
+      destrutiva ou irreversível tem botão vermelho e foco inicial em desistir. Com a
+      confirmação aberta, a tela de baixo não se redesenha.
+    - "Sua vez" (`#/sua-vez`, youView) é a página inicial: endereço vazio ou de página que não
+      existe mostra a fila sem reescrever o endereço; página sem permissão volta para
+      `#/sua-vez` (route). Título com a contagem, dois grupos ("Decidir", família `you`;
+      "Paradas", família `fail`) da espera mais longa para a mais curta, com a linha e o botão de
+      decisão da lista (cardRow, cardAction); "Começar pela mais antiga"; depois de uma decisão
+      confirmada, o aviso oferece "Próxima da fila" (youNext), que abre a decisão seguinte sem
+      voltar à lista; ao lado, "Seguem sozinhas" (Em execução, Na fila, PR aberto) com links para
+      a lista. Sem a permissão de uma decisão, a linha só leva à página.
+    - Menu lateral (px-side; sideItems, drawSide): Sua vez (com o selo da contagem), Quadro,
+      Demandas, Triagem; Operação: Visão geral, Equipe, Recursos; Configuração: Produtos,
+      Agentes, Integrações, Usuários. Quem vê cada item segue as regras de antes (pagePerms;
+      Triagem só com um produto de triagem ligada, ou com a página aberta). "Time" passou a se
+      chamar "Equipe" (a rota continua `#/team`). A página de uma demanda marca "Demandas".
+    - Visão geral (`#/overview`): quatro números que levam à aba da lista (Sua vez com "n a
+      decidir · n paradas", Em execução, Na fila, PR aberto), as demandas recentes e o checklist
+      do espaço de trabalho; a abertura com o fluxo e os números sem destino saíram. Uma
+      contagem só: o título de Sua vez, o selo do menu, a faixa do quadro, as abas da lista e a
+      Visão geral usam groupCount(state.board.cards).
+    Decidido pelo agente: a raia segue a etapa, não a coluna (o que espera uma pessoa fica na
+    faixa, e a raia o situa entre as etapas). As atenções `no_agent` e `product_disabled` caem
+    na família `fail` e aparecem em Sua vez com um link para Agentes ou Produtos, sem diálogo.
+    "Falta o merge" mostra os três PRs mais antigos antes de "Ver os N". Atualizar e incluir
+    fonte são tratadas como irreversíveis na confirmação; aplicar limites, não. O histórico abre
+    filtrado em "Decisões e falhas". Na limpeza final: a falha de envio de aviso
+    (`notice_failed`) saiu de "Decisões e falhas" (é falha de entrega do aviso e se repete a
+    cada tentativa; fica em "Tudo"); a célula da ação das tabelas de Sua vez e da lista ficou
+    fixa à direita (`position: sticky`) quando a tabela rola dentro do painel, numa janela de
+    850 a 1150 px; e o CSS que nenhuma tela usava mais (o diálogo do card, a barra de filtros da
+    lista antiga, a barra de etapas da página antiga e a escolha do diálogo antigo de problemas
+    preexistentes) foi removido. As classes `px-*` ainda sem uso ficam: são a biblioteca do
+    design system.
+    Limites aceitos: as fontes IBM Plex não foram embutidas (baixar e embutir arquivos é decisão
+    do dono do projeto); uma decisão com evidência longa não cabe numa tela, então as opções e o
+    botão ficam fixos ao rolar; a lista, Sua vez e a Visão geral dependem de /board (se ele
+    falha, mostram aviso e o que já estava na tela); os nomes de etapa nos avisos, nos prompts,
+    no histórico do prompt, no texto do PR e em core.BoardColumns continuam os antigos ("Análise
+    de produto"...); com a coluna da ação fixa, numa janela estreita o texto da coluna "O que
+    falta" passa por baixo dela até a tabela ser rolada.
+    Validado (docs/VALIDACAO.md): cada etapa conferida pelo coordenador com roteiro em navegador
+    sem interface contra um controlador local com 104 demandas semeadas em todos os estados, a
+    1280 × 720 e a 1440 × 900, comparando a tela com a API, e com `go vet` e `go test` em
+    ./web/, ./internal/api/ e ./internal/core/; na limpeza, a varredura de todas as páginas e
+    das 25 demandas de referência sem erro de script. As suítes test/*.cjs, reescritas por
+    leitura para a tela nova, rodaram depois: web.cjs num controlador local e cards-web,
+    rota-web, ligadas-web e fontes-web em Docker com o harness falso, aprovadas depois de três
+    correções (a raia da demanda ligada, acima; dois testes de web/app_test.go que falhavam num
+    checkout com CRLF; uma espera de fontes-web.cjs pelo formulário sair da página, quando o
+    diálogo só fecha). A árvore foi conferida de novo depois de integrar as decisões 40 e 41
+    (o evento target_conflict entrou em "Decisões e falhas" do histórico). Não validado:
+    screen-web.cjs e screen.cjs (tela do navegador e da VM), que não rodaram; importação de
+    cards de um Azure DevOps real (só o simulado da suíte); conversão de regra com descarte
+    até o fim; leitor de tela real; larguras de celular além da Visão geral. Os prints do README foram refeitos só para o quadro e a página da
+    demanda, com dados fictícios.

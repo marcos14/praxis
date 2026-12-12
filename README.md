@@ -68,31 +68,66 @@ consome mais tokens, só é feita quando pedida.
 
 ## O que se vê no painel
 
-### Quadro
+Toda tela responde a duas perguntas: com quem está a vez e qual é o próximo passo. Cada
+demanda está numa de cinco situações, com o mesmo nome e a mesma cor no quadro, na lista e na
+página: **Sua vez** (uma pessoa decide), **Em execução**, espera (com o nome de cada uma: na
+fila, aguardando agente, pausada; as encerradas também ficam nesta), **Parada** (precisa de
+alguém para destravar) e **PR aberto**. As etapas têm um nome só em todo o painel: Análise,
+Desenvolvimento, Testes, Homologação e Pull request.
 
-![Quadro com as colunas Backlog, Análise de produto, Aguardando desenvolvimento e Desenvolvendo; cards de demandas dos produtos Livros e Clientes com tags de pausa, prioridade e limite de ciclos e o agente de cada etapa](docs/img/quadro.png)
+### Sua vez, Quadro e Demandas
 
-*Quadro: cada card na etapa em que está, com tags e quem fez cada etapa (nomes das contas
-ocultados no print).*
+![Quadro com a faixa Sua vez no topo (uma demanda parada no limite de ciclos com o botão Ver defeitos, uma proposta aguardando aprovação com Ler proposta e uma correção bloqueada por regra de negócio com Decidir) e, abaixo, as raias Análise, Desenvolvimento, Testes, Homologação e Pull request, com demandas em execução, na fila e com PR aberto; dados de exemplo](docs/img/quadro.png)
 
-O Quadro mostra as demandas em colunas, de Backlog a Pronto (PR aberto). As colunas são
-calculadas pela plataforma a partir da etapa e da situação; não há arrastar e soltar, porque
-quem move os cards é o motor. Cada card mostra produto, ciclo, quem está com ele e há quanto
-tempo, quem fez cada etapa anterior e tags como **Melhoria**, **Prioridade**, **Pausada**,
-**Aguardando aprovação** e **Bloqueada: muda regra de negócio**. Cards com problema ficam na
-coluna onde pararam, com o motivo. Daqui se prioriza, pausa, libera e cancela.
+*Quadro: a faixa Sua vez com o que espera uma pessoa e uma raia por etapa (dados de exemplo
+do ambiente local).*
+
+A página inicial, **Sua vez**, é a fila do que espera uma pessoa, da espera mais longa para a
+mais curta: em "Decidir", proposta para aprovar, mudança de regra para aceitar, demanda ligada
+ou problema preexistente para decidir e impasse entre etapas; em "Paradas", limite de ciclos,
+falha, publicação que falhou, falta de conta de agente e produto inativo. O botão de cada linha
+abre a decisão por cima da tela; depois de confirmar, "Próxima da fila" abre a seguinte. O menu
+mostra quantas demandas esperam, e "Seguem sozinhas" conta as que estão em execução, na fila
+ou com PR aberto.
+
+O **Quadro** mostra a mesma faixa "Sua vez" no topo e, abaixo, uma raia por etapa, com cada
+demanda uma vez só, separada em "Em execução", "Na fila" e "Falta o merge". A raia e a
+situação são calculadas pela plataforma; não há arrastar e soltar, porque quem move as
+demandas é o motor. O que espera uma pessoa, inclusive uma demanda parada, fica na faixa, e
+não na raia. Cada card mostra o número, o produto, o título, marcas como **Melhoria**,
+**Prioridade**, **Pausada** e **Anexo** e uma linha com quem está com ela e há quanto tempo,
+ou o que falta. O card abre a página da demanda.
+
+A lista **Demandas** traz as mesmas demandas em tabela, com abas por situação (Sua vez, Em
+execução, Na fila, PR aberto, Encerradas e Todas), busca por título ou número, filtro por
+produto e 25 por página. A **Visão geral** resume os mesmos números, cada um levando à aba da
+lista.
 
 ### Uma demanda por dentro
 
-![Página da demanda "Filtro por cidade na lista de clientes": etapas concluídas até o pull request, pedido original preservado, informações da entrega e a proposta aprovada na versão v3](docs/img/demanda.png)
+![Página de uma correção parada nos testes por um problema anterior a ela: a faixa do próximo passo "Decidir 1 problema preexistente" com o botão Decidir agora, a trilha das cinco etapas com Análise e Desenvolvimento concluídas e Testes esperando uma pessoa, as abas Agora, Pedido e proposta, Execuções, Histórico e Anexos e, na aba Agora, o problema inteiro à esquerda e as opções Ignorar e focar no objetivo e Resolver nesta demanda à direita, nenhuma marcada; dados de exemplo](docs/img/demanda.png)
 
-*Uma melhoria do produto de teste Clientes: pedido original preservado, etapas e a proposta
-aprovada depois de duas devoluções.*
+*Uma correção à espera de uma decisão sobre um problema preexistente (dados de exemplo do
+ambiente local).*
 
-A página da demanda reúne o pedido original (que não muda depois que um agente assume), a
-proposta e suas versões, quem aprovou, o histórico de devoluções, a regra de negócio de uma
-correção, o anexo e as ações disponíveis. O aviso em vermelho do print é real: o produto de
-teste não tem credencial de PR cadastrada, então a demanda parou na publicação, como deve.
+A página da demanda começa pelo **próximo passo**: com quem está a vez, o que falta e o botão
+da ação principal, numa faixa que fica no topo ao rolar. Abaixo vêm a trilha das cinco etapas,
+com o que cada uma fez, e cinco abas com endereço próprio:
+
+- **Agora:** a decisão, quando é a vez de uma pessoa, com a evidência inteira ao lado das
+  opções; nenhuma opção vem marcada, o botão só confirma depois da escolha e uma frase diz o
+  que acontece em seguida. Também o motivo de uma parada, a execução em andamento (ao vivo)
+  ou a última, e os dados da demanda.
+- **Pedido e proposta:** o pedido original (que não muda depois que um agente assume), a
+  proposta e suas versões, quem aprovou, o histórico de devoluções, a regra de negócio de uma
+  correção, a demanda ligada, os problemas preexistentes e as fontes de consulta.
+- **Execuções:** o parecer de cada etapa em cada ciclo.
+- **Histórico:** abre nas decisões e falhas; "Tudo" mostra cada registro.
+- **Anexos:** o zip do pedido e as imagens enviadas nas devoluções.
+
+As ações que não são o próximo passo (priorizar, pausar, editar o pedido no Backlog, orientar
+e retomar, mover o card, cancelar e outras) ficam em **Mais ações**. Uma ação destrutiva ou
+irreversível pede confirmação numa janela que nomeia a demanda e diz a consequência.
 
 ![Bloco Proposta visual com a tela Cadastro de clientes em Antes e Depois, duas marcações numeradas e, abaixo, as duas devoluções com o texto de quem pediu e os prints anexados](docs/img/proposta-visual.png)
 
@@ -105,12 +140,14 @@ com prints.*
 Livros, em Delphi).*
 
 Cada etapa deixa um parecer com o veredito, o resumo, as evidências e o commit avaliado, além
-dos arquivos e prints da execução. A linha do tempo registra tudo em ordem: etapas,
-verificações, devoluções, ações humanas com o nome de quem agiu e erros.
+dos arquivos e prints da execução. Os achados aparecem por tipo (Defeito, Preexistente,
+Observação), com a contagem antes, e a saída de ferramentas citada no parecer vem recolhida,
+sem nada descartado. O Histórico registra tudo em ordem: etapas, verificações, devoluções,
+ações humanas com o nome de quem agiu e erros.
 
 ### Acompanhar o trabalho ao vivo
 
-A tela **Time** mostra um cartão por conta de agente: quem está trabalhando, em qual demanda e
+A página **Equipe** mostra um cartão por conta de agente: quem está trabalhando, em qual demanda e
 etapa, há quanto tempo e a ação atual ("executou dcc32", "editou src/Livros.Model.pas").
 Abrir um cartão, ou uma execução na página da demanda, mostra a atividade passo a passo,
 atualizada a cada 2 segundos, para Claude Code e Codex no mesmo formato. Quando o

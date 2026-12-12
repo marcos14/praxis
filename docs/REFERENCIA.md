@@ -70,7 +70,8 @@ controladores sobre a mesma pasta: existe uma trava do sistema operacional.
    Melhoria pode pedir **proposta visual**: a análise entrega também as telas novas ou
    alteradas, capturadas do produto real (veja "Proposta visual"). O fluxo começa
    automaticamente quando há conta elegível e capacidade no produto, a menos que a demanda
-   seja criada **em espera** (campo paused); nesse caso alguém a libera depois, no Quadro.
+   seja criada **em espera** (campo paused); nesse caso alguém a libera depois, na página da
+   demanda.
 
 | Provedor | URL de instância/API | Identificador |
 |---|---|---|
@@ -106,7 +107,7 @@ dois têm um **papel**, e o papel é um conjunto de **permissões**:
 | `screen.view` | Assistir à tela das VMs e do navegador dos testes |
 | `settings.manage` | Alterar os limites de execução (demandas e VMs ao mesmo tempo, reserva do servidor) |
 
-Ler (demandas, quadro, time, atividade, evidências, a lista resumida de produtos) não exige
+Ler (demandas, quadro, equipe, atividade, evidências, a lista resumida de produtos) não exige
 permissão: vale para qualquer usuário ou chave. As permissões são globais; não há restrição
 por produto.
 
@@ -196,10 +197,12 @@ Referências oficiais verificadas:
 
 ## Fluxo de entrega
 
-No painel, a etapa analysis aparece como **Análise de produto** e a etapa review
-(revisão final) como **Homologação**. Identificadores da API e prompts não mudam.
+No painel, cada etapa tem um nome só, em todas as telas: analysis é **Análise**, development
+**Desenvolvimento**, testing **Testes**, review (revisão final) **Homologação** e publish
+**Pull request**. Identificadores da API, prompts, avisos e os nomes das colunas do motor
+(`core.BoardColumns`, como "Análise de produto") não mudam.
 
-1. **Análise de produto:** interpreta o pedido, inspeciona o produto e registra plano e
+1. **Análise:** interpreta o pedido, inspeciona o produto e registra plano e
    suposições. Não exige aprovação humana do plano. O plano sai **em fases**, cada uma com
    uma separação lógica e autocontida (objetivo, arquivos e áreas, dependência de fases
    anteriores e como verificar que ficou pronta); a quantidade segue o tamanho real do
@@ -216,7 +219,7 @@ No painel, a etapa analysis aparece como **Análise de produto** e a etapa revie
    aprovado na triagem, a análise recebe o parecer da triagem (resumo, alternativa já
    existente, notas com os motivos, produtos impactados apontados, achados) e a observação de
    quem aprovou, como dado a conferir no código, para não recomeçar do zero. A demanda fica
-   em "Aguardando aprovação" na coluna Análise de produto e nenhum agente a pega. Um humano
+   em "Aguardando aprovação", em **Sua vez**, e nenhum agente a pega. Um humano
    **aprova** (segue para o desenvolvimento) ou **devolve** com um texto dizendo o que
    faltou, e prints se ajudarem (veja "Proposta visual"). Devolvida, volta à análise sem
    contar ciclo de desenvolvimento, de preferência com o mesmo analista (outro assume se
@@ -302,7 +305,7 @@ Só quando pedida na criação da melhoria (ou numa devolução), porque consome
   válida num parecer aprovado: a etapa é recusada com o motivo.
 - **Versões.** Cada análise que entregou proposta é uma versão (v1, v2...). As telas
   validadas ficam no registro da execução (`screens`) e os arquivos ficam nos artefatos dela,
-  sem cópia. No card, o bloco Proposta alterna entre as versões (a mais recente é a padrão)
+  sem cópia. Na página da demanda (aba Pedido e proposta), o bloco Proposta alterna entre as versões (a mais recente é a padrão)
   e mostra cada tela com nome, o que muda, "Antes" e "Depois" lado a lado e as marcações
   numeradas; um clique amplia, com as marcações sobre a imagem.
 - **Depois de aprovada,** as telas vão com a proposta para o desenvolvimento, os testes e a
@@ -346,8 +349,8 @@ falha da demanda.
   produto fica em `.praxis/instrucoes.md`; o prompt manda usá-lo quando existir.
   Na dúvida, "uncertain".
 - **Bloqueio:** "yes" ou "uncertain" num parecer aprovado deixa a demanda em
-  `rule_blocked`, na coluna da etapa que bloqueou (Análise de produto ou Homologando), com
-  a tag **Bloqueada: muda regra de negócio**. Nenhum agente a pega; pausar e retomar não
+  `rule_blocked`, na etapa que bloqueou (Análise ou Homologação), em **Sua vez**, com a
+  situação **Bloqueada: muda regra de negócio**. Nenhum agente a pega; pausar e retomar não
   se aplicam.
 - **Decisão humana:** **Aceitar proposta** segue como correção: da análise para o
   desenvolvimento; da homologação para a publicação do mesmo commit homologado. O aceite
@@ -381,8 +384,9 @@ aparecem no texto do PR/MR, para virarem outra demanda.
 pedir já foi pedido, implementado e depois recusado por outra etapa, ou que contraria
 outra etapa, ele pede correções preenchendo o campo `impasse` do parecer com as duas
 posições. A demanda para sem gastar ciclo, com o aviso de "Limite de ciclos ou impasse
-entre etapas". Um humano usa "Decidir o impasse" no card: escreve a orientação (obrigatória)
-e a demanda volta ao desenvolvimento. A orientação vai para todas as etapas seguintes.
+entre etapas". Um humano decide o impasse ("Decidir o impasse" na página da demanda, ou
+"Decidir" em Sua vez): escreve a orientação (obrigatória) e a demanda volta ao
+desenvolvimento. A orientação vai para todas as etapas seguintes.
 
 **Registro de andamento.** Cada etapa tem uma pasta de notas fora da máquina descartável
 (`PRAXIS_PROGRESS`: `/progress` no container, `\\host.lan\Data\progress` na VM Windows;
@@ -432,50 +436,123 @@ Demandas pausadas nunca são pegas.
 
 ## Quadro
 
-A tela **Quadro** mostra as demandas em colunas: Backlog, Análise de produto, Aguardando
-desenvolvimento, Desenvolvendo, Aguardando teste, Testando (testes independentes e gates),
-Aguardando homologação, Homologando e Pronto (PR/MR aberto; a aprovação continua no
-provedor). As colunas são estados conduzidos pelo motor, calculados no backend a partir
-da etapa e da situação; não há arrastar e soltar.
+A página inicial do painel é **Sua vez** (`#/sua-vez`; um endereço vazio ou de uma página que
+não existe também a mostra, e uma página sem permissão volta para ela): as demandas que esperam
+uma pessoa, da espera mais longa para a mais curta, em dois grupos. **Decidir** reúne as que
+esperam uma decisão: proposta aguardando aprovação, correção bloqueada por regra de negócio,
+demanda ligada, problema preexistente e impasse entre etapas. **Paradas** reúne as que pararam
+e precisam de alguém: limite de ciclos, falha de etapa, publicação que falhou, nenhuma conta
+elegível e produto inativo. Cada linha traz o número, o título inteiro, o produto, o tipo, a
+etapa, o que falta, há quanto tempo espera e o botão da decisão ("Ler proposta", "Decidir",
+"Ver defeitos", "Ver o erro"), que a abre num diálogo por cima da tela; sem conta elegível ou
+com o produto inativo, o botão leva a Agentes ou a Produtos (para quem os administra), sem
+diálogo. "Começar pela mais antiga" abre a primeira, e depois de cada decisão confirmada o
+aviso oferece "Próxima da fila", que abre a seguinte sem voltar à lista. Ao lado, "Seguem
+sozinhas" conta as demandas em execução, na fila e com PR aberto, com links para a lista. Sem a
+permissão da decisão, a linha mostra "Abrir", que leva à página da demanda.
 
-Cada card mostra título, produto, ciclo, quem está com ele agora e há quanto tempo (ao
-vivo), quem fez cada etapa anterior e as tags do tipo (**Correção (bug)** ou **Melhoria**),
-**Prioridade**, **Pausada** e de atenção. Uma melhoria com proposta à espera de um humano
-fica em "Análise de produto" com a tag **Aguardando aprovação**. Uma correção que muda
-regra de negócio fica na coluna da etapa que a bloqueou (Análise de produto ou
-Homologando) com a tag **Bloqueada: muda regra de negócio**. Uma demanda cuja análise
-declarou mudança em outro produto fica em "Análise de produto" com a tag **Decidir a demanda
-ligada**; com a ligada criada, espera em "Aguardando desenvolvimento" com a tag **Esperando a
-demanda ligada** até o PR dela abrir, e as duas mostram a tag de ligação.
-Retrabalho devolvido por teste ou homologação volta para "Aguardando desenvolvimento".
-Cards com problema ficam na coluna onde pararam, com o motivo: falha de etapa, publicação
-que falhou, sem conta elegível, produto inativo; limite de ciclos aparece em "Aguardando
-desenvolvimento", que é para onde a demanda volta se ganhar mais ciclos. Canceladas saem
-do fluxo e aparecem com o filtro "Mostrar canceladas".
+A tela **Quadro** (`#/board`) mostra no topo a faixa **Sua vez** (as mesmas demandas, numa
+linha de cards; quando não cabem, "Ver as N em Sua vez" leva à página) e, abaixo, uma raia por
+etapa: Análise, Desenvolvimento, Testes, Homologação e Pull request. Cada demanda aparece uma
+vez só: a que espera uma pessoa, inclusive a parada, fica na faixa; as outras ficam na raia da
+etapa em que estão (o Backlog e a fila da análise estão em Análise), separadas em **Em
+execução**, **Na fila** (esperando vaga, conta livre ou a demanda ligada, ou em espera) e, na
+raia Pull request, **Falta o merge** (PR/MR aberto; a aprovação continua no provedor; os três
+mais antigos aparecem antes de "Ver os N"). Na faixa, da espera mais longa para a mais curta;
+nas raias, prioridade primeiro e depois o que está mais perto da entrega. A raia e o grupo são
+calculados no servidor a partir da etapa e da situação (`core.Lane`), e a situação de cada
+demanda também (veja `family` em GET /board, na API); não há arrastar e soltar. Concluídas sem
+PR e canceladas saem do fluxo e aparecem em "Encerradas", com "Mostrar encerradas". A busca
+do quadro é pelo título; o filtro, por produto. O quadro se atualiza a cada 5 segundos sem
+perder a rolagem nem o foco.
 
-Cards com anexo mostram a marca "anexo". Ao abrir um card: pedido (com tipo e proposta
-visual), proposta da melhoria (os cinco blocos, as telas da proposta visual, as versões
-v1, v2..., situação, quem aprovou e o histórico das devoluções com os prints, com os
-botões **Aprovar proposta** e **Devolver**), regra de negócio de uma
-correção (a declaração que bloqueou, a bandeira do desenvolvimento e as decisões humanas,
-com os botões **Aceitar proposta** e **Converter em melhoria**), demanda ligada (a mudança
-declarada, o contrato, a decisão e a outra demanda, com os botões **Criar demanda ligada** e
-**Seguir sem ela**), anexo (nome, tamanho,
-arquivos e download; trocar enquanto estiver no Backlog e remover também depois, se foi enviado por engano), ações e a linha do tempo completa (criação, cada etapa com quem,
-quando, duração, veredito e resumo, gates, devoluções com o motivo, ações humanas com o
-nome de quem agiu e erros). De cada etapa é possível abrir a atividade da execução.
-Ações (cada uma pede a permissão correspondente: abrir, conduzir ou decidir demandas; sem
-elas a pessoa só acompanha): priorizar ou remover prioridade, pausar,
+Cada card mostra o número (o ID interno ou o do card do Azure DevOps), o produto, há quanto
+tempo espera (quando espera uma pessoa, está parado, em espera ou com PR aberto), o título
+(até três linhas na tela; inteiro no link e na página), as marcas **Correção (bug)** ou
+**Melhoria**, **Prioridade**, o score da triagem, **Pausada**, **Anexo** e a de demanda
+ligada, e uma linha, escrita pelo painel, com quem está com ele e há quanto tempo ou o que
+falta: "Aguardando aprovação", "Bloqueada: muda regra de negócio", "Decidir a demanda ligada",
+"Esperando a demanda ligada", "Limite de ciclos" com a contagem dos defeitos, "Sem conta
+disponível", "Produto inativo" e assim por diante. O motivo inteiro de uma parada fica na
+página. Fora das raias (na faixa e em Encerradas), o card mostra também a etapa em cinco
+pontos; na faixa, o botão da decisão, o mesmo de Sua vez. Clicar no card abre a página da
+demanda. Enquanto um agente trabalha numa VM ou num navegador de testes, o card mostra
+**Ver tela** a quem tem a permissão de assistir.
+
+A lista **Demandas** (`#/demands`) mostra as mesmas demandas numa tabela (demanda, etapa, o que
+falta, espera e a ação), com o mesmo botão de decisão, em abas com a contagem de cada uma:
+Sua vez, Em execução, Na fila, PR aberto, Encerradas e Todas, 25 por página. A busca é por
+título ou número (`#4812` ou `4812`), em todas as demandas e não só na página à vista, e há
+filtro por produto. A aba, a busca, o produto e a página ficam no endereço, como
+`#/demands?aba=todas&busca=boleto&produto=<id>&pagina=2` (abas `execucao`, `fila`, `pr`,
+`encerradas` e `todas`; Sua vez é a padrão e não aparece no endereço), então atualizar a
+página, voltar e um link colado mostram a mesma tela. Numa janela estreita a tabela rola dentro
+do painel e a coluna da ação fica fixa à direita.
+
+A **Visão geral** (`#/overview`) mostra quatro números, cada um levando à aba da lista: Sua vez
+(com quantas são a decidir e quantas estão paradas), Em execução, Na fila e PR aberto; abaixo,
+as demandas recebidas por último e a configuração do espaço de trabalho. O título de Sua vez, o
+selo do menu ("N esperando você"), a faixa do quadro, a aba da lista e a Visão geral usam a
+mesma contagem.
+
+A **página da demanda** (`#/demands/<id>`; "Demandas" no menu fica marcado) tem um cabeçalho
+(número, produto, tipo, ciclo, data e título), a faixa do **próximo passo** (a situação, o que
+falta e até dois botões; fica no topo ao rolar), a trilha das cinco etapas (o que cada uma fez
+e em que ponto a demanda está) e cinco abas, cada uma com o seu endereço:
+
+- **Agora** (`#/demands/<id>`): a decisão, quando é a vez de uma pessoa (abaixo); o motivo de
+  uma parada; a execução em andamento, com a atividade ao vivo, ou a última; os dados da
+  demanda (inclusive onde ela está no quadro) e o começo do pedido.
+- **Pedido e proposta** (`/pedido`): o pedido (com tipo e proposta visual; editável no
+  Backlog), a proposta da melhoria (os blocos, as telas da proposta visual, as versões v1,
+  v2..., situação, quem aprovou e o histórico das devoluções com os prints), a regra de negócio
+  de uma correção (a declaração que bloqueou, a bandeira do desenvolvimento e as decisões
+  humanas), a demanda ligada (a mudança declarada, o contrato, a decisão e a outra demanda), os
+  problemas preexistentes e as fontes de consulta. Os botões de decisão daqui levam à decisão
+  em Agora.
+- **Execuções** (`/execucoes`): cada execução com quem, quando, duração e veredito, e o parecer.
+  Os achados aparecem por tipo (Defeito, Preexistente, Observação, pelas marcas do parecer;
+  sem marca, Observação), com a contagem antes; a saída de ferramenta que o parecer cita
+  (testes, logs, rastro de pilha) vem recolhida, sem nada descartado. De cada execução se abrem
+  a atividade, os arquivos e as imagens.
+- **Histórico** (`/historico`): cada evento e cada execução, do mais novo ao mais antigo,
+  agrupados pela execução em que aconteceram (criação, etapas, gates, devoluções com o motivo,
+  ações humanas com o nome de quem agiu e erros). Abre em "Decisões e falhas"; "Tudo" mostra o
+  resto. A falha de envio de um aviso fica só em "Tudo".
+- **Anexos** (`/anexos`): o zip do pedido (nome, tamanho, arquivos e download; trocar enquanto
+  estiver no Backlog e remover também depois, se foi enviado por engano) e as imagens enviadas
+  nas devoluções da proposta.
+
+**Decisão.** Aprovar ou devolver a proposta, aceitar ou converter uma mudança de regra, criar a
+demanda ligada ou seguir sem ela, decidir problemas preexistentes, permitir mais ciclos (limite
+ou impasse) e orientar e retomar abrem a mesma decisão em dois lugares: na página, na aba Agora;
+do quadro, da lista e de Sua vez, num diálogo por cima da tela. A evidência vem inteira à
+esquerda (a proposta, a declaração de regra, o problema com onde fica e o que impede, os
+defeitos do último parecer, o erro) e as opções à direita, cada uma dizendo o que faz. Nenhuma
+opção vem marcada, o botão de confirmar fica inativo até a escolha e uma frase diz o que
+acontece depois de confirmar. Com evidência longa, as opções e o botão ficam fixos ao rolar.
+Esc fecha o diálogo sem efeito.
+
+**Ações.** O próximo passo traz a ação principal; as outras ficam em **Mais ações**, no
+cabeçalho, com cancelar por último. Cada uma pede a permissão correspondente (abrir, conduzir
+ou decidir demandas; sem elas a pessoa só acompanha): priorizar ou remover prioridade, pausar,
 liberar/retomar, editar o pedido (inclusive tipo e proposta visual) enquanto estiver no
 Backlog, aprovar ou devolver a proposta de uma melhoria, aceitar a mudança de regra de uma
-correção bloqueada ou convertê-la em melhoria, permitir mais ciclos quando
-a demanda parou pelo limite (só para aquela demanda), orientar e retomar, mover o card e
-cancelar. Para passar uma demanda a um desenvolvedor humano, mova-a para Concluída: a branch
-é publicada sem PR.
+correção bloqueada ou convertê-la em melhoria, permitir mais ciclos quando a demanda parou pelo
+limite (só para aquela demanda), aplicar os limites do cadastro, atualizar e incluir fontes,
+orientar e retomar, mover o card e cancelar. Para passar uma demanda a um desenvolvedor humano,
+mova-a para Concluída: a branch é publicada sem PR.
 
-**Orientar e retomar** (permissão decidir demandas), na página e no card de uma demanda
-parada (falha, bloqueio da etapa, pausada ou aguardando conta; o limite de ciclos e o
-impasse continuam em "Permitir mais ciclos"): um texto obrigatório vira orientação humana,
+**Confirmação.** O painel não usa a confirmação do navegador. Cancelar, aplicar limites,
+atualizar ou incluir fonte, descartar as alterações ao converter em melhoria, remover o anexo,
+revogar uma chave e apagar um usuário ou um papel pedem confirmação numa janela do painel que
+nomeia o que é afetado e diz a consequência (o que acontece, o que fica, se dá para desfazer).
+Numa ação destrutiva ou irreversível o botão é vermelho e o foco começa em desistir. Desistir,
+Esc e fechar não mudam nada; com a confirmação aberta, a tela de baixo não se redesenha.
+
+**Orientar e retomar** (permissão decidir demandas), na página de uma demanda parada (no
+próximo passo ou em Mais ações) e pelo botão de Paradas, em Sua vez (falha, bloqueio da
+etapa, pausada ou aguardando conta; o limite de ciclos e o impasse continuam em "Permitir mais ciclos"): um texto obrigatório vira orientação humana,
 que chega a esta etapa e às seguintes (inclusive ao testador) e vai no texto do PR, e a
 demanda volta à fila na etapa em que parou. Para corrigir o rumo de uma etapa em execução,
 pause a demanda e oriente quando ela parar. Exemplo: a homologação parou porque não há
@@ -489,19 +566,19 @@ encerrada, com um texto obrigatório (o motivo, ou o cenário a testar):
 - **Homologação:** só homologa;
 - **Concluída:** encerra.
 Uma demanda movida nunca abre PR. Aprovada na homologação, ou movida para Concluída, ela fica
-**Concluída sem PR** na coluna Pronto, e a branch é publicada (sem PR, sem force) quando há
-alterações, para o trabalho continuar fora da plataforma. Se o teste ou a homologação
-reprovar, a demanda para à espera de um humano, sem voltar sozinha ao desenvolvimento:
-orientar e retomar, mover para Concluída ou cancelar.
+**Concluída sem PR** (no quadro, em Encerradas; para o motor, na coluna Pronto), e a branch
+é publicada (sem PR, sem force) quando há alterações, para o trabalho continuar fora da
+plataforma. Se o teste ou a homologação reprovar, a demanda para à espera de um humano, sem
+voltar sozinha ao desenvolvimento: orientar e retomar, mover para Concluída ou cancelar.
 
 ## Acompanhamento ao vivo
 
-A tela **Time** mostra um cartão por agente cadastrado: quem está trabalhando, em qual
-demanda e etapa, há quanto tempo e a ação atual ("executou dcc32 …", "editou
+A página **Equipe** (`#/team`) mostra um cartão por agente cadastrado: quem está trabalhando,
+em qual demanda e etapa, há quanto tempo e a ação atual ("executou dcc32 …", "editou
 src/Livros.Model.pas"). Contas disponíveis, em pausa e inativas aparecem separadas, assim
 como as verificações automáticas em execução, com as últimas linhas da saída. Abrir um
 cartão mostra a linha do tempo daquela execução, atualizada a cada 2 segundos; a execução
-em andamento também aparece ao vivo no detalhe da demanda. A página da demanda não se
+em andamento também aparece ao vivo na aba Agora da página da demanda. A página da demanda não se
 redesenha por tempo: ela é avisada quando a demanda muda (etapa nova, parecer, evento) e
 só então se atualiza, mantendo a rolagem e os blocos abertos; se o aviso não estiver
 disponível, mostra o botão **Atualizar agora**. É só observação: nada nessas
@@ -931,7 +1008,8 @@ com aviso); precisa ser texto UTF-8 de até 256 KB e arquivo comum (link ou bin�
 ignorado com aviso na linha do tempo). Sem o arquivo, nada muda. As instruções e skills da
 pasta `.praxis` da fonte não são usadas.
 
-**Atualizar fontes.** Na página da demanda (painel "Fontes de consulta") e no card, o botão
+**Atualizar fontes.** Na página da demanda (painel "Fontes de consulta" da aba Pedido e
+proposta, e em Mais ações), o botão
 "Atualizar fontes" (permissão demands.operate; POST /api/v1/demands/{id}/sources) resolve de
 novo o commit de cada fonte pelo cadastro atual. Só depois do Backlog e sem etapa em
 execução. Se algum commit mudou: a demanda passa a usar os novos, os aceites de teste e
@@ -942,7 +1020,7 @@ novo. Sem mudança, nada é alterado e a resposta diz isso. As fontes incluídas
 continuam na demanda.
 
 **Incluir fonte.** Depois do Backlog, a página da demanda lista as fontes "quando pedida" que
-ela não recebeu, com o botão "Incluir" (no card, a ação "Incluir fonte"); permissão
+ela não recebeu, com o botão "Incluir" (em Mais ações, "Incluir fonte"); permissão
 demands.operate, POST /api/v1/demands/{id}/sources/include com `{"product_id": "..."}` ou
 `{"slug": "..."}`. Mesmas condições de "Atualizar fontes" (sem etapa em execução, não
 encerrada). Só a fonte incluída é resolvida, pelo cadastro atual; as outras ficam nos commits
@@ -968,9 +1046,11 @@ devolvida, conversão em melhoria) não declara de novo, e se declarar o evento 
 registra e a declaração anterior continua valendo.
 
 Com a declaração, a demanda para à espera de um humano (situação **Aguardando decisão:
-demanda ligada**, `link_pending`, coluna Análise de produto, aviso como os outros estados),
+demanda ligada**, `link_pending`, em Sua vez, na etapa Análise, aviso como os outros
+estados),
 antes de qualquer aprovação de proposta ou decisão de regra de negócio. Quem tem
-`demands.decide` escolhe, na página da demanda ou no card do quadro:
+`demands.decide` escolhe, na página da demanda ou pelo botão "Decidir" de Sua vez (também na
+faixa do quadro e na lista):
 
 - **Criar demanda ligada**: cria no outro produto, no Backlog, uma demanda com o título e os
   critérios declarados, o tipo escolhido pelo humano (correção ou melhoria; obrigatório) e
@@ -983,8 +1063,7 @@ antes de qualquer aprovação de proposta ou decisão de regra de negócio. Quem
 Depois da decisão a demanda vai para onde a análise a deixaria: proposta aguardando aprovação,
 bloqueio de regra de negócio ou a fila do desenvolvimento. Com a ligada criada, a demanda de
 origem **só entra em desenvolvimento quando a ligada tem PR aberto**: até lá espera na fila,
-sem falhar, com a tag **Esperando a demanda ligada** no quadro (coluna Aguardando
-desenvolvimento). Ligada que falha deixa a origem esperando; ligada **cancelada** antes do PR
+sem falhar, com a tag **Esperando a demanda ligada** no quadro (raia Desenvolvimento, em "Na fila"). Ligada que falha deixa a origem esperando; ligada **cancelada** antes do PR
 devolve a decisão a um humano (a origem volta a `link_pending` e a ligada cancelada fica no
 histórico). Cancelar a origem não cancela a ligada (evento nela).
 
@@ -1054,7 +1133,7 @@ demanda, se precisar). Por padrão o painel cria as demandas em espera, para o p
 conferido antes de um agente assumir; no Backlog ele pode ser editado como qualquer outro.
 
 **Uma vez só.** A demanda guarda de qual card veio (`external`: organização, projeto, número,
-tipo e endereço), mostrado na página e no card como "Origem". Um card que já é demanda não é
+tipo e endereço), mostrado na página da demanda como "Origem". Um card que já é demanda não é
 importado de novo, em nenhum produto da instalação: a listagem o mostra como "Já importado",
 com a demanda, e a importação responde `exists`. Só uma demanda cancelada libera o card.
 
@@ -1195,7 +1274,7 @@ O texto do card entra no prompt como dado de negócio, e a resposta segue um sch
 resposta sem a nota de um critério ou com alternativa incompleta é recusada. O limite de
 tempo é o da etapa do produto. Conta no limite de uso: a conta entra em pausa e o card volta
 para a fila. Qualquer outra falha deixa o card em "Triagem falhou", com o motivo. A triagem
-em andamento aparece na página Time, com a atividade ao vivo.
+em andamento aparece na página Equipe, com a atividade ao vivo.
 
 **Orientação do produto (`.praxis/triagem.md`).** Opcional, no repositório do produto, lido
 no commit triado: o que é impacto alto neste produto, o que conta como alternativa
@@ -1329,8 +1408,7 @@ mão ou aprovada na triagem), inclusive a demanda ligada criada a partir dela em
 de desenvolvimento do card. Não depende da opção de escrita nem da triagem. O vínculo é escrito
 depois que o PR abre, nunca antes: o PR não espera por ele nem falha por causa dele. Usa o token
 do produto da demanda (Work Items: leitura e escrita); o card pode estar em outro projeto da
-mesma organização do repositório. Falha fica visível em "Origem", na página e no card da
-demanda, com o motivo e "Tentar de novo" (demands.operate), e é repetida como as escritas da
+mesma organização do repositório. Falha fica visível em "Origem", na página da demanda, com o motivo e "Tentar de novo" (demands.operate), e é repetida como as escritas da
 triagem. Produto de outro provedor, ou card de outra organização, não tem vínculo. PRs abertos
 antes desta função não são vinculados.
 
@@ -1754,8 +1832,8 @@ desligadas.
 ### Tela da VM no painel (somente visualização)
 
 Enquanto uma etapa ou uma verificação de produto Windows roda, o painel mostra o botão
-**Ver tela** no cartão do agente e no da verificação (Time), no card do quadro e na
-execução em andamento do detalhe da demanda. Ele abre a área de trabalho da VM ao vivo,
+**Ver tela** no cartão do agente e no da verificação (Equipe), no card do quadro e na
+execução em andamento da página da demanda. Ele abre a área de trabalho da VM ao vivo,
 redimensionada para caber na janela (também no celular): dá para ver o robô operando a
 aplicação. Enquanto o Windows inicia, o painel avisa que a VM está inicializando; quando a
 execução termina, mostra que a VM foi descartada, sobre a última imagem recebida.
@@ -1835,6 +1913,35 @@ Content-Type: application/json
 O PUT substitui o pedido inteiro: kind também é obrigatório nele, com as mesmas regras.
 ref é opcional no PUT (ausente mantém o atual) e segue as regras da criação; não muda numa
 demanda importada de um card. Trocar o tipo ou o ref troca o nome da branch.
+
+### Quadro na API
+
+GET /api/v1/board é a fonte do quadro, da lista, de Sua vez, do selo do menu e da Visão geral
+(o painel o lê em toda atualização). A resposta traz `now`, `columns` (as colunas do motor,
+`core.BoardColumns`, usadas por mover card, pelas demandas ligadas e pelos avisos), `lanes`
+(as cinco raias do painel, em ordem, cada uma com `id` e `name`: `analysis` Análise,
+`development` Desenvolvimento, `testing` Testes, `review` Homologação e `publish` Pull
+request), `cards` e `agents`. Cada card traz, além de título, produto, tipo, status, etapa,
+ciclo, prioridade, score, dono atual (`holder`), etapas anteriores (`steps`), motivo de atenção
+(`attention`) e ações permitidas pelo estado (`actions`):
+
+- `ref`: o ID interno ou o número do card do Azure DevOps (ausente sem ele);
+- `column`: a coluna do motor (`core.Column`);
+- `lane`: a raia (`core.Lane`), que é a etapa em que a demanda está (o Backlog e a fila da
+  análise estão em `analysis`, e também a demanda à espera da decisão sobre demanda ligada,
+  mesmo quando a etapa já avançou; a publicação e o PR aberto, em `publish`), vazia para
+  demanda concluída sem PR ou cancelada;
+- `group`: dentro da raia, `running` (um agente ou o controlador trabalha nela), `merge` (PR/MR
+  aberto) ou `queued` (todo o resto: na fila, em espera ou esperando uma pessoa); vazio junto
+  com `lane`;
+- `family`: com quem está a vez. `you` (uma pessoa decide: proposta, regra de negócio, demanda
+  ligada, problema preexistente, impasse), `run` (em execução), `idle` (na fila, aguardando
+  conta, pausada, concluída sem PR ou cancelada), `fail` (parada: limite de ciclos, falha,
+  publicação que falhou, nenhuma conta elegível, produto inativo) e `done` (PR aberto). A
+  atenção decide antes do status: uma demanda aguardando conta sem nenhuma combinação possível
+  é `fail`. A fila de Sua vez são as famílias `you` e `fail`.
+
+O painel não deriva raia, grupo nem família: só os desenha.
 
 ### Proposta da melhoria
 
@@ -2008,8 +2115,8 @@ orientações ficam em `human_notes`.
 O produto fica congelado na demanda quando ela é criada. Para uma demanda existente usar
 os limites de tempo atuais do cadastro (da etapa e de cada verificação de mesmo nome),
 POST /api/v1/demands/{id}/limits: só esses limites mudam, a ação fica na linha do tempo e
-uma demanda parada por falha é retomada. No card, o botão "Aplicar limites do cadastro"
-aparece enquanto houver diferença.
+uma demanda parada por falha é retomada. Na página da demanda, "Aplicar limites do cadastro"
+aparece em Mais ações enquanto houver diferença.
 
 As fontes de consulta congeladas ficam em `sources` da demanda (slug, product_id, name,
 repo_url, branch, commit, purpose, paths, use e path, resolved_at; `use` é `consult` ou
@@ -2051,7 +2158,7 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET | /api/v1/demands/{id}/stream | Fluxo (text/event-stream) que avisa quando a demanda mudou: evento `change` a cada mudança do que GET /demands/{id} devolve, sem dados da demanda. Termina sozinho em 10 minutos; o cliente reconecta |
 | PUT / DELETE | /api/v1/demands/{id}/attachment | Incluir ou trocar o anexo enquanto está no Backlog / remover o anexo, no Backlog ou depois, salvo com etapa em execução (demands.create) |
 | GET | /api/v1/limits | Limites do anexo e das imagens de uma devolução |
-| GET | /api/v1/board | Quadro: colunas, cards (dono atual, etapas anteriores, tags, motivo de atenção, ações permitidas) e nomes dos agentes |
+| GET | /api/v1/board | Quadro: colunas do motor, raias, cards (situação, raia e grupo, dono atual, etapas anteriores, marcas, motivo de atenção, ações permitidas) e nomes dos agentes; veja "Quadro na API" |
 | GET | /api/v1/runs/{id}/artifacts | Lista de evidências para download |
 | GET | /api/v1/runs/{id}/artifacts/{arquivo} | Baixar evidência autenticada; com `?inline=1`, um print (png, jpg, gif, webp) é exibido no lugar, para a galeria "Imagens da execução" da página da demanda |
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
@@ -2249,10 +2356,11 @@ test/fontes-web.sh sobe um controlador de teste do mesmo jeito (porta padrão 18
 cadastra um produto com fontes "sempre" e "quando pedida" e roda test/fontes-web.cjs
 (Playwright e Chromium da imagem `praxis-runner:local`): autocompletar do `@` por teclado e
 mouse, prévia, menção recusada na criação e na edição, edição no Backlog e inclusão de fonte
-na página da demanda e no card. PRAXIS_QA_SCREENS guarda as capturas.
+no painel da página e em Mais ações (o card do quadro abre a página). PRAXIS_QA_SCREENS
+guarda as capturas.
 test/rota-web.sh (porta padrão 18100) faz o mesmo com test/rota-web.cjs para a direção
-humana: mover para Concluída pelo card e pela página, orientar e retomar pela página e mover
-para Testes sem desenvolvimento, e confere a branch `hotfix/T_<ID>` publicada sem PR.
+humana: mover para Concluída a partir do quadro (o card abre a página) e pela página,
+orientar e retomar pela página e mover para Testes sem desenvolvimento, e confere a branch `hotfix/T_<ID>` publicada sem PR.
 
 ## Escopo e limites
 

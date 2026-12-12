@@ -1,5 +1,5 @@
 // Browser side of the real screen test (TestScreenRealVM in internal/api): logs in with the
-// viewer key, finds "Ver tela" in Time, Quadro (card and card dialog) and the demand page,
+// viewer key, finds "Ver tela" in Equipe, Quadro (card and card dialog) and the demand page,
 // watches the VM, sends input from the panel (clicks, typing, wheel, POST/PUT with RFB input,
 // a WebSocket), then the positive control straight on the VM's VNC port (test/rawvnc.cjs),
 // a phone viewport and the end of the execution. Captures and metricas.json go to <out>.
@@ -34,7 +34,8 @@ async function login(page, token) {
   await page.getByRole('button', {name: 'Entrar com chave de acesso'}).click();
   await page.getByLabel('Chave de acesso', {exact: true}).fill(token);
   await page.getByRole('button', {name: 'Entrar no espaço de trabalho'}).click();
-  await page.getByRole('heading', {name: 'Seu time de agentes, em movimento.'}).waitFor();
+  // Entering lands on Sua vez, the home page, whose title counts what waits for a person.
+  await page.getByRole('heading', {level: 1, name: /^(Nada depende de você agora|\d+ demandas? esperam? você)$/}).waitFor();
 }
 const api = (page, p) => page.evaluate(async p => (await fetch('/api/v1' + p)).json(), p);
 const shot = async (page, name) => {
@@ -80,7 +81,8 @@ async function cpuOver(seconds) {
   await page.locator('[data-screen]').first().waitFor({timeout: 20000});
   await page.screenshot({path: path.join(out, '03-detalhe-com-ver-tela.png'), fullPage: true});
 
-  // Quadro: the button inside the card opens the screen, not the card; then the card dialog.
+  // Quadro: the button inside the card opens the screen, not the page of the demand; then the card
+  // opens the page, whose button opens the screen again.
   await page.goto(base + '/#/board');
   const cardButton = page.locator(`[data-card="${demandID}"] [data-screen]`);
   await cardButton.waitFor({timeout: 15000});
@@ -89,18 +91,16 @@ async function cpuOver(seconds) {
   await cardButton.click();
   await page.locator('#screen-canvas').waitFor();
   notes.first_state = await page.locator('#screen-state').textContent();
-  if (await page.locator('#card-dialog').count()) throw new Error('o card abriu junto com a tela');
+  if (!page.url().endsWith('#/board')) throw new Error('o card abriu a página junto com a tela');
   await shot(page, '04-modal-vm-iniciando.png');
   await waitFor(async () => await page.locator('#screen-state').isHidden(), 10 * 60000, 'primeiro quadro');
   await shot(page, '05-modal-boot-windows.png');
   await page.locator('[data-dismiss]').first().click();
   await page.locator(`[data-card="${demandID}"] h3`).click();
-  await page.locator('#card-dialog [data-screen]').click();
-  await page.locator('#screen-back').waitFor();
-  await page.locator('#screen-back').click();
-  await page.locator('#card-dialog').waitFor();
-  await page.locator('#card-dialog [data-screen]').click();
-  log('card, tela e "Voltar ao card" ok');
+  await page.waitForURL('**/#/demands/' + demandID);
+  await page.locator('[data-screen]:visible').first().click();
+  await page.locator('#screen-canvas').waitFor();
+  log('card abre a página, e a tela abre dela ok');
 
   await waitFor(async () => (await api(page, '/team')).gates.some(g => (g.lines || []).some(l => l.includes('janela aberta'))), 20 * 60000, 'janela do gate');
   await waitFor(async () => await page.locator('#screen-state').isHidden(), 30000, 'quadro');

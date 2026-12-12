@@ -1,5 +1,5 @@
 // Browser side of the real browser-screen test (TestScreenRealBrowser in internal/api): logs in
-// with the viewer key, waits for the navigation gate of the web product in Time, opens
+// with the viewer key, waits for the navigation gate of the web product in Equipe, opens
 // "Ver tela", captures the live browser in the panel, sends input from the panel (which must
 // change nothing), and captures the end of the execution. Captures and metricas.json go to <out>.
 //
@@ -37,7 +37,8 @@ const api = (page, p) => page.evaluate(async p => (await fetch('/api/v1' + p)).j
   await page.getByRole('button', {name: 'Entrar com chave de acesso'}).click();
   await page.getByLabel('Chave de acesso', {exact: true}).fill(token);
   await page.getByRole('button', {name: 'Entrar no espaço de trabalho'}).click();
-  await page.getByRole('heading', {name: 'Seu time de agentes, em movimento.'}).waitFor();
+  // Entering lands on Sua vez, the home page, whose title counts what waits for a person.
+  await page.getByRole('heading', {level: 1, name: /^(Nada depende de você agora|\d+ demandas? esperam? você)$/}).waitFor();
   await page.goto(base + '/#/team');
 
   // The tester's stage runs navegar too: its screen shows the browser before the gate.

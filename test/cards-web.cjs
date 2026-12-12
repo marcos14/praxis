@@ -19,8 +19,9 @@ let page;
   await page.getByRole('button',{name:'Entrar com chave de acesso'}).click();
   await page.getByLabel('Chave de acesso',{exact:true}).fill(token);
   await page.getByRole('button',{name:'Entrar no espaço de trabalho'}).click();
-  await page.getByRole('heading',{name:'Seu time de agentes, em movimento.'}).waitFor();
-  const dialog=page.locator('dialog');
+  // Entering lands on Sua vez, the home page; with no demand yet nothing waits for a person.
+  await page.getByRole('heading',{level:1,name:'Nada depende de você agora'}).waitFor();
+  const dialog=page.locator('#modal');
   const toast=text=>page.locator('#toast').getByText(text).waitFor();
   const row=id=>dialog.locator(`tr[data-card="${id}"]`);
 
@@ -54,7 +55,10 @@ let page;
   await shot('cards-listados');
   await dialog.getByRole('button',{name:'Importar selecionados'}).click();
   await toast('2 demanda(s) criada(s). Libere no quadro quando quiser iniciar.');
+  // The list opens in "Sua vez"; created on hold, the two are in "Na fila", and "Todas" has every one.
+  await page.getByRole('tab',{name:/^Todas/}).click();
   await page.getByRole('link',{name:'Total do pedido ignora o desconto'}).waitFor();
+  await page.locator('#ltab-fila [data-count]').getByText('2',{exact:true}).waitFor();
   await page.getByRole('link',{name:'Exportar as vendas em CSV'}).waitFor();
   let demands=await api('/demands');
   assert.equal(demands.length,2);

@@ -379,7 +379,7 @@ flowchart LR
     S -->|linha completa, mascarada| L[run.log]
     S -->|evento validado| J[activity.jsonl]
     J --> API[GET /runs/ID/activity, GET /team]
-    API -->|consulta a cada 2 s| UI[Tela Time e detalhe]
+    API -->|consulta a cada 2 s| UI[Página Equipe e página da demanda]
 ~~~
 
 - **Normalização:** só o adaptador conhece o formato de cada harness. Ele repassa a saída
@@ -399,7 +399,7 @@ flowchart LR
   collab_tool_call do agente da etapa (spawn_agent abre a delegação; wait, send_input e
   close_agent informam o estado de cada thread), não as ações dos subagentes. O painel
   aninha as ações sob a delegação (sem a delegação à vista, monta o cabeçalho com
-  subagent_title) e o cartão do Time usa o subagents do último evento, sem ler o arquivo
+  subagent_title) e o cartão da Equipe usa o subagents do último evento, sem ler o arquivo
   inteiro.
 - **Transporte:** o stdout já chega em tempo real nos dois executores (docker start -a,
   sessão SSH da VM ou arquivos do canal de sessão lidos a cada segundo). stdout e stderr
@@ -476,8 +476,8 @@ flowchart LR
   da requisição, depois da autenticação; a rota estende os próprios prazos de leitura e de
   escrita (http.ResponseController) para a espera mais 30 s, então o ReadTimeout e o
   WriteTimeout de 30 s do servidor continuam valendo para as outras rotas.
-- **Painel:** botão "Ver tela" no cartão do agente e no do gate (Time), no card do quadro
-  e na execução em andamento do detalhe. O modal desenha os quadros num canvas
+- **Painel:** botão "Ver tela" no cartão do agente e no do gate (Equipe), no card do quadro
+  e na execução em andamento da página da demanda. O modal desenha os quadros num canvas
   redimensionado para caber (também no celular), mostra "Somente visualização: teclado e
   mouse não chegam à VM", "A VM está inicializando" enquanto não há imagem e, no fim,
   "A execução terminou e a VM foi descartada" sobre a última imagem. Sem dependências
@@ -574,7 +574,23 @@ flowchart LR
 ## Quadro e agendamento
 
 - **Coluna:** core.Column(demanda) é a única regra; GET /api/v1/board e
-  GET /api/v1/demands/{id} devolvem o resultado e o painel só desenha.
+  GET /api/v1/demands/{id} devolvem o resultado (e a demanda ligada mostra a coluna da outra).
+  Continua sendo a coluna do motor: mover card grava a coluna de origem (core.ManualMove), e
+  core.BoardColumns segue em GET /board com os nomes antigos ("Análise de produto",
+  "Desenvolvendo"...). O painel não desenha mais colunas (decisão 42): desenha raias.
+- **Raia, grupo e família (decisão 42):** core.Lane(demanda) devolve a raia (a etapa:
+  analysis, development, testing, review ou publish; vazia para closed e cancelled; analysis
+  para a demanda à espera da decisão sobre demanda ligada, mesmo com a etapa já adiante) e o grupo
+  dentro dela (running, queued ou merge), ao lado de core.Column e com o mesmo estatuto;
+  core.BoardLanes dá a ordem e os nomes mostrados (Análise, Desenvolvimento, Testes,
+  Homologação, Pull request). A família (de quem é a vez: you, run, idle, fail, done) é
+  derivada só em internal/api/board.go (family, com attentionFamily antes de statusFamily) e
+  vai em cada card de GET /board; TestEveryStatusAndAttentionHasAFamily lê o código e falha
+  se uma situação ou uma atenção não tiver família. O painel carrega GET /board em toda
+  atualização (a cada 5 s fora da página da demanda, e a cada aviso do fluxo dela) e tira
+  dele o quadro, a lista, Sua vez, o selo do menu, a Visão geral e o próximo passo da página
+  da demanda: nenhuma tela deriva família ou raia do status. Sem /board (falha), as
+  páginas mostram um aviso e o que já estava na tela.
 
 | Situação | Coluna |
 |---|---|
@@ -983,8 +999,8 @@ flowchart LR
   demands.decide. O quadro dá atenção link_pending, as ações create_link (só se o produto
   recebe demandas) e skip_link, `link` (a outra demanda, api.linkOf) e `waiting_link` com a
   nota; GET /demands/{id} traz `link` (api.linkFor), então o fluxo da página muda quando a
-  outra demanda muda. O painel mostra o bloco "Demanda ligada" na página e no card
-  (linkBlock), com `can('demands.decide')`.
+  outra demanda muda. O painel mostra o bloco "Demanda ligada" na página (aba Pedido e
+  proposta; linkBlock), com `can('demands.decide')`, e a marca de ligação no card do quadro.
 
 ## Avisos de demandas que esperam um humano
 
@@ -1119,7 +1135,7 @@ Múltiplos servidores exigem leases com fencing, fila transacional, coordenaçã
 de credenciais renováveis e armazenamento compartilhado de artefatos.
 Não basta apontar duas instâncias ao mesmo SQLite.
 
-Planejado e ainda não implementado: a etapa "Análise de produto" deverá enriquecer a
+Planejado e ainda não implementado: a etapa de análise deverá enriquecer a
 demanda com pesquisa de mercado, além da inspeção do código.
 
 Planejado e ainda não implementado, na ordem combinada (a fase de exibir no painel, só

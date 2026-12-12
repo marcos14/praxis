@@ -970,6 +970,35 @@ o modelo `modelos/triagem.md`; a seção "Triagem de cards" no modelo do cadastr
 Não verificado: a skill conduzida por um agente num repositório de verdade depois desta
 mudança (só o conferidor e os modelos foram exercitados).
 
+## Painel no design system Praxis 2 DS (2026-12-11, decisão 42)
+
+Conferido etapa por etapa (nove etapas e a limpeza final) contra um controlador local
+compilado da árvore de trabalho, com um banco semeado com 104 demandas fictícias em todos os
+estados em que uma pessoa age (dois produtos de exemplo; nenhuma conta de agente com
+credencial, então nada roda de verdade, e as três demandas em execução são regravadas a cada
+início com atividade gravada), e um Chromium sem interface conduzido por script (Playwright),
+só contra 127.0.0.1.
+
+| Verificação | Resultado |
+|---|---|
+| `node --check web/app.js`; `go vet` e `go test` em ./web/, ./internal/api/ e ./internal/core/, com os testes novos: TestEveryStatusAndAttentionHasAFamily (toda situação e toda atenção têm família), TestBoardLaneDerivation (raia e grupo de cada estado), TestPanelUsesNoBrowserDialogs, TestPanelNamesOnlyDefinedDSClasses, TestListGroupsAndAddress (grupos e endereço da lista, rodando o trecho do app.js no node) e TestLogPartsFoldsOnlyToolOutput (só a saída de ferramenta é recolhida), além de TestPanelHasNoInlineStyleAttributes | Aprovados |
+| Cada etapa: as telas que ela mudou a 1280 × 720 e a 1440 × 900, comparando o que a tela diz (situação, família, raia, contagens, próximo passo) com a API | Aprovadas, com as correções pedidas feitas antes da etapa seguinte |
+| Varredura final: Visão geral, Quadro, Demandas, Sua vez, Triagem, Equipe, Agentes, Produtos, Recursos, Integrações, Usuários e a página de cada uma das 25 demandas de referência, a 1280 × 720 | Sem erro de script, sem `console.error` e sem resposta 4xx ou 5xx |
+| Coluna da ação das tabelas de Sua vez e da lista (todas as abas) a 860, 900, 1000, 1150, 1200, 1280 e 1440 px de largura: o botão de cada linha fica à vista quando a tabela rola dentro do painel; a 1280 e a 1440 as capturas são idênticas, pixel a pixel, às de antes da mudança | Aprovado |
+| Histórico de uma demanda com 70 eventos, 8 deles falhas de envio de aviso: "Decisões e falhas" com 14 registros e nenhuma falha de aviso; "Tudo" com os 58 registros, as 8 falhas de aviso entre eles | Aprovado |
+| test/web.cjs (reescrita por leitura para a tela nova) num controlador local vazio, com o Chromium local e os caminhos `/qa` do roteiro trocados pela pasta do teste | Aprovada: entrada, produto, agente inativo, demanda, cancelamento pelo diálogo do painel, Visão geral e 390 px sem rolagem horizontal |
+| test/cards-web.sh, test/rota-web.sh, test/ligadas-web.sh e test/fontes-web.sh (reescritas por leitura): controlador em container compilado da árvore de trabalho (`PRAXIS_QA_IMAGE`), etapas com o harness falso de praxis-runner:test, Chromium da imagem do runner | Aprovadas (15 s, 51 s, 85 s e 100 s) depois de três correções: a demanda à espera da decisão sobre demanda ligada aparecia na etapa 2 (num bug sem regra o motor já avançou a etapa quando a análise declara a ligação), e core.Lane passou a devolvê-la em Análise, como core.Column, com a página usando a raia; TestLogPartsFoldsOnlyToolOutput e TestListGroupsAndAddress liam o app.js sem normalizar o fim de linha e o primeiro falhava num checkout com CRLF; fontes-web.cjs esperava o formulário de "Incluir fonte" sair da página, e o diálogo agora só fecha |
+| Depois de integrar os três commits novos de praxis_v2 (decisões 40 e 41; o evento `target_conflict` ganhou título, ícone e lugar em "Decisões e falhas"): `go build ./...`, `go vet` e `go test` em ./web/, ./internal/core/, ./internal/api/, ./internal/gitops/, ./internal/runner/, ./internal/store/ e ./internal/security/; os roteiros do coordenador e test/web.cjs de novo | Aprovados |
+
+Não verificado: test/screen-web.cjs e test/screen.cjs (TestScreenRealBrowser e
+TestScreenRealVM), reescritas por leitura para a tela nova, não rodaram. Também não: a
+importação de cards de um Azure DevOps real (só o simulado de test/cards-azure.cjs); a
+conversão de regra com descarte das alterações até o fim; um leitor de tela real; larguras de
+celular além da Visão geral a 390 px. `go test ./...` e `go vet ./...` inteiros não rodam no
+Windows por internal/engine/docker_inputs_test.go (syscall.Stat_t), que esta mudança não
+tocou; os pacotes acima rodaram um a um. As fontes IBM Plex não foram embutidas: as
+telas conferidas, e os prints novos do README, usam as fontes de reserva da pilha.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
