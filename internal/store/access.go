@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/marcos14/praxis/internal/core"
+	"strings"
 	"time"
 )
 
@@ -137,6 +138,24 @@ func (s *Store) actor(a Actor) Actor {
 	r, _ := s.Role(a.Role)
 	a.RoleName, a.Permissions = r.Name, s.Permissions(a.Role)
 	return a
+}
+
+// OwnerActor is the owner of a conversation of the chat as it is now (core.ChatDoc.Owner): an enabled
+// user by its id, or the access key "key:<id>", with the permissions of its role read now. A user
+// disabled or removed, or a key revoked, is sql.ErrNoRows.
+func (s *Store) OwnerActor(owner string) (Actor, error) {
+	if id, ok := strings.CutPrefix(owner, "key:"); ok {
+		a := Actor{Kind: "key"}
+		if err := s.DB.QueryRow("SELECT id,name,role FROM tokens WHERE id=?", id).Scan(&a.ID, &a.Name, &a.Role); err != nil {
+			return a, err
+		}
+		return s.actor(a), nil
+	}
+	a := Actor{Kind: "user"}
+	if err := s.DB.QueryRow("SELECT id,name,email,role_id,must_change FROM users WHERE id=? AND enabled=1", owner).Scan(&a.ID, &a.Name, &a.Email, &a.Role, &a.MustChange); err != nil {
+		return a, err
+	}
+	return s.actor(a), nil
 }
 
 // KeyActor is the access key with this hash, sent as a bearer token.

@@ -90,18 +90,25 @@ func (e *Engine) chatAccounts() ([]core.Agent, bool) {
 	return out, len(out) > 0
 }
 
-// ChatReady says whether the chat exists: some account has the role chat, enabled, with a
-// credential and out of quarantine. Without one, the panel shows nothing of the chat and no paid
-// call happens.
+// ChatReady says whether the chat exists: the model answers it (chatmodel.go: a model configured,
+// the setting at model, a ceiling of spend above zero), or some account has the role chat, enabled,
+// with a credential and out of quarantine. Without either, the panel shows nothing of the chat and no
+// paid call happens.
 func (e *Engine) ChatReady() bool {
+	if e.chatModelConfigured(LoadSettings(e.Store, core.DefaultSettings)) {
+		return true
+	}
 	_, ok := e.chatAccounts()
 	return ok
 }
 
-// ChatFreeNow says whether an account with the role could take a turn now: out of a usage pause
-// and not at work. False: a turn waits in the queue ("O Praxis responde assim que uma conta ficar
-// livre").
+// ChatFreeNow says whether a turn would start now: the model answers it, or an account with the role
+// is out of a usage pause and not at work. False: a turn waits in the queue ("O Praxis responde
+// assim que uma conta ficar livre").
 func (e *Engine) ChatFreeNow() bool {
+	if e.ChatModelAnswers() {
+		return true
+	}
 	agents, ok := e.chatAccounts()
 	if !ok {
 		return false
@@ -246,20 +253,27 @@ func (e *Engine) Retry(chatID, owner string) (core.ChatMessage, error) {
 }
 
 // Cancel cancels the turn open in the conversation: a queued one never runs, a running one is
-// stopped by the next round of the queue (chatTick).
+// stopped by the next round of the queue (chatTick); one the model answers stops now, with its
+// request to the provider and an analysis of code it asked for that has not started.
 func (e *Engine) Cancel(chatID, owner string) (core.ChatMessage, error) {
 	e.chatMu.Lock()
-	defer e.chatMu.Unlock()
 	var c core.ChatDoc
 	if e.Store.Get(core.ChatKind, chatID, &c) != nil || c.Owner != owner {
+		e.chatMu.Unlock()
 		return core.ChatMessage{}, ErrChatNotFound
 	}
 	t, _ := e.openTurn(chatID)
 	if t == nil {
+		e.chatMu.Unlock()
 		return core.ChatMessage{}, ErrNoTurn
 	}
 	t.Status, t.FinishedAt, t.Error = core.TurnCancelled, core.Now(), ""
-	return *t, e.Store.Put(core.ChatMessageKind, t.ID, *t)
+	err := e.Store.Put(core.ChatMessageKind, t.ID, *t)
+	e.chatMu.Unlock()
+	if err == nil {
+		e.cancelChatModel(t.ID)
+	}
+	return *t, err
 }
 
 // openTurn is the turn queued or running of a conversation, or nil.
@@ -286,9 +300,19 @@ func (e *Engine) chatTick(ctx context.Context, agents []core.Agent) {
 		if !a.chat {
 			continue
 		}
+		// An analysis of code a turn answered by the model asked for (codeask.go) follows its turn.
+		if a.code != "" {
+			id = a.code
+		}
 		var t core.ChatMessage
 		if e.Store.Get(core.ChatMessageKind, id, &t) != nil || t.Status != core.TurnRunning {
 			a.cancel()
+		}
+	}
+	for id, cancel := range e.chatModelRuns {
+		var t core.ChatMessage
+		if e.Store.Get(core.ChatMessageKind, id, &t) != nil || t.Status != core.TurnRunning {
+			cancel()
 		}
 	}
 	if time.Since(e.chatSwept) >= chatSweepEvery {
@@ -300,16 +324,32 @@ func (e *Engine) chatTick(ctx context.Context, agents []core.Agent) {
 		return
 	}
 	l := e.chatLimits()
+	set := LoadSettings(e.Store, core.DefaultSettings)
 	now := time.Now()
+	// The model answers the queued turns that did not come back from it (ToAgent), while it is up and
+	// has spend left; the others wait for an account, as before.
+	why := e.chatModelWhy(set, modelClock())
+	_, accounts := e.chatAccounts()
 	queue := []core.ChatMessage{}
 	for _, t := range open {
 		if _, ok := e.active[t.ID]; ok {
+			continue
+		}
+		if _, ok := e.chatModelRuns[t.ID]; ok {
 			continue
 		}
 		switch {
 		case t.Status == core.TurnRunning && turnSince(t.StartedAt).Add(time.Duration(l.Minutes)*chatMinute+chatMinute).Before(now):
 			// Running with no agent at work on it and past its time: nothing will answer it.
 			e.failTurn(t.ID, fmt.Sprintf("passou do prazo de %d min", l.Minutes))
+		case e.LLM != nil && t.Status == core.TurnQueued && (why != "" || t.ToAgent != "") && !accounts:
+			// Neither the model nor an account can answer: the person is told now, and why. (Without a
+			// model in the environment, a turn waits for an account as it always did.)
+			reason := why
+			if t.ToAgent != "" {
+				reason = t.ToAgent
+			}
+			e.failTurn(t.ID, "o assistente está indisponível: "+reason+", e nenhuma conta de agente tem o papel Conversa")
 		case t.Status == core.TurnQueued && turnSince(t.CreatedAt).Add(chatQueueWait).Before(now):
 			e.failTurn(t.ID, fmt.Sprintf("nenhuma conta com o papel Conversa ficou livre em %d min", int(chatQueueWait.Minutes())))
 		case t.Status == core.TurnQueued:
@@ -317,12 +357,23 @@ func (e *Engine) chatTick(ctx context.Context, agents []core.Agent) {
 		}
 	}
 	for _, t := range queue {
-		if len(e.active) >= e.MaxConcurrent {
+		// A drain starts nothing (drain.go).
+		if e.drain != nil {
 			return
+		}
+		if why == "" && t.ToAgent == "" {
+			if len(e.chatModelRuns) < chatModelMaxConcurrent {
+				e.startChatModel(ctx, t, l)
+			}
+			continue
+		}
+		// No place or no account: the turn waits; a later one may still be the model's.
+		if len(e.active) >= e.MaxConcurrent {
+			continue
 		}
 		agent, ok := chooseChat(agents, busy)
 		if !ok {
-			return
+			continue
 		}
 		runCtx, cancel := context.WithTimeout(ctx, time.Duration(l.Minutes)*chatMinute)
 		e.chatMu.Lock()
@@ -332,7 +383,7 @@ func (e *Engine) chatTick(ctx context.Context, agents []core.Agent) {
 			cancel()
 			continue
 		}
-		fresh.Status, fresh.AgentID, fresh.StartedAt = core.TurnRunning, agent.ID, core.Now()
+		fresh.Status, fresh.AgentID, fresh.StartedAt, fresh.Answerer = core.TurnRunning, agent.ID, core.Now(), core.ChatByAgent
 		err := e.Store.Put(core.ChatMessageKind, fresh.ID, fresh)
 		e.chatMu.Unlock()
 		if err != nil {
@@ -698,6 +749,7 @@ func (e *Engine) pendingPreexisting(id string) int {
 func (e *Engine) finishChat(parent, ctx context.Context, id string, a core.Agent, answer *core.ChatAnswer, runID string, stops map[string]int64, dropped []string, err error, minutes int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	defer e.NotifyChat()
 	defer delete(e.active, id)
 	if parent.Err() != nil {
 		return
@@ -763,7 +815,7 @@ func (e *Engine) requeueTurn(id string) {
 	if e.Store.Get(core.ChatMessageKind, id, &t) != nil || t.Status != core.TurnRunning {
 		return
 	}
-	t.Status, t.AgentID, t.StartedAt, t.RunID = core.TurnQueued, "", "", ""
+	t.Status, t.AgentID, t.StartedAt, t.RunID, t.Answerer = core.TurnQueued, "", "", "", ""
 	e.Store.Put(core.ChatMessageKind, t.ID, t)
 }
 
@@ -783,6 +835,7 @@ func (e *Engine) failTurn(id, reason string) {
 		return
 	}
 	e.addSystem(t.ChatID, "Não consegui responder agora: "+reason+".")
+	e.NotifyChat()
 }
 
 // addSystem writes a message of the system in a conversation. Under chatMu.
@@ -813,9 +866,27 @@ func (e *Engine) recoverChats() error {
 	}
 	minutes := e.chatLimits().Minutes
 	for _, t := range list {
+		// An analysis of code the turn asked for ends with the restart (chatmodel.go).
+		if len(t.Code) > 0 {
+			e.chatMu.Lock()
+			err = e.recoverChatCode(&t)
+			if err == nil {
+				err = e.Store.Put(core.ChatMessageKind, t.ID, t)
+			}
+			e.chatMu.Unlock()
+			if err != nil {
+				return err
+			}
+		}
+		// A turn answered by the model that already ran an action is not answered again: the action
+		// would run twice. The person sees what ran and asks again.
+		if len(t.Ran) > 0 {
+			e.failTurn(t.ID, "o controlador reiniciou durante a resposta, depois de executar "+plural(len(t.Ran), "uma ação", fmt.Sprintf("%d ações", len(t.Ran)))+" (veja acima); pergunte de novo se precisar")
+			continue
+		}
 		if turnSince(t.CreatedAt).Add(chatQueueWait).After(time.Now()) {
 			e.chatMu.Lock()
-			t.Status, t.AgentID, t.StartedAt, t.RunID = core.TurnQueued, "", "", ""
+			t.Status, t.AgentID, t.StartedAt, t.RunID, t.Answerer = core.TurnQueued, "", "", "", ""
 			err = e.Store.Put(core.ChatMessageKind, t.ID, t)
 			e.chatMu.Unlock()
 			if err != nil {

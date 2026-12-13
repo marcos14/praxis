@@ -26,6 +26,9 @@ type Action struct {
 	// Product is the source to include (include_source); To, the column of a move.
 	Product string `json:"product_id,omitempty"`
 	To      string `json:"to,omitempty"`
+	// Strategy is the strategy of a guidance (guide, more_cycles, next_route; core.Strategies);
+	// empty: a person's guidance without one.
+	Strategy string `json:"strategy,omitempty"`
 }
 
 // Kinds of actor.
@@ -47,23 +50,38 @@ type Actor struct {
 	Policy       string
 	AuthorizedBy string
 	Coordination string
+	// Trust is the full trust of the product the coordinator acts under instead of an authorization
+	// (trust.go): the level as it was set, with who set it and when. Nil for any other actor.
+	Trust *core.Trust
 	// UserID is the user of the session (empty for an access key): the question of the stop
 	// records who answered and whether the ladder had reached the person (questions.go).
 	UserID string
 	// Question is the question this action answers (POST /questions/{id}/answer): the decision
 	// runs only while it is still open (the first answer is the one that counts).
 	Question string
+	// Conversation: the conversation answered by the model ran the action in the name of the person
+	// (engine/chatmodel.go, executar_acao); Via is chat, and the events say "Ana, pela conversa".
+	Conversation bool
 }
 
-// By is the author as the events write it: "Ana" from the screen, "Ana, pelo chat" from the chat
-// (docs/COORDENADOR.md 4.1, rule 5).
+// By is the author as the events write it: "Ana" from the screen, "Ana, pelo chat" from a button of
+// the chat, "Ana, pela conversa" when the conversation ran it in her name (docs/COORDENADOR.md 4.1,
+// rule 5), "Integração, por MCP" when an access key ran it through the endpoint MCP.
 func (a Actor) By() string {
 	switch a.Via {
 	case core.ViaChat:
+		if a.Conversation {
+			return a.Name + ", pela conversa"
+		}
 		return a.Name + ", pelo chat"
 	case core.ViaNotification:
 		return a.Name + ", pela notificação"
+	case core.ViaMCP:
+		return a.Name + ", por MCP"
 	case core.ViaAuthorization:
+		if a.Trust != nil && a.Policy == "" {
+			return a.Name + ", em confiança plena do produto (ligada por " + a.Trust.SetBy + ")"
+		}
 		return a.Name + ", com autorização de " + a.AuthorizedBy
 	}
 	return a.Name
@@ -85,9 +103,11 @@ var actionEvents = map[string][]string{
 	core.ActPrioritize: {"priority"}, core.ActDeprioritize: {"priority"},
 	core.ActApplyLimits: {"limits"}, core.ActMoreCycles: {"cycles"}, core.ActGuide: {"guided"},
 	core.ActDecidePreexisting: {"preexisting_decided"}, core.ActRefreshSources: {"sources"}, core.ActIncludeSource: {"source_included"},
-	core.ActProvePreexisting: {"proof_requested"},
+	core.ActProvePreexisting: {"proof_requested"}, core.ActDecideUnverifiable: {"unverifiable_decided"},
 	core.ActMove: {"moved"}, core.ActApproveProposal: {"proposal_approved"}, core.ActReturnProposal: {"proposal_returned"},
 	core.ActAcceptRule: {"rule_accepted"}, core.ActConvertRule: {"converted"}, core.ActCreateLink: {"link_created"}, core.ActSkipLink: {"link_skipped"},
+	core.ActGiveUp: {"given_up"}, core.ActReopen: {"reopened"}, core.ActAskPerson: {"person_asked"},
+	core.ActNextRoute: {"route_changed"},
 }
 
 // controlActions are the actions of Control, by the name the route of the panel uses.
@@ -114,14 +134,25 @@ func (e *Engine) Execute(ctx context.Context, a Action, actor Actor) (core.Deman
 		return core.Demand{}, ErrUnknownAction
 	}
 	if actor.Kind == ActorCoordinator {
-		if actor.Policy == "" || actor.Coordination == "" || actor.Via != core.ViaAuthorization || core.RiskOf(a.Kind) == core.RiskHuman {
+		// The ground is an authorization or, without one, the full trust of the product (trust.go).
+		if (actor.Policy == "" && (actor.Trust == nil || actor.Trust.Level != core.TrustFull)) || actor.Coordination == "" || actor.Via != core.ViaAuthorization || core.RiskOf(a.Kind) == core.RiskHuman {
 			return core.Demand{}, ErrCoordinatorActs
 		}
 	} else if !core.Contains(actor.Permissions, perm) {
 		return core.Demand{}, ErrForbidden
 	}
+	strategy, err := core.CleanStrategy(a.Strategy, false)
+	if err != nil {
+		return core.Demand{}, err
+	}
+	a.Strategy = ""
+	if a.Kind == core.ActGuide || a.Kind == core.ActMoreCycles || a.Kind == core.ActNextRoute {
+		a.Strategy = strategy
+	}
+	decision := core.Decision(a.Kind, a.Demand, a.N, a.Text, a.Choices)
+	decision.Strategy = a.Strategy
 	var d core.Demand
-	err := e.Decide(a.Demand, actor, core.Decision(a.Kind, a.Demand, a.N, a.Text, a.Choices), func() error {
+	err = e.Decide(a.Demand, actor, decision, func() error {
 		if actor.Kind != ActorCoordinator {
 			return e.run(ctx, a, actor, &d)
 		}
@@ -129,6 +160,17 @@ func (e *Engine) Execute(ctx context.Context, a Action, actor Actor) (core.Deman
 		// it, or comes first and is seen.
 		e.policyMu.Lock()
 		defer e.policyMu.Unlock()
+		if actor.Policy == "" {
+			// Full trust: every check again, from what is recorded, right before the action.
+			c, p, counters, err := e.authorizeFull(a, actor)
+			if err != nil {
+				return err
+			}
+			if err = e.run(ctx, a, actor, &d); err == nil {
+				e.actedFull(c, p, counters, a)
+			}
+			return err
+		}
 		c, p, err := e.authorize(a, actor)
 		if err != nil {
 			return err
@@ -154,11 +196,15 @@ func (e *Engine) run(ctx context.Context, a Action, actor Actor, d *core.Demand)
 		case core.ActApplyLimits:
 			*d, err = e.ApplyLimits(a.Demand, by)
 		case core.ActMoreCycles:
-			*d, err = e.MoreCycles(a.Demand, a.N, a.Text, by)
+			*d, err = e.moreCycles(a.Demand, a.N, a.Text, a.Strategy, by)
 		case core.ActGuide:
-			*d, err = e.Guide(a.Demand, a.Text, by)
+			*d, err = e.guide(a.Demand, a.Text, a.Strategy, by)
+		case core.ActNextRoute:
+			*d, err = e.NextRoute(a.Demand, a.Text, a.Strategy, actor)
 		case core.ActDecidePreexisting:
 			*d, err = e.DecidePreexisting(a.Demand, a.Choices, a.Text, by)
+		case core.ActDecideUnverifiable:
+			*d, err = e.DecideUnverifiable(a.Demand, a.Choices, a.Text, by)
 		case core.ActRefreshSources:
 			*d, err = e.RefreshSources(ctx, a.Demand, by)
 		case core.ActIncludeSource:
@@ -167,6 +213,12 @@ func (e *Engine) run(ctx context.Context, a Action, actor Actor, d *core.Demand)
 			*d, err = e.Move(a.Demand, a.To, a.Text, by)
 		case core.ActProvePreexisting:
 			*d, err = e.RequestProof(a.Demand, a.N, by)
+		case core.ActGiveUp:
+			*d, err = e.GiveUp(ctx, a.Demand, a.Text, actor)
+		case core.ActReopen:
+			*d, err = e.Reopen(a.Demand, a.Text, by)
+		case core.ActAskPerson:
+			*d, err = e.AskPerson(a.Demand, a.Text, actor)
 		default:
 			// The decisions of a person only (proposal, rule, link) keep their own routes, which
 			// call Decide around them.
@@ -178,7 +230,8 @@ func (e *Engine) run(ctx context.Context, a Action, actor Actor, d *core.Demand)
 
 // Decide runs a decision of actor on the demand id (run) and, once it succeeded, records who
 // took it and by which way in the events it wrote and, when the demand was at a stop with a ready
-// coordination, the outcome of that coordination. The routes of the decisions of a person only
+// coordination, the outcome of that coordination; on a stopped demand, the attempt against its stop in
+// the ledger of the causes (attempts.go). The routes of the decisions of a person only
 // (proposal, business rule, linked demand) call it around their function; Execute, around every
 // other.
 func (e *Engine) Decide(id string, actor Actor, act core.CoordAction, run func() error) error {
@@ -193,12 +246,29 @@ func (e *Engine) Decide(id string, actor Actor, act core.CoordAction, run func()
 	before, _ := e.Store.LastEventID(id)
 	var d core.Demand
 	ready, hasReady := core.CoordinationDoc{}, false
+	// The stop this decision answers, for the ledger of attempts (attempts.go): it exists before the
+	// action runs, so a rebuild never takes the events of this action for an old attempt.
+	var stop int64
 	if e.Store.Get("demand", id, &d) == nil {
 		if c, ok := e.CurrentCoordination(d); ok && c.Status == core.CoordDone {
 			ready, hasReady = c, true
 		}
+		if core.Stopped(d) && act.Action != core.ActPrioritize && act.Action != core.ActDeprioritize {
+			stop = e.currentStop(id)
+			e.ensureLedger(id)
+		}
+		// Reopening a demand given up answers the stop it was given up at (giveup.go): when the same
+		// cause stops it again, the reopening is one more attempt after which it came back.
+		if d.Status == core.GivenUp && act.Action == core.ActReopen && d.GivenUp != nil {
+			stop = d.GivenUp.StopEventID
+			e.ensureLedger(id)
+		}
 	}
 	if err := run(); err != nil {
+		// A demand given up says so: it is reopened, not guided nor resumed.
+		if errors.Is(err, ErrGivenUpReopen) {
+			return err
+		}
 		if !asked {
 			// Someone else answered the stop a moment ago: say who, not the state error.
 			if late := e.answeredMeanwhile(id); late != nil {
@@ -210,12 +280,21 @@ func (e *Engine) Decide(id string, actor Actor, act core.CoordAction, run func()
 	if kinds := actionEvents[act.Action]; len(kinds) > 0 && actor.Via != "" {
 		e.Store.MarkEvents(id, before, kinds, actor.Name, actor.Via)
 	}
+	if stop > 0 {
+		e.recordAttempt(id, stop, actor, act)
+	}
 	// A proof does not decide the stop: the decision is still to be taken, with it.
-	if hasReady && act.Action != core.ActProvePreexisting {
+	// Nor does a reopening: the stop was decided by the give-up (giveup.go).
+	if hasReady && act.Action != core.ActProvePreexisting && act.Action != core.ActReopen {
 		e.recordOutcome(ready.ID, actor, act, false, "", "")
 	}
 	if asked {
 		e.answered(q.ID, actor, act)
+	}
+	// A person acted on the demand: the deadline of its wait counts again when it still waits at the
+	// same stop (waitdeadline.go).
+	if stop > 0 && actor.Kind != ActorCoordinator {
+		e.deadlineTouched(id, stop)
 	}
 	return nil
 }
@@ -275,7 +354,7 @@ func (e *Engine) takeRecommendation(ctx context.Context, id, coordID string, act
 	if risk := core.RiskOf(rec.Action); risk != core.RiskSafe && !(judgment && risk == core.RiskJudgment) {
 		return core.Demand{}, ErrNotSafe
 	}
-	return e.Execute(ctx, Action{Kind: rec.Action, Demand: id, N: rec.N, Text: rec.Text, Choices: rec.Choices}, actor)
+	return e.Execute(ctx, Action{Kind: rec.Action, Demand: id, N: rec.N, Text: rec.Text, Choices: rec.Choices, Strategy: rec.Strategy}, actor)
 }
 
 // DeclineRecommendation records that the person did not apply the recommendation ("Não aplicar"),
@@ -331,6 +410,12 @@ func (e *Engine) recordOutcome(id string, actor Actor, act core.CoordAction, dec
 	o.DecidedBy, o.Via, o.DecidedAt = actor.Name, actor.Via, core.Now()
 	if actor.Kind == ActorCoordinator {
 		o.AppliedByPolicy = actor.Policy
+		if actor.Policy == "" && actor.Trust != nil {
+			o.AppliedByTrust = actor.Trust.SetBy
+			if o.AppliedByTrust == "" {
+				o.AppliedByTrust = "uma pessoa"
+			}
+		}
 	}
 	rec := c.Answer.Recommendation.Action
 	rc := recommends(c)
@@ -378,9 +463,10 @@ func (e *Engine) recordOutcome(id string, actor Actor, act core.CoordAction, dec
 }
 
 // recommends reports whether a done coordination recommends an action: not in a situation of a
-// person only, not none, and not one an authorization of mode never took out.
+// person only, not none, not one an authorization of mode never took out and not one the ladder of
+// the cause refused (ladder.go).
 func recommends(c core.CoordinationDoc) bool {
-	return c.Answer != nil && !c.Situation.HumanOnly() && c.Answer.Recommendation.Action.Action != core.ActNone && c.Suppressed == ""
+	return c.Answer != nil && !c.Situation.HumanOnly() && c.Answer.Recommendation.Action.Action != core.ActNone && c.Suppressed == "" && c.Refused == ""
 }
 
 // lowerFirst is a sentence that goes on after a colon.

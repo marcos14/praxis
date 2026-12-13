@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"github.com/marcos14/praxis/internal/api"
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/engine"
 	"github.com/marcos14/praxis/internal/forge"
 	"github.com/marcos14/praxis/internal/gitops"
+	"github.com/marcos14/praxis/internal/llm"
 	"github.com/marcos14/praxis/internal/monitor"
 	"github.com/marcos14/praxis/internal/notify"
 	"github.com/marcos14/praxis/internal/runner"
@@ -36,12 +38,32 @@ func env(k, def string) string {
 	return def
 }
 func main() {
+	// "praxis drain" talks to the controller that runs; it never opens the folder of data.
+	if len(os.Args) > 1 && os.Args[1] == "drain" {
+		if err := drainCommand(os.Args[2:], os.Stdout); err != nil {
+			if !errors.Is(err, flag.ErrHelp) {
+				fmt.Fprintln(os.Stderr, "praxis drain:", err)
+				os.Exit(1)
+			}
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("praxis", "erro", err)
 		os.Exit(1)
 	}
 }
 func run() error {
+	// The model of the coordinator (internal/llm), read once at the start. The key is a secret: it
+	// leaves the environment at once, under both names, so no child process inherits it, and it never
+	// goes to a log or an error. Without a key everything runs as before.
+	model, modelOn, err := llm.FromEnv(os.Getenv)
+	for _, k := range llm.KeyEnvNames() {
+		os.Unsetenv(k)
+	}
+	if err != nil {
+		return fmt.Errorf("modelo do coordenador: %w", err)
+	}
 	root, err := filepath.Abs(env("PRAXIS_DATA_DIR", "data"))
 	if err != nil {
 		return err
@@ -148,6 +170,22 @@ func run() error {
 	e.Cards = provider
 	// And the same client writes back to them: decisions, order and links of PRs (writeback.go).
 	e.Writer = provider
+	if modelOn {
+		if e.LLM, err = llm.New(model); err != nil {
+			return fmt.Errorf("modelo do coordenador: %w", err)
+		}
+		zdr := "ligado"
+		if !model.ZDR {
+			zdr = "desligado"
+		}
+		// The providers excluded (PRAXIS_OPENROUTER_IGNORE_PROVIDERS) are said at the start: one that
+		// corrupts text is excluded by the operator, and the log shows it is in force.
+		ignored := "nenhum"
+		if len(model.IgnoreProviders) > 0 {
+			ignored = strings.Join(model.IgnoreProviders, ", ")
+		}
+		slog.Info("Modelo do coordenador configurado: ele analisa as paradas, e as contas de agente ficam de reserva", "modelo", model.Model, "servidor", model.Host(), "sem_retencao", zdr, "provedores_excluidos", ignored)
+	}
 	// Execution limits: saved in the panel (they win), or the first values, where
 	// PRAXIS_MAX_VMS still gives the limit of VMs of an installation that never saved its own.
 	first := core.DefaultSettings
@@ -227,6 +265,12 @@ func run() error {
 	case err = <-errs:
 		stop()
 	case <-ctx.Done():
+	case <-workerDone:
+		// A drain asked to end the controller is over (engine/drain.go): the rest stops as on a signal.
+		if ctx.Err() == nil {
+			slog.Info("Dreno concluído; o controlador se encerra.")
+		}
+		stop()
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

@@ -1232,6 +1232,138 @@ medida por estes testes); o push dos testes numa branch de um Azure DevOps real,
 erro de uma política de branch que exige PR; a tabela de importação de cards com o tipo Teste
 no navegador contra um Azure real (só a montagem das linhas foi conferida).
 
+## Coordenador ativo, fase A (2026-12-12, decisão 55)
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `go vet` e `node --check web/app.js` no Windows; `go vet ./...` e `go test ./...` em Linux (engine e runner incluídos), depois de cada uma das três partes | ok |
+| Limite de uso: a leitura nova contra três amostras reais do erro, cortando o texto em cada posição; nenhum corte pausa a conta além do reset da janela de 5 horas mais 1 min; lida depois do reset, a pausa é de 15 min; a amostra de credencial recusada não é lida como limite de uso | ok, por teste temporário sobre as amostras |
+| Dreno num controlador separado (porta e dados temporários): sem chave e com chave errada recusa; espera fora de 1 min a 24 h recusa; `-espera 1m` conclui; `GET /system` mostra o dreno; `-cancelar` retoma e o segundo cancelamento responde 409; `-sair` encerra o controlador com código 0; o painel mostra o aviso em todas as páginas | ok |
+| Impressão da causa reproduzida sobre as 415 paradas exportadas da produção: 381 paradas coordenáveis caem em 54 causas; das 297 em que o coordenador pode agir, 93 são a segunda ou mais da mesma causa na demanda e 48 a terceira ou mais; as quatro paradas da demanda de exemplo do plano caem na mesma causa, ocorrências 1 a 4 | ok |
+| Nome de verificação com parênteses e duração no formato do Go (`3m0s`) na impressão | ok, corrigidos depois da reprodução e cobertos por teste |
+| Registro de tentativas num controlador separado: a demanda parou, recebeu uma orientação e parou de novo; a segunda parada ficou como ocorrência 2 da mesma causa e a orientação como tentativa "a causa voltou depois"; `GET /demands/{id}/attempts` sem login responde 401; a página mostra o bloco "Mesma causa" | ok |
+| Fila durável, nova tentativa (2 e 10 min, três execuções), reinício no meio de uma execução, reconciliador (abre o que falta, respeita os tetos, não roda no dreno), resposta por regra depois da prova confirmada (só recomenda no modo "Só recomenda"; age no modo "Age com autorização" com autorização que cubra), prova parcial ou instável indo para o agente | ok, por teste do motor com harness falso |
+| Saúde e alerta num controlador separado, sem conta com o papel: o bloco "Saúde do coordenador" mostra a parada esperando, há quanto tempo e o motivo; o alerta ligou no minuto seguinte e ficou gravado | ok |
+
+Não validado: o fluxo `scripts/start.sh --dreno` com Docker Compose (rodá-lo subiria um
+controlador real na máquina de desenvolvimento); o item do alerta em Novidades no navegador (o
+controlador de teste foi usado por chave de acesso, que não tem Novidades); o aviso do alerta
+num webhook real; a fila, as novas tentativas e a resposta por regra com harness e contas reais.
+
+## Coordenador ativo, fase B (2026-12-12, decisão 55)
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `go vet` e `node --check web/app.js` no Windows; `go vet ./...` e `go test ./...` em Linux, depois de cada uma das três partes | ok |
+| Cliente do modelo contra o servidor de modelo falso: formato do pedido, recusa de ferramentas junto com schema, leitura das respostas, cada tipo de erro com o motivo em palavras, uma repetição para falha temporária, streaming, a chave fora de todo erro, leitura das variáveis nos dois nomes | ok, por teste |
+| API da OpenRouter medida com a chave do dono e pedidos sintéticos (cerca de 20 chamadas): ferramentas, schema, os dois juntos, streaming, roteamento sem retenção de dados, chave inválida | ok; com ferramentas e schema juntos o modelo repetiu a chamada 5 vezes em 5, e o cliente passou a recusar essa combinação |
+| "Testar o modelo" num controlador separado, com a chave real: três pedidos, 1,3 a 1,9 s, com modelo, provedor, custo e tokens na tela; sem login responde 401; a chave não aparece no log | ok |
+| Análise de parada pelo modelo real (z-ai/glm-5.3), num controlador separado com demanda sintética: pelo botão "Analisar as paradas", 17 s, 3 pedidos, 1 consulta, US$ 0,008, diagnóstico correto (endereço de repositório inexistente no cadastro) | ok |
+| O mesmo pelo caminho de evento, depois da terceira parte: a parada nova abriu a coordenação em cerca de 4 s e a resposta veio 14 s depois; o modelo apontou a 4ª parada pela mesma causa e as três orientações que não resolveram; a primeira resposta final veio sem diagnóstico, foi recusada e o pedido de reparo resolveu | ok |
+| Caminhos da instalação: com o controlador apontado para um provedor substituto local que grava os pedidos, nenhum pedido trouxe o caminho da pasta de dados nem o da pasta pessoal; o erro do git clone chegou como `<dados>\repos\...` | ok |
+| Laço do modelo, chave "o modelo pode agir", falhas do provedor, teto de gasto, fila, dreno, reinício, registro de ferramentas (escopo, limite, máscara, segredo plantado) e encomenda de análise de código com cada caso de borda | ok, por teste do motor com modelo e harness falsos |
+
+Não validado: a encomenda de análise de código com harness e conta reais (o controlador de teste
+não tem conta de agente); o modelo analisando paradas de produção (só demanda sintética); a
+concordância do modelo com decisões de pessoas, que só se mede com o uso; a queda real do
+provedor e o teto de gasto com chamadas reais; modelos reserva.
+
+Ocorrido na validação: na primeira análise real, antes da máscara de caminhos, o texto enviado
+ao provedor levou o caminho da pasta de dados do controlador de teste, que contém o nome do
+usuário do sistema. Foi uma chamada, com o roteamento sem retenção de dados.
+
+## Coordenador ativo, fase C (2026-12-12, decisão 55)
+
+Testes reais num controlador separado, com o modelo z-ai/glm-5.3 pela chave do dono e duas
+demandas sintéticas de um produto cujo repositório não existe.
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `go vet` e `node --check web/app.js` no Windows; `go vet ./...` e `go test ./...` em Linux, depois de cada uma das três partes | ok |
+| Entrega com ressalva: demanda parada na homologação por dois critérios não verificáveis (impressora térmica e coletor de dados); o modelo analisou em 22 s e recomendou aceitar os dois, citando o que foi comprovado em cada um | ok |
+| Entrega com ressalva pela tela: cada critério com o que falta, o que foi tentado e o que foi comprovado; insistir sem orientação é recusado; aceitar os dois devolve a demanda à homologação, com quem decidiu e quando | ok |
+| Desistência recomendada: na 5ª parada pela mesma causa o modelo classificou a causa como cadastro do produto, citou a evidência em palavras e recomendou encerrar com relatório; o controlador confirmou as condições | ok |
+| Desistência por uma pessoa, pela API: sem motivo é recusada; com motivo, a demanda vai para as encerradas com a marca, o relatório montado do registro de tentativas e só as ações reabrir e cancelar | ok |
+| Reabertura: sem orientação é recusada; com orientação a demanda volta à etapa em que parou, e a contagem da causa continua (6ª parada) | ok |
+| Pergunta a uma pessoa: na 2ª parada pela mesma causa o modelo recomendou perguntar em vez de repetir a retomada; aceita pela API, a pergunta apareceu em "Sua vez" e avisou que o produto não tem responsável | ok |
+| Resposta em palavras: a resposta abriu uma nova análise em 16 s, com a pergunta e a resposta; o modelo concluiu que não havia ação a tomar e que desistir ainda não era permitido | ok |
+| Escada: com 4 tentativas por causa no produto e a 8ª parada, o modelo recebeu só as saídas como ações possíveis e recomendou perguntar a uma pessoa | ok |
+| Rota de escalonamento pela API: degrau repetido é recusado ao salvar o produto; "Trocar a rota" levou a etapa do primeiro ao segundo degrau, com harness, modelo e evento; o terceiro degrau, sem conta ativa, foi pulado e a troca seguinte foi recusada com o motivo | ok |
+| Publicação em rascunho por provedor, tag e comentário no card (achado pelo número quando falta o vínculo), aviso próprio, condições da desistência, escada com 2 e 5 tentativas, autorização por estratégia e modelo de texto, modelo da etapa na execução | ok, por teste com servidores e harness falsos |
+
+Não validado: PR ou MR em rascunho num repositório real; tag e comentário num card real do
+Azure DevOps; o coordenador agindo sozinho numa das saídas (os testes reais foram todos em "Só
+recomenda", com a pessoa aceitando); uma etapa rodando de fato com o modelo de um degrau da
+rota (no produto de teste a etapa falha antes de chamar o harness); a escolha da estratégia ao
+orientar e o modelo de texto no formulário da autorização, que só passaram pela conferência de
+sintaxe (a rota na página da demanda, no cartão e no formulário do produto foi vista no
+navegador).
+
+Ocorrido na validação: um provedor devolveu o identificador da demanda truncado na resposta
+final. O controlador recusou a resposta e o pedido de reparo resolveu, ao custo de um pedido a
+mais.
+
+## Coordenador ativo, fase D (2026-12-13, decisão 55)
+
+Testes reais no mesmo controlador separado, com o modelo z-ai/glm-5.3, o modo automático
+ligado, a chave "o modelo pode agir" ligada e seis demandas sintéticas do produto de teste.
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `go vet` e `node --check web/app.js` no Windows; `go vet ./...` e `go test ./...` em Linux, depois de cada parte e do ajuste final | ok |
+| Ligar a confiança plena: sem a confirmação a API recusa; com ela, fica gravado quem ligou e quando | ok |
+| Ação sozinho em confiança plena: numa parada nova, o modelo recomendou perguntar a uma pessoa e o coordenador perguntou sozinho; o evento traz o fundamento e os contadores dos tetos | ok |
+| Saída sozinho: com a resposta da pessoa, a nova análise recomendou a desistência e o coordenador encerrou a demanda, com o relatório montado do registro de tentativas | ok |
+| Painel "Confiança por produto" e diálogo "Mudar o nível", com os três níveis e os cinco tetos | ok, visto no navegador |
+| Causa recorrente: na terceira demanda parada pela mesma causa abriu um item único (3 demandas, 11 paradas); a análise seguinte recebeu o item e a ordem de não repetir o diagnóstico | ok |
+| Proposta do modelo: ele usou a ferramenta de proposta e sugeriu definir o responsável pelo produto | ok |
+| Evento derivado: com duas paradas esperando, o nível do produto subiu de "Com autorização" para "Confiança plena"; o coordenador agiu nas duas sem nenhuma chamada nova ao modelo; a simulação já dizia que agiria | ok |
+| Uma pergunta por causa recorrente: na quinta demanda o coordenador perguntou; na sexta o modelo viu a pergunta aberta e não recomendou outra; a resposta reabriu a análise das outras três paradas, que passaram a citá-la | ok |
+| Prazo de espera: ligado com 2 dias, as três demandas paradas receberam o fim no tick seguinte, contando só dias úteis; mudar para 4 dias recalculou; desligar limpou | ok |
+| Tetos (cada um, e o que sobra em cada), o que a confiança plena não dispensa, aplicar e descartar proposta, proposta de limite por regra, resposta por regra depois do cadastro alterado, conta de volta, avisos e encerramento do prazo, reinício no meio de cada um | ok, por teste do motor e da API com harness e modelo falsos |
+
+Não validado: aplicar uma proposta com um usuário real (o controlador de teste só tem a chave
+de acesso, sem usuários para escolher como responsável); a proposta automática de limite com
+durações de execuções reais; a resposta por regra depois de um limite alterado numa parada
+real; os avisos e o encerramento do prazo de espera ao longo de dias de verdade; a entrega dos
+avisos por push e por webhook; um teto de confiança plena atingido de fato.
+
+## Coordenador ativo, fase E (2026-12-13, decisão 55)
+
+Testes reais no mesmo controlador separado, com o modelo z-ai/glm-5.3 e as demandas sintéticas
+do produto de teste. O provedor que corrompe texto ficou excluído só no processo de teste.
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `go vet` e `node --check web/app.js` no Windows; `go vet ./...` e `go test ./...` em Linux, depois de cada parte e de cada ajuste | ok |
+| Conversa respondida pelo modelo: pergunta sobre uma demanda parada, respondida com o motivo certo e a demanda citada, sem conta de agente | ok, de 5 a 8 s e de US$ 0,002 a US$ 0,006 por resposta |
+| Streaming: a primeira atividade chega em 0,3 a 0,5 s e o texto começa em 4 a 6 s; o painel mostra o texto conforme chega | ok, pela API e visto no navegador |
+| Fluxo aberto antes da primeira pergunta: fica aberto e entrega o turno quando a pergunta chega | ok |
+| Ação pela conversa: "Retome esta demanda agora" retomou a demanda; o histórico diz "Retomada por Administrador inicial, pela conversa" e o painel lista o que a conversa fez | ok |
+| Referência com letras: "Retome a demanda #QA-4", numa conversa geral nova, executou a ação | ok |
+| Limites: pedido de encerrar sem conclusão recusado, com a indicação da página da demanda; demanda citada sem "#" virou botão para confirmar, e a resposta disse isso | ok |
+| Provedor excluído: com um provedor na exclusão, 17 pedidos e nenhum atendido por ele (antes, 8 de 17); a saúde mostra a exclusão | ok |
+| Integridade do texto por provedor, com um pedido sintético de repetir 14 linhas: um provedor devolveu 12 e 13 intactas, com e sem streaming; outro devolveu as 14 | medido |
+| Permissão, escopo das demandas citadas, teto de ações por turno, instrução plantada em card ou log, queda do provedor, turno que já agiu depois de um reinício, cancelamento, fatos do turno em cada caso, menções | ok, por teste do motor e da API com harness e modelo falsos |
+| Endpoint MCP desligado: o endereço responde 404; ligado pela API, a página Integrações mostra o endereço, a configuração do cliente com o marcador da chave e as versões | ok, visto no navegador |
+| Acesso ao endpoint: sem chave, com chave errada e só com cookie responde 401 com `WWW-Authenticate`; GET responde 405; origem estranha responde 403; a própria origem passa | ok |
+| Protocolo com `initialize` (2025-11-25): initialize, notificação (202 sem corpo), ping, lista de ferramentas e chamada; lote, pedido sem o cabeçalho de versão e JSON inválido recusados com o erro certo | ok |
+| Protocolo de 2026-07-28: `server/discover` e chamada de ferramenta com os cabeçalhos; cabeçalho que não confere com o corpo recusado (-32020) | ok |
+| Leitura das versões do protocolo conferida numa segunda consulta, independente, às páginas da especificação | ok |
+| Ação segura pelo endpoint: retomar uma demanda rodou; o histórico diz "Retomada por Administrador inicial, por MCP" | ok |
+| Ação de julgamento: orientar a etapa sem `confirmar: true` só disse o que faria; com ele, executou e o histórico registrou a orientação "por MCP" | ok |
+| Ação fora da lista (encerrar sem conclusão), ferramenta desconhecida e demanda inexistente recusadas | ok |
+| Chave do papel Leitor: lista 11 ferramentas de leitura, sem a de ação e sem a de autorizações; chamar a de autorizações é recusado; o produto vem como o cadastro congelado na demanda, com o aviso | ok |
+| Mesma regra na conversa: com a chave de administrador, a pergunta sobre as autorizações em vigor usou a ferramenta e foi respondida | ok |
+| Auditoria: as chamadas aparecem em `GET /api/v1/integrations/mcp` e na tabela "Últimas chamadas", com chave, ferramenta, demanda e resultado | ok, visto no navegador |
+| Papéis e permissões em cada ferramenta e ação, tetos por minuto, máscaras nos resultados, corpo grande demais, tabela de acesso das rotas | ok, por teste da API e do motor |
+
+Não validado: a análise de código encomendada pela conversa com uma conta de harness real; a
+passagem do turno para uma conta com o papel Conversa numa falha real do provedor; o painel com
+um provedor lento ou com o fluxo cortado por um proxy; um cliente MCP real (editor ou
+assistente) ligado ao endpoint, que foi exercitado só por chamadas diretas pela linha de
+comando; o endpoint atrás de um proxy reverso; o teto de ações por minuto atingido de fato.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

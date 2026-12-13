@@ -54,6 +54,28 @@ func TestEventActorMigrationIsIdempotent(t *testing.T) {
 	}
 }
 
+// The analyses of code of every coordination: counted by when they were asked, and the ones a restart
+// left open found.
+func TestCodeAnalyses(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "praxis.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	now := time.Now().UTC()
+	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339Nano) }
+	s.Put(core.CoordinationKind, "c1", core.CoordinationDoc{ID: "c1", Status: core.CoordDone, Code: []core.CodeAnalysis{{AskedAt: at(-2 * time.Hour), Status: core.CodeDone}, {AskedAt: at(-10 * time.Minute), Status: core.CodeFailed}}})
+	s.Put(core.CoordinationKind, "c2", core.CoordinationDoc{ID: "c2", Status: core.CoordRunning, Code: []core.CodeAnalysis{{AskedAt: at(-time.Minute), Status: core.CodeRunning}}})
+	s.Put(core.CoordinationKind, "c3", core.CoordinationDoc{ID: "c3", Status: core.CoordQueued})
+	if n, err := s.CodeAnalysesSince(at(-time.Hour)); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	open, err := s.CoordinationsWithOpenCode()
+	if err != nil || len(open) != 1 || open[0].ID != "c2" {
+		t.Fatalf("%v %+v", err, open)
+	}
+}
+
 func TestCoordinationsAndCeilings(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "praxis.db"))
 	if err != nil {
@@ -87,5 +109,54 @@ func TestCoordinationsAndCeilings(t *testing.T) {
 	}
 	if n, _ := s.CoordinationsSince(at(-time.Hour), ""); n != 2 {
 		t.Fatalf("all in the last hour: %d", n)
+	}
+	// Answered by rule, or failed without a run (a ceiling), costs nothing and counts in no ceiling.
+	s.Put(core.CoordinationKind, "c5", core.CoordinationDoc{ID: "c5", DemandID: "d1", Status: core.CoordDone, Rule: core.RuleProof, CreatedAt: at(-5 * time.Minute), FinishedAt: at(-5 * time.Minute)})
+	s.Put(core.CoordinationKind, "c6", core.CoordinationDoc{ID: "c6", DemandID: "d1", Status: core.CoordFailed, CreatedAt: at(-4 * time.Minute)})
+	if n, _ := s.CoordinationsSince(at(-time.Hour), "d1"); n != 1 {
+		t.Fatalf("d1 with a rule answer and a ceiling: %d", n)
+	}
+	if c, ok, _ := s.LastRuleCoordination(); !ok || c.ID != "c5" {
+		t.Fatalf("%+v %v", c, ok)
+	}
+	if c, ok, _ := s.LastCoordination(core.CoordDone, true); !ok || c.ID != "c1" {
+		t.Fatalf("%+v %v", c, ok)
+	}
+}
+
+// The stops without a coordination: the latest stop of a stopped demand, recent enough, whose
+// coordinations are none of the statuses held.
+func TestStopsWithoutCoordination(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "praxis.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	held := []string{core.CoordQueued, core.CoordRunning, core.CoordDone, core.CoordFailed}
+	demand := func(id, status string) {
+		s.Put("demand", id, core.Demand{ID: id, Status: status})
+	}
+	demand("sem", "failed")
+	demand("com", "failed")
+	demand("antiga", core.PreexistingPending)
+	demand("andando", "running")
+	s.EventID("sem", "error", "primeira")
+	last, _ := s.EventID("sem", "error", "segunda")
+	s.EventID("sem", "notice_sent", "aviso")
+	stop, _ := s.EventID("com", "error", "parou")
+	s.Put(core.CoordinationKind, "x", core.CoordinationDoc{ID: "x", DemandID: "com", StopEventID: stop, Status: core.CoordDone})
+	s.EventID("antiga", core.PreexistingPending, "parou")
+	s.EventID("andando", "error", "parou e voltou")
+	// A superseded coordination of the current stop is not an analysis: the stop is still without one.
+	s.Put(core.CoordinationKind, "y", core.CoordinationDoc{ID: "y", DemandID: "sem", StopEventID: last, Status: core.CoordSuperseded})
+	list, err := s.StopsWithoutCoordination(core.StoppedStatuses, core.StopKinds, held, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].DemandID != "sem" || list[0].EventID != last || list[0].Kind != "error" || list[1].DemandID != "antiga" {
+		t.Fatalf("%+v", list)
+	}
+	if list, _ = s.StopsWithoutCoordination(core.StoppedStatuses, core.StopKinds, held, time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)); len(list) != 0 {
+		t.Fatalf("too old: %+v", list)
 	}
 }

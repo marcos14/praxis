@@ -27,7 +27,8 @@ type Settings struct {
 	CoordinatorPerDemand int `json:"coordinator_per_demand"`
 	// CoordinatorPerHour is the most coordinations of the installation in the latest hour.
 	CoordinatorPerHour int `json:"coordinator_per_hour"`
-	// CoordinatorMinutes is the deadline of one coordination, from the stop.
+	// CoordinatorMinutes is the limit of one run of a coordination, from its start (a queued one
+	// waits for an account as long as its stop lasts: engine/coordinator.go).
 	CoordinatorMinutes int `json:"coordinator_minutes"`
 	// The ceilings of the actions the coordinator takes by itself under an authorization (phase 2,
 	// docs/COORDENADOR.md 9.6), above the conditions of each one: per demand, in all its life, and per
@@ -35,6 +36,23 @@ type Settings struct {
 	// defaults.
 	CoordinatorActionsPerDemand int `json:"coordinator_actions_per_demand,omitempty"`
 	CoordinatorActionsPerDay    int `json:"coordinator_actions_per_day,omitempty"`
+	// The model of the coordinator (docs/COORDENADOR-ATIVO.md 3.1, phase B; engine/coordmodel.go),
+	// used only when one is configured in the environment. CoordinatorAnswerer says who answers the
+	// stops: AnswerByModel (empty, as in the settings saved before it existed: the model, with the agent
+	// accounts as the reserve) or AnswerByAgents (the model is not used for stops).
+	// CoordinatorModelActs lets an answer of the model act by itself under an authorization, as the
+	// answer of an agent does; false (the default), the model only recommends. CoordinatorModelDailyCost
+	// is the ceiling of the spend of the model per day of the zone, in dollars, 0 meaning no use of the
+	// model; nil, as in the settings saved before it existed: DefaultModelDailyCost. Saved by PUT
+	// /coordinator, kept by PUT /settings.
+	CoordinatorAnswerer       string   `json:"coordinator_answerer,omitempty"`
+	CoordinatorModelActs      bool     `json:"coordinator_model_acts,omitempty"`
+	CoordinatorModelDailyCost *float64 `json:"coordinator_model_daily_cost,omitempty"`
+	// CoordinatorCodePerHour is the most analyses of code the model may commission to an agent account
+	// (engine/codeask.go) in the installation in the latest hour, 0 meaning none; nil, as in the
+	// settings saved before it existed: DefaultCodePerHour. Saved by PUT /coordinator, kept by PUT
+	// /settings.
+	CoordinatorCodePerHour *int `json:"coordinator_code_per_hour,omitempty"`
 	// Ladder are the times of the rungs of the questions of the products that set none
 	// (question.go). Nil, as in the settings saved before it existed: DefaultLadder. A save that
 	// does not send it keeps the saved one.
@@ -56,6 +74,26 @@ type Settings struct {
 	ChatMinutes       int `json:"chat_minutes,omitempty"`
 	ChatHistoryKiB    int `json:"chat_history_kib,omitempty"`
 	ChatRetentionDays int `json:"chat_retention_days,omitempty"`
+	// ChatAnswerer says who answers a turn of the chat when a model is configured in the environment
+	// (engine/chatmodel.go): AnswerByModel (empty, as in the settings saved before it existed: the
+	// model, with the accounts with the role chat as the reserve) or AnswerByAgents (an account, as
+	// before). Without a model it means nothing: the accounts answer. Saved by PUT /coordinator, kept
+	// by PUT /settings.
+	ChatAnswerer string `json:"chat_answerer,omitempty"`
+	// The endpoint MCP (api/mcp.go): MCPEnabled turns it on (false, the default and the settings saved
+	// before it existed: the route does not exist); MCPOrigins are the origins of a browser it accepts
+	// besides the controller's own, separated by spaces. Saved by PUT /integrations/mcp
+	// (integrations.manage), kept by PUT /settings. A text and not a list: Settings stays comparable.
+	MCPEnabled bool   `json:"mcp_enabled,omitempty"`
+	MCPOrigins string `json:"mcp_origins,omitempty"`
+}
+
+// ChatBy is who answers the chat when a model is configured: AnswerByModel when not set.
+func (s Settings) ChatBy() string {
+	if s.ChatAnswerer == AnswerByAgents {
+		return AnswerByAgents
+	}
+	return AnswerByModel
 }
 
 // Defaults of the notifications on the devices (docs/COORDENADOR.md 8.6).
@@ -165,7 +203,60 @@ func (s Settings) validCoordinator() error {
 	if s.CoordinatorMinutes < 0 || s.CoordinatorMinutes > 120 {
 		return errors.New("prazo da coordenação: informe de 1 a 120 minutos")
 	}
+	if s.CoordinatorAnswerer != "" && s.CoordinatorAnswerer != AnswerByModel && s.CoordinatorAnswerer != AnswerByAgents {
+		return errors.New("quem responde as paradas: use model ou agents")
+	}
+	if c := s.CoordinatorModelDailyCost; c != nil && !(*c >= 0 && *c <= MaxModelDailyCost) {
+		return fmt.Errorf("teto de gasto do modelo por dia: informe de 0 a %d dólares", MaxModelDailyCost)
+	}
+	if n := s.CoordinatorCodePerHour; n != nil && (*n < 0 || *n > MaxCodePerHour) {
+		return fmt.Errorf("análises de código por hora: informe de 0 a %d", MaxCodePerHour)
+	}
 	return s.validChat()
+}
+
+// Who answers the stops when a model is configured (Settings.CoordinatorAnswerer).
+const (
+	AnswerByModel  = "model"
+	AnswerByAgents = "agents"
+)
+
+// The ceiling of the spend of the model per day (Settings.CoordinatorModelDailyCost), in dollars:
+// its default and the most it accepts.
+const (
+	DefaultModelDailyCost = 5.0
+	MaxModelDailyCost     = 1000
+)
+
+// Answerer is who answers the stops when a model is configured: AnswerByModel when not set.
+func (s Settings) Answerer() string {
+	if s.CoordinatorAnswerer == AnswerByAgents {
+		return AnswerByAgents
+	}
+	return AnswerByModel
+}
+
+// ModelDailyCost is the ceiling of the spend of the model per day in force, in dollars (0: no use).
+func (s Settings) ModelDailyCost() float64 {
+	if s.CoordinatorModelDailyCost == nil {
+		return DefaultModelDailyCost
+	}
+	return *s.CoordinatorModelDailyCost
+}
+
+// The ceiling of the analyses of code per hour (Settings.CoordinatorCodePerHour): its default and the
+// most it accepts.
+const (
+	DefaultCodePerHour = 6
+	MaxCodePerHour     = 60
+)
+
+// CodePerHour is the ceiling of the analyses of code per hour in force (0: none).
+func (s Settings) CodePerHour() int {
+	if s.CoordinatorCodePerHour == nil {
+		return DefaultCodePerHour
+	}
+	return *s.CoordinatorCodePerHour
 }
 
 // Default limits of the chat (docs/COORDENADOR.md 10.6).
@@ -189,6 +280,8 @@ func (s Settings) validChat() error {
 		return errors.New("histórico da conversa: informe de 1 a 256 KiB")
 	case s.ChatRetentionDays < 0 || s.ChatRetentionDays > 3650:
 		return errors.New("guardar as conversas: informe de 1 a 3650 dias")
+	case s.ChatAnswerer != "" && s.ChatAnswerer != AnswerByModel && s.ChatAnswerer != AnswerByAgents:
+		return errors.New("quem responde a conversa: use model ou agents")
 	}
 	return nil
 }

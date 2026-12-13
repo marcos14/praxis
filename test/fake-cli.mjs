@@ -77,7 +77,7 @@ for(const [,rel] of prompt.matchAll(/Uso: compilação\. Fica em (\.\.\/[^ ]+) a
   }
 }
 for(const name of Object.keys(process.env).filter(k=>k.startsWith('FIXTURE_')).sort())action('echo $'+name,process.env[name]);
-const report={verdict:'passed',summary:'Fixture verificou o comportamento solicitado.',plan:[],assumptions:[],findings:[],evidence:[],tests:[],proposal:null,business_rule:null};
+const report={verdict:'passed',summary:'Fixture verificou o comportamento solicitado.',plan:[],assumptions:[],findings:[],evidence:[],tests:[],proposal:null,business_rule:null,unverifiable:[]};
 // A bug: the analysis and the review declare that the fix keeps the business rule.
 if(['analysis','review'].includes(req.stage)&&prompt.includes('REGRA DE NEGÓCIO (CORREÇÃO)'))report.business_rule={changes:'no',current_rule:'A soma devolve a soma aritmética dos dois números.',source:'O próprio pedido.',change:'Não muda: a correção só faz o código cumprir a regra pedida.'};
 // Linked demands (decision 31, phase 5): an analysis whose request carries [ligada:<slug>] declares

@@ -52,3 +52,43 @@ func TestExecutionLimitsAreSavedAndApplied(t *testing.T) {
 		t.Fatal(core.Zone())
 	}
 }
+
+// The drain for a deployment is asked and cancelled only with settings.manage, with a wait from one
+// minute to a day; anyone reads it in /system, with what still runs, and the panel keeps answering.
+func TestDrainIsAskedByTheAdministratorAndShownToEveryone(t *testing.T) {
+	ts, s := apiFixture(t)
+	if code, body := req(t, ts, "GET", "/system", "viewer", "", nil); code != 200 || !strings.Contains(body, `"drain":{"active":false`) {
+		t.Fatal(code, body)
+	}
+	if code, _ := req(t, ts, "POST", "/system/drain", "requester", `{"minutes":30}`, nil); code != 403 {
+		t.Fatal(code)
+	}
+	for _, bad := range []string{`{"minutes":0}`, `{"minutes":1441}`, `{"minutes":30,"hours":1}`} {
+		if code, body := req(t, ts, "POST", "/system/drain", "admin", bad, nil); code != 400 {
+			t.Fatal(bad, code, body)
+		}
+	}
+	if code, body := req(t, ts, "POST", "/system/drain", "admin", `{"minutes":30,"exit":true}`, nil); code != 200 || !strings.Contains(body, `"active":true`) || !strings.Contains(body, `"exit":true`) || !strings.Contains(body, `"running":0`) {
+		t.Fatal(code, body)
+	}
+	if code, body := req(t, ts, "GET", "/system", "viewer", "", nil); code != 200 || !strings.Contains(body, `"drain":{"active":true`) || !strings.Contains(body, `"deadline":"`) {
+		t.Fatal(code, body)
+	}
+	// Reading goes on during the drain.
+	if code, _ := req(t, ts, "GET", "/demands", "viewer", "", nil); code != 200 {
+		t.Fatal(code)
+	}
+	if code, _ := req(t, ts, "DELETE", "/system/drain", "requester", "", nil); code != 403 {
+		t.Fatal(code)
+	}
+	if code, body := req(t, ts, "DELETE", "/system/drain", "admin", "", nil); code != 200 || !strings.Contains(body, `"active":false`) {
+		t.Fatal(code, body)
+	}
+	if code, _ := req(t, ts, "DELETE", "/system/drain", "admin", "", nil); code != 409 {
+		t.Fatal(code)
+	}
+	var n int
+	if err := s.DB.QueryRow("SELECT count(*) FROM events WHERE kind IN ('drain_started','drain_cancelled')").Scan(&n); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+}

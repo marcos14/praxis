@@ -53,13 +53,15 @@ func (s *Server) runReadable(r *http.Request, run core.Run) bool {
 	return c.Owner == chatOwner(r) || who(r).Can(core.PermUsers)
 }
 
-// chatSettings are the limits of the chat as the screen Coordenador edits them.
+// chatSettings are the limits of the chat as the screen Coordenador edits them, and, sent by the page,
+// who answers it (model or agents; empty keeps the saved one; the answers carry it as chat_answerer).
 type chatSettings struct {
-	PerUser       int `json:"per_user"`
-	PerHour       int `json:"per_hour"`
-	Minutes       int `json:"minutes"`
-	HistoryKiB    int `json:"history_kib"`
-	RetentionDays int `json:"retention_days"`
+	PerUser       int    `json:"per_user"`
+	PerHour       int    `json:"per_hour"`
+	Minutes       int    `json:"minutes"`
+	HistoryKiB    int    `json:"history_kib"`
+	RetentionDays int    `json:"retention_days"`
+	Answerer      string `json:"answerer,omitempty"`
 }
 
 func chatSettingsOf(set core.Settings) chatSettings {
@@ -131,6 +133,15 @@ type chatMessageView struct {
 	// Policy is the card "Autorizar sempre" of a suggestion of the answer (policy.go), for who may
 	// save an authorization; the dialog opens from GET /chat/{id}/policy/{msg}.
 	Policy *chatPolicyCard `json:"policy,omitempty"`
+	// Answerer: model or agent, who answers (or answered) the turn; ByModel says it in words. Ran: the
+	// actions the turn executed in the name of the person (chatmodel.go), each one already done.
+	// Activity and Partial: what a turn the model answers is doing and the text of its answer so far
+	// (the stream of the conversation sends them as they change).
+	Answerer string         `json:"answerer,omitempty"`
+	ByModel  string         `json:"by_model,omitempty"`
+	Ran      []core.ChatRan `json:"ran,omitempty"`
+	Activity string         `json:"activity,omitempty"`
+	Partial  string         `json:"partial,omitempty"`
 }
 
 type chatView struct {
@@ -145,6 +156,9 @@ type chatView struct {
 	Pinned      *chatPinned       `json:"pinned,omitempty"`
 	Suggestions []string          `json:"suggestions,omitempty"`
 	Messages    []chatMessageView `json:"messages"`
+	// ModelAnswers: the model answers the conversation now (engine/chatmodel.go), so it may also run,
+	// when the person asks, the safe actions in the person's name.
+	ModelAnswers bool `json:"model_answers,omitempty"`
 	// After echoes the message the view starts after (?after=): the panel keeps the ones up to it.
 	After string `json:"after,omitempty"`
 }
@@ -157,7 +171,7 @@ func (s *Server) chatView(r *http.Request, c core.ChatDoc, after string, mine bo
 		return chatView{}, err
 	}
 	now := time.Now()
-	v := chatView{ID: c.ID, Title: c.Title, OwnerName: c.OwnerName, Mine: mine, FreeNow: s.Engine.ChatFreeNow(), Messages: []chatMessageView{}}
+	v := chatView{ID: c.ID, Title: c.Title, OwnerName: c.OwnerName, Mine: mine, FreeNow: s.Engine.ChatFreeNow(), Messages: []chatMessageView{}, ModelAnswers: s.Engine.ChatModelAnswers()}
 	if v.Title == "" {
 		v.Title = "Conversa nova"
 	}
@@ -205,17 +219,30 @@ func (s *Server) chatView(r *http.Request, c core.ChatDoc, after string, mine bo
 		}
 		mv := chatMessageView{ID: m.ID, Role: m.Role, Text: m.Text, At: m.CreatedAt, When: core.ShortMoment(turnTime(m.CreatedAt)), Status: m.Status}
 		if m.Role == core.ChatAssistant {
+			mv.Answerer, mv.Ran = m.Answerer, m.Ran
+			if m.Answerer == core.ChatByModel {
+				mv.ByModel = "Respondida pelo modelo, sem conta de agente."
+			}
 			switch m.Status {
 			case core.TurnQueued:
 				mv.Wait = "Na fila: começa em instantes."
-				if !v.FreeNow {
+				if !v.FreeNow || m.ToAgent != "" {
 					mv.Wait = "O Praxis responde assim que uma conta ficar livre. A pergunta fica na fila."
 				}
+				if m.ToAgent != "" {
+					mv.Wait = "Uma conta de agente responde: " + m.ToAgent + ". " + mv.Wait
+				}
 			case core.TurnRunning:
+				if live, ok := s.Engine.TurnLive(m.ID); ok {
+					mv.Activity, mv.Partial = live.Activity, live.Text
+					mv.Wait = fmt.Sprintf("%s, há %s.", live.Activity, seconds(now.Sub(turnTime(m.StartedAt))))
+					break
+				}
 				doing := s.Engine.ChatActivity(m.RunID)
 				if doing == "" {
 					doing = "Começando a ler o contexto"
 				}
+				mv.Activity = doing
 				mv.Wait = fmt.Sprintf("%s, há %s. Costuma levar de 20 a 90 s.", doing, seconds(now.Sub(turnTime(m.StartedAt))))
 			case core.TurnFailed, core.TurnCancelled:
 				mv.Retry = mine && m.ID == lastTurn

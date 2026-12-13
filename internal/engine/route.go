@@ -24,14 +24,20 @@ func Guidable(d core.Demand) bool {
 	return core.Contains([]string{"failed", "paused", "waiting_agent"}, d.Status) && !core.CycleLimitReached(d)
 }
 
-// Movable reports whether a human can move the card (Move): not finished and not running.
+// Movable reports whether a human can move the card (Move): not finished, not given up (it is
+// reopened first, giveup.go) and not running.
 func Movable(d core.Demand) bool {
-	return !core.Finished(d) && d.Status != "running"
+	return !core.Finished(d) && d.Status != "running" && d.Status != core.GivenUp
 }
 
 // Guide records a human guidance and puts the stopped demand back in the queue, at the stage
 // it was in. To direct a demand that is running, a human pauses it first.
 func (e *Engine) Guide(id, text, by string) (core.Demand, error) {
+	return e.guide(id, text, "", by)
+}
+
+// guide is Guide with the strategy of the guidance (core.Strategies; empty: none), named in the event.
+func (e *Engine) guide(id, text, strategy, by string) (core.Demand, error) {
 	text, err := core.CleanDecisionText(text, true)
 	if err != nil {
 		return core.Demand{}, err
@@ -45,6 +51,9 @@ func (e *Engine) Guide(id, text, by string) (core.Demand, error) {
 	if _, ok := e.active[id]; ok {
 		return d, errors.New("aguarde o encerramento da execução atual: pause a demanda e oriente quando ela parar")
 	}
+	if d.Status == core.GivenUp {
+		return d, ErrGivenUpReopen
+	}
 	if core.CycleLimitReached(d) {
 		return d, errors.New("a demanda parou por limite de ciclos ou impasse: use “Permitir mais ciclos”, que também recebe a orientação")
 	}
@@ -57,7 +66,16 @@ func (e *Engine) Guide(id, text, by string) (core.Demand, error) {
 	if err := e.Store.Put("demand", id, d); err != nil {
 		return d, err
 	}
-	return d, e.Store.Event(id, "guided", fmt.Sprintf("%s orientou e retomou a demanda na etapa de %s: %s", by, stageName(d.Stage), text))
+	return d, e.Store.Event(id, "guided", fmt.Sprintf("%s orientou e retomou a demanda na etapa de %s%s: %s", by, stageName(d.Stage), strategyClause(strategy), text))
+}
+
+// strategyClause names the strategy of a guidance in an event: " (estratégia: dividir em fases
+// menores)"; empty without one.
+func strategyClause(strategy string) string {
+	if name := core.StrategyNames[strategy]; name != "" {
+		return " (estratégia: " + name + ")"
+	}
+	return ""
 }
 
 var moveStages = map[string]core.Stage{core.MoveTesting: core.Testing, core.MoveReview: core.Review}
@@ -140,7 +158,20 @@ func (e *Engine) close(ctx context.Context, d *core.Demand, token string) error 
 	d.Status, d.Error = core.Closed, ""
 	os.RemoveAll(filepath.Join(e.Root, "progress", d.ID))
 	e.Store.Event(d.ID, "closed", message)
+	// Criteria accepted without verification go with the branch too (unverifiable.go).
+	e.humanCheck(d, closedWhere(*d))
 	return nil
+}
+
+// closedWhere names, for the human check, where a demand closed without a PR/MR left its work.
+func closedWhere(d core.Demand) string {
+	if d.Test != nil {
+		return fmt.Sprintf("Branch %s, commit %s, sem PR/MR", d.Test.Branch, short(d.CandidateSHA))
+	}
+	if d.CandidateSHA != "" && d.CandidateSHA != d.BaseSHA {
+		return fmt.Sprintf("Branch %s, commit %s, sem PR/MR", d.Branch, short(d.CandidateSHA))
+	}
+	return "Concluída sem PR/MR"
 }
 
 // refUsed reports whether a demand of the product, not cancelled, uses the ref.

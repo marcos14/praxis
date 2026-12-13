@@ -51,6 +51,49 @@ func TestUsageLimitIsReadFromTheHarnessesOwnWords(t *testing.T) {
 	}
 }
 
+// The pause lasts until the window that refused resets, never until the reset of a window that still
+// allows (production, 12/12: the five hours refused and came back at 13:00, the week was 34% used and
+// reset the next day at 12:00; three accounts paused until then). The texts keep the structure of the
+// real ones, with invented ids: the stream of Claude Code with its windows, the error with the
+// rate_limit_info of the window that refused, and the tail of the log cut in the middle of the JSON.
+func TestUsageLimitPausesUntilTheWindowThatRefused(t *testing.T) {
+	now := time.Unix(1797000000, 0)
+	hours, week := now.Add(3*time.Hour).Unix(), now.Add(23*time.Hour).Unix()
+	windows := fmt.Sprintf(`nifiedWindows":{"five_hour":{"utilization":1,"resetsAt":%d,"status":"rejected","surpassedThreshold":1},"seven_day":{"utilization":0.34,"resetsAt":%d,"status":"allowed"}}},"uuid":"00000000-0000-4000-8000-000000000001","session_id":"00000000-0000-4000-8000-000000000002"}`, hours, week)
+	assistant := `{"type":"assistant","message":{"content":[{"type":"text","text":"You've hit your 5-hour limit · resets 1pm (America/Sao_Paulo)"}]},"session_id":"00000000-0000-4000-8000-000000000002","uuid":"00000000-0000-4000-8000-000000000003",`
+	info := fmt.Sprintf(`"error":"rate_limit","request_id":"req_0000000000teste","is_api_error_message":true,"api_error_status":429,"api_error":"usage_limit_reached","api_error_params":{"rate_limit_info":{"status":"rejected","resetsAt":%d,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false}},"api_error_type":"rate_limit_error","api_error_origin":"first_party"}`, hours)
+	warning := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":%d,"rateLimitType":"seven_day","utilization":0.34,"isUsingOverage":false},"uuid":"00000000-0000-4000-8000-000000000004"}`, week)
+	tail := "container terminou com erro: exit status 1: "
+	cases := []struct {
+		name, text string
+		until      time.Time
+	}{
+		{"windows of the stream", tail + `{"type":"rate_limit_event","rate_limit_info":{"u` + windows + "\n" + assistant + info, now.Add(3*time.Hour + time.Minute)},
+		{"windows cut at the start", tail + windows + "\n" + assistant + info, now.Add(3*time.Hour + time.Minute)},
+		{"rate_limit_info alone", tail + info, now.Add(3*time.Hour + time.Minute)},
+		{"a warning of the week before the error", tail + warning + "\n" + assistant + info, now.Add(3*time.Hour + time.Minute)},
+		{"cut inside the five hours", tail + windows[strings.Index(windows, "ilization"):] + "\nYou've hit your 5-hour limit · resets 1pm", now.Add(3*time.Hour + time.Minute)},
+		{"only the week, allowed, survived the cut", tail + windows[strings.Index(windows, `}`)+2:] + "\nYou've hit your 5-hour limit · resets 1pm", now.Add(15 * time.Minute)},
+		{"the week allowed, the moment of the limit elsewhere", tail + warning + fmt.Sprintf("\nClaude AI usage limit reached|%d", hours), now.Add(3*time.Hour + time.Minute)},
+	}
+	for _, c := range cases {
+		limited, until := usageLimit(c.text, now)
+		if !limited || !until.Equal(c.until) {
+			t.Errorf("%s: got %v %s, want %s", c.name, limited, until, c.until)
+		}
+	}
+	// Without knowing which window refused, the nearest moment ahead, not the latest; one in the past
+	// does not count.
+	unknown := fmt.Sprintf(`Claude AI usage limit reached|%d {"type":"usage_limit_reached","message":"The usage limit has been reached","resets_at":%d} {"resets_at":%d}`, now.Add(-time.Hour).Unix(), week, hours)
+	if limited, until := usageLimit(unknown, now); !limited || !until.Equal(now.Add(3*time.Hour+time.Minute)) {
+		t.Errorf("unknown windows: %v %s", limited, until)
+	}
+	// A window that allows says nothing of a limit by itself.
+	if limited, _ := usageLimit(fmt.Sprintf(`"seven_day":{"utilization":0.34,"resetsAt":%d,"status":"allowed"}`, week), now); limited {
+		t.Error("an allowed window taken for a limit")
+	}
+}
+
 // The moment of return is bounded: a minute later than the provider says, at most a day ahead; in
 // the past, absent or out of reason, the usual 15 minutes.
 func TestResetMomentIsBoundedAndFallsBack(t *testing.T) {

@@ -43,7 +43,8 @@ func refConflict(ref string, other core.Demand) error {
 // guide records a human guidance and resumes a stopped demand (engine.Guide).
 func (s *Server) guide(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Text string `json:"text"`
+		Text     string `json:"text"`
+		Strategy string `json:"strategy"` // optional: core.Strategies; empty is other
 	}
 	if !decode(w, r, &in) {
 		return
@@ -52,13 +53,104 @@ func (s *Server) guide(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, err)
 		return
 	}
+	if _, err := core.CleanStrategy(in.Strategy, false); err != nil {
+		problem(w, 400, err)
+		return
+	}
 	a, done, ok := s.decisionActor(w, r, core.ActGuide)
 	if !ok {
 		return
 	}
-	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActGuide, Demand: r.PathValue("id"), Text: in.Text}, a)
+	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActGuide, Demand: r.PathValue("id"), Text: in.Text, Strategy: in.Strategy}, a)
 	if err == nil {
-		done(core.Decision(core.ActGuide, d.ID, 0, in.Text, nil))
+		act := core.Decision(core.ActGuide, d.ID, 0, in.Text, nil)
+		act.Strategy = in.Strategy
+		done(act)
+	}
+	decided(w, d, err)
+}
+
+// strategyChoices are the strategies of a guidance, each with its name and meaning, for the forms.
+func strategyChoices() []map[string]string {
+	out := []map[string]string{}
+	for _, s := range core.Strategies {
+		out = append(out, map[string]string{"id": s, "name": core.StrategyNames[s], "meaning": core.StrategyMeanings[s]})
+	}
+	return out
+}
+
+// templateFieldChoices are the fields of an authorization template, each with what it becomes.
+func templateFieldChoices() []map[string]string {
+	out := []map[string]string{}
+	for _, f := range core.TemplateFields {
+		out = append(out, map[string]string{"field": "{" + f + "}", "text": core.TemplateFieldNames[f]})
+	}
+	return out
+}
+
+// nextRoute moves the stopped authoring stage to the next rung of the route of the product and
+// resumes the demand, with an optional guidance (engine.NextRoute): POST /demands/{id}/next-route.
+func (s *Server) nextRoute(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Text     string `json:"text"`
+		Strategy string `json:"strategy"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if _, err := core.CleanDecisionText(in.Text, false); err != nil {
+		problem(w, 400, err)
+		return
+	}
+	if _, err := core.CleanStrategy(in.Strategy, false); err != nil {
+		problem(w, 400, err)
+		return
+	}
+	a, done, ok := s.decisionActor(w, r, core.ActNextRoute)
+	if !ok {
+		return
+	}
+	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActNextRoute, Demand: r.PathValue("id"), Text: in.Text, Strategy: in.Strategy}, a)
+	if err == nil {
+		act := core.Decision(core.ActNextRoute, d.ID, 0, in.Text, nil)
+		act.Strategy = in.Strategy
+		done(act)
+	}
+	decided(w, d, err)
+}
+
+// giveUp ends a stopped demand without conclusion, with the reason (engine.GiveUp): POST
+// /demands/{id}/give-up.
+func (s *Server) giveUp(w http.ResponseWriter, r *http.Request) {
+	s.exit(w, r, core.ActGiveUp, core.CleanGiveUpText)
+}
+
+// reopen puts a demand ended without conclusion back where it stopped, with a guidance (engine.Reopen):
+// POST /demands/{id}/reopen. Only a person.
+func (s *Server) reopen(w http.ResponseWriter, r *http.Request) {
+	s.exit(w, r, core.ActReopen, core.CleanReopenText)
+}
+
+// exit runs give_up or reopen, whose text is required, by the catalog (engine.Execute).
+func (s *Server) exit(w http.ResponseWriter, r *http.Request, action string, clean func(string) (string, error)) {
+	var in struct {
+		Text string `json:"text"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	text, err := clean(in.Text)
+	if err != nil {
+		problem(w, 400, err)
+		return
+	}
+	a, done, ok := s.decisionActor(w, r, action)
+	if !ok {
+		return
+	}
+	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: action, Demand: r.PathValue("id"), Text: text}, a)
+	if err == nil {
+		done(core.Decision(action, d.ID, 0, text, nil))
 	}
 	decided(w, d, err)
 }

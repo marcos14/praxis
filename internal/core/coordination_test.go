@@ -73,10 +73,11 @@ func TestValidateCoordination(t *testing.T) {
 		pending int
 	}{
 		{SitStageTimeout, CoordAction{Action: ActApplyLimits, DemandID: "d1"}, 0},
-		{SitCycleLimit, CoordAction{Action: ActMoreCycles, DemandID: "d1", N: 2, Text: "Foque no cálculo do vencimento."}, 0},
+		{SitCycleLimit, CoordAction{Action: ActMoreCycles, DemandID: "d1", N: 2, Text: "Foque no cálculo do vencimento.", Strategy: StrategyNarrowScope}, 0},
 		{SitPreexisting, CoordAction{Action: ActDecidePreexisting, DemandID: "d1", Choices: []string{"ignore", "resolve"}}, 2},
 		{SitAwaitingApproval, CoordAction{Action: ActNone, DemandID: "d1"}, 0},
-		{SitOther, CoordAction{Action: ActGuide, DemandID: "d1", Text: "Use a base de homologação."}, 0},
+		{SitOther, CoordAction{Action: ActGuide, DemandID: "d1", Text: "Use a base de homologação.", Strategy: StrategyIsolateTestData}, 0},
+		{SitOther, CoordAction{Action: ActNextRoute, DemandID: "d1"}, 0},
 	}
 	for _, c := range ok {
 		a := answer(c.sit, c.act)
@@ -103,7 +104,11 @@ func TestValidateCoordination(t *testing.T) {
 		{"human only recommends nothing", answer(SitAwaitingApproval, CoordAction{Action: ActApproveProposal, DemandID: "d1"}), SitAwaitingApproval, 0, ""},
 		{"cycles without text", answer(SitCycleLimit, CoordAction{Action: ActMoreCycles, DemandID: "d1", N: 1}), SitCycleLimit, 0, ""},
 		{"cycles out of range", answer(SitCycleLimit, CoordAction{Action: ActMoreCycles, DemandID: "d1", N: 4, Text: "x"}), SitCycleLimit, 0, ""},
-		{"guide without text", answer(SitOther, CoordAction{Action: ActGuide, DemandID: "d1"}), SitOther, 0, ""},
+		{"guide without text", answer(SitOther, CoordAction{Action: ActGuide, DemandID: "d1", Strategy: StrategyOther}), SitOther, 0, ""},
+		{"guide without strategy", answer(SitOther, CoordAction{Action: ActGuide, DemandID: "d1", Text: "x"}), SitOther, 0, "estratégia"},
+		{"cycles without strategy", answer(SitCycleLimit, CoordAction{Action: ActMoreCycles, DemandID: "d1", N: 1, Text: "x"}), SitCycleLimit, 0, "estratégia"},
+		{"strategy out of the list", answer(SitOther, CoordAction{Action: ActGuide, DemandID: "d1", Text: "x", Strategy: "retry_harder"}), SitOther, 0, "fora da lista"},
+		{"route where no authoring stage stops", answer(SitPreexisting, CoordAction{Action: ActNextRoute, DemandID: "d1"}), SitPreexisting, 0, ""},
 		{"choices count", answer(SitPreexisting, CoordAction{Action: ActDecidePreexisting, DemandID: "d1", Choices: []string{"ignore"}}), SitPreexisting, 2, ""},
 		{"choice value", answer(SitPreexisting, CoordAction{Action: ActDecidePreexisting, DemandID: "d1", Choices: []string{"skip"}}), SitPreexisting, 1, ""},
 		{"no diagnosis", func() *CoordinationAnswer {
@@ -179,5 +184,85 @@ func TestSettingsOfTheCoordinatorModes(t *testing.T) {
 	}
 	if pd, pday := zero.CoordinatorActionCeilings(); pd != 5 || pday != 50 || zero.Auto() {
 		t.Fatalf("default ceilings of the actions %d %d", pd, pday)
+	}
+}
+
+// The analysis of code the model commissions: its ceiling per hour (6 when not set, 0 to 60), the
+// answer of the agent checked and bounded, and the clause of the account that served the answer.
+func TestCodeAnalysis(t *testing.T) {
+	s := DefaultSettings
+	if s.CodePerHour() != DefaultCodePerHour || DefaultCodePerHour != 6 {
+		t.Fatal(s.CodePerHour())
+	}
+	for _, x := range []struct {
+		n  int
+		ok bool
+	}{{0, true}, {60, true}, {-1, false}, {61, false}} {
+		s := DefaultSettings
+		n := x.n
+		s.CoordinatorCodePerHour = &n
+		if err := s.Validate(); (err == nil) != x.ok || (err != nil && !strings.Contains(err.Error(), "análises de código por hora")) {
+			t.Fatalf("%+v: %v", x, err)
+		}
+		if x.ok && s.CodePerHour() != x.n {
+			t.Fatal(s.CodePerHour())
+		}
+	}
+	long := strings.Repeat("x", 3000)
+	a := &CodeAnswer{Answer: "  Na gravação do pedido.  ", Evidence: []string{"pedido.go:12 — soma", " ", long}, Confidence: "high"}
+	if err := ValidateCodeAnswer(a); err != nil || a.Answer != "Na gravação do pedido." || len(a.Evidence) != 2 || len([]rune(a.Evidence[1])) > maxCodeCite+1 {
+		t.Fatalf("%v %+v", err, a)
+	}
+	for _, bad := range []*CodeAnswer{nil, {Answer: " ", Confidence: "high"}, {Answer: "sim", Confidence: "talvez"}} {
+		if ValidateCodeAnswer(bad) == nil {
+			t.Fatalf("%+v", bad)
+		}
+	}
+	if ValidateCodeReport(Report{Verdict: "passed", Summary: "ok"}) == nil || ValidateCodeReport(Report{Verdict: "blocked"}) == nil || ValidateCodeReport(Report{Verdict: "blocked", Summary: "o código não foi montado"}) != nil ||
+		ValidateCodeReport(Report{Verdict: "failed", Summary: "x"}) == nil {
+		t.Fatal("report")
+	}
+	c := CoordinationDoc{RunID: "r2", Answer: &CoordinationAnswer{}, Code: []CodeAnalysis{{Status: CodeDone, ModelRunID: "r1", Agent: "Conta X"}, {Status: CodeFailed, ModelRunID: "r2", Agent: "Conta D"}}}
+	if CodeAnalysisText(c) != "" {
+		t.Fatal(CodeAnalysisText(c))
+	}
+	c.Code = append(c.Code, CodeAnalysis{Status: CodeDone, ModelRunID: "r2", Agent: "Conta C"})
+	if CodeAnalysisText(c) != "com análise de código por Conta C" {
+		t.Fatal(CodeAnalysisText(c))
+	}
+	if !(CodeAnalysis{Status: CodeWaiting}).Open() || !(CodeAnalysis{Status: CodeRunning}).Open() || (CodeAnalysis{Status: CodeCancelled}).Open() {
+		t.Fatal("open")
+	}
+}
+
+// The settings of the model of the coordinator: who answers (model when not set), the ceiling of the
+// spend per day (5 when not set, 0 to 1000), and the clause of an analysis by the model.
+func TestModelSettings(t *testing.T) {
+	s := DefaultSettings
+	if s.Answerer() != AnswerByModel || s.ModelDailyCost() != DefaultModelDailyCost || s.CoordinatorModelActs || s.Validate() != nil {
+		t.Fatalf("%+v", s)
+	}
+	for _, x := range []struct {
+		answerer string
+		cost     float64
+		ok       bool
+	}{{"", 0, true}, {"agents", 1000, true}, {"model", 0.5, true}, {"modelo", 5, false}, {"", -0.01, false}, {"", 1000.01, false}} {
+		s := DefaultSettings
+		cost := x.cost
+		s.CoordinatorAnswerer, s.CoordinatorModelDailyCost = x.answerer, &cost
+		if err := s.Validate(); (err == nil) != x.ok {
+			t.Fatalf("%+v: %v", x, err)
+		}
+	}
+	zero := 0.0
+	s.CoordinatorAnswerer, s.CoordinatorModelDailyCost = AnswerByAgents, &zero
+	if s.Answerer() != AnswerByAgents || s.ModelDailyCost() != 0 {
+		t.Fatalf("%+v", s)
+	}
+	if got := ModelRunText(&CoordModelRun{Model: "z-ai/glm-5.3", MS: 4400}); got != "Analisado pelo modelo z-ai/glm-5.3 em 4 s" {
+		t.Fatal(got)
+	}
+	if ModelRunText(nil) != "" || ModelRunText(&CoordModelRun{Model: "m", MS: 10}) != "Analisado pelo modelo m em 1 s" {
+		t.Fatal("clause")
 	}
 }

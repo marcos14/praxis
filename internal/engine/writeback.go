@@ -117,6 +117,21 @@ func (e *Engine) writeBack(parent context.Context) {
 				e.refineCard(ctx, d.ID, *p)
 			}
 		}
+		// The human check of a demand delivered with criteria accepted without verification
+		// (unverifiable.go), while the write back of the product is on.
+		if c := d.CardCheck; c.Pending() && c.Due(now) && d.Status != "cancelled" {
+			if p := writer(d.ProductID); p != nil {
+				e.checkCard(ctx, d.ID, "", *p)
+			}
+		}
+		// The same write carries the give-up of the demand and its reopening (giveup.go), in order.
+		for _, c := range d.CardNotes {
+			if c.Pending() && c.Due(now) && d.Status != "cancelled" {
+				if p := writer(d.ProductID); p != nil {
+					e.checkCard(ctx, d.ID, c.ID, *p)
+				}
+			}
+		}
 	}
 }
 

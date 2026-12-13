@@ -109,6 +109,35 @@ type ChatMessage struct {
 	CreatedAt  string   `json:"created_at"`
 	StartedAt  string   `json:"started_at,omitempty"`
 	FinishedAt string   `json:"finished_at,omitempty"`
+	// The turn answered by the model (engine/chatmodel.go): Answerer says who answered (ChatByModel or
+	// ChatByAgent; empty in the turns before it existed: an agent); ToAgent, why the model did not answer
+	// this turn, which then goes to an account with the role chat; Ran, the actions the conversation ran
+	// in the name of the person (executar_acao), each recorded as soon as it ran; Code, the analysis of
+	// code it commissioned; ModelRun, what the model used.
+	Answerer string         `json:"answerer,omitempty"`
+	ToAgent  string         `json:"to_agent,omitempty"`
+	Ran      []ChatRan      `json:"ran,omitempty"`
+	Code     []CodeAnalysis `json:"code,omitempty"`
+	ModelRun *CoordModelRun `json:"model_run,omitempty"`
+}
+
+// Who answered a turn (ChatMessage.Answerer).
+const (
+	ChatByModel = "model"
+	ChatByAgent = "agent"
+)
+
+// ChatRan is an action the conversation ran in the name of the person who asked, in a turn answered
+// by the model (engine/chatmodel.go, executar_acao): what, on which demand, by whom ("Ana, pela
+// conversa"), when, and the result in words.
+type ChatRan struct {
+	Action    string `json:"action"`
+	DemandID  string `json:"demand_id"`
+	DemandRef string `json:"demand_ref,omitempty"`
+	Label     string `json:"label"`
+	By        string `json:"by"`
+	At        string `json:"at"`
+	Result    string `json:"result"`
 }
 
 // Limits of the chat: what is longer is refused, never cut.
@@ -179,6 +208,38 @@ func ValidateChat(a *ChatAnswer, readable func(demandID string) bool, pending fu
 	return dropped, nil
 }
 
+// chatUnavailable are the actions of the catalog, out of the decisions of a person only, that the
+// conversation never offers: the proof is of phase 2; including a source needs a product the schema
+// does not carry; the criteria the platform cannot verify are decided on the page of the demand, item
+// by item; giving up and asking a person are exits of the coordination of a stop (giveup.go); the
+// change of route is decided on the page of the demand, which shows the rung it goes to.
+var chatUnavailable = []string{ActProvePreexisting, ActIncludeSource, ActDecideUnverifiable, ActGiveUp, ActAskPerson, ActNextRoute}
+
+// ChatOffers reports whether the conversation may offer action: an action of the catalog of the class
+// safe or judgment that is not in chatUnavailable. The model of the conversation runs or suggests only
+// these (engine/chatmodel.go), exactly the buttons an answer of an agent may carry.
+func ChatOffers(action string) bool {
+	_, ok := ActionPerm[action]
+	return ok && RiskOf(action) != RiskHuman && !Contains(chatUnavailable, action)
+}
+
+// ChatActions are the actions ChatOffers allows, in a fixed order.
+func ChatActions() []string {
+	out := []string{}
+	for _, a := range []string{ActResume, ActApplyLimits, ActRefreshSources, ActPause, ActGuide, ActMoreCycles, ActDecidePreexisting} {
+		if ChatOffers(a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// ChatActionProblem checks one action as the conversation would offer it and normalizes its
+// parameters (chatAction); the reason it may not be offered, or empty.
+func ChatActionProblem(act *CoordAction, readable func(string) bool, pending func(string) int) string {
+	return chatAction(act, readable, pending)
+}
+
 // chatAction checks one action of an answer and normalizes its parameters as ValidateCoordination
 // does; the reason it is dropped, or empty.
 func chatAction(act *CoordAction, readable func(string) bool, pending func(string) int) string {
@@ -192,9 +253,16 @@ func chatAction(act *CoordAction, readable func(string) bool, pending func(strin
 	if RiskOf(act.Action) == RiskHuman {
 		return "decisão só de uma pessoa"
 	}
-	if act.Action == ActProvePreexisting || act.Action == ActIncludeSource {
-		// The proof is of phase 2; including a source needs a product the schema does not carry.
+	if !ChatOffers(act.Action) {
 		return "indisponível pela conversa"
+	}
+	strategy, err := CleanStrategy(act.Strategy, false)
+	if err != nil {
+		return err.Error()
+	}
+	act.Strategy = ""
+	if act.Action == ActGuide || act.Action == ActMoreCycles {
+		act.Strategy = strategy
 	}
 	if act.DemandID == "" || readable == nil || !readable(act.DemandID) {
 		return "demanda fora do contexto da conversa"
@@ -287,6 +355,8 @@ func ChatSuggestions(d *Demand, sit Situation) []string {
 		return []string{"Por que esta demanda está parada?", "O que o testador reprovou?", "É o mesmo bloqueio de antes?"}
 	case SitPreexisting:
 		return []string{"Por que esta demanda está parada?", "Esses problemas acontecem sem a demanda?", "É o mesmo bloqueio de antes?"}
+	case SitUnverifiable:
+		return []string{"O que falta para verificar estes critérios?", "O que a etapa conseguiu comprovar?", "Há outro caminho para comprovar?"}
 	case SitAwaitingApproval:
 		return []string{"O que a proposta muda?", "Algum critério de aceite parece incompleto?", "Quais rotinas a proposta afeta?"}
 	case SitRuleBlocked:

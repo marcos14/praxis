@@ -247,7 +247,7 @@ func TestMoreCyclesUnderItsConditions(t *testing.T) {
 			if _, err := s.e.SavePolicy(core.Policy{Situation: core.SitCycleLimit, Action: core.ActMoreCycles, Mode: core.PolicyAlways, Scope: core.PolicyScope{ProductIDs: []string{s.d.ProductID}}}, "Ana", "ana", ""); err != nil {
 				t.Fatal(err)
 			}
-			s.run.answer = recommend(core.SitCycleLimit, core.CoordAction{Action: core.ActMoreCycles, N: c.n, Text: "Corrija só o arredondamento do desconto."})
+			s.run.answer = recommend(core.SitCycleLimit, core.CoordAction{Action: core.ActMoreCycles, N: c.n, Text: "Corrija só o arredondamento do desconto.", Strategy: core.StrategyNarrowScope})
 			d := load(t, s.e, s.d.ID)
 			d.Status, d.CycleLimit, d.Iteration, d.Product.MaxIterations = "failed", true, c.iteration, c.iteration
 			d.Error = "Limite de ciclos atingido. regressão no desconto"
@@ -430,8 +430,9 @@ func TestChangedStopDoesNotAct(t *testing.T) {
 	}
 }
 
-// The same situation 3 times on the same commit: the coordinator stops acting by itself on the
-// card and marks a problem of the platform. The ceiling per demand of the installation too.
+// The same cause 3 times in the demand, on any commit (the stop of the fixture is the first): the
+// coordinator stops acting by itself on the card and marks a problem of the platform. The ceiling per
+// demand of the installation too.
 func TestRepeatedSituationAndCeilingPerDemandStopTheCoordinator(t *testing.T) {
 	t.Run("loop", func(t *testing.T) {
 		s, _ := autoFixture(t, func(p *core.Policy) { p.Action, p.Conditions = core.ActResume, core.PolicyConditions{MaxPerDemand: 10} })
@@ -447,15 +448,15 @@ func TestRepeatedSituationAndCeilingPerDemandStopTheCoordinator(t *testing.T) {
 			}
 			tick(s.e)
 			got := load(t, s.e, d.ID)
-			if acted := i < 2; acted != (got.Status == "queued") {
-				t.Fatalf("stop %d: %s", i+1, got.Status)
+			if acted := i < 1; acted != (got.Status == "queued") {
+				t.Fatalf("stop %d: %s", i+2, got.Status)
 			}
 		}
 		c := coordinations(t, s.e, d.ID)[0]
-		if !c.Loop {
+		if !c.Loop || c.Occurrence != 4 {
 			t.Fatalf("%+v", c)
 		}
-		if events := allEvents(t, s.e); !strings.Contains(events, "coordination_loop A mesma situação se repetiu 3 vezes") || !strings.Contains(events, "a mesma situação se repetiu 3 vezes no mesmo commit") {
+		if events := allEvents(t, s.e); !strings.Contains(events, "coordination_loop A mesma causa (tempo da etapa esgotado (Desenvolvimento)) parou esta demanda pela 3ª vez") || !strings.Contains(events, "Sem recomendação: esta é a 3ª parada por esta causa") || strings.Contains(events, "a mesma causa parou esta demanda 3 vezes") {
 			t.Fatal(events)
 		}
 	})
@@ -468,7 +469,8 @@ func TestRepeatedSituationAndCeilingPerDemandStopTheCoordinator(t *testing.T) {
 		if d.Status != "queued" {
 			t.Fatal(d.Status)
 		}
-		stop(t, s.e, &d, "limite de tempo da etapa esgotado (9 min)")
+		// Another cause (the stage of testing): the ladder has nothing to refuse, the ceiling holds.
+		stopAt(t, s.e, &d, core.Testing, "c2", "limite de tempo da etapa esgotado (9 min)")
 		tick(s.e)
 		if got := load(t, s.e, d.ID); got.Status != "failed" {
 			t.Fatal(got.Status)
@@ -489,7 +491,7 @@ func TestGuideOnlyWithAnIdenticalTemplate(t *testing.T) {
 			s, _ := autoFixture(t, func(p *core.Policy) {
 				p.Action, p.Conditions = core.ActGuide, core.PolicyConditions{Templates: []string{"Use a base de homologação."}}
 			})
-			s.run.answer = recommend(core.SitStageTimeout, core.CoordAction{Action: core.ActGuide, Text: c.text})
+			s.run.answer = recommend(core.SitStageTimeout, core.CoordAction{Action: core.ActGuide, Text: c.text, Strategy: core.StrategyOther})
 			tick(s.e)
 			d := load(t, s.e, s.d.ID)
 			if c.acted != (d.Status == "queued") {

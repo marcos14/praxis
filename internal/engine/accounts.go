@@ -53,6 +53,7 @@ var usageTexts = []string{
 	"you’ve hit your limit",
 	"you've hit your usage limit", // Codex
 	"you’ve hit your usage limit",
+	"hit your 5-hour limit",    // Claude Code ("You've hit your 5-hour limit · resets 6:30pm")
 	"rate limit", "rate_limit", // both, and the API ("rate_limit_error")
 	"quota",                // the API ("insufficient_quota", "quota exceeded")
 	"hour limit reached",   // Claude Code ("5-hour limit reached ∙ resets 9pm")
@@ -60,10 +61,17 @@ var usageTexts = []string{
 }
 
 var (
-	// A window of the subscription fully used: "five_hour":{"utilization":1,"resetsAt":<epoch>}.
-	usageWindow = regexp.MustCompile(`"(?:five_hour|seven_day[a-z_]*)"\s*:\s*\{([^{}]*)\}`)
-	usageFull   = regexp.MustCompile(`"utilization"\s*:\s*1(?:\.0+)?\s*(?:,|$)`)
+	// A flat object of the stream that may name a window of the subscription and when it resets:
+	// "five_hour":{"utilization":1,"resetsAt":<epoch>,"status":"rejected"}, or the
+	// "rate_limit_info":{"status":"rejected","resetsAt":<epoch>,"rateLimitType":"five_hour"} of an
+	// error. Its status and use tell a window that refused from one that still allows.
+	usageObject = regexp.MustCompile(`\{([^{}]*)\}`)
+	usageStatus = regexp.MustCompile(`"status"\s*:\s*"([a-z_]+)"`)
+	usageUse    = regexp.MustCompile(`"utilization"\s*:\s*([0-9]+(?:\.[0-9]+)?)`)
 	resetsAt    = regexp.MustCompile(`"(?:resetsAt|resets_at)"\s*:\s*"?(\d{9,14})`)
+	resetsKey   = regexp.MustCompile(`"(?:resetsAt|resets_at)"\s*:`)
+	// The name of a window right before its object: "five_hour":{ or "seven_day_opus":{.
+	usageName = regexp.MustCompile(`"(?:five_hour|seven_day[a-z_]*)"\s*:\s*$`)
 	// "Claude AI usage limit reached|1797024600"
 	resetsPipe = regexp.MustCompile(`limit reached\|(\d{9,14})`)
 	// Codex: "try again in 2 days 3 hours 37 minutes"
@@ -74,44 +82,98 @@ var (
 )
 
 // usageLimit reports whether the error of a harness says the account has no use left and until when
-// the account pauses.
+// the account pauses: until the window that refused resets. The reset of a window that still allows
+// never counts: the five hours refuse while the week, in the same text, still allows and resets a
+// day later. Without a window that refused with its moment (a tail cut in the middle of the stream,
+// a moment in another form), the nearest moment ahead among the others.
 func usageLimit(text string, now time.Time) (bool, time.Time) {
 	lower := strings.ToLower(text)
-	resets := []time.Time{}
-	full := false
-	for _, m := range usageWindow.FindAllStringSubmatch(text, -1) {
-		if usageFull.MatchString(m[1]) {
-			full = true
-			if r := resetsAt.FindStringSubmatch(m[1]); r != nil {
-				resets = append(resets, epoch(r[1]))
-			}
-		}
-	}
-	found := full || status429.MatchString(lower)
+	refused, resets, allowed := usageWindows(text)
+	found := refused || status429.MatchString(lower)
 	for _, t := range usageTexts {
 		found = found || strings.Contains(lower, t)
 	}
 	if !found {
 		return false, time.Time{}
 	}
-	if len(resets) == 0 {
-		for _, m := range append(resetsPipe.FindAllStringSubmatch(lower, -1), resetsAt.FindAllStringSubmatch(text, -1)...) {
-			resets = append(resets, epoch(m[1]))
-		}
-	}
-	if len(resets) == 0 {
-		if m := tryAgain.FindStringSubmatch(lower); m != nil {
-			resets = append(resets, now.Add(tryAgainIn(m[1])))
-		}
-	}
-	// The account comes back when every full window reset: the latest moment.
+	// The account comes back when every window that refused reset: the latest of them.
 	var back time.Time
 	for _, t := range resets {
 		if t.After(back) {
 			back = t
 		}
 	}
+	if len(resets) > 0 {
+		return true, usageUntil(back, now)
+	}
+	others := []time.Time{}
+	for _, m := range append(resetsPipe.FindAllStringSubmatch(lower, -1), resetsAt.FindAllStringSubmatch(text, -1)...) {
+		if t := epoch(m[1]); !t.IsZero() && !allowed[t.Unix()] {
+			others = append(others, t)
+		}
+	}
+	if len(others) == 0 {
+		if m := tryAgain.FindStringSubmatch(lower); m != nil {
+			others = append(others, now.Add(tryAgainIn(m[1])))
+		}
+	}
+	for _, t := range others {
+		if t.After(now) && (back.IsZero() || t.Before(back)) {
+			back = t
+		}
+	}
 	return true, usageUntil(back, now)
+}
+
+// usageWindows reads the windows of the subscription the text names: whether one refused, the
+// moments the ones that refused reset, and the moments of the ones that still allow (unix seconds),
+// which never count. A window refused when its status is "rejected" or its use is full; it allows
+// when its status is "allowed..." or its use is below full. An object is a window when the name of
+// one comes before it or it carries a moment of reset; a tail cut in the middle of an object begins
+// with the end of it, which is read as one too.
+func usageWindows(text string) (refused bool, resets []time.Time, allowed map[int64]bool) {
+	allowed = map[int64]bool{}
+	type part struct {
+		body  string
+		named bool
+	}
+	parts := []part{}
+	if end := strings.IndexByte(text, '}'); end >= 0 && !strings.Contains(text[:end], "{") {
+		parts = append(parts, part{body: text[:end]})
+	}
+	for _, m := range usageObject.FindAllStringSubmatchIndex(text, -1) {
+		parts = append(parts, part{body: text[m[2]:m[3]], named: usageName.MatchString(text[max(0, m[0]-40):m[0]])})
+	}
+	for _, p := range parts {
+		if !p.named && !resetsKey.MatchString(p.body) {
+			continue
+		}
+		status := ""
+		if s := usageStatus.FindStringSubmatch(p.body); s != nil {
+			status = s[1]
+		}
+		use, measured := 0.0, false
+		if u := usageUse.FindStringSubmatch(p.body); u != nil {
+			use, _ = strconv.ParseFloat(u[1], 64)
+			measured = true
+		}
+		var reset time.Time
+		if r := resetsAt.FindStringSubmatch(p.body); r != nil {
+			reset = epoch(r[1])
+		}
+		switch {
+		case status == "rejected" || (measured && use >= 1):
+			refused = true
+			if !reset.IsZero() {
+				resets = append(resets, reset)
+			}
+		case strings.HasPrefix(status, "allowed") || measured:
+			if !reset.IsZero() {
+				allowed[reset.Unix()] = true
+			}
+		}
+	}
+	return refused, resets, allowed
 }
 
 // epoch reads seconds since 1970; a value in milliseconds is out of reason and reads as zero.
@@ -407,8 +469,17 @@ func (e *Engine) ReactivateAgent(id, by string) (core.Agent, error) {
 	})
 	if err == nil {
 		e.Store.Event("", "agent_reactivated", fmt.Sprintf("%s · %s: conta reativada sem testar a credencial; voltou ao sorteio.", by, a.Name))
+		e.AgentSaved(a, by)
 	}
 	return a, err
+}
+
+// AgentSaved makes an account with the role coordination that is usable again (saved enabled, renewed,
+// reactivated) a derived event (reevaluate.go): the stops that waited for an account are looked at now.
+func (e *Engine) AgentSaved(a core.Agent, by string) {
+	if a.Enabled && a.CredentialID != "" && a.Quarantine == nil && core.Contains(stagesOf(a.Roles), string(core.Coordination)) {
+		e.AccountBack(fmt.Sprintf("%s deixou a conta %s disponível para a coordenação.", by, a.Name), by)
+	}
 }
 
 // ErrNotQuarantined refuses to reactivate an account that is in the draw.

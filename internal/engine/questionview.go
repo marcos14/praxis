@@ -59,6 +59,35 @@ type QuestionView struct {
 	Answer    string      `json:"answer,omitempty"`
 	CreatedAt string      `json:"created_at"`
 	ClosedAt  string      `json:"closed_at,omitempty"`
+	// Ask is the question of the coordinator to a person (ask_person), shown first; CanReply: the
+	// viewer may answer it in words (AnswerPerson). NoOwner says the product has no responsible person.
+	Ask      *AskView `json:"ask,omitempty"`
+	CanReply bool     `json:"can_reply,omitempty"`
+	NoOwner  string   `json:"no_owner,omitempty"`
+}
+
+// AskView is the question of the coordinator to a person as the panel shows it, with its answer.
+type AskView struct {
+	Text    string `json:"text"`
+	By      string `json:"by"`
+	At      string `json:"at"`
+	Reply   string `json:"reply,omitempty"`
+	Replied string `json:"replied,omitempty"` // "Respondida por Ana às 14:07."
+	// Waiting says how many other demands of the same recurring cause wait for this answer
+	// (recurringask.go); empty when none.
+	Waiting string `json:"waiting,omitempty"`
+}
+
+// askView is the question of the coordinator of q for the panel (nil without one).
+func askView(q core.QuestionDoc) *AskView {
+	if q.Ask == nil {
+		return nil
+	}
+	a := &AskView{Text: q.Ask.Text, By: q.Ask.By, At: q.Ask.At, Reply: q.Ask.Reply}
+	if q.Ask.Reply != "" {
+		a.Replied = fmt.Sprintf("Respondida por %s às %s.", q.Ask.RepliedBy, clockOf(parseStamp(q.Ask.RepliedAt), questionClock()))
+	}
+	return a
 }
 
 // QuestionView writes q for the viewer at now.
@@ -80,8 +109,15 @@ func (e *Engine) QuestionView(q core.QuestionDoc, v Viewer, now time.Time) Quest
 	out.Mine = open && perm && q.Reached(v.UserID)
 	out.CanAnswer = open && perm && (v.can(core.PermCoordinator) || e.InProduct(q, v.UserID))
 	out.Ladder = e.ladderRows(q, d, p, now)
+	if out.Ask = askView(q); out.Ask != nil {
+		out.Ask.Waiting = e.RecurringWaitingText(q)
+		out.CanReply = open && q.Ask.Reply == "" && (v.can(core.PermCoordinator) || e.InProduct(q, v.UserID) || q.Reached(v.UserID))
+	}
+	if q.NoOwner {
+		out.NoOwner = noOwnerLine
+	}
 	if q.Status == core.QuestionAnswered {
-		way := map[string]string{core.ViaNotification: ", pela notificação", core.ViaChat: ", pelo chat"}[q.AnsweredVia]
+		way := map[string]string{core.ViaNotification: ", pela notificação", core.ViaChat: ", pelo chat", core.ViaMCP: ", por MCP"}[q.AnsweredVia]
 		out.Answer = fmt.Sprintf("Respondida por %s às %s%s.", q.AnsweredBy, core.InZone(parseStamp(q.AnsweredAt)).Format("15:04"), way)
 	}
 	return out
@@ -168,7 +204,7 @@ func (e *Engine) ladderRows(q core.QuestionDoc, d core.Demand, p core.Product, n
 	switch q.Status {
 	case core.QuestionAnswered:
 		at := parseStamp(q.AnsweredAt)
-		way := map[string]string{core.ViaNotification: " pela notificação", core.ViaChat: " pelo chat"}[q.AnsweredVia]
+		way := map[string]string{core.ViaNotification: " pela notificação", core.ViaChat: " pelo chat", core.ViaMCP: " por MCP"}[q.AnsweredVia]
 		text := fmt.Sprintf("Respondeu%s, %s depois.", way, core.Elapsed(time.Duration(q.AnswerSeconds)*time.Second))
 		if !q.AnsweredInLadder {
 			text = fmt.Sprintf("Respondeu%s no lugar de quem foi chamado, %s depois.", way, core.Elapsed(time.Duration(q.AnswerSeconds)*time.Second))
@@ -259,6 +295,10 @@ type Turn struct {
 	Mine      bool   `json:"mine"`
 	CanAnswer bool   `json:"can_answer"`
 	NextAt    string `json:"next_at,omitempty"`
+	// Ask is the question of the coordinator to a person, shown first on the card and in Sua vez.
+	Ask string `json:"ask,omitempty"`
+	// AskWaiting says how many other demands of the same recurring cause wait for its answer.
+	AskWaiting string `json:"ask_waiting,omitempty"`
 }
 
 // TurnOf is the question q for the viewer at now; ok is false when the ladder reached nobody (the
@@ -270,6 +310,10 @@ func (e *Engine) TurnOf(q core.QuestionDoc, v Viewer, now time.Time) (Turn, bool
 	holder := q.Holder()
 	perm := v.can(core.QuestionPerm(q.Situation))
 	t := Turn{ID: q.ID, With: holder.Name, Since: holder.At, NextAt: q.NextAt}
+	if q.Ask != nil && q.Ask.Reply == "" {
+		t.Ask = q.Ask.Text
+		t.AskWaiting = e.RecurringWaitingText(q)
+	}
 	t.Phrase = WithPhrase(t.With, parseStamp(t.Since), now)
 	t.Mine = perm && q.Reached(v.UserID)
 	t.CanAnswer = perm && (v.can(core.PermCoordinator) || e.InProduct(q, v.UserID))

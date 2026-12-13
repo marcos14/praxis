@@ -149,7 +149,12 @@ func firstLine(command string) string {
 // body is the text of the pull request; max > 0 shortens it to what the provider accepts,
 // always keeping the closing notice.
 func body(d core.Demand, runs []core.Run, max int) string {
-	b := d.Description + "\n\nCritérios de aceite:\n" + d.Acceptance + "\n\nValidação independente\n\nCommit validado: " + d.CandidateSHA + "\nDestino verificado: " + d.TargetSHA + "\nDemanda: " + d.ID + "\n"
+	b := ""
+	// The criteria accepted without verification come first: a cut never takes them out.
+	if s := core.HumanCheckSection(d); s != "" {
+		b = s + "\n"
+	}
+	b += d.Description + "\n\nCritérios de aceite:\n" + d.Acceptance + "\n\nValidação independente\n\nCommit validado: " + d.CandidateSHA + "\nDestino verificado: " + d.TargetSHA + "\nDemanda: " + d.ID + "\n"
 	for _, r := range runs {
 		if r.Status == "passed" && r.OutputSHA == d.CandidateSHA && (r.Stage == core.Testing || r.Stage == core.Review) {
 			b += "\n- " + string(r.Stage) + " · " + r.Harness + " · agente " + r.AgentID
@@ -362,6 +367,27 @@ func ruleSection(d core.Demand, runs []core.Run) string {
 	}
 	return b
 }
+
+// prTitle is the title of the pull request: the one of the demand, marked when a criterion was
+// accepted without verification (core.HumanCheck).
+func prTitle(d core.Demand) string {
+	if core.HumanCheck(d) {
+		return core.HumanCheckTitle + d.Title
+	}
+	return d.Title
+}
+
+// draftRefused reports a GitHub refusal of a draft pull request (a repository whose plan has none):
+// the pull request is then opened as a normal one, with the mark in the title.
+func draftRefused(err error) bool {
+	var a *apiError
+	return errors.As(err, &a) && a.status == http.StatusUnprocessableEntity && strings.Contains(strings.ToLower(a.message), "draft")
+}
+
+// Open opens the pull request of a demand (or finds the one already open for its branch). A demand
+// with a criterion accepted without verification opens it as a draft where the provider has one
+// (GitHub draft, Azure DevOps isDraft, GitLab "Draft:" in the title) and always with the mark in
+// the title and the section "Não verificado pela plataforma" at the top of the text.
 func (c *Client) Open(ctx context.Context, d core.Demand, runs []core.Run, token string) (string, error) {
 	if token == "" {
 		return "", errors.New("credencial Git/PR não cadastrada no produto")
@@ -396,11 +422,17 @@ func (c *Client) Open(ctx context.Context, d core.Demand, runs []core.Run, token
 		if len(existing) > 0 {
 			return existing[0].URL, nil
 		}
-		payload = map[string]any{"title": d.Title, "body": body(d, runs, 0), "head": d.Branch, "base": p.TargetBranch, "draft": false}
+		draft := core.HumanCheck(d)
+		payload := map[string]any{"title": prTitle(d), "body": body(d, runs, 0), "head": d.Branch, "base": p.TargetBranch, "draft": draft}
 		var result struct {
 			URL string `json:"html_url"`
 		}
-		if err := c.request(ctx, "POST", endpoint, p.Provider, token, payload, &result); err != nil {
+		err := c.request(ctx, "POST", endpoint, p.Provider, token, payload, &result)
+		if err != nil && draft && draftRefused(err) {
+			payload["draft"] = false
+			err = c.request(ctx, "POST", endpoint, p.Provider, token, payload, &result)
+		}
+		if err != nil {
 			return "", err
 		}
 		if result.URL == "" {
@@ -425,7 +457,12 @@ func (c *Client) Open(ctx context.Context, d core.Demand, runs []core.Run, token
 		if len(existing) > 0 {
 			return existing[0].URL, nil
 		}
-		payload = map[string]any{"title": d.Title, "description": body(d, runs, 0), "source_branch": d.Branch, "target_branch": p.TargetBranch, "remove_source_branch": true}
+		title := prTitle(d)
+		if core.HumanCheck(d) {
+			// GitLab marks a merge request as a draft by the prefix of its title.
+			title = "Draft: " + title
+		}
+		payload = map[string]any{"title": title, "description": body(d, runs, 0), "source_branch": d.Branch, "target_branch": p.TargetBranch, "remove_source_branch": true}
 		var result struct {
 			URL string `json:"web_url"`
 		}
@@ -469,7 +506,7 @@ func (c *Client) Open(ctx context.Context, d core.Demand, runs []core.Run, token
 		if len(existing.Value) > 0 {
 			return web(existing.Value[0]), nil
 		}
-		payload = map[string]any{"title": d.Title, "description": body(d, runs, azureDescription), "sourceRefName": "refs/heads/" + d.Branch, "targetRefName": "refs/heads/" + p.TargetBranch, "isDraft": false}
+		payload = map[string]any{"title": prTitle(d), "description": body(d, runs, azureDescription), "sourceRefName": "refs/heads/" + d.Branch, "targetRefName": "refs/heads/" + p.TargetBranch, "isDraft": core.HumanCheck(d)}
 		var result PR
 		if err := c.request(ctx, "POST", endpoint+"?api-version=7.1", p.Provider, token, payload, &result); err != nil {
 			return "", err

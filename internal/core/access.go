@@ -43,7 +43,7 @@ var Permissions = []Permission{
 	{PermDemandsOperate, "Conduzir demandas", "Pausa, retoma, cancela e prioriza demandas, concede ciclos e aplica limites; lê o quadro da triagem e pede nova triagem de um card."},
 	{PermDemandsDecide, "Decidir demandas", "Aprova ou devolve propostas, aceita ou converte mudanças de regra de negócio, e aprova ou rejeita cards da triagem."},
 	{PermScreen, "Assistir à tela", "Assiste à tela das VMs e do navegador dos testes em andamento."},
-	{PermSettings, "Limites de execução", "Altera quantas demandas e VMs rodam ao mesmo tempo e a reserva de recursos do servidor."},
+	{PermSettings, "Limites de execução", "Altera quantas demandas e VMs rodam ao mesmo tempo e a reserva de recursos do servidor, e põe o controlador em dreno para uma implantação."},
 	{PermCoordinator, "Coordenador", "Liga e desliga o coordenador, define os tetos dele e vê as recomendações, a concordância e os problemas da plataforma."},
 	{PermChat, "Conversa com o Praxis", "Pergunta ao Praxis sobre uma demanda ou o quadro; as ações sugeridas na conversa pedem a permissão de cada uma."},
 	{PermCoresponsible, "Corresponsável de produto", "Torna-se corresponsável por um produto e passa a ser chamado nas perguntas dele depois do responsável e do substituto."},

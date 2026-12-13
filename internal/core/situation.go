@@ -27,6 +27,7 @@ const (
 	SitCheckTimeout     Situation = "check_timeout"      // time limit of a check
 	SitCycleLimit       Situation = "cycle_limit"        // cycle limit or impasse
 	SitPreexisting      Situation = "preexisting"        // preexisting_pending
+	SitUnverifiable     Situation = "unverifiable"       // unverifiable_pending
 	SitReportRejected   Situation = "report_rejected"    // report invalid or refused
 	SitNotProven        Situation = "not_proven"         // the agent did not prove the delivery
 	SitTargetConflict   Situation = "target_conflict"    // conflict with the target branch
@@ -62,6 +63,22 @@ const (
 	ActSkipLink        = "skip_link"
 )
 
+// ActDecideUnverifiable decides the criteria a stage cannot verify here (unverifiable.go).
+const ActDecideUnverifiable = "decide_unverifiable"
+
+// The two exits of a stop that no action of its situation solves (giveup.go;
+// docs/COORDENADOR-ATIVO.md 3.6 and 3.7): ask one objective question to a person, and give the demand
+// up with a report. Reopening a demand given up is a decision of a person only.
+const (
+	ActAskPerson = "ask_person"
+	ActGiveUp    = "give_up"
+	ActReopen    = "reopen"
+)
+
+// ActNextRoute moves the stopped authoring stage to the next rung of the escalation route of the
+// product (another harness and model; ladder.go) and resumes the demand, with an optional guidance.
+const ActNextRoute = "next_route"
+
 // Risk classes (docs/COORDENADOR.md 4.1).
 const (
 	RiskSafe     = "safe"
@@ -74,6 +91,7 @@ const (
 var ActionRisk = map[string]string{
 	ActApplyLimits: RiskSafe, ActResume: RiskSafe, ActRefreshSources: RiskSafe, ActPause: RiskSafe,
 	ActDecidePreexisting: RiskJudgment, ActMoreCycles: RiskJudgment, ActGuide: RiskJudgment, ActProvePreexisting: RiskJudgment, ActIncludeSource: RiskJudgment,
+	ActDecideUnverifiable: RiskJudgment, ActAskPerson: RiskSafe, ActGiveUp: RiskJudgment, ActNextRoute: RiskSafe,
 }
 
 // RiskOf is the class of an action; none and the decisions of a person are human.
@@ -92,6 +110,12 @@ var ActionPerm = map[string]string{
 	ActGuide: PermDemandsDecide, ActDecidePreexisting: PermDemandsDecide, ActMove: PermDemandsDecide,
 	ActApproveProposal: PermDemandsDecide, ActReturnProposal: PermDemandsDecide, ActAcceptRule: PermDemandsDecide,
 	ActConvertRule: PermDemandsDecide, ActCreateLink: PermDemandsDecide, ActSkipLink: PermDemandsDecide,
+	ActDecideUnverifiable: PermDemandsDecide,
+	// Giving up asks what cancelling asks; asking a person, what conducting a demand asks; reopening a
+	// demand given up, what deciding a stop asks.
+	ActGiveUp: PermDemandsOperate, ActAskPerson: PermDemandsOperate, ActReopen: PermDemandsDecide,
+	// Changing the route asks what guiding asks.
+	ActNextRoute: PermDemandsDecide,
 }
 
 // situationActions are the actions the coordinator may recommend in each situation, besides
@@ -99,20 +123,37 @@ var ActionPerm = map[string]string{
 // a demand in the queue or running. Proving a preexisting problem is of phase 2, and including a
 // source needs a product the schema of the answer does not carry. A situation without an entry
 // is answered with none only.
+// Changing the route (next_route) is in the situations an authoring stage may stop in; the controller
+// offers it only when the stage has a next rung (engine/ladder.go).
 var situationActions = map[Situation][]string{
-	SitStageTimeout:   {ActApplyLimits, ActResume, ActGuide},
-	SitCheckTimeout:   {ActResume, ActGuide, ActApplyLimits},
+	SitStageTimeout:   {ActApplyLimits, ActResume, ActGuide, ActNextRoute},
+	SitCheckTimeout:   {ActResume, ActGuide, ActApplyLimits, ActNextRoute},
 	SitCycleLimit:     {ActMoreCycles},
 	SitPreexisting:    {ActDecidePreexisting, ActProvePreexisting},
-	SitReportRejected: {ActResume, ActGuide},
-	SitNotProven:      {ActResume, ActGuide},
+	SitUnverifiable:   {ActDecideUnverifiable},
+	SitReportRejected: {ActResume, ActGuide, ActNextRoute},
+	SitNotProven:      {ActResume, ActGuide, ActNextRoute},
 	SitInfra:          {ActResume, ActGuide},
-	SitOther:          {ActResume, ActGuide, ActRefreshSources},
+	SitOther:          {ActResume, ActGuide, ActRefreshSources, ActNextRoute},
+}
+
+// exitActions are the exits possible in every coordinated situation that is not of a person only,
+// after the actions of the situation: asking a person, and giving up when the conditions of
+// GiveUpConditions hold (checked by the controller, never by the word of the model).
+var exitActions = []string{ActAskPerson, ActGiveUp}
+
+// offered are the actions the coordinator may recommend in s, besides none.
+func offered(s Situation) []string {
+	out := append([]string{}, situationActions[s]...)
+	if s.Coordinated() && !s.HumanOnly() {
+		out = append(out, exitActions...)
+	}
+	return out
 }
 
 // SituationActions are the actions possible in s, none last.
 func SituationActions(s Situation) []string {
-	return append(append([]string{}, situationActions[s]...), ActNone)
+	return append(offered(s), ActNone)
 }
 
 // HumanOnly reports a situation in which the coordinator only summarizes: a person decides.
@@ -137,6 +178,8 @@ func Classify(d Demand, lastErr string, lastRun *Run) Situation {
 		return SitLinkPending
 	case PreexistingPending:
 		return SitPreexisting
+	case UnverifiablePending:
+		return SitUnverifiable
 	}
 	if CycleLimitReached(d) {
 		return SitCycleLimit
@@ -190,9 +233,12 @@ func accountText(lower string, words []string) bool {
 
 // StopKinds are the kinds of the events of a stop that calls the coordinator (docs/COORDENADOR.md
 // 7.2): a failure, the cycle limit, the impasse and the waits of a person.
-var StopKinds = []string{"error", "cycle_limit", "impasse", AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending}
+var StopKinds = []string{"error", "cycle_limit", "impasse", AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending}
+
+// StoppedStatuses are the statuses a stop event leaves (Stopped).
+var StoppedStatuses = []string{"failed", AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending}
 
 // Stopped reports a demand in a stop the coordinator diagnoses: the status a stop event leaves.
 func Stopped(d Demand) bool {
-	return d.Status == "failed" || d.Status == AwaitingApproval || d.Status == RuleBlocked || d.Status == LinkPending || d.Status == PreexistingPending
+	return Contains(StoppedStatuses, d.Status)
 }

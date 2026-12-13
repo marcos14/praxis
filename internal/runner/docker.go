@@ -46,6 +46,10 @@ type Request struct {
 	// Dossier are the files of the dossier of a coordination (engine.Dossier), by their path
 	// under input/dossie; empty for any other run.
 	Dossier map[string][]byte
+	// CodeQuestion: the run of the stage coordination answers a question about the code that the model
+	// of the coordinator asked (CodeQuestionPrompt), in the schema CodeAnswerSchema, instead of
+	// analysing the stop.
+	CodeQuestion bool
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv TestEnv
 }

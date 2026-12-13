@@ -49,8 +49,12 @@ type Server struct {
 	// makes one import at a time, so that a card never becomes two demands.
 	Forge    *forge.Client
 	importMu sync.Mutex
+	// modelMu makes one test of the model at a time (model.go).
+	modelMu   sync.Mutex
 	loginMu   sync.Mutex
 	attempts  map[string][]time.Time
+	// mcpLimit counts the calls of each access key to the endpoint MCP (mcp.go).
+	mcpLimit mcpLimiter
 	// closing ends the open streams of demand pages (stream.go) when the server stops.
 	closing   chan struct{}
 	closeOnce sync.Once
@@ -131,10 +135,15 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/demands/{id}/proposal/returns/{rid}/{name}", s.auth("", http.HandlerFunc(s.returnImage)))
 	m.Handle("POST /api/v1/demands/{id}/rule/accept", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.acceptRule)))
 	m.Handle("POST /api/v1/demands/{id}/preexisting", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.decidePreexisting)))
+	m.Handle("POST /api/v1/demands/{id}/unverifiable", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.decideUnverifiable)))
 	m.Handle("POST /api/v1/demands/{id}/rule/convert", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.convertRule)))
 	m.Handle("POST /api/v1/demands/{id}/link/create", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.createLinked)))
 	m.Handle("POST /api/v1/demands/{id}/link/skip", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.skipLinked)))
 	m.Handle("POST /api/v1/demands/{id}/guide", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.guide)))
+	// The two exits of a stop (engine/giveup.go): end it without conclusion, and reopen it (a person).
+	m.Handle("POST /api/v1/demands/{id}/give-up", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.giveUp)))
+	m.Handle("POST /api/v1/demands/{id}/reopen", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.reopen)))
+	m.Handle("POST /api/v1/demands/{id}/next-route", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.nextRoute)))
 	m.Handle("POST /api/v1/demands/{id}/move", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.move)))
 	m.Handle("GET /api/v1/demands/{id}/attachment", s.auth("", http.HandlerFunc(s.downloadAttachment)))
 	m.Handle("PUT /api/v1/demands/{id}/attachment", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.replaceAttachment)))
@@ -152,6 +161,7 @@ func (s *Server) Handler() http.Handler {
 	// The coordinator (coordination.go): applying or declining a recommendation asks the permission
 	// of the recommended action, checked by the engine (Execute).
 	m.Handle("GET /api/v1/demands/{id}/dossier", s.auth("", http.HandlerFunc(s.dossier)))
+	m.Handle("GET /api/v1/demands/{id}/attempts", s.auth("", http.HandlerFunc(s.demandAttempts)))
 	m.Handle("GET /api/v1/demands/{id}/coordination", s.auth("", http.HandlerFunc(s.demandCoordination)))
 	m.Handle("POST /api/v1/demands/{id}/coordination/apply", s.auth("", http.HandlerFunc(s.applyRecommendation)))
 	m.Handle("POST /api/v1/demands/{id}/coordination/accept", s.auth("", http.HandlerFunc(s.acceptRecommendation)))
@@ -159,6 +169,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.coordinator)))
 	m.Handle("PUT /api/v1/coordinator", s.auth(core.PermCoordinator, http.HandlerFunc(s.saveCoordinator)))
 	m.Handle("POST /api/v1/coordinator/waiting", s.auth(core.PermCoordinator, http.HandlerFunc(s.analyzeWaiting)))
+	m.Handle("POST /api/v1/coordinator/model/test", s.auth(core.PermCoordinator, http.HandlerFunc(s.testModel)))
 	// The authorizations of the coordinator (policy.go): coordinator.manage for any product, the
 	// owner of a product only for it; checked by the handlers. The proof of a preexisting problem asks
 	// to conduct the demand, checked by the engine (Execute).
@@ -175,6 +186,9 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/chat/audit", s.auth(core.PermUsers, http.HandlerFunc(s.chatAudit)))
 	m.Handle("GET /api/v1/chat/audit/{id}", s.auth(core.PermUsers, http.HandlerFunc(s.chatAuditOne)))
 	m.Handle("GET /api/v1/chat/{id}", s.auth(core.PermChat, http.HandlerFunc(s.chat)))
+	// The stream of the turn open in a conversation (chatstream.go), for its owner. Not under
+	// /chat/{id}/: that would be ambiguous with /chat/audit/{id}.
+	m.Handle("GET /api/v1/chat/stream/{id}", s.auth(core.PermChat, http.HandlerFunc(s.chatStream)))
 	m.Handle("POST /api/v1/chat/{id}/messages", s.auth(core.PermChat, http.HandlerFunc(s.ask)))
 	m.Handle("POST /api/v1/chat/{id}/cancel", s.auth(core.PermChat, http.HandlerFunc(s.cancelTurn)))
 	m.Handle("POST /api/v1/chat/{id}/retry", s.auth(core.PermChat, http.HandlerFunc(s.retryTurn)))
@@ -191,6 +205,18 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/products/owners", s.auth("", http.HandlerFunc(s.productOwners)))
 	m.Handle("GET /api/v1/products/{id}/subscription", s.auth("", http.HandlerFunc(s.subscription)))
 	m.Handle("PUT /api/v1/products/{id}/subscription", s.auth("", http.HandlerFunc(s.subscription)))
+	// The level of trust of the coordinator per product (trust.go): who manages it, or the owner and
+	// the backup of the product.
+	m.Handle("PUT /api/v1/products/{id}/trust", s.auth("", http.HandlerFunc(s.saveTrust)))
+	m.Handle("GET /api/v1/coordinator/trust", s.auth("", http.HandlerFunc(s.coordinatorTrust)))
+	// The proposals of a change of the registration and the recurring causes (registry.go): only a
+	// person who edits products applies or dismisses a proposal; who manages the coordinator dismisses a
+	// recurring cause.
+	m.Handle("GET /api/v1/products/{id}/registry", s.auth(core.PermProducts+"|"+core.PermCoordinator, http.HandlerFunc(s.productRegistry)))
+	m.Handle("GET /api/v1/registry/proposals", s.auth(core.PermProducts+"|"+core.PermCoordinator, http.HandlerFunc(s.listProposals)))
+	m.Handle("POST /api/v1/registry/proposals/{id}/apply", s.auth(core.PermProducts, http.HandlerFunc(s.applyProposal)))
+	m.Handle("POST /api/v1/registry/proposals/{id}/dismiss", s.auth(core.PermProducts, http.HandlerFunc(s.dismissProposal)))
+	m.Handle("POST /api/v1/registry/recurring/{id}/dismiss", s.auth(core.PermCoordinator, http.HandlerFunc(s.dismissRecurring)))
 	m.Handle("GET /api/v1/me/subscriptions", s.auth("", http.HandlerFunc(s.mySubscriptions)))
 	m.Handle("GET /api/v1/me/availability", s.auth("", http.HandlerFunc(s.availability)))
 	m.Handle("PUT /api/v1/me/availability", s.auth("", http.HandlerFunc(s.availability)))
@@ -208,9 +234,19 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.tokens)))
 	m.Handle("POST /api/v1/tokens", s.auth(core.PermIntegrations, http.HandlerFunc(s.createToken)))
 	m.Handle("DELETE /api/v1/tokens/{id}", s.auth(core.PermIntegrations, http.HandlerFunc(s.deleteToken)))
+	// The endpoint MCP (mcp.go): who manages the access keys turns it on.
+	m.Handle("GET /api/v1/integrations/mcp", s.auth(core.PermIntegrations, http.HandlerFunc(s.mcpSettings)))
+	m.Handle("PUT /api/v1/integrations/mcp", s.auth(core.PermIntegrations, http.HandlerFunc(s.saveMCPSettings)))
 	m.Handle("GET /api/v1/system", s.auth("", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		respond(w, 200, map[string]any{"harnesses": []string{"claude", "codex"}, "platforms": []string{"linux", "windows"}, "stages": core.AgentStages, "version": "0.1.0", "execution": "docker", "approval": "pull_request_only"})
+		respond(w, 200, map[string]any{"harnesses": []string{"claude", "codex"}, "platforms": []string{"linux", "windows"}, "stages": core.AgentStages, "version": productVersion, "execution": "docker", "approval": "pull_request_only", "drain": s.Engine.Draining(),
+			// The ladder of the strategy (core/ladder.go): the strategies of a guidance, the fields of an
+			// authorization template, the attempts per cause and the stages with an escalation route.
+			"strategies": strategyChoices(), "template_fields": templateFieldChoices(),
+			"attempts": map[string]int{"min": core.MinAttempts, "max": core.MaxAttempts, "default": core.DefaultAttempts}, "route_stages": core.RouteStages, "route_rungs": core.MaxRouteRungs})
 	})))
+	// The drain for a deployment (settings.go, engine/drain.go).
+	m.Handle("POST /api/v1/system/drain", s.auth(core.PermSettings, http.HandlerFunc(s.drain)))
+	m.Handle("DELETE /api/v1/system/drain", s.auth(core.PermSettings, http.HandlerFunc(s.resumeDrain)))
 	m.Handle("/api/", http.NotFoundHandler())
 	m.Handle("/", s.Web)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -221,6 +257,12 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
+		}
+		// The endpoint MCP, when it is on, checks the Origin itself (it also accepts the configured
+		// ones); off, /mcp is no route and goes on as any other path.
+		if r.URL.Path == "/mcp" && s.mcpOn() {
+			s.mcp(w, r)
+			return
 		}
 		if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Origin") != "" {
 			origin, err := url.Parse(r.Header.Get("Origin"))
@@ -265,8 +307,11 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 				}
 				sources = append(sources, map[string]string{"product_id": src.ProductID, "slug": byID[src.ProductID].Slug, "name": byID[src.ProductID].Name, "mode": mode, "use": use})
 			}
-			// card_import: the cards of the board of the product can be imported (cards.go).
-			out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "enabled": p.Enabled, "slug": p.Slug, "reference_only": p.ReferenceOnly, "sources": sources, "card_import": p.Provider == "azure" && p.CredentialID != "", "triage": p.Triaging()})
+			// card_import: the cards of the board of the product can be imported (cards.go). mine: the
+			// person answers for the product (owner or backup), for the page Coordenador (trust.go).
+			me := ownerOf(r)
+			out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "enabled": p.Enabled, "slug": p.Slug, "reference_only": p.ReferenceOnly, "sources": sources, "card_import": p.Provider == "azure" && p.CredentialID != "", "triage": p.Triaging(),
+				"mine": me != "" && (p.Owner == me || p.OwnerBackup == me)})
 		}
 		respond(w, 200, out)
 		return
@@ -284,6 +329,12 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		// Answerers says the form sends who answers (owner, owner_backup, ladder): without it, the
 		// saved ones are kept, so a client that does not know them never clears them.
 		Answerers bool `json:"answerers"`
+		// Escalation says the form sends the attempts per cause and the escalation routes
+		// (attempts_per_cause, routes): without it, the saved ones are kept.
+		Escalation bool `json:"escalation"`
+		// WaitDeadline says the form sends the deadline of a wait for a person (wait_deadline_days):
+		// without it, the saved one is kept.
+		WaitDeadline bool `json:"wait_deadline"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -347,15 +398,30 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	if !in.Answerers {
 		p.Owner, p.OwnerBackup, p.Ladder = old.Owner, old.OwnerBackup, old.Ladder
 	}
+	if !in.Escalation {
+		p.AttemptsPerCause, p.Routes = old.AttemptsPerCause, old.Routes
+	}
+	// The level of trust of the coordinator and its ceilings change only through PUT
+	// /products/{id}/trust (trust.go): a save of the product keeps them; a new product has none (the
+	// level with authorization).
+	p.Trust, p.TrustCeilings = old.Trust, old.TrustCeilings
 	p.OwnerGone = old.OwnerGone
 	if p.Owner != "" {
 		p.OwnerGone = nil
 	}
-	for _, err := range []error{core.ValidateProduct(&p), gitops.ValidateRepo(p.RepoURL), gitops.ValidateBranch(p.BaseBranch), gitops.ValidateBranch(p.TargetBranch), forge.Validate(p), core.CheckSources(p, products), sourceBranches(p), triageFilter(p), s.checkOwners(p)} {
-		if err != nil {
-			problem(w, 400, err)
-			return
-		}
+	// The deadline of a wait for a person (engine/waitdeadline.go): kept unless the form sends it; the
+	// moment it was turned on is the controller's, so turning it on never ends a demand that waited
+	// before; another number of days keeps it.
+	if !in.WaitDeadline {
+		p.WaitDeadlineDays = old.WaitDeadlineDays
+	}
+	p.WaitDeadlineAt = old.WaitDeadlineAt
+	if p.WaitDeadlineDays > 0 && old.WaitDeadlineDays <= 0 {
+		p.WaitDeadlineAt = core.Now()
+	}
+	if err := s.validateProduct(&p, products); err != nil {
+		problem(w, 400, err)
+		return
 	}
 	if status, err := s.saveTestEnv(&p, old, in.TestEnvValues); err != nil {
 		problem(w, status, err)
@@ -394,7 +460,28 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.Store.Event("", "product_saved", who(r).Name+" · "+p.Name)
+	// A limit raised or a shared resource changed by hand: the proposals it does are applied, the
+	// recurring causes it answers resolved, and the stops it affects answered by rule
+	// (engine/registry.go).
+	if s.Engine != nil && old.ID != "" {
+		s.Engine.RegistryChanged(old, p, who(r).Name, "")
+	}
+	// The deadline turned on, changed or turned off takes effect at the next tick (engine/waitdeadline.go).
+	if s.Engine != nil && old.WaitDeadlineDays != p.WaitDeadlineDays {
+		s.Engine.WaitDeadlineSaved()
+	}
 	respond(w, 200, p)
+}
+
+// validateProduct runs the validations of the form of the product on p (normalizing it), against the
+// other products: the ones of a save, and of a proposal of a change of the registration applied.
+func (s *Server) validateProduct(p *core.Product, products []core.Product) error {
+	for _, err := range []error{core.ValidateProduct(p), gitops.ValidateRepo(p.RepoURL), gitops.ValidateBranch(p.BaseBranch), gitops.ValidateBranch(p.TargetBranch), forge.Validate(*p), core.CheckSources(*p, products), sourceBranches(*p), triageFilter(*p), s.checkOwners(*p)} {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // sourceBranches checks the branch names typed in the sources of a product.
@@ -515,6 +602,8 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Store.Event("", "agent_saved", who(r).Name+" · "+a.Name)
+	// An account of coordination usable again: the stops that waited for one are looked at now.
+	s.Engine.AgentSaved(a, who(r).Name)
 	respond(w, 200, a)
 }
 
@@ -933,8 +1022,14 @@ func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
 		Additional int `json:"additional"`
 		// Text, optional, guides the stages from now on; required to settle an impasse.
 		Text string `json:"text"`
+		// Strategy, optional, is the strategy of the guidance (core.Strategies).
+		Strategy string `json:"strategy"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if _, err := core.CleanStrategy(in.Strategy, false); err != nil {
+		problem(w, 400, err)
 		return
 	}
 	// Opened from an action of the chat, it goes by the way of the chat (chat.go).
@@ -942,10 +1037,12 @@ func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	act := engine.Action{Kind: core.ActMoreCycles, Demand: r.PathValue("id"), N: in.Additional, Text: in.Text}
+	act := engine.Action{Kind: core.ActMoreCycles, Demand: r.PathValue("id"), N: in.Additional, Text: in.Text, Strategy: in.Strategy}
 	d, err := s.Engine.Execute(r.Context(), act, a)
 	if err == nil {
-		done(core.Decision(act.Kind, act.Demand, act.N, act.Text, nil))
+		decision := core.Decision(act.Kind, act.Demand, act.N, act.Text, nil)
+		decision.Strategy = in.Strategy
+		done(decision)
 	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1022,6 +1119,33 @@ func (s *Server) decidePreexisting(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActDecidePreexisting, Demand: r.PathValue("id"), Choices: in.Preexisting, Text: text}, a)
 	if err == nil {
 		done(core.Decision(core.ActDecidePreexisting, d.ID, 0, text, in.Preexisting))
+	}
+	proposalResult(w, d, err)
+}
+
+// decideUnverifiable decides the criteria a stage declared it cannot verify on the platform
+// (core/unverifiable.go): unverifiable has one choice per pending criterion, in order (accept or
+// insist); text is required when one insists, and goes to the stage as its guidance.
+func (s *Server) decideUnverifiable(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Text         string   `json:"text"`
+		Unverifiable []string `json:"unverifiable"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	text, err := core.CleanUnverifiableText(in.Text, in.Unverifiable)
+	if err != nil {
+		problem(w, 400, err)
+		return
+	}
+	a, done, ok := s.decisionActor(w, r, core.ActDecideUnverifiable)
+	if !ok {
+		return
+	}
+	d, err := s.Engine.Execute(r.Context(), engine.Action{Kind: core.ActDecideUnverifiable, Demand: r.PathValue("id"), Choices: in.Unverifiable, Text: text}, a)
+	if err == nil {
+		done(core.Decision(core.ActDecideUnverifiable, d.ID, 0, text, in.Unverifiable))
 	}
 	proposalResult(w, d, err)
 }
@@ -1143,9 +1267,10 @@ func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 	view, err := s.demandView(r.PathValue("id"), after)
 	// The question of the stop as the person sees it (questions.go): only where someone answers for
-	// the demand, so a product without an owner gets the page of before.
-	if err == nil && view["owner"] != nil {
-		if list, _ := s.Store.Questions(r.PathValue("id")); len(list) > 0 {
+	// the demand, so a product without an owner gets the page of before; or where the coordinator asked a
+	// person a question (engine/giveup.go), which goes first wherever the stop is shown.
+	if err == nil {
+		if list, _ := s.Store.Questions(r.PathValue("id")); len(list) > 0 && (view["owner"] != nil || list[len(list)-1].Ask != nil) {
 			view["question"] = s.Engine.QuestionView(list[len(list)-1], viewer(r), time.Now())
 		}
 	}
@@ -1158,6 +1283,8 @@ func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
 		if uses := s.policyUsesOfDemand(r, d); uses != nil {
 			view["policy_uses"] = uses
 		}
+		// The recurring cause of its stop and the deadline of its wait (registry.go).
+		s.demandRegistry(view, d)
 	}
 	switch {
 	case errors.Is(err, errNoDemand):

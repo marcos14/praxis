@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/engine"
@@ -15,6 +16,34 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	// Settings saved before the age of an old stop existed have it at zero: the default is in force.
 	set.StaleDays, set.Timezone = set.Stale(), set.TZ()
 	respond(w, 200, set)
+}
+
+// drain puts the controller in drain for a deployment (engine/drain.go): nothing new starts and what
+// runs ends, waiting at most the minutes asked; exit ends the controller when the drain is over. The
+// API keeps answering. GET /system shows the drain and what still runs.
+func (s *Server) drain(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Minutes int  `json:"minutes"`
+		Exit    bool `json:"exit"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	status, err := s.Engine.Drain(time.Duration(in.Minutes)*time.Minute, in.Exit, who(r).Name)
+	if err != nil {
+		problem(w, 400, err)
+		return
+	}
+	respond(w, 200, status)
+}
+
+// resumeDrain cancels a drain in course: the controller starts work again.
+func (s *Server) resumeDrain(w http.ResponseWriter, r *http.Request) {
+	if err := s.Engine.ResumeDrain(who(r).Name); err != nil {
+		problem(w, 409, err)
+		return
+	}
+	respond(w, 200, s.Engine.Draining())
 }
 
 // saveSettings changes the execution limits. They take effect at once, without restarting:
@@ -40,6 +69,8 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	if in.Ladder == nil {
 		in.Ladder = saved.Ladder
 	}
+	// The endpoint MCP changes only by PUT /integrations/mcp (mcp.go).
+	in.MCPEnabled, in.MCPOrigins = saved.MCPEnabled, saved.MCPOrigins
 	if err := s.Store.Put(core.SettingsKind, core.SettingsID, in); err != nil {
 		problem(w, 500, err)
 		return

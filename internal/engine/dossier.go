@@ -53,7 +53,7 @@ type DossierStop struct {
 }
 
 // The events that end a stop: a person deciding, or the demand moving on.
-var stopEnders = []string{"guided", "moved", "control", "cycles", "limits", "sources", "source_included", "proposal_approved", "proposal_returned", "rule_accepted", "converted", "link_created", "link_skipped", "preexisting_decided", "stage_started"}
+var stopEnders = []string{"guided", "moved", "control", "cycles", "limits", "sources", "source_included", "proposal_approved", "proposal_returned", "rule_accepted", "converted", "link_created", "link_skipped", "preexisting_decided", "unverifiable_decided", "stage_started"}
 
 // Dossier builds the dossier of the demand id. It reads the store and the files of the runs; it
 // takes the lock of the engine only briefly (accounts and resources in use), so it is never
@@ -83,6 +83,11 @@ func (e *Engine) Dossier(ctx context.Context, id string) (Dossier, error) {
 	events, err := e.Store.LastEvents(id, dossierEvents)
 	if err != nil {
 		return out, err
+	}
+	// Masked before anything cuts them: the summary of the stops (stopsSummary, in the prompt) cuts
+	// the event that ended each one.
+	for i := range events {
+		events[i].Message = string(mask([]byte(events[i].Message)))
 	}
 	var lines bytes.Buffer
 	for _, ev := range events {
@@ -116,7 +121,7 @@ func (e *Engine) Dossier(ctx context.Context, id string) (Dossier, error) {
 	for _, r := range recent {
 		dir := filepath.Join(e.Root, "runs", r.ID)
 		for file, name := range map[string]string{"run.log": "log.txt", "activity.jsonl": "atividade.jsonl"} {
-			if b, err := tailFile(filepath.Join(dir, file), dossierTail); err == nil && len(b) > 0 {
+			if b, err := tailFile(filepath.Join(dir, file), dossierTail, secrets); err == nil && len(b) > 0 {
 				out.Files["runs/"+r.ID+"/"+name] = mask(b)
 			}
 		}
@@ -143,6 +148,13 @@ func (e *Engine) Dossier(ctx context.Context, id string) (Dossier, error) {
 		patch, cut, err := e.Git.Diff(ctx, d, dossierPatchMax)
 		if err == nil {
 			out.Patch, out.PatchCut = mask(patch), cut
+			if cut {
+				// The change was cut at its limit, on a whole line: its end may still hold the start of
+				// a secret that spans lines.
+				s := string(out.Patch)
+				body := strings.TrimRight(s, "\n")
+				out.Patch = []byte(maskCut(body, secrets, false, true) + s[len(body):])
+			}
 		}
 	}
 	return out, nil
@@ -229,16 +241,8 @@ func dossierStops(events []core.Event) []DossierStop {
 	return stops
 }
 
-// stopSituation is the situation of a stop from its event (core.Classify on what the event says).
-func stopSituation(kind, message string) core.Situation {
-	switch kind {
-	case "cycle_limit", "impasse":
-		return core.SitCycleLimit
-	case "error":
-		return core.Classify(core.Demand{Status: "failed"}, message, nil)
-	}
-	return core.Classify(core.Demand{Status: kind}, message, nil)
-}
+// stopSituation is the situation of a stop from its event (core.StopSituation).
+func stopSituation(kind, message string) core.Situation { return core.StopSituation(kind, message) }
 
 // dossierAccounts are the accounts as contas.json shows them: never a credential nor its id.
 func (e *Engine) dossierAccounts(agents []core.Agent) []map[string]any {
@@ -273,8 +277,10 @@ func (e *Engine) dossierQueue() map[string]any {
 }
 
 // tailFile is the end of a file, at most max bytes, starting on a whole line when it can and
-// never in the middle of a character.
-func tailFile(name string, max int64) ([]byte, error) {
+// never in the middle of a character, masked with secrets: the piece is masked before the note of
+// the cut goes in front of it, and its start too when the cut fell in the middle of a line, so a
+// secret cut in two never leaves its end behind (maskCut).
+func tailFile(name string, max int64, secrets []string) ([]byte, error) {
 	f, err := os.Open(name)
 	if err != nil {
 		return nil, err
@@ -292,16 +298,18 @@ func tailFile(name string, max int64) ([]byte, error) {
 	if _, err = f.ReadAt(b, start); err != nil {
 		return nil, err
 	}
-	if start > 0 {
-		if i := bytes.IndexByte(b, '\n'); i >= 0 && i < len(b)/2 {
-			b = b[i+1:]
-		}
-		for len(b) > 0 && !utf8.RuneStart(b[0]) {
-			b = b[1:]
-		}
-		b = append([]byte(fmt.Sprintf("[início cortado: só os últimos %d KiB]\n", max>>10)), b...)
+	if start == 0 {
+		return []byte(security.Redact(strings.ToValidUTF8(string(b), "�"), secrets...)), nil
 	}
-	return b, nil
+	if i := bytes.IndexByte(b, '\n'); i >= 0 && i < len(b)/2 {
+		b = b[i+1:]
+	}
+	for len(b) > 0 && !utf8.RuneStart(b[0]) {
+		b = b[1:]
+	}
+	// Also on a whole line: a secret may hold a line break.
+	text := maskCut(security.Redact(strings.ToValidUTF8(string(b), "�"), secrets...), secrets, true, false)
+	return []byte(fmt.Sprintf("[início cortado: só os últimos %d KiB]\n", max>>10) + text), nil
 }
 
 // stopsSummary is paradas.json in a few lines for the prompt.

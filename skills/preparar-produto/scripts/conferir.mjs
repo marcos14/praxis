@@ -362,7 +362,7 @@ if (product) {
     }
   }
   if (triageGuide && !(tr && tr.enabled)) warn(`${name}: há .praxis/triagem.md, mas o cadastro não liga a triagem de cards (triage.enabled).`);
-  const noticeStates = ['awaiting_approval', 'rule_blocked', 'link_pending', 'preexisting_pending', 'cycle_limit', 'error', 'pr_open', 'triage_ready', 'triage_failed'];
+  const noticeStates = ['awaiting_approval', 'rule_blocked', 'link_pending', 'preexisting_pending', 'unverifiable_pending', 'cycle_limit', 'error', 'pr_open', 'human_check', 'triage_ready', 'triage_failed'];
   if (Array.isArray(p.notify_states) && p.notify_states.length) {
     for (const st of p.notify_states) if (!noticeStates.includes(st)) warn(`${name}: notify_states: estado desconhecido: ${st}`);
     if (tr && tr.enabled && !p.notify_states.includes('triage_ready')) note('notify_states não inclui triage_ready: este produto não avisa quando há card aguardando decisão na triagem.');

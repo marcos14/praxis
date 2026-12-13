@@ -9,6 +9,7 @@ import (
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/forge"
 	"github.com/marcos14/praxis/internal/gitops"
+	"github.com/marcos14/praxis/internal/llm"
 	"github.com/marcos14/praxis/internal/runner"
 	"github.com/marcos14/praxis/internal/security"
 	"github.com/marcos14/praxis/internal/store"
@@ -20,6 +21,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,6 +33,9 @@ type active struct {
 	// coordination: the work is the coordination of a stop (coordinator.go), keyed by the id of
 	// its document, not a demand: the demand stays free for a person to decide.
 	coordination bool
+	// code: the coordination is an analysis of code the model commissioned (codeask.go), keyed by
+	// codeKey of the coordination named here; coordination is true too.
+	code string
 	// chat: the work is a turn of the chat (chat.go), keyed by the id of the message of the turn.
 	chat bool
 	// proof: the work is the proof of a preexisting problem at the target commit (proof.go), keyed by
@@ -60,6 +65,8 @@ type Engine struct {
 	waitingFor    map[string]string
 	staleLooked   time.Time // latest look at the old stops (stale.go)
 	wg            sync.WaitGroup
+	// drain: the controller starts nothing new and waits for what runs (drain.go); nil: as usual.
+	drain *drainState
 
 	// Triage of the cards of the boards of the products (triage.go).
 	Cards        CardSource    // reads the boards; nil: nothing is captured
@@ -93,10 +100,36 @@ type Engine struct {
 	// Coordination of the stops (coordinator.go). coordMu guards the read-modify-write of the
 	// documents of the coordinations; it is taken after mu, never before it.
 	coordMu sync.Mutex
+	// LLM is the model of the OpenRouter configured in the environment (PRAXIS_OPENROUTER_*, package
+	// llm); nil: none, and the agent accounts answer the stops as before. Set before Loop starts and
+	// never changed. With it, the model answers the stops in the controller (coordmodel.go), the
+	// accounts as the reserve.
+	LLM *llm.Client
+	// modelRuns are the analyses by the model running (coordmodel.go), by the id of the coordination,
+	// apart from active: they hold no account and no place of MaxConcurrent. Under mu.
+	modelRuns map[string]context.CancelFunc
+	// codeAsks are the analyses of code the model commissioned that wait or run (codeask.go), by the
+	// id of the coordination. Under mu.
+	codeAsks map[string]*codeAsk
+	// modelMu guards the unavailability of the model and the ledger of its spend (coordmodel.go).
+	// Only the store is touched while it is held, so it may be taken under any other lock.
+	modelMu          sync.Mutex
+	modelDownUntil   time.Time
+	modelDownReason  string
+	modelDownNoticed bool
+	// The health of the coordinator (health.go): the latest look of the reconciler, the stops it found
+	// the coordinator is not called for (it does not read them again while they stay), and the
+	// latest look at the alert.
+	reconciled    time.Time
+	reconcileSkip map[int64]bool
+	healthLooked  time.Time
 	// policyMu guards the authorizations (policy.go): their saves and revocations, and the check of
 	// one with the action it allows. It is taken inside the decision lock of a demand and before mu;
 	// never while mu is held.
 	policyMu sync.Mutex
+	// ledgerMu guards the read-modify-write of the ledgers of the causes of the stops (attempts.go).
+	// Nothing else is taken while it is held, so it may be taken under any other lock.
+	ledgerMu sync.Mutex
 
 	// Questions of the stops of the products with an owner (questions.go). Push delivers a question
 	// to the devices of a person; nil, the panel is the only way. questionMu guards the documents of
@@ -119,6 +152,30 @@ type Engine struct {
 	chatMu     sync.Mutex
 	chatSwept  time.Time
 	CanRead    func(owner string, d core.Demand) bool
+	// The turns of the chat answered by the model (chatmodel.go): the ones running, by the id of the
+	// turn, apart from active (no account, no place of MaxConcurrent; under mu); and what each one
+	// shows while it runs, with who watches (the stream of the conversation; under chatLiveMu, which
+	// is taken under no other lock and holds none).
+	chatModelRuns map[string]context.CancelFunc
+	chatLiveMu    sync.Mutex
+	chatLives     map[string]*chatLive
+	chatWatchers  map[chan struct{}]struct{}
+
+	// Recurring causes, proposals of a change of the registration (recurring.go, registry.go), the
+	// queue of the derived events (reevaluate.go) and the deadlines of the waits for a person
+	// (waitdeadline.go). registryMu guards the read-modify-write of the recurring causes, the proposals
+	// and the deadlines; only the store is touched while it is held, so it may be taken under any other
+	// lock but ledgerMu. reevalBusy (under mu): a derived event is being processed. accountsSeen (under
+	// mu): whether an account with the role coordination was available at the latest look (0: not
+	// looked yet), to tell when one comes back.
+	registryMu      sync.Mutex
+	reevalBusy      bool
+	accountsSeen    int
+	recurringLooked time.Time
+	deadlineLooked  time.Time
+	deadlineSwept   time.Time
+	// deadlineSaved: a product changed its deadline of a wait; the next tick sweeps (waitdeadline.go).
+	deadlineSaved atomic.Bool
 }
 
 type gate struct {
@@ -141,6 +198,12 @@ func New(s *store.Store, v *security.Vault, g *gitops.Git, r runner.Executor, p 
 	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: core.DefaultSettings.MaxConcurrent, MaxVMs: core.DefaultSettings.MaxVMs, active: map[string]active{}, gates: map[string]*gate{}, held: map[string]string{}, following: map[string]bool{}, waits: map[string]string{}, waitingFor: map[string]string{}, captures: map[string]CaptureState{}, triageStarts: map[string][]time.Time{}, triageKept: map[string][]core.DemandSource{}, orderFields: map[string]string{}}
 	e.noticeCtx, e.noticeCancel = context.WithCancel(context.Background())
 	e.answerLocks, e.decidingNow = map[string]*sync.Mutex{}, map[string]int{}
+	e.modelRuns = map[string]context.CancelFunc{}
+	e.codeAsks = map[string]*codeAsk{}
+	e.chatModelRuns, e.chatLives, e.chatWatchers = map[string]context.CancelFunc{}, map[string]*chatLive{}, map[chan struct{}]struct{}{}
+	// The first look of the reconciler and of the alert come a while after the start: the stops just
+	// recovered get their own round first.
+	e.reconciled, e.healthLooked, e.reconcileSkip = time.Now(), time.Now(), map[int64]bool{}
 	return e
 }
 
@@ -238,6 +301,11 @@ func Choose(agents []core.Agent, d core.Demand, busy map[string]bool) (core.Agen
 	if d.Stage == core.Analysis && d.Proposal != nil {
 		// A proposal sent back by a human returns, preferably, to the analyst who wrote it.
 		prior = []string{d.Proposal.AgentID}
+	}
+	if stageIn(d.RouteFresh, d.Stage) {
+		// The route of the stage changed (ladder.go): the account that worked on it is not preferred
+		// until the stage runs once on the new rung.
+		prior = nil
 	}
 	preferred := []core.Agent{}
 	for _, a := range agents {
@@ -395,30 +463,55 @@ func (e *Engine) Recover(ctx context.Context) error {
 	if err = e.recoverChats(); err != nil {
 		return err
 	}
+	// A derived event the restart cut is taken again (reevaluate.go).
+	if err = e.recoverReevaluations(); err != nil {
+		return err
+	}
 	// Copies of sources of consultation that no unfinished demand uses, and copies left half
 	// made by the interruption.
 	e.cleanSources()
 	return nil
 }
-func (e *Engine) Loop(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Second)
+
+// loopEvery is the round of the queue.
+var loopEvery = 2 * time.Second
+
+// Loop runs the rounds of the queue until ctx ends, or until a drain asked to end the controller is
+// over (drain.go): then what still runs is interrupted, as when the controller stops.
+func (e *Engine) Loop(parent context.Context) {
+	ctx, end := context.WithCancel(parent)
+	defer end()
+	ticker := time.NewTicker(loopEvery)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			e.mu.Lock()
-			for _, a := range e.active {
-				a.cancel()
-			}
-			e.mu.Unlock()
-			e.wg.Wait()
-			// Stages that ended may have sent notices: wait for them, briefly.
-			e.stopNotices()
+			e.shutdown()
 			return
 		case <-ticker.C:
 			e.Tick(ctx)
+			if e.drainOver() {
+				end()
+				e.shutdown()
+				return
+			}
 		}
 	}
+}
+
+// shutdown interrupts what runs and waits for it to save its state.
+func (e *Engine) shutdown() {
+	e.mu.Lock()
+	for _, a := range e.active {
+		a.cancel()
+	}
+	for _, cancel := range e.modelRuns {
+		cancel()
+	}
+	e.mu.Unlock()
+	e.wg.Wait()
+	// Stages that ended may have sent notices: wait for them, briefly.
+	e.stopNotices()
 }
 // stageRank orders the board from right to left: work closer to delivery first,
 // demands nobody has taken yet last.
@@ -509,6 +602,13 @@ func keepHuman(d *core.Demand, current core.Demand) {
 	// And the refinement of the card, recorded by a human approval and written afterwards: a stage
 	// never changes it (refine.go).
 	d.CardRefinement = current.CardRefinement
+	// The human check written to the card after the delivery (unverifiable.go) is the write loop's.
+	if current.CardCheck != nil && d.CardCheck != nil {
+		d.CardCheck = current.CardCheck
+	}
+	// So are the notes of a give-up and of its reopening (giveup.go), and the report: a stage never
+	// changes them.
+	d.CardNotes, d.GivenUp = current.CardNotes, current.GivenUp
 }
 
 func (e *Engine) Tick(ctx context.Context) {
@@ -523,7 +623,10 @@ func (e *Engine) Tick(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	e.warm()
+	// A drain boots no VM to wait for the next demand (drain.go).
+	if e.drain == nil {
+		e.warm()
+	}
 	queue := Queue(ds)
 	// A demand that left the queue no longer waits for resources.
 	for id := range e.held {
@@ -538,6 +641,10 @@ func (e *Engine) Tick(ctx context.Context) {
 	// The waits for a shared resource are those of this round (resource.go).
 	capacities := e.resourceRound(queue)
 	for _, d := range queue {
+		// While the controller drains nothing starts, and what waits keeps its state (drain.go).
+		if e.drain != nil {
+			break
+		}
 		if _, ok := e.active[d.ID]; ok || len(e.active) >= e.MaxConcurrent {
 			continue
 		}
@@ -581,6 +688,9 @@ func (e *Engine) Tick(ctx context.Context) {
 			}
 		}
 		var agent core.Agent
+		// A demand of a product with an escalation route starts each authoring stage at its first rung
+		// with an account (ladder.go).
+		routed := startRoute(&d, p, agents)
 		if d.Stage != core.Publish {
 			var ok bool
 			agent, ok = Choose(agents, d, busy)
@@ -590,6 +700,9 @@ func (e *Engine) Tick(ctx context.Context) {
 					d.Error = "Aguardando conta disponível e independente para esta etapa."
 					d.UpdatedAt = core.Now()
 					e.Store.Put("demand", d.ID, d)
+					if routed {
+						e.Store.Event(d.ID, "route_started", routeStartedMessage(d))
+					}
 					e.Store.Event(d.ID, "waiting", d.Error)
 				}
 				continue
@@ -616,10 +729,15 @@ func (e *Engine) Tick(ctx context.Context) {
 		case core.Review:
 			d.Reviewers = core.Add(d.Reviewers, agent.ID)
 		}
+		// The stage runs on its rung now: from the next run on, its account may be preferred again.
+		d.RouteFresh = dropStage(d.RouteFresh, d.Stage)
 		if err = e.Store.Put("demand", d.ID, d); err != nil {
 			cancel()
 			delete(e.active, d.ID)
 			continue
+		}
+		if routed {
+			e.Store.Event(d.ID, "route_started", routeStartedMessage(d))
 		}
 		e.Store.Event(d.ID, "stage_started", string(d.Stage)+" · "+agent.Name)
 		e.wg.Add(1)
@@ -645,8 +763,8 @@ func (e *Engine) Tick(ctx context.Context) {
 			if d.PRURL != "" {
 				d.Status = "pr_open"
 				d.Error = ""
-			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked && d.Status != core.LinkPending && d.Status != core.PreexistingPending)) {
-				// A proposal, a business rule block, a linked demand or a preexisting problem that reached a human keeps
+			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked && d.Status != core.LinkPending && d.Status != core.PreexistingPending && d.Status != core.UnverifiablePending)) {
+				// A proposal, a business rule block, a linked demand, a preexisting problem or a criterion the platform cannot verify that reached a human keeps
 				// waiting for one: that already holds the demand, and pausing it would only repeat the stage.
 				d.Status = current.Status
 				d.Error = current.Error
@@ -685,24 +803,52 @@ func (e *Engine) Tick(ctx context.Context) {
 			finished = len(d.Sources) > 0 && core.Finished(d)
 		}(d, agent)
 	}
+	// While the controller drains, the boards are neither read nor written and no triage or proof
+	// starts; the coordinations and the turns of the chat still close and release their notices, but
+	// none starts (drain.go).
+	draining := e.drain != nil
 	// The cards of the boards: capture and, in a place no demand took, one triage (triage.go).
-	e.triageTick(ctx, agents)
+	if !draining {
+		e.triageTick(ctx, agents)
+	}
+	// The derived events: an authorization, the level of trust or the registration of a product changed,
+	// or an account came back (reevaluate.go). Before the reconciler: an account back makes it look now.
+	if !draining {
+		e.reevalTick(ctx)
+	}
+	// The stops that should have a coordination and have none, and the alert of the stops that wait
+	// too long for one (health.go).
+	if !draining {
+		e.reconcileTick()
+		e.alertTick()
+	}
 	// The coordinations of the stops, in a place left (coordinator.go).
 	e.coordTick(ctx, agents)
 	// The proofs of preexisting problems at the target commit, in a place left (proof.go).
-	e.proofTick(ctx)
+	if !draining {
+		e.proofTick(ctx)
+	}
 	// The turns of the chat, in a place left (chat.go).
 	e.chatTick(ctx, agents)
 	// The notices of the triage, grouped by product (triagenotice.go).
 	e.triageNoticeTick()
 	// What is still to be written in the cards of the boards (writeback.go).
-	e.writeTick(ctx)
+	if !draining {
+		e.writeTick(ctx)
+	}
 	// The daily summary of the old stops (stale.go).
 	e.staleTick(ds)
 	// The ladders of the questions of the stops (questions.go).
 	e.questionTick()
 	// The summary of the morning on the devices (morning.go).
 	e.morningTick()
+	// The recurring causes that stopped happening close (recurring.go).
+	e.recurringTick()
+	// The moments of the deadlines of the waits for a person that came (waitdeadline.go). A give-up runs
+	// in the background, out of the engine lock; never while the controller drains.
+	if !draining {
+		e.deadlineTick(ctx)
+	}
 }
 // warm tells the executor which VM images the enabled products use: it may keep machines of
 // them booted, waiting for the next demand.
@@ -791,6 +937,9 @@ func (e *Engine) Control(id, action, by string) error {
 	}
 	if d.Status == "cancelled" {
 		return errors.New("demanda cancelada")
+	}
+	if d.Status == core.GivenUp && (action == "retry" || action == "pause") {
+		return ErrGivenUpReopen
 	}
 	_, running := e.active[id]
 	kind, message := "control", ""
@@ -931,6 +1080,12 @@ func (e *Engine) RemoveAttachment(id, by string) (old, d core.Demand, err error)
 // MoreCycles lets a demand stopped by the cycle limit rework its pending findings
 // for n more cycles. Only this demand's snapshot of the product changes.
 func (e *Engine) MoreCycles(id string, n int, text, by string) (core.Demand, error) {
+	return e.moreCycles(id, n, text, "", by)
+}
+
+// moreCycles is MoreCycles with the strategy of the guidance (core.Strategies; empty: none), named in
+// the event.
+func (e *Engine) moreCycles(id string, n int, text, strategy, by string) (core.Demand, error) {
 	text, err := core.CleanDecisionText(text, false)
 	if err != nil {
 		return core.Demand{}, err
@@ -943,6 +1098,9 @@ func (e *Engine) MoreCycles(id string, n int, text, by string) (core.Demand, err
 	}
 	if n < 1 || n > 10 {
 		return d, errors.New("informe de 1 a 10 ciclos adicionais")
+	}
+	if d.Status == core.GivenUp {
+		return d, ErrGivenUpReopen
 	}
 	if _, ok := e.active[id]; ok || !core.CycleLimitReached(d) {
 		return d, errors.New("a demanda não está parada por limite de ciclos")
@@ -959,7 +1117,7 @@ func (e *Engine) MoreCycles(id string, n int, text, by string) (core.Demand, err
 	if text != "" {
 		// Every later stage receives the guidance (runner.HistorySection).
 		d.HumanNotes = append(d.HumanNotes, core.HumanNote{By: by, At: core.Now(), Text: text})
-		message += " Orientação: " + text
+		message += " Orientação" + strategyClause(strategy) + ": " + text
 	}
 	e.Store.Event(id, "cycles", message)
 	e.restartDevelopment(&d)
@@ -981,7 +1139,7 @@ func (e *Engine) ApplyLimits(id, by string) (core.Demand, error) {
 	if _, ok := e.active[id]; ok {
 		return d, errors.New("aguarde o encerramento da execução atual")
 	}
-	if core.Finished(d) {
+	if core.Finished(d) || d.Status == core.GivenUp {
 		return d, errors.New("demanda encerrada")
 	}
 	var p core.Product
@@ -1018,8 +1176,14 @@ func (e *Engine) waitHuman(d core.Demand, kind, message string) {
 // an owner the stop becomes a question with a ladder (questions.go), whose rung of the webhook
 // sends the notice (noticeKind, reason). Otherwise, in shadow mode the stop gets a coordination
 // (coordinator.go), which sends the notice when it ends, with the recommendation in it; without
-// one the notice goes now.
+// one the notice goes now. In any mode, the print of the cause of the stop goes to the ledger of the
+// demand first (attempts.go), so the coordination reads which occurrence of its cause it is.
 func (e *Engine) stopped(d core.Demand, eventKind, noticeKind, reason string, id int64) {
+	e.recordStop(d, eventKind, reason, id)
+	// The same cause in other demands of the product (recurring.go), and the deadline of the wait for a
+	// person when the product has one (waitdeadline.go).
+	e.recurringStop(d, id)
+	e.deadlineStop(d, eventKind, id)
 	if eventKind != "pr_open" && id != 0 && e.currentProduct(d).Owner != "" {
 		e.coordinate(d, eventKind, "", reason, id)
 		if e.ask(d, eventKind, noticeKind, reason, id) {
@@ -1528,10 +1692,19 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		// the PR never waits for it nor fails because of it.
 		d.CardLink = cardLinkFor(*d)
 		os.RemoveAll(filepath.Join(e.Root, "progress", d.ID))
+		if core.HumanCheck(*d) {
+			// Criteria accepted without verification (unverifiable.go): the PR/MR is open as always,
+			// and its notice says it needs a human check.
+			e.Store.Event(d.ID, "pr_open", d.PRURL)
+			e.humanCheck(d, "PR/MR "+d.PRURL)
+			return nil
+		}
 		e.waitHuman(*d, "pr_open", d.PRURL)
 		return nil
 	}
 	r := core.Run{ID: core.ID(), DemandID: d.ID, Stage: d.Stage, AgentID: a.ID, Harness: a.Harness, Iteration: d.Iteration, Status: "running", InputSHA: d.CandidateSHA, StartedAt: core.Now(), Checks: []core.CheckResult{}}
+	// The escalation route may set the model of the stage over the account's (ladder.go).
+	r.Model = stageModel(*d, a)
 	if err = e.Store.Put("run", r.ID, r); err != nil {
 		return err
 	}
@@ -1610,8 +1783,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		// A demand approved in the triage before the context was frozen in it gets it from its card.
 		d.Triage = e.triageOrigin(*d)
 	}
-	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.PreexistingSection(*d, d.Stage) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
-	req := runner.Request{Demand: *d, Run: r, Agent: a.ForRole(r.Stage), Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
+	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.PreexistingSection(*d, d.Stage) + runner.UnverifiableSection(*d, d.Stage) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
+	runAgent := a.ForRole(r.Stage)
+	if r.Model != "" {
+		runAgent.Model = r.Model
+	}
+	req := runner.Request{Demand: *d, Run: r, Agent: runAgent, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
 	req.Screens = e.proposalScreens(*d)
 	if len(d.ProposalReturns) > 0 {
 		req.Returns = core.ReturnImagesDir(e.Root, d.ID)
@@ -1651,6 +1828,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		res.Report.Preexisting = nil
 	} else if err = core.ValidatePreexisting(res.Report.Preexisting, d.Product.Checks); err != nil {
 		return errors.New("parecer inválido: " + err.Error())
+	}
+	// Criteria the platform cannot verify (unverifiable.go): a blocked report that declares them, or
+	// a passed one that lists one no decision accepted, holds the demand for a decision on the new
+	// ones. A passed report whose items were all accepted goes on, and the gates decide as always.
+	var unverifiable []core.Unverifiable
+	if !held && core.DeclaresUnverifiable(d.Stage) && (res.Report.Verdict == "blocked" || res.Report.Verdict == "passed") {
+		unverifiable = core.NotAccepted(*d, res.Report.Unverifiable)
 	}
 	// A linked demand is declared only by an approved analysis (decision 31, phase 5), once per
 	// demand: a later declaration is recorded and ignored.
@@ -1707,6 +1891,19 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			r.OutputSHA = d.CandidateSHA
 		}
 		e.declarePreexisting(d, r, a, res.Report)
+		return nil
+	}
+	if len(unverifiable) > 0 {
+		// A person accepts or insists on each new criterion; the stage that declared runs again.
+		// Development keeps its code meanwhile.
+		if d.Stage == core.Development && len(files) > 0 {
+			if err = e.Git.Apply(ctx, d, patch, fmt.Sprintf("%s: %s (ciclo %d)", d.Stage, d.Title, d.Iteration)); err != nil {
+				return err
+			}
+			r.OutputSHA = d.CandidateSHA
+		}
+		r.Status = "blocked"
+		e.declareUnverifiable(d, r, a, unverifiable, res.Report)
 		return nil
 	}
 	if res.Report.Verdict == "blocked" && d.Stage == core.Analysis && d.Kind == core.Bug {
@@ -1945,6 +2142,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		if len(failures) > 0 {
 			r.Status = "changes_requested"
+			// The stop the rework may record (the cycle limit, a test of a card reproved) reads the
+			// checks that failed from this run (attempts.go); the deferred save writes it again at the end.
+			e.Store.Put("run", r.ID, r)
 			e.rework(d, failures)
 			return nil
 		}

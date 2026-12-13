@@ -23,7 +23,7 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	}
 	files := map[string][]byte{
 		filepath.Join(in, "prompt.txt"):   []byte(r.Prompt),
-		filepath.Join(in, "schema.json"):  []byte(schemaFor(r.Run.Stage)),
+		filepath.Join(in, "schema.json"):  []byte(r.schema()),
 		filepath.Join(in, "change.patch"): r.Patch,
 		filepath.Join(in, "mcp.json"):     []byte(`{"mcpServers":{}}`),
 		filepath.Join(in, "request.json"): []byte(core.JSON(map[string]string{"harness": r.Agent.Harness, "model": r.Agent.Model, "auth_mode": r.Agent.AuthMode, "stage": string(r.Run.Stage)})),
@@ -159,13 +159,24 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if r.Run.Stage != core.Triage {
 		result.Report.Triage = nil
 	}
-	// Nor is the answer of a coordination: only the coordination of a stop gives one.
-	if r.Run.Stage != core.Coordination {
+	// Nor is the answer of a coordination: only the coordination of a stop gives one. A question about
+	// the code answers in code_answer only, and is checked as such.
+	if r.Run.Stage != core.Coordination || r.CodeQuestion {
 		result.Report.Coordination = nil
+	}
+	if !r.CodeQuestion {
+		result.Report.CodeAnswer = nil
+	} else {
+		result.Report.Chat, result.Report.Triage = nil, nil
+		return result, core.ValidateCodeReport(result.Report)
 	}
 	// Nor is the answer of the chat: only a turn of a conversation gives one.
 	if r.Run.Stage != core.Chat {
 		result.Report.Chat = nil
+	}
+	// Only development, testing and review declare criteria the platform cannot verify.
+	if !core.DeclaresUnverifiable(r.Run.Stage) {
+		result.Report.Unverifiable = nil
 	}
 	if err = core.ValidateReport(r.Demand.Kind, r.Run.Stage, result.Report); err != nil || result.Report.Verdict != "passed" {
 		return result, err

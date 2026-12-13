@@ -92,7 +92,7 @@ func LadderGroup(s Situation) string {
 	switch {
 	case s.HumanOnly():
 		return LadderLong
-	case s == SitPreexisting:
+	case s == SitPreexisting || s == SitUnverifiable:
 		return LadderMedium
 	}
 	return LadderShort
@@ -251,6 +251,25 @@ type QuestionDoc struct {
 	AnsweredInLadder bool   `json:"answered_in_ladder,omitempty"`
 	CreatedAt        string `json:"created_at"`
 	ClosedAt         string `json:"closed_at,omitempty"`
+	// Ask is the objective question of the coordinator for this stop (ask_person, giveup.go): it goes
+	// first wherever the stop is shown, and its text answer reopens the analysis. Nil: none.
+	Ask *PersonQuestion `json:"ask,omitempty"`
+	// NoOwner marks a question opened by ask_person in a product without a responsible person: it went
+	// to who manages the coordinator, asking them to define one.
+	NoOwner bool `json:"no_owner,omitempty"`
+}
+
+// PersonQuestion is a question of the coordinator to a person and its answer in words. The answer
+// does not decide the stop: it is read by the next analysis of it.
+type PersonQuestion struct {
+	Text  string `json:"text"`
+	By    string `json:"by"` // who asked: the coordinator under an authorization, or the person who applied it
+	At    string `json:"at"`
+	Reply string `json:"reply,omitempty"`
+	// RepliedBy (name and user) and RepliedAt: who answered and when.
+	RepliedBy   string `json:"replied_by,omitempty"`
+	RepliedByID string `json:"replied_by_id,omitempty"`
+	RepliedAt   string `json:"replied_at,omitempty"`
 }
 
 // Reached reports whether the ladder reached the user (notified or skipped).
@@ -286,7 +305,7 @@ func (q QuestionDoc) Holder() QuestionNotice {
 // the preexisting problems are decided (demands.decide); the other stops are conducted
 // (demands.operate: resume, more cycles, limits).
 func QuestionPerm(s Situation) string {
-	if s.HumanOnly() || s == SitPreexisting {
+	if s.HumanOnly() || s == SitPreexisting || s == SitUnverifiable {
 		return PermDemandsDecide
 	}
 	return PermDemandsOperate

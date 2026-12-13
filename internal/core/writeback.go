@@ -207,3 +207,34 @@ func (r *CardRefinement) Pending() bool {
 
 // Written reports whether every part was written.
 func (r *CardRefinement) Written() bool { return r != nil && !r.Pending() }
+
+// CardCheck is the human check of a demand delivered with criteria accepted without verification
+// (unverifiable.go), written to its card: the tag HumanCheckTag and a comment with the list and the
+// link of the PR/MR. Project and Card name the card: the one of External or, without it, the work
+// item of the number in Ref, found in the provider (engine/writeback.go). Retried until it works.
+//
+// The same write carries the give-up of a demand and its reopening (giveup.go), in Demand.CardNotes:
+// Kind says which one (empty: the human check), ID tells the notes of a demand apart, and a write
+// without a tag (the reopening) writes only its comment.
+type CardCheck struct {
+	ID      string      `json:"id,omitempty"`
+	Kind    string      `json:"kind,omitempty"`
+	Card    int         `json:"card"`
+	Project string      `json:"project,omitempty"`
+	Comment CardComment `json:"comment"`
+	Tag     CardTag     `json:"tag"`
+	// Found says how the card was found when the demand had no link to it ("ref").
+	Found string `json:"found,omitempty"`
+	Retry
+}
+
+// Kinds of the writes of CardCheck besides the human check.
+const (
+	CardNoteGivenUp  = "given_up"
+	CardNoteReopened = "reopened"
+)
+
+// Pending reports whether the tag (when there is one) or the comment is not written yet.
+func (c *CardCheck) Pending() bool {
+	return c != nil && (c.Comment.WrittenAt == "" || (c.Tag.Name != "" && c.Tag.WrittenAt == ""))
+}

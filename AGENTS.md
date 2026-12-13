@@ -1683,3 +1683,423 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     real, nem o push numa branch de um Azure DevOps real (políticas de branch que exigem PR
     recusam o push, e a demanda para com o erro do provedor); a tabela de importação de cards no
     navegador contra um Azure real.
+55. 2026-12-12: coordenador ativo (plano em docs/COORDENADOR-ATIVO.md), pedido pelo dono do
+    projeto depois da análise da produção de 12/12: o coordenador diagnosticava bem e destravava
+    pouco (nenhuma ação sozinho, 14 paradas sem análise por falta de conta, 31% das paradas
+    sendo a segunda ou mais da mesma causa na demanda). O dono pediu um coordenador capaz de
+    operar o Praxis, de desistir quando não há o que fazer e de entregar com ressalva o que a
+    plataforma não consegue comprovar, e mandou implementar todas as fases do plano, uma de cada
+    vez. As decisões da seção 10 do plano foram tomadas pelo coordenador da implementação com o
+    que o plano recomenda e ficam para a conferência do dono; nada novo age sozinho sem ser
+    ligado por uma pessoa. Cada parte abaixo entra quando está implementada e conferida.
+    - Fase A, primeira parte: contas e implantação.
+      - Limite de uso (engine/accounts.go, usageLimit e usageWindows): a pausa da conta vai até o
+        reset da janela que recusou (status rejected ou uso cheio), nunca até o de uma janela que
+        ainda permite. O erro real traz a janela de 5 horas recusada e a de 7 dias permitida, e
+        o aviso da semana (rate_limit_info com allowed_warning) vinha no mesmo texto: a leitura
+        antiga, sem reconhecer a janela recusada num fim de log cortado, ficava com o reset mais
+        tardio e pausava as contas até o dia seguinte. Sem saber qual janela recusou, vale o
+        reset futuro mais próximo; depois o "try again in"; sem nada, os 15 min de antes.
+        usageUntil não mudou.
+      - Dreno para implantação (engine/drain.go): o controlador para de começar trabalho
+        (etapas, coordenações, triagens e leitura dos quadros, provas, turnos de conversa,
+        escritas nos cards, VM de espera) e espera o que roda terminar, no máximo pela espera
+        pedida (1 min a 24 h). O estado das demandas não muda: a fila fica como está. A API
+        continua respondendo e o painel avisa em todas as páginas. POST e DELETE
+        /api/v1/system/drain (permissão dos limites de execução), GET /api/v1/system com o campo
+        drain, e o subcomando `praxis drain [-espera 2h] [-sair] [-cancelar]`, que lê a chave só
+        de PRAXIS_TOKEN.
+      - Decidido pelo agente: o dreno não usa sinal (SIGTERM já quer dizer "pare agora" e o
+        stop_grace_period mataria a espera). No Docker o controlador não se encerra sozinho,
+        porque o restart o traria de volta com a imagem antiga: scripts/start.sh --dreno
+        constrói as imagens, drena pelo container em execução e só então recria o controlador
+        (start.ps1 -Dreno faz o mesmo). `-sair` é para a execução nativa: o controlador se
+        encerra ao esvaziar ou ao vencer a espera, e o que ainda roda é recuperado no próximo
+        início, como em qualquer parada. A primeira atualização para esta versão não drena: o
+        binário antigo não conhece o subcomando, o script para sem trocar o container.
+    - Fase A, segunda parte: impressão da causa e registro de tentativas (seção 3.3 do plano).
+      - core.PrintStop (core/stopprint.go) calcula em código, nunca por modelo, a impressão da
+        causa de uma parada: situação, etapa de onde a parada veio e o que falhou, normalizado
+        (verificações que falharam ou estouraram o tempo, regra que o parecer quebrou, classe do
+        erro sem números, ids, hashes, datas, durações, URLs e caminhos). O texto que um agente
+        escreveu nunca entra. A função é pura: a parada de agora, a reconstrução pelos eventos e
+        a reprodução sobre eventos exportados usam o mesmo código.
+      - Toda parada grava a impressão no registro da demanda (documento cause_ledger, um por
+        demanda), em qualquer modo do coordenador e abra ou não uma coordenação. Limite de uso e
+        credencial recusada não são causa e ficam fora. Toda ação aplicada a uma demanda parada
+        (pessoa na tela, conversa, aviso, autorização) vira uma tentativa ligada à parada, com a
+        ação, o que define a estratégia, quem e por onde. Quando a mesma impressão volta, as
+        tentativas anteriores ficam marcadas com "a causa voltou depois".
+      - Muda a regra da decisão 49: a repetição deixa de ser "a mesma situação no mesmo commit"
+        e passa a ser a ocorrência da mesma causa na demanda inteira, em qualquer commit. Na
+        terceira ocorrência o coordenador deixa de agir sozinho naquela causa (loopRepeats
+        continua 3). As saídas da seção 3.4 do plano entram na fase C.
+      - Demandas antigas têm o registro reconstruído dos eventos na primeira vez em que ele é
+        preciso (paradas sempre; tentativas quando o evento da ação permite), marcado como
+        reconstruído.
+      - O coordenador recebe o histórico da causa na entrada da análise (qual ocorrência é e o
+        que já foi tentado) e uma regra a mais: depois que a causa voltou, repetir a mesma ação
+        exige dizer por que desta vez terminaria diferente. O schema da resposta não mudou.
+      - GET /api/v1/demands/{id}/attempts, a causa no detalhe da demanda e o bloco "Mesma causa"
+        na página, a partir da segunda ocorrência.
+      - Decidido pelo agente: o código de saída faz parte da causa de uma falha de
+        infraestrutura (1 e 137 são causas diferentes); a execução de testes passa a ser gravada
+        antes do retrabalho, para as verificações que falharam entrarem na impressão de um limite
+        de ciclos; um problema preexistente é identificado pelo conjunto de verificações que ele
+        faz falhar, então conjuntos diferentes são causas diferentes.
+    - Fase A, terceira parte: fila durável, reconciliador, resposta por regra e saúde (seção
+      3.8 do plano).
+      - Fila durável (engine/coordinator.go): uma coordenação na fila não falha mais por falta
+        de conta. Ela espera enquanto a parada for a atual e o coordenador estiver ligado. O
+        limite de minutos passa a contar do início da execução, não da parada. O aviso retido
+        continua saindo depois de NoticeHold.
+      - Nova tentativa: execução que termina com erro do harness, estoura o tempo ou devolve
+        resposta fora das regras volta para a fila com espera de 2 e depois 10 min; a terceira
+        falha encerra a coordenação como falha. As tentativas e os motivos ficam no documento
+        (Tries, Failures, NotBefore) e sobrevivem ao reinício. Credencial recusada e limite de
+        uso continuam devolvendo à fila sem contar tentativa. As três execuções contam como uma
+        coordenação nos tetos.
+      - Reconciliador (engine/health.go), em código e sem modelo: a cada 3 min procura paradas
+        das últimas 24 h cuja parada atual não tem coordenação na fila, rodando, respondida ou
+        falha, e abre a análise pelo mesmo caminho de sempre (modo, conta e tetos valem). Quando
+        não falta nada, custa uma consulta. Não roda durante o dreno.
+      - Resposta por regra (engine/proof.go, core/ruleanswer.go): quando a prova no commit de
+        destino confirma todos os problemas preexistentes pendentes, o controlador escreve a
+        resposta da coordenação ele mesmo, sem modelo e sem conta: recomenda ignorar cada item,
+        com confiança alta e causa "unknown". O documento fica marcado (Rule: proof_confirmed) e
+        segue o caminho de qualquer resposta. A regra da decisão 49 não muda: ele só age no modo
+        "Age com autorização" e com autorização gravada por pessoa que cubra a situação e a ação.
+        Prova instável, inconclusiva, impossível ou parcial continua indo para o agente.
+      - Saúde (GET /api/v1/coordinator, campo health, e o bloco "Saúde do coordenador" no topo da
+        página): quem responde, última análise, fila, paradas que esperam e há quanto tempo, o
+        motivo em palavras, o estado de cada conta com o papel e o alerta.
+      - Alerta: parada esperando análise há mais de 15 min gera um evento coordinator_late (em
+        Novidades para quem gerencia o coordenador) e um aviso no webhook da instalação, uma vez
+        por episódio e de novo depois de 6 h enquanto durar. O episódio é gravado, então um
+        reinício não repete o aviso. Não dispara durante o dreno.
+      - Decidido pelo agente: o reinício que corta uma execução conta como uma das três
+        tentativas (proteção contra execução que derruba o controlador); o reconciliador só olha
+        paradas das últimas 24 h, as mais antigas ficam com o botão "Analisar as N paradas";
+        parada de demanda que bateu o teto do dia recebe uma coordenação falha sem execução, que
+        explica o motivo na página e não conta em teto; respostas por regra e falhas sem execução
+        não contam nos tetos e ficam numa coluna à parte na tabela de concordância; o limiar do
+        alerta é constante (15 min), sem aviso no aparelho.
+      - Limite conhecido: Novidades só existe para usuário com login. Quem administra por chave
+        de acesso vê o alerta só na página Coordenador e no webhook da instalação, se houver.
+    - Fase B, primeira parte: cliente do modelo (seção 3.1 do plano).
+      - Pacote internal/llm: cliente HTTP da API de chat da OpenRouter (compatível com OpenAI),
+        só com a biblioteca padrão, com chamada de ferramentas, saída com schema e streaming. O
+        pacote internal/llm/llmtest é o servidor de modelo falso dos testes; nenhum teste chama
+        o serviço real.
+      - Variáveis: PRAXIS_OPENROUTER_API_KEY, _MODEL, _FALLBACK_MODELS, _BASE_URL,
+        _REASONING_EFFORT, _ZDR e _PROVIDERS. Cada uma aceita também o nome sem o prefixo
+        PRAXIS_ (OPENROUTER_API_KEY etc.). Sem chave, tudo roda como antes. Chave sem modelo ou
+        valor inválido impede a partida, com erro que nomeia a variável e nunca repete o valor.
+        A chave é segredo: sai do ambiente do processo depois de lida e não aparece em log,
+        evento nem erro.
+      - Todo pedido leva provider.require_parameters, data_collection "deny" e, salvo desligado,
+        zdr (sem retenção de dados). Nunca envia parallel_tool_calls nem max_completion_tokens.
+      - Regra medida com o modelo real em 2026-12-12 e imposta pelo cliente: ferramentas e schema
+        de resposta não vão no mesmo pedido enquanto o modelo ainda pode chamar ferramentas. Com
+        os dois juntos o modelo repetiu a mesma chamada depois do resultado, 5 vezes em 5. Quem
+        usa o cliente faz a fase de ferramentas sem schema e depois um pedido final só com o
+        schema.
+      - Falha temporária (limite de pedidos, provedor fora, tempo esgotado, resposta vazia) é
+        repetida uma vez dentro do cliente. Chave recusada, créditos, pedido inválido e "nenhum
+        provedor" voltam na hora, com o motivo em palavras para a tela. Redirecionamento nunca é
+        seguido, para o cabeçalho de autorização não ir a outro servidor.
+      - Página Coordenador: linha "Modelo" na saúde e o botão "Testar o modelo" (POST
+        /api/v1/coordinator/model/test, permissão de gerenciar o coordenador), que faz um pedido
+        mínimo e mostra modelo, provedor, tempo e custo, ou o motivo da falha.
+    - Fase B, segunda parte: o modelo analisa as paradas (seções 3.1 e 3.2 do plano).
+      - Com modelo configurado, a parada é analisada pelo modelo dentro do controlador, sem
+        conta de agente e sem container (engine/coordmodel.go). A resposta é a mesma de um
+        agente (core.CoordinationAnswer) e segue o mesmo caminho: validação, máscara,
+        autorizações, eventos, pergunta e aviso. As contas de agente viram reserva. Sem modelo
+        configurado, nada muda.
+      - Registro único de ferramentas (engine/tools.go), que a conversa e o endpoint MCP vão
+        reusar: ler_demanda, listar_eventos, listar_execucoes, ler_execucao, ler_log,
+        listar_paradas, ler_tentativas, ler_produto, listar_contas, ler_fila,
+        listar_autorizacoes e buscar_mesma_causa. Todas só leem. O coordenador lê só a demanda da
+        parada. Cada resultado é JSON, limitado a 16 KiB e mascarado como o dossiê. Erro de
+        argumento volta como texto para o modelo, nunca encerra a análise.
+      - Vai para o provedor: texto de cards, eventos, pareceres e fim de log, mascarados. Nunca
+        vai: código-fonte, change.patch, auth/, credenciais e valores do ambiente de teste.
+      - A análise tem duas fases, pela regra da primeira parte: leitura com ferramentas (até 12
+        consultas e 10 pedidos) e um pedido final com o schema. Resposta fora das regras ganha um
+        pedido de reparo; a segunda recusa segue o caminho da resposta recusada de um agente.
+        Limite de 3 min por análise e no máximo 4 ao mesmo tempo, fora do limite de execuções.
+      - O modelo só recomenda até uma pessoa ligar "O modelo pode agir com autorização"
+        (coordinator_model_acts, desligado por padrão). Desligado, a resposta do modelo nunca
+        vira ação, mesmo no modo "Age com autorização" com autorização que cubra. Ligado, vale a
+        regra da decisão 49, sem mudança. A resposta por regra não depende dessa chave.
+      - Configurações novas: quem responde (coordinator_answerer: modelo com as contas de
+        reserva, ou só contas) e teto de gasto por dia (coordinator_model_daily_cost, padrão
+        US$ 5; 0 desliga o modelo). O uso fica registrado por dia (pedidos, tokens e custo).
+      - Falhas: a temporária manda a mesma análise para uma conta de agente, se houver, senão
+        entra nas novas tentativas da fila; chave recusada, créditos e "nenhum provedor" marcam
+        o modelo como indisponível por 10 min, sem contar tentativa da parada, com um evento ao
+        cair e outro ao voltar.
+      - Tela: seção "Modelo do coordenador" nas configurações, saúde com quem responde, gasto do
+        dia e indisponibilidade, e a tabela de concordância separada por quem respondeu (agente,
+        modelo, regra), que é a base para decidir ligar a chave.
+      - Decidido pelo agente: o teto de gasto é conferido só antes de começar uma análise; a
+        coordenação é aberta mesmo com o modelo indisponível ou no teto, e espera.
+      - Desvio do plano: não há reprocessamento das paradas já decididas. O dossiê de uma parada
+        passada não pode ser refeito com fidelidade (a demanda guarda só o estado atual). A
+        comparação com as decisões de pessoas vem da tabela de concordância por quem respondeu e
+        do botão "Analisar as N paradas", que já existia.
+    - Fase B, terceira parte: análise de código por encomenda (seção 3.2 do plano).
+      - Ferramenta analisar_codigo (engine/codeask.go, runner/codequestion.go): o modelo faz uma
+        pergunta objetiva sobre o código; o controlador aloca uma conta com o papel de
+        coordenação, que lê o código no commit candidato, só leitura, como a coordenação por
+        agente sempre fez, e a resposta volta ao modelo, que conclui a análise. É o único caminho
+        caro, com tetos próprios: uma por análise e coordinator_code_per_hour por hora na
+        instalação (padrão 6; 0 desliga).
+      - A ferramenta só é oferecida quando existe conta habilitada com o papel, a demanda tem
+        commit candidato e repositório, e o teto da hora não foi atingido. Enquanto espera, o
+        limite de 3 min da análise do modelo não conta; a conta precisa começar em até 10 min e a
+        execução tem o limite de minutos do coordenador.
+      - A encomenda nunca faz a coordenação falhar: sem conta a tempo, com erro do harness,
+        tempo esgotado ou resposta fora do schema, o modelo recebe o motivo e conclui sem ela. O
+        dreno responde na hora as que não começaram. O reinício fecha a encomenda e devolve a
+        coordenação à fila, contando tentativa.
+      - O agente recebe a ordem de não colar código: cita arquivo e linha e descreve. Blocos de
+        código que vierem na resposta são retirados antes de ela ir ao provedor do modelo.
+      - Caminhos da instalação não vão ao provedor (engine/scrub.go): a pasta de dados vira
+        <dados> e a pasta pessoal do usuário do processo vira <pasta-pessoal>, em todo texto
+        enviado ao modelo. Motivo: num teste real, o erro de um git clone levou o caminho da
+        pasta de dados, com o nome do usuário do sistema.
+      - Fim da leitura: o modelo responde só "PRONTO" quando leu o que precisa, e a resposta
+        completa vem no pedido final. Antes ele escrevia a análise duas vezes.
+      - Corrigido no dossiê do agente: o texto era cortado antes de ser mascarado, e um corte no
+        meio de um segredo deixava parte dele passar. Agora mascara antes de cortar e mascara a
+        borda do corte.
+    - Fase C, primeira parte: entrega com ressalva (seção 3.5 do plano). É a única exceção nova
+      à regra de publicação, e só vale para critério declarado e aceito item a item.
+      - Declaração: desenvolvimento, testes e homologação podem declarar no parecer critérios de
+        aceite que a plataforma não tem como verificar (core/unverifiable.go). Cada item traz o
+        critério, o que falta (lista fechada: periférico físico, aparelho, certificado ou
+        credencial, sistema externo, dado de produção), o que foi tentado e o que foi comprovado.
+        Até 10 itens; acima do limite o parecer é recusado, nunca cortado.
+      - Parada própria: status unverifiable_pending e situação unverifiable. A demanda para até
+        alguém decidir cada item: aceitar sem verificação nesta plataforma, ou insistir, com
+        orientação obrigatória do caminho a tentar. A etapa que declarou roda de novo. Critério
+        já aceito não para a demanda outra vez.
+      - O que não muda: verificações obrigatórias, portões e independência das etapas. A etapa
+        só deixa de reprovar pelo critério aceito; o resto decide como sempre.
+      - Publicação: com item aceito, o PR/MR sai em rascunho (GitHub draft, Azure isDraft, GitLab
+        "Draft:"), com o título prefixado "[Conferência humana]" e uma seção no topo do corpo
+        com cada critério, o que falta e o que foi comprovado. Se o repositório recusar rascunho,
+        sai PR normal com a mesma marca. A demanda leva a marca no quadro, na lista e na página,
+        e o aviso é human_check, no lugar de pr_open.
+      - Card de origem: com a escrita no card ligada no produto, o card recebe a tag "Praxis:
+        conferência humana" e um comentário com os critérios. Só Azure DevOps. Demanda sem
+        vínculo com o card é achada pelo número (ref) no projeto do produto; se não achar,
+        registra evento e segue. Com a escrita desligada, só a demanda e o PR levam a marca.
+      - Coordenador: a ação decide_unverifiable é de julgamento. Ele a recomenda item a item e
+        só age em modo automático, com autorização de uma pessoa (decisão 49), confiança alta e
+        commit próprio na demanda. A conversa não oferece essa ação.
+      - Precedência: parecer que declara problema preexistente e critério não verificável segue
+        pelo preexistente primeiro.
+    - Fase C, segunda parte: desistência e pergunta a uma pessoa (seções 3.6 e 3.7 do plano).
+      - Desistência: ação give_up e status given_up ("Encerrada sem conclusão"). A demanda sai
+        da fila e vai para as encerradas, com a marca "Praxis não concluiu". Se tem commits, o
+        branch é publicado sem PR; falha na publicação entra no relatório e não desfaz o
+        encerramento. O relatório é montado pelo controlador a partir do registro de tentativas
+        (causa, número de paradas, cada tentativa, motivo, branch, o que uma pessoa precisa
+        fazer), nunca de texto livre do modelo.
+      - Quem desiste: uma pessoa com demands.operate, em qualquer parada. O coordenador só em
+        modo automático, com autorização de uma pessoa (decisão 49), e com três condições
+        conferidas em código antes de agir e antes de aceitar a recomendação: a mesma causa
+        parou a demanda pelo menos N vezes; pelo menos duas tentativas diferentes foram feitas
+        para ela e a causa voltou; não há critério não verificável esperando decisão (aí a saída
+        certa é a entrega com ressalva).
+      - Reabertura: ação reopen, só de pessoa (demands.decide), com orientação obrigatória. A
+        demanda volta à etapa e ao ciclo em que parou; o registro de tentativas continua a
+        contar.
+      - Card de origem: tag "Praxis: não concluiu" e comentário com o relatório, pelo mesmo
+        mecanismo da conferência humana (Demand.CardNotes). A reabertura só comenta; a tag fica.
+      - Pergunta a uma pessoa: ação ask_person, segura. Grava a pergunta objetiva do coordenador
+        na pergunta da parada, mostrada antes do texto genérico, e reinicia a escada da decisão
+        46. Produto sem responsável: vai para quem administra o coordenador, com o pedido de
+        definir o responsável.
+      - Resposta em palavras: a pessoa responde na própria pergunta. A resposta não move a
+        demanda; abre na hora uma nova análise da parada, que recebe a pergunta e a resposta. Os
+        botões da parada continuam valendo.
+      - As duas saídas não são oferecidas nas situações que só uma pessoa decide, nem pela
+        conversa.
+      - Classe de causa nova: product_registry ("cadastro do produto"). Motivo: o modelo
+        respondia "causa não identificada" em parada por endereço de repositório errado.
+      - O modelo cita a evidência em palavras (o evento e a data, a execução e a etapa), nunca
+        por nome de arquivo, de ferramenta ou de campo.
+    - Fase C, terceira parte: escada da causa, rota de escalonamento e modelos de orientação
+      (seção 3.4 do plano). A escada só tira opções do coordenador; nunca bloqueia os botões de
+      uma pessoa nem deixa o coordenador fazer mais.
+      - Tentativas por causa: número do produto (attempts_per_cause, 2 a 5, padrão 3). Vale para
+        a escada, para a regra de repetição da decisão 49 e para as condições da desistência.
+      - Escada, conferida em código para toda resposta do coordenador (core/ladder.go): na
+        primeira parada por uma causa, como antes. Da segunda em diante, um caminho já tentado
+        para aquela causa é recusado. Na última tentativa, só as saídas: perguntar a uma pessoa,
+        encerrar sem conclusão, decidir os critérios não verificáveis ou nenhuma ação.
+      - Caminho repetido: o modelo recebe um pedido de outro caminho na mesma conversa, uma vez;
+        a resposta de um agente é gravada sem a recomendação. Se repetir de novo, a análise fica
+        "sem recomendação" e a decisão é de uma pessoa. Resposta recusada nunca age sozinha.
+      - Caminho diferente pela causa-raiz: código da demanda ou pedido pouco claro podem trocar
+        a rota; ambiente, dado compartilhado, suíte e limite da plataforma nunca trocam a rota
+        (outro modelo não conserta ambiente); cadastro do produto pede uma pessoa antes de
+        qualquer desistência.
+      - Estratégias de orientação: lista fechada de sete nomes (dividir em fases, rodar só os
+        testes da demanda, trocar a abordagem, isolar o dado de teste, simular o que falta,
+        reduzir ao essencial, outra). O coordenador informa a estratégia ao orientar ou dar
+        ciclos; duas orientações se distinguem pela estratégia, e não pelas palavras.
+      - Autorização por estratégia e modelo de texto: a autorização de orientar deixa de exigir
+        texto idêntico. Ela nomeia a estratégia (ou qualquer uma) e pode ter um modelo com
+        campos que o controlador preenche na hora ({verificacao}, {limite}, {ciclo}, {etapa},
+        {casos}). Autorização antiga, de texto exato, continua valendo.
+      - Rota de escalonamento: por produto, para análise e desenvolvimento, uma lista ordenada
+        de até 5 degraus de harness e modelo. A demanda guarda o degrau e o modelo da etapa
+        (stage_model, route_rung). Testes e homologação não têm rota, porque ainda não se sabe
+        qual harness está calibrado nelas.
+      - Ação next_route ("Trocar a rota"), segura, demands.decide: leva a etapa ao próximo
+        degrau com conta ativa e retoma. Depois da troca, o sorteio não prefere a conta que já
+        fez a etapa. O mesmo harness e modelo não se repete para a mesma causa. O nome do
+        modelo é texto livre: as contas não têm lista de modelos para conferir.
+      - Limite conhecido: com 2 tentativas por causa, a desistência ainda exige duas tentativas
+        diferentes que não resolveram, e na prática só fica disponível da terceira parada em
+        diante.
+    - Fase D, primeira parte: nível de confiança por produto (seção 3.9 do plano). É a segunda
+      forma de o coordenador agir sozinho, ao lado da autorização por situação da decisão 49.
+      - Três níveis por produto (core/trust.go): "Observa" (nunca age, mesmo com autorização),
+        "Com autorização" (a regra da decisão 49, sem mudança) e "Confiança plena" (usa as ações
+        seguras e de julgamento, a troca de rota e as saídas sem autorização por situação,
+        dentro dos tetos).
+      - Produto sem nível gravado se comporta como "Com autorização". O plano previa "Observa"
+        como padrão; ficou assim para nenhuma instalação mudar de comportamento ao atualizar.
+      - Quem muda o nível: quem administra o coordenador, em qualquer produto, e o responsável e
+        o reserva, no próprio. Ligar a confiança plena exige confirmação explícita, com a lista
+        do que o coordenador passa a fazer, do que nunca faz e dos tetos. Fica gravado quem
+        ligou e quando.
+      - O que a confiança plena não dispensa, tudo conferido em código antes da ação: modo
+        automático na instalação e a chave "o modelo pode agir" para resposta do modelo;
+        decisões só de pessoa; autorização "nunca" e "perguntar"; a escada e a resposta
+        recusada por ela; as conferências de evidência (ignorar só com prova no destino,
+        condições das saídas); confiança alta para julgamento e saídas, média para ação segura.
+        Nível alterado entre o diagnóstico e a ação: a ação não roda.
+      - Tetos por produto, contados de fatos gravados: ciclos por demanda (6), ações do
+        coordenador por demanda (8), horas de execução por demanda (12), trocas de rota por dia
+        (10) e ações por dia (50). No teto de ciclos ou de horas sobram as saídas; no de ações
+        nada mais age sozinho; o de trocas de rota só impede trocar a rota sozinho. Teto
+        atingido não abre pergunta de autorização.
+      - Simulação: toda análise em que o coordenador não agiu grava se a confiança plena teria
+        agido e por quê. A tela Coordenador mostra, por produto e nos últimos 7 dias, quantas
+        vezes ele agiu, quantas teria agido e o que as pessoas decidiram nesses casos. É a
+        medida para decidir ligar o nível.
+      - Cada ação sozinha leva no evento o diagnóstico, a evidência, o fundamento (qual
+        autorização, ou a confiança plena e quem a ligou) e os contadores dos tetos.
+      - Resposta do modelo: o controlador preenche o identificador da demanda. Antes o modelo
+        copiava, e um provedor o devolveu truncado.
+    - Fase D, segunda parte: causa recorrente, propostas de ajuste do cadastro, eventos
+      derivados e prazo de espera por pessoa (seções 3.7 e 3.8 do plano).
+      - Causa recorrente (core/registry.go, engine/recurring.go): a mesma impressão da causa em
+        3 demandas diferentes do mesmo produto em 24 h vira um item só, contado em código, com
+        um aviso a quem administra o coordenador. Substitui a lista que agrupava pelo texto do
+        modelo. As análises seguintes recebem o item, com a ordem de não repetir o diagnóstico.
+        O item fecha sozinho depois de 7 dias sem parada nova.
+      - Uma pergunta por causa recorrente: enquanto há pergunta aberta a uma pessoa sobre a
+        causa, nova pergunta do coordenador em outra demanda do item é recusada, como um caminho
+        repetido da escada. A resposta fica no item, entra nas análises seguintes e reabre a
+        análise das outras paradas em espera (até 5). Pessoa nunca é bloqueada.
+      - Propostas de ajuste do cadastro: lista fechada (subir o limite de tempo de uma
+        verificação, declarar recurso compartilhado, definir o responsável). O coordenador só
+        propõe: ferramenta propor_ajuste_cadastro para o modelo, campo da resposta para o
+        agente. O controlador confere a proposta e mostra as durações que ele mesmo gravou, não
+        as que o modelo citou.
+      - Proposta por regra, sem modelo: verificação que estourou o tempo em pelo menos 3
+        execuções, uma no commit de destino quando há prova, gera a proposta de limite com a
+        maior duração mais 20%, arredondada para o minuto.
+      - O cadastro só muda pelo clique de uma pessoa com permissão no produto, em qualquer nível
+        de confiança. Decisão do dono: sempre por clique.
+      - Eventos derivados (engine/reevaluate.go), em fila durável e sem chamar o modelo:
+        autorização criada ou alterada e nível de confiança alterado refazem a decisão de agir
+        sobre a resposta já gravada das paradas em espera, com as mesmas conferências de uma
+        resposta nova; só para resposta de até 24 h, de parada que ninguém decidiu.
+      - Cadastro alterado: as paradas daquela verificação são respondidas por regra,
+        recomendando aplicar os limites do cadastro, e seguem a decisão de agir normal. Limite
+        que mudou conta como caminho novo na escada. Conta que volta faz a fila da coordenação
+        ser olhada na hora.
+      - Prazo de espera por pessoa (core/waitdeadline.go): por produto, em dias úteis,
+        desligado por padrão. Avisa o responsável na metade e um dia útil antes; no fim, encerra
+        a demanda sem conclusão por regra, dizendo quanto esperou e o quê. Não vale para demanda
+        com PR aberto. Reinicia quando uma pessoa age na demanda ou responde a pergunta. É
+        reversível pela reabertura.
+      - O prazo acompanha o cadastro no tick seguinte: ligar cobre as paradas que já esperavam;
+        mudar o número recalcula sem avisos retroativos; se o novo fim já passou, a demanda
+        ganha um dia útil e um aviso, em vez de ser encerrada na hora; desligar limpa tudo.
+    - Fase E, primeira parte: conversa respondida pelo modelo, com streaming (seção 6 do plano).
+      - Quem responde (engine/chatmodel.go): com o modelo configurado, o turno da conversa é
+        respondido por ele, sem conta de agente e sem ocupar vaga de execução. A configuração
+        "Quem responde a conversa" volta às contas com o papel Conversa. Sem modelo, nada muda.
+      - Mesmo laço e mesmo registro de ferramentas do coordenador: fase de ferramentas sem
+        schema, palavra PRONTO, resposta final em pedido separado. As ferramentas de leitura
+        valem só para o que a pessoa pode ler. A demanda é resolvida em código, pelo id ou pela
+        referência que as pessoas veem.
+      - A conversa nunca faz mais do que a pessoa faria pelos botões. executar_acao roda uma
+        ação segura no nome da pessoa, só na demanda da conversa ou numa citada naquela
+        pergunta, com a permissão dela, até 3 por turno. O evento diz "<pessoa>, pela conversa".
+        sugerir_acao vira botão para as ações de julgamento. Não conta como ação do coordenador:
+        sem uso de autorização e sem tetos de confiança.
+      - Fora da conversa, como antes: as duas saídas, reabrir, decidir o que a plataforma não
+        verifica, trocar a rota e mudar o cadastro. O modelo aponta a página da demanda.
+      - Menção: além de "#1886", "card 1886" e "demanda 1886", vale "#<referência>" quando é
+        exatamente a referência de uma demanda que a pessoa pode ler, com letras ou hífen.
+      - Fatos do turno: antes da resposta final, o controlador entrega ao modelo o que foi
+        executado, o que foi recusado e os botões criados; ele só pode afirmar o que está ali.
+        Um teste real mostrou o modelo dizendo que sugeriu um botão que não existia.
+      - Streaming: a conversa é a segunda exceção ao polling da decisão 13, depois da página da
+        demanda (decisão 30), com os mesmos prazos daquele fluxo. GET /api/v1/chat/stream/{id}
+        (SSE, só o dono) manda a atividade, o texto conforme chega e a mensagem final; aberto
+        antes da primeira pergunta, espera por ela. O painel cai na leitura a cada 2 s quando o
+        fluxo falha. O caminho /chat/{id}/stream conflita com /chat/audit/{id} no roteador.
+      - Falha do provedor ou resposta fora das regras: o turno passa para uma conta com o
+        papel Conversa, se houver. Turno que já executou uma ação não é refeito depois de um
+        reinício, para a ação não rodar duas vezes.
+      - Gasto da conversa: no mesmo teto diário do coordenador, mostrado separado na saúde.
+      - Provedores excluídos: PRAXIS_OPENROUTER_IGNORE_PROVIDERS vai em provider.ignore. Existe
+        porque um provedor do modelo de teste devolve texto com pedaços faltando, com e sem
+        streaming, e o controlador não tem como detectar isso em texto livre.
+      - Encomenda de análise de código feita pela conversa: mesma execução só de leitura, com
+        abertura própria no prompt, no mesmo teto por hora da coordenação.
+    - Fase E, segunda parte: endpoint MCP para clientes externos (seção 6 do plano).
+      - POST /mcp no mesmo listener, desligado por padrão (mcp_enabled): desligado, o endereço
+        responde 404. Quem gerencia integrações liga na página Integrações, que mostra o
+        endereço, a configuração para o cliente com um marcador no lugar da chave e as últimas
+        50 chamadas.
+      - Protocolo escrito à mão, sem dependência nova, sem sessão e sem fluxo aberto pelo
+        servidor. Versões aceitas: 2026-07-28 (sem initialize, com server/discover e a versão
+        em cada pedido) e 2025-11-25 e 2025-06-18 (com initialize). A 2025-03-26 é recusada
+        porque permitia lotes; pedido sem o cabeçalho de versão cairia nela e também é recusado.
+      - Acesso: só chave de acesso (Bearer), nunca o cookie de sessão. Origem de navegador
+        estranha recebe 403; sem cabeçalhos de CORS. Corpo de até 1 MiB.
+      - Ferramentas: as de leitura do registro, com o que a chave pode ler, e uma de ação.
+        Ficam de fora sugerir_acao, propor_ajuste_cadastro e analisar_codigo; a análise de
+        código se pede pela conversa, porque um pedido sem sessão não tem onde guardá-la.
+      - executar_acao cobre exatamente as ações que a conversa oferece. As seguras rodam com a
+        permissão do papel da chave; as de julgamento só com a permissão e confirmar: true, e
+        sem ele a resposta diz o que a ação faria. Saídas, reabrir, trocar a rota, aprovar
+        proposta e mudar o cadastro não estão no endpoint. O evento diz "<chave>, por MCP". Não
+        conta como ação do coordenador.
+      - Limites por chave: 120 chamadas e 10 ações por minuto. Cada chamada vira o evento
+        mcp_call (chave, ferramenta, demanda, resultado), sem o texto dos argumentos.
+      - Ferramentas de leitura para pessoa ou chave seguem a rota REST do mesmo dado, no
+        registro, então vale também para a conversa. Um teste real mostrou listar_autorizacoes
+        entregando a uma chave do papel Leitor o que GET /policies nega.
+        - listar_autorizacoes: só para quem administra o coordenador ou é responsável por um
+          produto, que vê só as dos produtos dele.
+        - ler_produto: sem a permissão de produtos, devolve o cadastro congelado na demanda.
+        - buscar_mesma_causa: sem permissão de produtos ou do coordenador, só a causa
+          recorrente da parada atual.
+        - ler_log: para pessoa ou chave, o mesmo trecho que o dossiê da demanda já entrega.
+      - Pendente de decisão do dono: GET /demands/{id}/dossier e a conversa respondida por
+        conta de agente continuam entregando autorizações, contas e fila a qualquer
+        autenticado. São anteriores a esta fase e não foram alterados.

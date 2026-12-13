@@ -88,7 +88,11 @@ func (e *Engine) finishTest(ctx context.Context, d *core.Demand, token string) e
 		outcome += " Arquivos: " + strings.Join(files, ", ") + "."
 	}
 	e.Store.Event(d.ID, "closed", outcome)
-	// Nobody is called to decide: whoever asked for the test learns how it ended.
+	// Criteria accepted without verification (unverifiable.go): the branch of the person needs a
+	// human check, and that notice says so; otherwise whoever asked for the test learns how it ended.
+	if e.humanCheck(d, closedWhere(*d)) {
+		return nil
+	}
 	e.notice(*d, core.NoticeTestDone, outcome)
 	return nil
 }

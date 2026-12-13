@@ -264,8 +264,8 @@ func TestBoardFlagsDemandsThatNeedAHuman(t *testing.T) {
 // is read too, so that a status or an attention added to the code without a family fails here.
 func TestEveryStatusAndAttentionHasAFamily(t *testing.T) {
 	statuses := map[string]string{"queued": "idle", "waiting_agent": "idle", "paused": "idle", "cancelled": "idle", "closed": "idle", "running": "run",
-		"awaiting_approval": "you", "rule_blocked": "you", "link_pending": "you", "preexisting_pending": "you", "failed": "fail", "pr_open": "done"}
-	attentions := map[string]string{"awaiting_approval": "you", "rule_blocked": "you", "link_pending": "you", "preexisting_pending": "you", "impasse": "you",
+		"awaiting_approval": "you", "rule_blocked": "you", "link_pending": "you", "preexisting_pending": "you", "unverifiable_pending": "you", "failed": "fail", "pr_open": "done", "given_up": "idle"}
+	attentions := map[string]string{"awaiting_approval": "you", "rule_blocked": "you", "link_pending": "you", "preexisting_pending": "you", "unverifiable_pending": "you", "impasse": "you",
 		"cycle_limit": "fail", "publish_failed": "fail", "failed": "fail", "no_agent": "fail", "product_disabled": "fail"}
 	for status, want := range statuses {
 		if got := family(status, nil); got != want {

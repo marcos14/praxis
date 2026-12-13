@@ -31,9 +31,13 @@ import (
 // CoordinatorName is how the coordinator signs what it does.
 const CoordinatorName = "Coordenador"
 
-// loopRepeats is how many stops of the same situation on the same commit stop the coordinator from
-// acting by itself on a demand (docs/COORDENADOR.md 9.6).
-const loopRepeats = 3
+// The attempts per cause of the product (core.AttemptsOf; e.attemptsOf, ladder.go) are how many stops
+// of a demand by the same cause (the same print, core.PrintStop), on any commit, stop the coordinator
+// from acting by itself on that cause (docs/COORDENADOR.md 9.6; docs/COORDENADOR-ATIVO.md 3.3), except
+// to ask a person or give up. The development changes the commit every cycle, so counting on the same
+// commit never saw a check that blows the same limit cycle after cycle. It is also the occurrence from
+// which giving up the cause becomes possible (core.GiveUpConditionsN) and from which the ladder leaves
+// only the exits.
 
 var (
 	// ErrPolicyRevoked: an authorization revoked does not change; a new one is made instead.
@@ -93,6 +97,8 @@ func (e *Engine) SavePolicy(p core.Policy, by, byID, origin string) (core.Policy
 		return p, err
 	}
 	e.Store.Event("", "policy_saved", fmt.Sprintf("%s %s a autorização: %s", by, verb, core.PolicySummary(p, e.productNames())))
+	// The stops it covers that wait with a current answer are decided again (reevaluate.go).
+	e.PolicyChanged(p, by)
 	return p, nil
 }
 
@@ -118,7 +124,7 @@ func (e *Engine) samePolicy(p core.Policy) (core.Policy, bool) {
 	for _, q := range list {
 		if q.Active() && q.Situation == p.Situation && q.Action == p.Action && q.Mode == p.Mode &&
 			sameSet(q.Scope.ProductIDs, p.Scope.ProductIDs) && sameSet(q.Scope.Kinds, p.Scope.Kinds) &&
-			sameSet(q.Conditions.Templates, p.Conditions.Templates) {
+			sameSet(q.Conditions.Templates, p.Conditions.Templates) && q.Conditions.Strategy == p.Conditions.Strategy && q.Conditions.Template == p.Conditions.Template {
 			return q, true
 		}
 	}
@@ -140,6 +146,10 @@ func (e *Engine) CoveringPolicy(draft core.Policy, d core.Demand) (core.Policy, 
 		covered := true
 		for _, t := range draft.Conditions.Templates {
 			covered = covered && core.Contains(q.Conditions.Templates, t)
+		}
+		// A strategy is covered by the same strategy, or by any.
+		if s := draft.Conditions.Strategy; s != "" && draft.Acts() {
+			covered = covered && (q.Conditions.Strategy == s || q.Conditions.Strategy == core.StrategyAny)
 		}
 		if covered {
 			return q, true
@@ -181,13 +191,16 @@ func (e *Engine) productNames() map[string]string {
 // PolicyWords are the mode of the coordinator, its ceilings and the active authorizations in words,
 // for the dossier of the coordination and the context of the chat (politicas.json): what the
 // coordinator may do by itself, and what it must not recommend.
-func (e *Engine) PolicyWords() map[string]any {
+func (e *Engine) PolicyWords() map[string]any { return e.policyWords(nil) }
+
+// policyWords are PolicyWords with only the authorizations sees keeps (nil: every one).
+func (e *Engine) policyWords(sees func(core.Policy) bool) map[string]any {
 	set := LoadSettings(e.Store, core.DefaultSettings)
 	list, _ := e.Store.Policies()
 	names := e.productNames()
 	rules := []map[string]any{}
 	for _, p := range list {
-		if !p.Active() {
+		if !p.Active() || (sees != nil && !sees(p)) {
 			continue
 		}
 		used, _ := e.Store.PolicyUsesSince(p.ID, "", "")
@@ -196,7 +209,7 @@ func (e *Engine) PolicyWords() map[string]any {
 	}
 	perDemand, perDay := set.CoordinatorActionCeilings()
 	return map[string]any{"modo_do_coordenador": core.CoordinatorModeWords[set.Mode()], "autorizacoes": rules,
-		"tetos": fmt.Sprintf("O coordenador age sozinho no máximo %d vezes por demanda e %d por dia na instalação; não age quando a mesma situação se repete %d vezes no mesmo commit, nem retoma quando o último erro é igual ao anterior.", perDemand, perDay, loopRepeats)}
+		"tetos": fmt.Sprintf("O coordenador age sozinho no máximo %d vezes por demanda e %d por dia na instalação; não age quando a mesma causa para a demanda tantas vezes quanto as tentativas por causa do produto (%d por padrão), em qualquer commit (a não ser para perguntar a uma pessoa ou desistir), nem retoma quando o último erro é igual ao anterior.", perDemand, perDay, core.DefaultAttempts)}
 }
 
 // facts are what the conditions of an authorization ask of the stop of coordination c of d.
@@ -227,6 +240,13 @@ func (e *Engine) facts(c core.CoordinationDoc, d core.Demand, p core.Policy, now
 				}
 				k++
 			}
+		}
+	case core.ActDecideUnverifiable:
+		f.OwnCode = d.CandidateSHA != "" && d.CandidateSHA != d.BaseSHA
+	case core.ActGiveUp:
+		// Computed from the ledger now, never taken from the answer (giveup.go).
+		if check := e.giveUpCheck(d, c.StopEventID); !check.Allowed {
+			f.GiveUp = check.Reason
 		}
 	}
 	return f
@@ -276,7 +296,7 @@ func (e *Engine) sameError(id string) bool {
 }
 
 // ceilings says why the installation stops the coordinator from acting by itself on d now: its
-// ceilings of actions per demand and per day, and the same situation repeated on the same commit.
+// ceilings of actions per demand and per day, and the same cause repeated in the demand.
 func (e *Engine) ceilings(c core.CoordinationDoc, d core.Demand, set core.Settings, now time.Time) string {
 	perDemand, perDay := set.CoordinatorActionCeilings()
 	if n, err := e.Store.PolicyUsesSince("", d.ID, ""); err != nil || n >= perDemand {
@@ -285,29 +305,43 @@ func (e *Engine) ceilings(c core.CoordinationDoc, d core.Demand, set core.Settin
 	if n, err := e.Store.PolicyUsesSince("", "", dayStart(now)); err != nil || n >= perDay {
 		return fmt.Sprintf("o coordenador já agiu sozinho %d vezes hoje, o teto da instalação", perDay)
 	}
-	if c.Loop {
-		return fmt.Sprintf("a mesma situação se repetiu %d vezes no mesmo commit; uma pessoa precisa olhar", loopRepeats)
+	if c.Loop && !loopExit(c) {
+		return fmt.Sprintf("a mesma causa parou esta demanda %d vezes, em commits quaisquer; uma pessoa precisa olhar", e.repeats(c))
 	}
 	return ""
 }
 
-// repeats counts the stops of the demand of c, c's included, in the same situation on the same
-// commit of the demand: a coordination of each one.
+// loopExit reports whether c recommends an exit of a cause that repeats (giveup.go): asking a person
+// or giving up are what a loop calls for, so the repetition does not stop them.
+func loopExit(c core.CoordinationDoc) bool {
+	if c.Answer == nil {
+		return false
+	}
+	a := c.Answer.Recommendation.Action.Action
+	return a == core.ActAskPerson || a == core.ActGiveUp
+}
+
+// repeats is the occurrence of the cause of the stop of c in its demand: how many stops of the
+// demand, c's included, have its print, on any commit (attempts.go). 0 when the stop is not in the
+// ledger.
 func (e *Engine) repeats(c core.CoordinationDoc) int {
-	if c.CandidateSHA == "" {
-		return 0
+	if c.Occurrence > 0 {
+		return c.Occurrence
 	}
-	list, err := e.Store.Coordinations(c.DemandID)
-	if err != nil {
-		return 0
+	if s, _, ok := e.CauseOf(c.DemandID, c.StopEventID); ok {
+		return s.Occurrence
 	}
-	stops := map[int64]bool{c.StopEventID: true}
-	for _, o := range list {
-		if o.Situation == c.Situation && o.CandidateSHA == c.CandidateSHA && o.Status != core.CoordSuperseded {
-			stops[o.StopEventID] = true
-		}
+	return 0
+}
+
+// loopMessage is the event of the stop whose cause reached n, the attempts per cause of the product,
+// in the demand.
+func loopMessage(c core.CoordinationDoc, n int) string {
+	cause := ""
+	if c.Print != nil && c.Print.Text != "" {
+		cause = " (" + lowerFirst(c.Print.Text) + ")"
 	}
-	return len(stops)
+	return fmt.Sprintf("A mesma causa%s parou esta demanda pela %dª vez, em qualquer commit. O coordenador não age mais sozinho sobre esta causa nesta demanda, a não ser para perguntar a uma pessoa ou desistir; uma pessoa precisa olhar. Fica registrado como problema da plataforma.", cause, n)
 }
 
 // match looks for the authorization that lets the coordinator take the recommendation of c on d
@@ -318,7 +352,7 @@ func (e *Engine) match(c core.CoordinationDoc, d core.Demand, set core.Settings,
 		return core.Policy{}, ""
 	}
 	rec := c.Answer.Recommendation.Action
-	if rec.Action == core.ActNone || c.Situation.HumanOnly() || c.Suppressed != "" {
+	if rec.Action == core.ActNone || c.Situation.HumanOnly() || c.Suppressed != "" || c.Refused != "" {
 		return core.Policy{}, ""
 	}
 	list, err := e.Store.Policies()
@@ -332,6 +366,9 @@ func (e *Engine) match(c core.CoordinationDoc, d core.Demand, set core.Settings,
 		}
 		if !set.Auto() {
 			return core.Policy{}, ""
+		}
+		if reason := modelMayNotAct(c, set); reason != "" {
+			return core.Policy{}, reason
 		}
 		if reason := e.ceilings(c, d, set, now); reason != "" {
 			return core.Policy{}, reason
@@ -364,21 +401,43 @@ func (e *Engine) never(c core.CoordinationDoc, d core.Demand) (core.Policy, bool
 }
 
 // autonomy, under mu and coordMu, decides what the answer of c (just done) does by itself: the
-// recommendation an authorization of mode never covers is taken out; the same situation repeated
-// on the same commit is marked; and, in auto, the authorization that matches is kept as pending
+// recommendation an authorization of mode never covers is taken out; the same cause repeated in the
+// demand (loopRepeats, on any commit) is marked; and, in auto, the authorization that matches is kept as pending
 // (the action runs after the locks are released, in actByPolicy). It reports whether an action is
 // pending: then the notice and the push of the stop wait for it.
 func (e *Engine) autonomy(c *core.CoordinationDoc, d core.Demand) bool {
 	if p, ok := e.never(*c, d); ok {
 		c.Suppressed = p.ID
 	}
-	if c.Answer != nil && !c.Situation.HumanOnly() && e.repeats(*c) >= loopRepeats {
+	if c.Answer != nil && !c.Situation.HumanOnly() && e.repeats(*c) >= e.attemptsOf(d) {
 		if !c.Loop {
 			c.Loop = true
 		}
 	}
 	set := LoadSettings(e.Store, core.DefaultSettings)
-	p, why := e.match(*c, d, set, policyClock())
+	now := policyClock()
+	// The level of trust of the product (trust.go), from its registration now.
+	product, level := e.productTrust(d)
+	switch level {
+	case core.TrustFull:
+		ok, why := e.matchFull(*c, d, product, set, now)
+		switch {
+		case ok:
+			c.Autonomy = &core.Autonomy{Status: core.AutonomyPending, Trust: core.TrustFull, TrustBy: product.Trust.SetBy, TrustAt: product.Trust.SetAt, At: core.Now()}
+			return true
+		case why != "":
+			c.Autonomy = &core.Autonomy{Status: core.AutonomySkipped, Reason: why, At: core.Now()}
+		}
+		return false
+	case core.TrustObserve:
+		// The product is kept out: an authorization that would act is said, and nothing acts.
+		if p, _ := e.match(*c, d, set, now); p.ID != "" {
+			c.Autonomy = &core.Autonomy{Status: core.AutonomySkipped, Reason: observeReason, At: core.Now()}
+		}
+		c.WouldAct = e.wouldAct(*c, d, product, set, now)
+		return false
+	}
+	p, why := e.match(*c, d, set, now)
 	switch {
 	case p.ID != "":
 		c.Autonomy = &core.Autonomy{PolicyID: p.ID, Status: core.AutonomyPending, At: core.Now()}
@@ -386,8 +445,12 @@ func (e *Engine) autonomy(c *core.CoordinationDoc, d core.Demand) bool {
 	case why != "":
 		c.Autonomy = &core.Autonomy{Status: core.AutonomySkipped, Reason: why, At: core.Now()}
 	}
+	c.WouldAct = e.wouldAct(*c, d, product, set, now)
 	return false
 }
+
+// observeReason is why the coordinator does not act on a product in the level Observa.
+const observeReason = "o produto está no nível Observa: o coordenador não age nele, mesmo com uma autorização"
 
 // skippedMessage is the event of an action the coordinator did not take by itself.
 func skippedMessage(reason string) string {
@@ -403,14 +466,31 @@ func (e *Engine) actByPolicy(ctx context.Context, id string) {
 	if e.Store.Get(core.CoordinationKind, id, &c) != nil || c.Autonomy == nil || c.Autonomy.Status != core.AutonomyPending || c.Answer == nil {
 		return
 	}
-	var p core.Policy
-	if e.Store.Get(core.PolicyKind, c.Autonomy.PolicyID, &p) != nil {
-		e.skipAutonomy(id, "a autorização não existe mais")
-		return
-	}
 	rec := c.Answer.Recommendation.Action
-	actor := Actor{Kind: ActorCoordinator, Name: CoordinatorName, Via: core.ViaAuthorization, Policy: p.ID, AuthorizedBy: p.AuthorizedBy, Coordination: c.ID}
-	_, err := e.Execute(ctx, Action{Kind: rec.Action, Demand: c.DemandID, N: rec.N, Text: rec.Text, Choices: rec.Choices}, actor)
+	var p core.Policy
+	var actor Actor
+	text := rec.Text
+	who := ""
+	if c.Autonomy.Trust == core.TrustFull && c.Autonomy.PolicyID == "" {
+		// The full trust of the product (trust.go): authorizeFull checks again that it is still the
+		// level set then. The text applied is the recommended one.
+		actor = Actor{Kind: ActorCoordinator, Name: CoordinatorName, Via: core.ViaAuthorization, Coordination: c.ID,
+			Trust: &core.Trust{Level: core.TrustFull, SetBy: c.Autonomy.TrustBy, SetAt: c.Autonomy.TrustAt}}
+		who = "O coordenador, em confiança plena do produto, fez: "
+	} else {
+		if e.Store.Get(core.PolicyKind, c.Autonomy.PolicyID, &p) != nil {
+			e.skipAutonomy(id, "a autorização não existe mais")
+			return
+		}
+		actor = Actor{Kind: ActorCoordinator, Name: CoordinatorName, Via: core.ViaAuthorization, Policy: p.ID, AuthorizedBy: p.AuthorizedBy, Coordination: c.ID}
+		// A template of the authorization is filled from the stop and goes before the coordinator's text.
+		var d0 core.Demand
+		if e.Store.Get("demand", c.DemandID, &d0) == nil {
+			text = core.PolicyText(p, rec, e.templateValues(c, d0))
+		}
+		who = "O coordenador, com autorização de " + p.AuthorizedBy + ", fez: "
+	}
+	_, err := e.Execute(ctx, Action{Kind: rec.Action, Demand: c.DemandID, N: rec.N, Text: text, Choices: rec.Choices, Strategy: rec.Strategy}, actor)
 	if err != nil {
 		reason := err.Error()
 		var na notAuthorized
@@ -427,7 +507,7 @@ func (e *Engine) actByPolicy(ctx context.Context, id string) {
 		e.coordMu.Lock()
 		var fresh core.CoordinationDoc
 		if e.Store.Get(core.CoordinationKind, id, &fresh) == nil {
-			line := "O coordenador, com autorização de " + p.AuthorizedBy + ", fez: " + lowerFirst(fresh.Text) + "."
+			line := who + lowerFirst(fresh.Text) + "."
 			e.releaseNotice(&fresh, d, line)
 			e.Store.Put(core.CoordinationKind, fresh.ID, fresh)
 			e.questionCoordinated(fresh, line)
@@ -455,6 +535,10 @@ func (e *Engine) skipAutonomy(id, reason string) {
 	}
 	if core.Stopped(d) && e.currentStop(d.ID) == c.StopEventID {
 		e.Store.Event(c.DemandID, "autonomy_skipped", skippedMessage(reason))
+	}
+	if c.Autonomy.Reevaluation != "" {
+		// Decided again by a derived event (reevaluate.go): the question already has this recommendation.
+		return
 	}
 	e.questionCoordinated(c, line)
 }
@@ -501,15 +585,26 @@ func (e *Engine) authorize(a Action, actor Actor) (core.CoordinationDoc, core.Po
 		return no("a ação não estava autorizada no diagnóstico")
 	}
 	rec := c.Answer.Recommendation.Action
-	if rec.Action != a.Kind || rec.N != a.N || rec.Text != a.Text || strings.Join(rec.Choices, ",") != strings.Join(a.Choices, ",") {
+	if rec.Action != a.Kind || rec.N != a.N || rec.Strategy != a.Strategy || strings.Join(rec.Choices, ",") != strings.Join(a.Choices, ",") {
 		return no("a ação não é a recomendada")
 	}
 	if c.Suppressed != "" {
 		return no("uma autorização diz para não recomendar esta ação nesta situação")
 	}
+	if c.Refused != "" {
+		return no("a escada da causa tirou a recomendação: " + strings.TrimSuffix(c.Refused, "."))
+	}
+	if reason := modelMayNotAct(c, set); reason != "" {
+		return no(reason)
+	}
 	var p core.Policy
 	if err := e.Store.Get(core.PolicyKind, actor.Policy, &p); err != nil {
 		return no("a autorização não existe mais")
+	}
+	// The text applied is the recommended one, or the template of the authorization filled from this
+	// stop before it (actByPolicy).
+	if a.Text != rec.Text && a.Text != core.PolicyText(p, rec, e.templateValues(c, d)) {
+		return no("a ação não é a recomendada")
 	}
 	now := policyClock()
 	if reason := e.ceilings(c, d, set, now); reason != "" {
@@ -527,14 +622,33 @@ func (e *Engine) authorize(a Action, actor Actor) (core.CoordinationDoc, core.Po
 // marked acted. Its held notice is not sent: the stop ended by itself.
 func (e *Engine) actedByPolicy(c core.CoordinationDoc, p core.Policy, a Action) {
 	now := core.Now()
-	msg := fmt.Sprintf("O coordenador aplicou sozinho: %s. Diagnóstico: %s %s. Autorização de %s, %s: %s.", lowerFirst(c.Text), strings.TrimRight(c.Answer.Diagnosis, "."),
+	by := ""
+	if c.Rule != "" {
+		// Answered by rule, without a model (proof.go): said in the event, so nobody reads it as a model's.
+		by = " " + core.RuleNames[c.Rule] + "."
+	}
+	msg := fmt.Sprintf("O coordenador aplicou sozinho: %s.%s Diagnóstico: %s %s. Autorização de %s, %s: %s.", lowerFirst(c.Text), by, strings.TrimRight(c.Answer.Diagnosis, "."),
 		"("+strings.ToLower(core.ConfidenceNames[c.Answer.Confidence])+")", p.AuthorizedBy, core.ShortMoment(parseStamp(p.AuthorizedAt)), strings.TrimSuffix(core.RuleText(p), "."))
+	if ev := evidenceText(c.Answer); ev != "" {
+		msg += " Evidências: " + ev + "."
+	}
+	// The counters of the actions by itself, with this one, as the ceilings count them (trust.go).
+	var d0 core.Demand
+	e.Store.Get("demand", c.DemandID, &d0)
+	counters := e.trustCounters(d0, policyClock())
+	counters.Actions++
+	counters.ActionsToday++
+	if a.Kind == core.ActNextRoute {
+		counters.RoutesToday++
+	}
+	ground := "autorização " + p.ID + " de " + p.AuthorizedBy
 	eid, _ := e.Store.EventID(c.DemandID, "coordinated", msg)
 	if eid > 0 {
 		e.Store.MarkEvents(c.DemandID, eid-1, []string{"coordinated"}, CoordinatorName, core.ViaAuthorization)
 	}
 	use := core.PolicyUse{ID: core.ID(), PolicyID: p.ID, DemandID: c.DemandID, CoordinationID: c.ID, Text: c.Text, AuthorizedBy: p.AuthorizedBy, EventID: eid, At: now,
-		Action: core.CoordAction{Action: a.Kind, DemandID: a.Demand, N: a.N, Text: a.Text, Choices: a.Choices}}
+		ProductID: d0.ProductID, Counters: &counters,
+		Action: core.CoordAction{Action: a.Kind, DemandID: a.Demand, N: a.N, Text: a.Text, Choices: a.Choices, Strategy: a.Strategy}}
 	if err := e.Store.Put(core.PolicyUseKind, use.ID, use); err != nil {
 		slog.Error("uso de autorização não gravado", "autorização", p.ID, "erro", err)
 	}
@@ -547,6 +661,7 @@ func (e *Engine) actedByPolicy(c core.CoordinationDoc, p core.Policy, a Action) 
 	var fresh core.CoordinationDoc
 	if e.Store.Get(core.CoordinationKind, c.ID, &fresh) == nil && fresh.Autonomy != nil {
 		fresh.Autonomy.Status, fresh.Autonomy.At = core.AutonomyActed, now
+		fresh.Autonomy.Ground, fresh.Autonomy.Counters = ground, &counters
 		var d core.Demand
 		if e.Store.Get("demand", fresh.DemandID, &d) == nil && core.Stopped(d) && e.currentStop(d.ID) == fresh.StopEventID {
 			// The demand stays at the stop (a proof, the sources): the notice goes after, from

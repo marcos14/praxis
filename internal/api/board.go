@@ -32,7 +32,7 @@ type boardStep struct {
 	Status string     `json:"status"` // verdict of the latest finished run of the stage
 }
 type boardAttention struct {
-	Kind   string `json:"kind"` // awaiting_approval, rule_blocked, link_pending, preexisting_pending, cycle_limit, impasse, publish_failed, failed, no_agent, product_disabled
+	Kind   string `json:"kind"` // awaiting_approval, rule_blocked, link_pending, preexisting_pending, unverifiable_pending, cycle_limit, impasse, publish_failed, failed, no_agent, product_disabled
 	Reason string `json:"reason"`
 }
 type boardCard struct {
@@ -85,6 +85,19 @@ type boardCard struct {
 	// whom and since when, and whether it is the turn of who looks. Not the turn of the viewer, the
 	// card is of the family them ("Com Ana há 12 min").
 	Question *engine.Turn `json:"question,omitempty"`
+	// HumanCheck is the mark of a demand delivered with criteria accepted without verification on
+	// the platform (core/unverifiable.go): "Finalizado, precisa de conferência e testes humanos".
+	HumanCheck string `json:"human_check,omitempty"`
+	// GivenUp is the mark of a demand ended without conclusion (engine/giveup.go): "Praxis não
+	// concluiu", until a person reopens it.
+	GivenUp string `json:"given_up,omitempty"`
+	// CanGiveUp: the demand is at a stop and may be ended without conclusion (engine.GiveUp), a
+	// secondary choice of the stop, apart from Actions.
+	CanGiveUp bool `json:"can_give_up,omitempty"`
+	// Deadline is the deadline of the wait for a person of the product running for the stop of now
+	// (engine/waitdeadline.go), in words ("Será encerrada sem conclusão em …"); DeadlineAt, its end.
+	Deadline   string `json:"deadline,omitempty"`
+	DeadlineAt string `json:"deadline_at,omitempty"`
 }
 type boardFile struct {
 	Name  string `json:"name"`
@@ -149,11 +162,17 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 	questions, v := s.Engine.OpenQuestions(), viewer(r)
 	counts := map[string]int{"you": 0, "them": 0}
 	cards := []boardCard{}
+	deadlines := s.Engine.WaitDeadlines()
 	for _, d := range demands {
 		list := byDemand[d.ID]
 		sort.SliceStable(list, func(i, j int) bool { return list[i].StartedAt < list[j].StartedAt })
 		agentID, active := live[d.ID]
 		c := boardCard{ID: d.ID, Title: d.Title, Kind: d.Kind, ProductID: d.ProductID, Product: d.Product.Name, Ref: d.Ref, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: d.Product.MaxIterations, Priority: d.Priority, Score: d.Score, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
+		if _, ok := deadlines[d.ID]; ok {
+			if w, ok := s.Engine.WaitDeadlineOf(d); ok {
+				c.Deadline, c.DeadlineAt = core.DeadlineText(w, now), w.DueAt
+			}
+		}
 		c.Lane, c.Group = core.Lane(d)
 		var current *core.Run
 		steps := map[core.Stage]*boardStep{}
@@ -215,11 +234,21 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 				c.Note += " " + d.Moves[n-1].By + ": " + d.Moves[n-1].Text
 			}
 		}
+		if d.HumanCheck {
+			c.HumanCheck = core.HumanCheckMark
+		}
+		if d.Status == core.GivenUp {
+			c.GivenUp = core.GivenUpMark
+			if d.GivenUp != nil {
+				c.Note = d.GivenUp.Reason
+			}
+		}
 		c.Link = linkOf(d, byID)
 		if c.WaitingLink = core.WaitsLinkedPR(d) && d.Status == "queued"; c.WaitingLink && c.Link != nil {
 			c.Note = "Esperando a demanda ligada: o desenvolvimento só começa quando “" + c.Link.Title + "” (" + c.Link.Product + ") tiver PR aberto."
 		}
 		c.Actions = actions(d, active)
+		c.CanGiveUp = !active && core.Stopped(d)
 		if !active && d.Status == core.LinkPending && core.LinkUndecided(d) {
 			// Create the linked demand, unless the product cannot receive one; go on without it.
 			decide := []string{"skip_link"}
@@ -310,6 +339,12 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 			who = map[core.Stage]string{core.Development: "O desenvolvimento", core.Testing: "O teste", core.Review: "A homologação"}[d.Preexisting.Stage]
 		}
 		return &boardAttention{core.PreexistingPending, who + " encontrou problema anterior à demanda que impede a entrega (verificação obrigatória que já falha ou uso atrapalhado). Um humano decide, para cada um, ignorar (tratado fora do Praxis, verificação dispensada nesta demanda) ou resolver nesta demanda."}
+	case d.Status == core.UnverifiablePending:
+		who := map[core.Stage]string{core.Development: "O desenvolvimento", core.Testing: "O teste", core.Review: "A homologação"}[d.Stage]
+		if who == "" {
+			who = "Uma etapa"
+		}
+		return &boardAttention{core.UnverifiablePending, who + " declarou critério de aceite que a plataforma não tem como verificar (periférico, aparelho, certificado, sistema externo ou dado de produção). Um humano decide, para cada um, aceitar (segue sem verificar aqui e o PR/MR sai marcado para conferência humana) ou insistir (a etapa comprova por outro caminho)."}
 	case d.Status == "failed" && d.Impasse:
 		return &boardAttention{"impasse", d.Error}
 	case core.CycleLimitReached(d):
@@ -337,10 +372,10 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 // does not reach the screen: the test of the families fails first. A sixth, them, is not derived
 // here: a stop whose question is with another person (board, questions.go).
 var (
-	attentionFamily = map[string]string{core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you", "impasse": "you",
+	attentionFamily = map[string]string{core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you", core.UnverifiablePending: "you", "impasse": "you",
 		"cycle_limit": "fail", "publish_failed": "fail", "failed": "fail", "no_agent": "fail", "product_disabled": "fail"}
-	statusFamily = map[string]string{core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you",
-		"running": "run", "queued": "idle", "waiting_agent": "idle", "paused": "idle", "cancelled": "idle", core.Closed: "idle", "failed": "fail", "pr_open": "done"}
+	statusFamily = map[string]string{core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you", core.UnverifiablePending: "you",
+		"running": "run", "queued": "idle", "waiting_agent": "idle", "paused": "idle", "cancelled": "idle", core.Closed: "idle", core.GivenUp: "idle", "failed": "fail", "pr_open": "done"}
 )
 
 // family is decided by the attention first (a waiting demand with no eligible account or an
@@ -370,6 +405,13 @@ func actions(d core.Demand, active bool) []string {
 	out := []string{}
 	if core.Finished(d) {
 		return out
+	}
+	// A demand given up waits for a person to reopen it with a guidance, or to cancel it.
+	if d.Status == core.GivenUp {
+		if active {
+			return out
+		}
+		return []string{core.ActReopen, "cancel"}
 	}
 	if d.Priority {
 		out = append(out, "deprioritize")
@@ -401,6 +443,9 @@ func actions(d core.Demand, active bool) []string {
 	}
 	if !active && d.Status == core.PreexistingPending && core.PreexistingUndecided(d) {
 		out = append(out, "decide_preexisting")
+	}
+	if !active && d.Status == core.UnverifiablePending && core.UnverifiableUndecided(d) {
+		out = append(out, "decide_unverifiable")
 	}
 	// Refresh the sources of consultation (engine.RefreshSources): after the backlog, with no
 	// stage running.

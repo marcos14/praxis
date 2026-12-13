@@ -21,6 +21,8 @@ type coordRunner struct {
 	requests []runner.Request
 	answer   func(req runner.Request) (core.Report, error)
 	block    bool // waits for the deadline of the coordination
+	// code answers the questions about the code the model commissions (codeask.go).
+	code func(ctx context.Context, req runner.Request) (core.Report, error)
 }
 
 func (r *coordRunner) Execute(ctx context.Context, req runner.Request) (runner.Result, error) {
@@ -30,6 +32,10 @@ func (r *coordRunner) Execute(ctx context.Context, req runner.Request) (runner.R
 	r.mu.Lock()
 	r.requests = append(r.requests, req)
 	r.mu.Unlock()
+	if req.CodeQuestion && r.code != nil {
+		rep, err := r.code(ctx, req)
+		return runner.Result{Report: rep}, err
+	}
 	if r.block {
 		<-ctx.Done()
 		return runner.Result{}, ctx.Err()
@@ -272,8 +278,18 @@ func TestCoordinationCeilings(t *testing.T) {
 	}
 }
 
-// A coordination that fails, answers out of the rules or runs out of time only writes an event:
-// the demand stays as it was, and the notice goes without a recommendation.
+// quickRetries makes the waits between the runs of a coordination zero and its minute short, for the
+// duration of the test.
+func quickRetries(t *testing.T, minute time.Duration) {
+	t.Helper()
+	waits, m := coordRetryWaits, coordMinute
+	coordRetryWaits, coordMinute = []time.Duration{0, 0}, minute
+	t.Cleanup(func() { coordRetryWaits, coordMinute = waits, m })
+}
+
+// A coordination that fails, answers out of the rules or runs out of time is tried again, up to
+// coordMaxRuns runs, and then only writes an event: the demand stays as it was, and the notice goes
+// without a recommendation, once, at the first failure.
 func TestFailedCoordinationLeavesTheDemandAlone(t *testing.T) {
 	for name, set := range map[string]func(*coordRunner){
 		"error": func(r *coordRunner) {
@@ -293,22 +309,28 @@ func TestFailedCoordinationLeavesTheDemandAlone(t *testing.T) {
 		"deadline": func(r *coordRunner) { r.block = true },
 	} {
 		t.Run(name, func(t *testing.T) {
+			// The minute of the limit of a run is 200 ms here: "deadline" runs out of it.
+			quickRetries(t, 200*time.Millisecond)
 			s := coordFixture(t, func(set *core.Settings) { set.CoordinatorMinutes = 1 })
 			set(s.run)
 			before := demandJSON(t, s.e, s.d.ID)
-			if name == "deadline" {
-				// The deadline counts from the stop: this one is a moment from it.
+			for i := 1; i < coordMaxRuns; i++ {
+				tick(s.e)
 				c := coordinations(t, s.e, s.d.ID)[0]
-				c.CreatedAt = time.Now().Add(-time.Minute + 300*time.Millisecond).UTC().Format(time.RFC3339Nano)
-				s.e.Store.Put(core.CoordinationKind, c.ID, c)
+				if c.Status != core.CoordQueued || c.Tries != i || len(c.Failures) != i || c.Failures[i-1].Reason == "" || c.AgentID != "" {
+					t.Fatalf("run %d: %+v", i, c)
+				}
 			}
 			tick(s.e)
 			c := coordinations(t, s.e, s.d.ID)[0]
-			if c.Status != core.CoordFailed || c.Answer != nil || c.Error == "" {
-				t.Fatalf("%+v", c)
+			if c.Status != core.CoordFailed || c.Answer != nil || c.Error == "" || c.Tries != coordMaxRuns || s.run.calls() != coordMaxRuns {
+				t.Fatalf("%+v %d", c, s.run.calls())
 			}
 			if name == "deadline" && !strings.Contains(c.Error, "passou do prazo de 1 min") {
 				t.Fatal(c.Error)
+			}
+			if events := allEvents(t, s.e); strings.Count(events, "coordination_retry A análise do coordenador falhou") != coordMaxRuns-1 {
+				t.Fatal(events)
 			}
 			if after := demandJSON(t, s.e, s.d.ID); after != before {
 				t.Fatalf("changed:\n%s\n%s", before, after)
@@ -316,7 +338,7 @@ func TestFailedCoordinationLeavesTheDemandAlone(t *testing.T) {
 			if events := allEvents(t, s.e); !strings.Contains(events, "coordination_failed O coordenador não conseguiu analisar esta parada:") {
 				t.Fatal(events)
 			}
-			if got := waitMessages(s.chat, 1); len(got) != 1 || strings.Contains(got[0].text, "Recomendação") {
+			if got := waitMessages(s.chat, 2); len(got) != 1 || strings.Contains(got[0].text, "Recomendação") {
 				t.Fatalf("%+v", got)
 			}
 			s.e.mu.Lock()
@@ -394,35 +416,95 @@ func TestNoticeWaitsForTheCoordinationTwoMinutesAtMost(t *testing.T) {
 	})
 }
 
-// A queued coordination that never found an account gives up at the deadline.
-func TestQueuedCoordinationGivesUpAtTheDeadline(t *testing.T) {
-	s := coordFixture(t)
+// A queued coordination never gives up because no account was free: an hour after its stop, with the
+// only account with the role paused by its usage limit, it is still in the queue (the notice of the
+// stop went without it); once the account is back it runs, and its limit counts from its start.
+func TestQueuedCoordinationWaitsForAnAccount(t *testing.T) {
+	quickRetries(t, 300*time.Millisecond)
+	s := coordFixture(t, func(set *core.Settings) { set.CoordinatorMinutes = 1 })
+	coord := s.coord
+	coord.CooldownUntil = time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
+	s.e.Store.Put("agent", coord.ID, coord)
 	c := coordinations(t, s.e, s.d.ID)[0]
 	c.CreatedAt = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
 	s.e.Store.Put(core.CoordinationKind, c.ID, c)
 	tick(s.e)
-	if c = coordinations(t, s.e, s.d.ID)[0]; c.Status != core.CoordFailed || !strings.Contains(c.Error, "não começou dentro do prazo") || s.run.calls() != 0 {
+	tick(s.e)
+	if c = coordinations(t, s.e, s.d.ID)[0]; c.Status != core.CoordQueued || c.Error != "" || c.Notice != nil || s.run.calls() != 0 {
+		t.Fatalf("%+v", c)
+	}
+	if got := waitMessages(s.chat, 1); len(got) != 1 || strings.Contains(got[0].text, "Recomendação") {
+		t.Fatalf("%+v", got)
+	}
+	// The account comes back; the run takes 100 ms of its 300 ms, an hour after the stop.
+	coord.CooldownUntil = ""
+	s.e.Store.Put("agent", coord.ID, coord)
+	answer := s.run.answer
+	s.run.answer = func(req runner.Request) (core.Report, error) {
+		time.Sleep(100 * time.Millisecond)
+		return answer(req)
+	}
+	tick(s.e)
+	if c = coordinations(t, s.e, s.d.ID)[0]; c.Status != core.CoordDone || c.Answer == nil || s.run.calls() != 1 {
 		t.Fatalf("%+v", c)
 	}
 }
 
-// A restart leaves no coordination running: within its deadline it goes back to the queue, past
-// it it fails.
+// A restart leaves no coordination running: the cut run goes back to the queue at once, counted as a
+// try with its reason; one already at its last try fails. The tries and the waits of the queued ones
+// stay.
 func TestRestartLeavesNoCoordinationStuck(t *testing.T) {
 	s := coordFixture(t)
 	c := coordinations(t, s.e, s.d.ID)[0]
 	c.Status, c.AgentID, c.RunID, c.StartedAt = core.CoordRunning, s.coord.ID, "r1", core.Now()
 	s.e.Store.Put(core.CoordinationKind, c.ID, c)
-	old := core.CoordinationDoc{ID: "antiga", DemandID: "outra", Status: core.CoordRunning, CreatedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)}
+	old := core.CoordinationDoc{ID: "antiga", DemandID: "outra", Status: core.CoordRunning, Tries: coordMaxRuns - 1, CreatedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)}
 	s.e.Store.Put(core.CoordinationKind, old.ID, old)
+	later := time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339Nano)
+	waiting := core.CoordinationDoc{ID: "esperando", DemandID: "mais-uma", Status: core.CoordQueued, Tries: 1, NotBefore: later,
+		Failures: []core.CoordFailure{{At: core.Now(), Reason: "o harness caiu"}}, CreatedAt: core.Now()}
+	s.e.Store.Put(core.CoordinationKind, waiting.ID, waiting)
 	if err := s.e.recoverCoordinations(); err != nil {
 		t.Fatal(err)
 	}
-	if c = coordinations(t, s.e, s.d.ID)[0]; c.Status != core.CoordQueued || c.AgentID != "" || c.RunID != "" {
+	if c = coordinations(t, s.e, s.d.ID)[0]; c.Status != core.CoordQueued || c.AgentID != "" || c.Tries != 1 || c.NotBefore != "" || len(c.Failures) != 1 || !strings.Contains(c.Failures[0].Reason, "reiniciou") {
 		t.Fatalf("%+v", c)
 	}
-	if o := coordinations(t, s.e, "outra")[0]; o.Status != core.CoordFailed {
+	if o := coordinations(t, s.e, "outra")[0]; o.Status != core.CoordFailed || !strings.Contains(o.Error, "reiniciou") {
 		t.Fatalf("%+v", o)
+	}
+	if w := coordinations(t, s.e, "mais-uma")[0]; w.Status != core.CoordQueued || w.Tries != 1 || w.NotBefore != later || len(w.Failures) != 1 {
+		t.Fatalf("%+v", w)
+	}
+}
+
+// A run that failed waits before the next one: the queue skips it until its moment, across a restart.
+func TestRetryWaitsItsMoment(t *testing.T) {
+	s := coordFixture(t)
+	answer := s.run.answer
+	s.run.answer = func(runner.Request) (core.Report, error) { return core.Report{}, errors.New("o harness caiu") }
+	tick(s.e)
+	c := coordinations(t, s.e, s.d.ID)[0]
+	next, err := time.Parse(time.RFC3339Nano, c.NotBefore)
+	if c.Status != core.CoordQueued || c.Tries != 1 || err != nil || next.Sub(time.Now()) < time.Minute || next.Sub(time.Now()) > coordRetryWaits[0] {
+		t.Fatalf("%+v", c)
+	}
+	if events := allEvents(t, s.e); !strings.Contains(events, "coordination_retry A análise do coordenador falhou (o harness caiu). Nova tentativa às") || !strings.Contains(events, "a 2 de 3") {
+		t.Fatal(events)
+	}
+	s.run.answer = answer
+	if err := s.e.recoverCoordinations(); err != nil {
+		t.Fatal(err)
+	}
+	tick(s.e)
+	if c = coordinations(t, s.e, s.d.ID)[0]; c.Status != core.CoordQueued || s.run.calls() != 1 {
+		t.Fatalf("ran before its moment: %+v", c)
+	}
+	c.NotBefore = time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano)
+	s.e.Store.Put(core.CoordinationKind, c.ID, c)
+	tick(s.e)
+	if c = coordinations(t, s.e, s.d.ID)[0]; c.Status != core.CoordDone || c.Tries != 1 || c.NotBefore != "" || s.run.calls() != 2 {
+		t.Fatalf("%+v", c)
 	}
 }
 
@@ -523,7 +605,7 @@ func TestDecliningIsRecorded(t *testing.T) {
 // decided in the decision of the stop.
 func TestOnlySafeRecommendationsAreApplied(t *testing.T) {
 	s := coordFixture(t)
-	s.run.answer = recommend(core.SitStageTimeout, core.CoordAction{Action: core.ActGuide, Text: "Use a base de homologação."})
+	s.run.answer = recommend(core.SitStageTimeout, core.CoordAction{Action: core.ActGuide, Text: "Use a base de homologação.", Strategy: core.StrategyIsolateTestData})
 	tick(s.e)
 	c := coordinations(t, s.e, s.d.ID)[0]
 	if _, err := s.e.ApplyRecommendation(context.Background(), s.d.ID, c.ID, ana()); !errors.Is(err, ErrNotSafe) {
@@ -640,7 +722,7 @@ func TestCoordinationReceivesTheApprovedScreens(t *testing.T) {
 // permission the action asks. The coordination read must be named.
 func TestAcceptRecommendationTakesJudgment(t *testing.T) {
 	s := coordFixture(t)
-	s.run.answer = recommend(core.SitStageTimeout, core.CoordAction{Action: core.ActGuide, Text: "Use a base de homologação."})
+	s.run.answer = recommend(core.SitStageTimeout, core.CoordAction{Action: core.ActGuide, Text: "Use a base de homologação.", Strategy: core.StrategyIsolateTestData})
 	tick(s.e)
 	c := coordinations(t, s.e, s.d.ID)[0]
 	ctx := context.Background()

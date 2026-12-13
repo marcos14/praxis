@@ -217,6 +217,13 @@ No outro servidor, o passo 4.1.
    esperar uma pessoa, cole o webhook do espaço no cadastro do produto. A URL é um segredo:
    só no painel, nunca em arquivo. Detalhes em
    [Avisos no Google Chat](docs/REFERENCIA.md#avisos-no-google-chat).
+6. **Endpoint MCP (opcional).** Para um cliente externo (um editor, um assistente, outro
+   agente) ler as demandas e fazer as ações da conversa com uma chave de acesso, ligue em
+   Integrações, "Endpoint MCP". Ele fica no mesmo endereço do painel (`/mcp`), na mesma porta,
+   sem nada novo para abrir no firewall; desligado, o endereço não existe. Atrás de um proxy,
+   nada muda: é um `POST` comum com resposta JSON (sem fluxo SSE), e o proxy precisa só repassar
+   o cabeçalho `Authorization`. Crie uma chave só para o cliente, de um papel com só o que ele
+   precisa. Detalhes em [Endpoint MCP](docs/REFERENCIA.md#endpoint-mcp).
 
 ## 6. Preparar o repositório de um produto
 
@@ -279,10 +286,12 @@ Todos os comandos em `/opt/praxis`.
 | Parar | `docker compose stop controller` |
 | Iniciar de novo | `docker compose start controller` |
 | Atualizar para a versão nova | `git pull && ./scripts/start.sh` |
+| Atualizar sem interromper etapas | `git pull && ./scripts/start.sh --dreno` ([dreno](#atualizar-sem-interromper-etapas-dreno)) |
 | Mudar a configuração | editar `.env` e executar `./scripts/start.sh` |
 
 - **Atualização e reinício** interrompem as etapas em andamento; ao voltar, o controlador
-  retoma cada demanda do começo da etapa em que ela estava, numa sessão nova.
+  retoma cada demanda do começo da etapa em que ela estava, numa sessão nova. Para não perder
+  esse trabalho, atualize com o dreno (abaixo).
 - **Backup.** Tudo o que importa está em `/srv/praxis/data`: o banco, a chave do cofre
   (`master.key`), os anexos e os registros das execuções. Sem `master.key` as credenciais
   cadastradas não são recuperáveis. Com o controlador parado, para a cópia sair consistente:
@@ -299,6 +308,68 @@ Todos os comandos em `/opt/praxis`.
 - **Variáveis** que valem a pena conhecer no `.env` (lista completa na
   [referência](docs/REFERENCIA.md)): `PRAXIS_MAX_VMS` (valor inicial de VMs Windows ao mesmo
   tempo, padrão 2; depois o limite é o da página Recursos) e `PRAXIS_NOTIFY_WEBHOOK` (webhook de avisos para os produtos sem webhook próprio).
+- **Modelo do coordenador** (opcional): `PRAXIS_OPENROUTER_API_KEY` e `PRAXIS_OPENROUTER_MODEL`
+  ligam um modelo da OpenRouter (o `.env` também aceita os nomes sem `PRAXIS_`, como
+  `OPENROUTER_API_KEY`). A chave é segredo: o controlador a lê na partida, a retira do próprio
+  ambiente e nunca a escreve em log ou erro. Sem a chave tudo roda como antes. Por ora o modelo
+  ainda não analisa paradas: a página Coordenador mostra se ele está configurado e o botão
+  "Testar o modelo" manda um pedido mínimo e diz quem respondeu, em quanto tempo e por quanto, ou
+  por que falhou. As demais variáveis estão na [referência](docs/REFERENCIA.md#operação). Depois de
+  mudar o `.env`, execute `./scripts/start.sh` de novo.
+- **Provedor que corrompe o texto:** um provedor do modelo pode devolver o texto com pedaços
+  faltando (um id de demanda cortado, frases truncadas) sem dar erro, e o controlador não tem como
+  perceber isso num texto livre. Quando isso acontecer, exclua o provedor em
+  `PRAXIS_OPENROUTER_IGNORE_PROVIDERS` (os nomes dos provedores na OpenRouter, separados por
+  vírgula; vai como `provider.ignore` em todo pedido). A linha do modelo na página Coordenador e o
+  log da partida mostram os provedores excluídos.
+
+### Atualizar sem interromper etapas (dreno)
+
+A atualização comum recria o container na hora: uma etapa que estava rodando havia uma hora
+recomeça do zero. Com o dreno, o controlador para de começar trabalho novo, espera o que está
+rodando terminar e só então é trocado:
+
+~~~bash
+cd /opt/praxis
+git pull
+read -rs PRAXIS_TOKEN && export PRAXIS_TOKEN    # cole a chave e tecle Enter
+./scripts/start.sh --dreno --espera 2h
+unset PRAXIS_TOKEN
+~~~
+
+O script constrói as imagens novas com o controlador ainda no ar e então:
+
+1. põe o controlador em dreno: nada novo começa (etapas, coordenações, triagens, provas,
+   turnos de conversa, leitura e escrita nos quadros). O painel continua no ar, com um aviso
+   em todas as telas que diz quantas execuções faltam. As pessoas seguem decidindo, e o que
+   elas mandam fazer entra na fila, que fica como está;
+2. espera as execuções em curso terminarem, mostrando quantas faltam, no máximo pela
+   `--espera` (padrão 2 h, até 24 h);
+3. recria o container com a versão nova, que retoma a fila de onde ela parou.
+
+Se a espera vencer com algo ainda rodando, a troca acontece assim mesmo e o que rodava
+recomeça do começo da etapa, como numa atualização comum. Escolha a espera pelo limite de
+tempo das etapas mais longas dos produtos.
+
+- **A chave.** Crie em Integrações uma chave com um papel que tenha a permissão "Limites de
+  execução" (o Administrador tem). Ela vai pelo ambiente, nunca na linha de comando, e o
+  `read -rs` a mantém fora do histórico do shell.
+- **Desistir no meio.** `Ctrl+C` interrompe só a espera do script; o controlador continua em
+  dreno e a versão antiga continua no ar. Para voltar ao normal sem atualizar:
+  `docker compose exec -T -e PRAXIS_TOKEN controller praxis drain -cancelar`.
+- **Acompanhar de fora.** `GET /api/v1/system` traz o campo `drain`, com a espera e o que
+  ainda roda, por tipo. Qualquer pessoa autenticada lê; pedir e cancelar o dreno
+  (`POST` e `DELETE /api/v1/system/drain`) exige a permissão "Limites de execução".
+- **A primeira vez.** A versão em execução precisa conhecer o dreno: a primeira atualização
+  para a versão que o traz é uma atualização comum, sem `--dreno`.
+- **Se o processo morrer mesmo assim** (queda do servidor, `docker compose stop` no meio), nada
+  se perde além do trabalho em curso: o controlador recupera as etapas interrompidas ao
+  voltar, como sempre.
+- **Fora do Docker** (desenvolvimento no Windows, `go run ./cmd/praxis`): com o controlador
+  rodando num terminal, em outro defina `PRAXIS_TOKEN` (e `PRAXIS_ADDR`, se mudou a porta) e
+  execute `go run ./cmd/praxis drain -espera 2h -sair`: com `-sair` o próprio controlador se
+  encerra quando o dreno termina. No Docker Desktop, `.\scripts\start.ps1 -Dreno -Espera 2h`
+  faz o mesmo que o `start.sh --dreno`.
 
 ## 8. Problemas comuns
 

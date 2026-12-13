@@ -257,6 +257,9 @@ var accessProbes = []accessProbe{
 	{core.PermIntegrations, "GET", "/tokens", ""},
 	{core.PermIntegrations, "POST", "/tokens", "{}"},
 	{core.PermIntegrations, "DELETE", "/tokens/nao-existe", ""},
+	// The endpoint MCP (mcp.go): turned on by who manages the access keys.
+	{core.PermIntegrations, "GET", "/integrations/mcp", ""},
+	{core.PermIntegrations, "PUT", "/integrations/mcp", `{"enabled":false}`},
 	{core.PermProducts, "POST", "/products", "{}"},
 	{core.PermProducts, "PUT", "/products/nao-existe", "{}"},
 	{core.PermProducts, "POST", "/products/nao-existe/notify/test", ""},
@@ -283,9 +286,20 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/sources", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/sources/include", `{"product_id":"x"}`},
 	{core.PermSettings, "PUT", "/settings", "{}"},
+	{core.PermSettings, "POST", "/system/drain", `{"minutes":0}`},
+	{core.PermSettings, "DELETE", "/system/drain", ""},
 	{core.PermCoordinator, "GET", "/coordinator", ""},
 	{core.PermCoordinator, "PUT", "/coordinator", "{}"},
 	{core.PermCoordinator, "POST", "/coordinator/waiting", "{}"},
+	// The level of trust of a product (trust.go): who manages the coordinator; the owner and the backup
+	// of a product are people, never keys (TestTrustLevelOfAProduct).
+	{core.PermCoordinator, "GET", "/coordinator/trust", ""},
+	{core.PermCoordinator, "PUT", "/products/nao-existe/trust", `{"level":"observe"}`},
+	// The proposals of a change of the registration (registry.go): only who edits products applies or
+	// dismisses one; a recurring cause is dismissed by who manages the coordinator.
+	{core.PermProducts, "POST", "/registry/proposals/nao-existe/apply", "{}"},
+	{core.PermProducts, "POST", "/registry/proposals/nao-existe/dismiss", `{"reason":"não é o cadastro"}`},
+	{core.PermCoordinator, "POST", "/registry/recurring/nao-existe/dismiss", `{"reason":"não é um problema só"}`},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/pause", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/prioritize", ""},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/proposal/approve", ""},
@@ -296,6 +310,9 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/link/skip", `{"text":"segue sem ela"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/guide", `{"text":"valide pelo PDF"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/move", `{"to":"done","text":"feita fora"}`},
+	{core.PermDemandsOperate, "POST", "/demands/nao-existe/give-up", `{"text":"sem ambiente"}`},
+	{core.PermDemandsDecide, "POST", "/demands/nao-existe/reopen", `{"text":"rode só a suíte de vendas"}`},
+	{core.PermDemandsDecide, "POST", "/demands/nao-existe/next-route", `{"text":""}`},
 	{core.PermScreen, "GET", "/screens/nao-existe/frame", ""},
 }
 

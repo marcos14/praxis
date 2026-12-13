@@ -82,10 +82,44 @@ func (s *Server) newsItems(r *http.Request) ([]newsItem, string) {
 	}
 	// coordinated: the coordinator acted by itself under an authorization (engine/policy.go), as
 	// progress of the demand; the question it closed is not a news of its own.
-	events, _ := s.Store.EventsOf([]string{"pr_open", core.Closed, "owner_gone", "coordinated"}, since, 300)
+	// coordinator_late: stops wait for the analysis of the coordinator too long (engine/health.go),
+	// for who manages the coordinator; so are the model of the coordinator unavailable and its ceiling of
+	// spend reached (engine/coordmodel.go).
+	// recurring_cause, registry_proposal and reevaluation: a recurring cause opened or ended, a proposal of
+	// a change of the registration, the stops decided again (engine/recurring.go, registry.go,
+	// reevaluate.go), for who manages the coordinator (a proposal, also for who edits products).
+	// wait_deadline: a demand of the person will be ended at the deadline of its wait (waitdeadline.go).
+	events, _ := s.Store.EventsOf([]string{"pr_open", core.Closed, "owner_gone", "coordinated", core.NoticeCoordinatorLate, "coordinator_model_down", "coordinator_model_ceiling",
+		"recurring_cause", "registry_proposal", "reevaluation", "wait_deadline"}, since, 300)
 	for _, e := range events {
 		item := newsItem{ID: "e" + strconv.FormatInt(e.ID, 10), At: e.CreatedAt, Kind: e.Kind, DemandID: e.DemandID}
 		switch e.Kind {
+		case "recurring_cause", "reevaluation":
+			if !who(r).Can(core.PermCoordinator) {
+				continue
+			}
+			item.Tone, item.What, item.Detail = "human", map[string]string{"recurring_cause": "Causa recorrente", "reevaluation": "Paradas reavaliadas"}[e.Kind], e.Message
+		case "registry_proposal":
+			if e.DemandID != "" || !(who(r).Can(core.PermCoordinator) || who(r).Can(core.PermProducts)) {
+				continue
+			}
+			item.Tone, item.What, item.Detail = "human", "Proposta de ajuste do cadastro", e.Message
+		case "wait_deadline":
+			d, ok := about(e.DemandID)
+			if !ok {
+				continue
+			}
+			item.Tone, item.What, item.Detail = "fail", "Prazo de espera chegando ao fim", label(d)+": "+e.Message
+		case core.NoticeCoordinatorLate:
+			if !who(r).Can(core.PermCoordinator) {
+				continue
+			}
+			item.Tone, item.What, item.Detail = "fail", core.NoticeNames[core.NoticeCoordinatorLate], e.Message
+		case "coordinator_model_down", "coordinator_model_ceiling":
+			if !who(r).Can(core.PermCoordinator) {
+				continue
+			}
+			item.Tone, item.What, item.Detail = "human", map[string]string{"coordinator_model_down": "Modelo do coordenador indisponível", "coordinator_model_ceiling": "Teto de gasto do modelo atingido"}[e.Kind], e.Message
 		case "owner_gone":
 			if !who(r).Can(core.PermProducts) {
 				continue

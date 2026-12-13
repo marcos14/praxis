@@ -2,7 +2,9 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/engine"
 	"github.com/marcos14/praxis/internal/security"
 	"io"
 	"net/http"
@@ -51,14 +53,31 @@ func (s *Server) demandView(id string, after int64) (map[string]any, error) {
 	if c := s.coordinationOf(d); c != nil {
 		view["coordination"] = c
 	}
+	// The cause of the stop of now in the ledger of the demand (attempts.go): which occurrence of it
+	// this is and what was tried for it, in any mode of the coordinator.
+	if c := s.causeOf(d); c != nil {
+		view["cause"] = c
+	}
 	// The proofs of the preexisting problems at the target commit (engine/proof.go), by problem.
 	if p := proofsOf(d); p != nil {
 		view["proofs"] = p
 	}
+	// The report of a demand ended without conclusion (engine/giveup.go), in the words of its event,
+	// and its mark, until a person reopens it.
+	if d.Status == core.GivenUp && d.GivenUp != nil {
+		view["given_up"] = map[string]string{"mark": core.GivenUpMark, "report": core.GiveUpText(d.Title, *d.GivenUp)}
+	}
 	// Who answers for the demand (questions.go): its own responsible person or, without one, the
 	// owner of the product; nothing in a product without an owner.
 	var p core.Product
-	if s.Store.Get("product", d.ProductID, &p) == nil && (p.Owner != "" || d.Owner != "") {
+	found := s.Store.Get("product", d.ProductID, &p) == nil
+	// The escalation route of each authoring stage and the rung in force (engine/ladder.go).
+	if found {
+		if r := s.routesOf(d, p); len(r) > 0 {
+			view["routes"] = r
+		}
+	}
+	if found && (p.Owner != "" || d.Owner != "") {
 		owner := map[string]string{"id": d.Owner, "name": s.Store.UserName(d.Owner), "from": "demand"}
 		if owner["name"] == "" {
 			owner = map[string]string{"id": p.Owner, "name": s.Store.UserName(p.Owner), "from": "product"}
@@ -69,6 +88,54 @@ func (s *Server) demandView(id string, after int64) (map[string]any, error) {
 }
 
 var errNoDemand = errors.New("demanda não encontrada")
+
+// routeView is the escalation route of an authoring stage of a demand as its page shows it: the rungs
+// of the product, the one in force (0: the stage is not on the route), the harness and the model the
+// stage runs with, and the next rung a change of route would go to, or why there is none.
+type routeView struct {
+	Stage   core.Stage `json:"stage"`
+	Name    string     `json:"name"`
+	Rungs   []string   `json:"rungs"`
+	InForce int        `json:"in_force"`
+	Harness string     `json:"harness,omitempty"`
+	Model   string     `json:"model,omitempty"`
+	Next    string     `json:"next,omitempty"`
+	Why     string     `json:"why,omitempty"`
+	// Possible: the stage is the one stopped now and has a next rung, so "Trocar a rota" may move it
+	// (Next). A stopped stage without one has Why instead.
+	Possible bool `json:"possible,omitempty"`
+}
+
+// routesOf are the routes of the authoring stages of d with a route in product p, or with a rung or a
+// model set on the demand.
+func (s *Server) routesOf(d core.Demand, p core.Product) []routeView {
+	out := []routeView{}
+	next := core.RouteOption{}
+	if s.Engine != nil {
+		next = s.Engine.NextRouteOf(d)
+	}
+	for _, st := range core.RouteStages {
+		rungs := p.Routes[st]
+		if len(rungs) == 0 && d.RouteRung[st] == 0 && d.StageModel[st] == "" {
+			continue
+		}
+		v := routeView{Stage: st, Name: core.StageNames[st], Rungs: []string{}, InForce: d.RouteRung[st], Harness: d.StageHarness[st], Model: d.StageModel[st]}
+		for _, r := range rungs {
+			v.Rungs = append(v.Rungs, core.RungText(r))
+		}
+		if next.Stage == st && core.Stopped(d) && engine.Guidable(d) {
+			// Possible only with a next rung: a route used up says why, next to it, and offers nothing.
+			if next.To > 0 {
+				v.Next = fmt.Sprintf("degrau %d (%s)", next.To, core.RungText(next.Rung))
+				v.Possible = true
+			} else {
+				v.Why = next.Reason
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
 
 // demandVersion identifies the content of demandView: equal while the page would be the same.
 func (s *Server) demandVersion(id string) (string, error) {

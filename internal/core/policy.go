@@ -66,9 +66,19 @@ type PolicyConditions struct {
 	// decide_preexisting: ignoring a problem asks a proof in the target commit. Always true, not
 	// editable.
 	RequireProof bool `json:"require_proof,omitempty"`
-	// guide: the approved texts; the coordinator's text must be one of them, exactly.
+	// guide: the approved texts; the coordinator's text must be one of them, exactly. The rule of the
+	// rules saved before Strategy, and of a guide rule without one.
 	Templates []string `json:"templates,omitempty"`
+	// guide and more_cycles: the strategy of the guidance the rule allows (one of Strategies, or
+	// StrategyAny), whatever its words; Template, optional, is a text with fields (TemplateFields)
+	// filled from the stop when the coordinator acts, put before the coordinator's own text. Empty
+	// Strategy: guide keeps the exact texts and more_cycles takes any guidance, as before.
+	Strategy string `json:"strategy,omitempty"`
+	Template string `json:"template,omitempty"`
 }
+
+// StrategyAny is the strategy of a rule that allows a guidance of any strategy.
+const StrategyAny = "any"
 
 // Policy is one rule (docs/COORDENADOR.md 9.1). AuthorizedBy is the person whose click saved it;
 // Origin, where the suggestion came from (a coordination, a conversation, the screen).
@@ -93,18 +103,24 @@ type Policy struct {
 	UsedAt    string `json:"used_at,omitempty"`
 }
 
-// PolicyUse is one action the coordinator took under a rule: the demand, the coordination whose
-// answer it followed, the action as it ran and the event that records it.
+// PolicyUse is one action the coordinator took by itself: the demand, the coordination whose answer it
+// followed, the action as it ran and the event that records it. The ground is a rule (PolicyID) or the
+// full trust of the product (Trust TrustFull, PolicyID empty; trust.go). ProductID is the product of the
+// demand (empty in the uses recorded before it), for the ceilings per product; Counters, the counters of
+// the ceilings when it acted.
 type PolicyUse struct {
-	ID             string      `json:"id"`
-	PolicyID       string      `json:"policy_id"`
-	DemandID       string      `json:"demand_id"`
-	CoordinationID string      `json:"coordination_id"`
-	Action         CoordAction `json:"action"`
-	Text           string      `json:"text"`
-	AuthorizedBy   string      `json:"authorized_by"`
-	EventID        int64       `json:"event_id,omitempty"`
-	At             string      `json:"at"`
+	ID             string         `json:"id"`
+	PolicyID       string         `json:"policy_id"`
+	DemandID       string         `json:"demand_id"`
+	CoordinationID string         `json:"coordination_id"`
+	Action         CoordAction    `json:"action"`
+	Text           string         `json:"text"`
+	AuthorizedBy   string         `json:"authorized_by"`
+	EventID        int64          `json:"event_id,omitempty"`
+	At             string         `json:"at"`
+	ProductID      string         `json:"product_id,omitempty"`
+	Trust          string         `json:"trust,omitempty"`
+	Counters       *TrustCounters `json:"counters,omitempty"`
 }
 
 // Defaults of a new rule (the smallest scope: the product of the demand of origin).
@@ -129,10 +145,10 @@ func (p Policy) Acts() bool { return p.Mode == PolicyOnce || p.Mode == PolicyAlw
 // PolicyConditionKeys are the conditions each action takes (the closed list), besides the ones of
 // every action that acts (max_per_demand, max_per_day, min_confidence, only_between).
 var PolicyConditionKeys = map[string][]string{
-	ActMoreCycles:        {"max_n", "max_total_cycles"},
+	ActMoreCycles:        {"max_n", "max_total_cycles", "strategy", "template"},
 	ActApplyLimits:       {"only_if_limit_below_product"},
 	ActDecidePreexisting: {"require_proof"},
-	ActGuide:             {"templates"},
+	ActGuide:             {"templates", "strategy", "template"},
 }
 
 // PolicyAccepts reports whether an action may be the action of a rule in the situation: only the
@@ -149,7 +165,7 @@ func PolicyAccepts(sit Situation, action string) (bool, string) {
 	if sit.HumanOnly() || !sit.Coordinated() || SituationWhen[sit] == "" {
 		return false, "Nesta situação só uma pessoa decide: não aceita autorização."
 	}
-	if !Contains(situationActions[sit], action) {
+	if !Contains(offered(sit), action) {
 		return false, "Esta ação não é possível nesta situação."
 	}
 	return true, ""
@@ -247,7 +263,24 @@ func NormalizePolicy(p *Policy) error {
 	}
 	// Ignoring a preexisting problem by a rule always asks a proof: not editable.
 	c.RequireProof = Contains(keys, "require_proof")
-	if !Contains(keys, "templates") {
+	if !Contains(keys, "strategy") {
+		c.Strategy, c.Template = "", ""
+	} else {
+		c.Strategy = strings.TrimSpace(c.Strategy)
+		if c.Strategy != "" && c.Strategy != StrategyAny && !Contains(Strategies, c.Strategy) {
+			return fmt.Errorf("estratégia %q fora da lista", c.Strategy)
+		}
+		if c.Strategy == "" && strings.TrimSpace(c.Template) != "" {
+			return errors.New("o modelo de orientação vale com uma estratégia: escolha uma, ou qualquer estratégia")
+		}
+		template, err := CleanTemplate(c.Template)
+		if err != nil {
+			return err
+		}
+		c.Template = template
+	}
+	if !Contains(keys, "templates") || c.Strategy != "" {
+		// A rule with a strategy matches by the strategy, not by the words.
 		c.Templates = nil
 	} else {
 		texts := []string{}
@@ -302,6 +335,11 @@ type PolicyFacts struct {
 	SameError bool
 	// Unproven counts the problems the action ignores without a proof in the target commit.
 	Unproven int
+	// OwnCode: the demand has a commit of its own over its base (decide_unverifiable).
+	OwnCode bool
+	// GiveUp is why the conditions of giving up do not hold on this stop (GiveUpConditions, computed
+	// by the controller from the ledger); empty when they hold (give_up).
+	GiveUp string
 }
 
 var confidenceRank = map[string]int{"low": 1, "medium": 2, "high": 3}
@@ -350,6 +388,9 @@ func (p Policy) Refuse(f PolicyFacts) string {
 		if f.Iteration+a.N > c.MaxTotalCycles {
 			return fmt.Sprintf("o limite de ciclos passaria de %d, o máximo da autorização", c.MaxTotalCycles)
 		}
+		if why := c.strategyRefusal(a); why != "" {
+			return why
+		}
 	case ActResume:
 		if f.SameError {
 			return "o último erro é igual ao anterior: retomar de novo repetiria a parada"
@@ -359,11 +400,66 @@ func (p Policy) Refuse(f PolicyFacts) string {
 			return "ignorar um problema preexistente pede a prova no commit de destino, e falta a prova"
 		}
 	case ActGuide:
-		if !Contains(c.Templates, a.Text) {
+		if c.Strategy != "" {
+			if why := c.strategyRefusal(a); why != "" {
+				return why
+			}
+		} else if !Contains(c.Templates, a.Text) {
 			return "o texto da orientação não é idêntico a nenhum dos textos aprovados"
+		}
+	case ActDecideUnverifiable:
+		// Accepting a criterion without verification by a rule asks more than the rule says: not editable.
+		if f.Confidence != "high" {
+			return "decidir critérios não verificáveis sozinho pede confiança alta no diagnóstico"
+		}
+		if !f.OwnCode {
+			return "a demanda ainda não tem código próprio: decidir critérios não verificáveis sozinho pede a entrega feita"
+		}
+	case ActGiveUp:
+		// The conditions of giving up hold whatever the rule says: not editable.
+		if f.GiveUp != "" {
+			return f.GiveUp
 		}
 	}
 	return ""
+}
+
+// strategyRefusal is why the strategy of the guidance a does not match the strategy of the rule;
+// empty when it does, or when the rule names none.
+func (c PolicyConditions) strategyRefusal(a CoordAction) string {
+	switch {
+	case c.Strategy == "" || c.Strategy == StrategyAny:
+		return ""
+	case a.Strategy != c.Strategy:
+		got := StrategyNames[a.Strategy]
+		if got == "" {
+			got = "sem estratégia"
+		}
+		return fmt.Sprintf("a estratégia da orientação (%s) não é a da autorização (%s)", got, StrategyNames[c.Strategy])
+	}
+	return ""
+}
+
+// PolicyText is the guidance the coordinator applies under the rule p: with a template, the template
+// filled from the stop (values; FillTemplate) followed by the coordinator's own text; without one, the
+// coordinator's text.
+func PolicyText(p Policy, a CoordAction, values map[string]string) string {
+	if p.Conditions.Template == "" || (p.Action != ActGuide && p.Action != ActMoreCycles) {
+		return a.Text
+	}
+	filled := FillTemplate(p.Conditions.Template, values)
+	if strings.TrimSpace(a.Text) == "" {
+		return filled
+	}
+	return filled + "\n" + a.Text
+}
+
+// StrategyChoiceName is the strategy of a rule in words.
+func StrategyChoiceName(s string) string {
+	if s == StrategyAny {
+		return "qualquer estratégia"
+	}
+	return StrategyNames[s]
 }
 
 // Holds reports whether the moment t is inside the window, in the zone of the installation.
@@ -380,7 +476,7 @@ func (w PolicyWindow) Holds(t time.Time) bool {
 // SituationWhen is each situation as the rule says it: "Quando a etapa esgota o tempo, ...".
 var SituationWhen = map[Situation]string{
 	SitStageTimeout: "a etapa esgota o tempo", SitCheckTimeout: "uma verificação esgota o tempo", SitCycleLimit: "o limite de ciclos é atingido",
-	SitPreexisting: "uma etapa declara um problema preexistente", SitReportRejected: "o parecer de uma etapa é recusado",
+	SitPreexisting: "uma etapa declara um problema preexistente", SitUnverifiable: "uma etapa declara um critério que a plataforma não verifica", SitReportRejected: "o parecer de uma etapa é recusado",
 	SitNotProven: "o agente não comprova a entrega", SitInfra: "a falha de infraestrutura se repete", SitOther: "a demanda para por outro motivo",
 }
 
@@ -389,7 +485,27 @@ var ActionDo = map[string]string{
 	ActApplyLimits: "aplicar os limites de tempo do cadastro e retomar", ActResume: "retomar a etapa como está", ActRefreshSources: "atualizar as fontes de consulta",
 	ActPause: "pausar a demanda", ActMoreCycles: "permitir mais ciclos, com a orientação que escrever", ActGuide: "orientar e retomar com um dos textos aprovados",
 	ActDecidePreexisting: "decidir os problemas preexistentes (ignorar só o que tiver prova)", ActProvePreexisting: "provar no commit de destino se o problema já existia",
-	ActIncludeSource: "incluir uma fonte de consulta",
+	ActIncludeSource: "incluir uma fonte de consulta", ActDecideUnverifiable: "decidir os critérios não verificáveis (só com confiança alta e com o código da demanda feito)",
+	ActAskPerson: "fazer uma pergunta objetiva a uma pessoa e recomeçar a escada de avisos",
+	ActGiveUp:    "encerrar a demanda sem conclusão, com relatório (só quando a mesma causa voltou depois de duas tentativas diferentes)",
+	ActNextRoute: "trocar a rota da etapa para o próximo degrau do produto e retomar",
+}
+
+// policyDo is the action of the rule p as its sentence says it: a guidance with a strategy names it.
+func policyDo(p Policy) string {
+	do := ActionDo[p.Action]
+	if s := p.Conditions.Strategy; s != "" && p.Acts() {
+		switch p.Action {
+		case ActGuide:
+			do = "orientar e retomar com " + StrategyChoiceName(s)
+		case ActMoreCycles:
+			do = "permitir mais ciclos, com uma orientação de " + StrategyChoiceName(s)
+		}
+		if p.Conditions.Template != "" {
+			do += " (a partir do modelo de orientação)"
+		}
+	}
+	return do
 }
 
 // ActionVerbs name the decisions of a person only, for why they take no rule.
@@ -418,7 +534,7 @@ type RulePart struct {
 
 // PolicyRule is the rule as one sentence, in parts.
 func PolicyRule(p Policy) []RulePart {
-	when, do := SituationWhen[p.Situation], ActionDo[p.Action]
+	when, do := SituationWhen[p.Situation], policyDo(p)
 	// A rule that does not act names the action without the terms of acting by itself.
 	plain := do
 	if s := actionPlain[p.Action]; s != "" && (p.Mode == PolicyNever || p.Mode == PolicyAsk) {
@@ -472,12 +588,33 @@ func PolicyFactsOf(p Policy, products map[string]string) []PolicyFact {
 		}
 	case ActMoreCycles:
 		out = append(out, PolicyFact{Label: "Ciclos", Text: fmt.Sprintf("Até %d de cada vez, sem passar de %d no total", c.MaxN, c.MaxTotalCycles)})
+		out = append(out, strategyFacts(c)...)
 	case ActResume:
 		out = append(out, PolicyFact{Label: "Não retoma", Text: "Se o último erro for igual ao anterior. Não editável."})
 	case ActDecidePreexisting:
 		out = append(out, PolicyFact{Label: "Exige", Text: "Prova no commit de destino (2 de 2 execuções) para ignorar um problema. Não editável."})
+	case ActDecideUnverifiable:
+		out = append(out, PolicyFact{Label: "Exige", Text: "Confiança alta e o código da demanda já feito. Não editável."})
+	case ActGiveUp:
+		out = append(out, PolicyFact{Label: "Exige", Text: fmt.Sprintf("A mesma causa parou a demanda pelo menos as tentativas por causa do produto (%d por padrão) e voltou depois de pelo menos %d tentativas diferentes, sem critério não verificável esperando decisão. Não editável.", DefaultAttempts, GiveUpTries)})
 	case ActGuide:
-		out = append(out, PolicyFact{Label: "Textos aprovados", Text: strings.Join(quoted(c.Templates), " · ")})
+		if c.Strategy != "" {
+			out = append(out, strategyFacts(c)...)
+		} else {
+			out = append(out, PolicyFact{Label: "Textos aprovados", Text: strings.Join(quoted(c.Templates), " · ")})
+		}
+	}
+	return out
+}
+
+// strategyFacts are the strategy and the template of a rule in words.
+func strategyFacts(c PolicyConditions) []PolicyFact {
+	if c.Strategy == "" {
+		return nil
+	}
+	out := []PolicyFact{{Label: "Estratégia", Text: Capitalize(StrategyChoiceName(c.Strategy)) + ", com o texto do coordenador"}}
+	if c.Template != "" {
+		out = append(out, PolicyFact{Label: "Modelo de orientação", Text: "“" + c.Template + "”, preenchido com os dados da parada e seguido do texto do coordenador"})
 	}
 	return out
 }
@@ -558,11 +695,15 @@ func lowerFirst(s string) string {
 }
 
 // DraftPolicy is the rule a recommendation suggests, with the smallest scope: the product and the
-// kind of the demand, the defaults of the conditions and, for guide, the text recommended as the
-// only approved one.
+// kind of the demand, the defaults of the conditions and, for a guidance with a strategy, that
+// strategy (not its words); for a guidance without one (an answer saved before the strategies), the
+// text recommended as the only approved one.
 func DraftPolicy(sit Situation, act CoordAction, d Demand) Policy {
 	p := Policy{Situation: sit, Action: act.Action, Mode: PolicyAlways, Scope: PolicyScope{ProductIDs: []string{d.ProductID}}, Enabled: true}
-	if act.Action == ActGuide && act.Text != "" {
+	switch {
+	case (act.Action == ActGuide || act.Action == ActMoreCycles) && act.Strategy != "":
+		p.Conditions.Strategy = act.Strategy
+	case act.Action == ActGuide && act.Text != "":
 		p.Conditions.Templates = []string{act.Text}
 	}
 	if act.Action == ActApplyLimits {
@@ -575,6 +716,10 @@ func DraftPolicy(sit Situation, act CoordAction, d Demand) Policy {
 // acting by itself.
 var actionPlain = map[string]string{
 	ActMoreCycles: "permitir mais ciclos", ActGuide: "orientar e retomar", ActDecidePreexisting: "decidir os problemas preexistentes",
+	ActDecideUnverifiable: "decidir os critérios não verificáveis",
+	ActAskPerson:          "fazer uma pergunta a uma pessoa",
+	ActGiveUp:             "encerrar a demanda sem conclusão",
+	ActNextRoute:          "trocar a rota da etapa",
 }
 
 // PlainAction is the action in words without the conditions of acting by itself.
@@ -600,7 +745,7 @@ type PolicyChoiceAction struct {
 }
 
 // policySituations is the order the situations are offered in: the ones that stop demands the most first.
-var policySituations = []Situation{SitStageTimeout, SitCheckTimeout, SitCycleLimit, SitPreexisting, SitReportRejected, SitNotProven, SitInfra, SitOther}
+var policySituations = []Situation{SitStageTimeout, SitCheckTimeout, SitCycleLimit, SitPreexisting, SitUnverifiable, SitReportRejected, SitNotProven, SitInfra, SitOther}
 
 // PolicyChoices are the situations and actions a rule accepts (PolicyAccepts): the closed list a
 // person chooses from. A decision of a person only is never in it.
@@ -608,7 +753,7 @@ func PolicyChoices() []PolicyChoice {
 	out := []PolicyChoice{}
 	for _, sit := range policySituations {
 		c := PolicyChoice{Situation: sit, When: "Quando " + SituationWhen[sit], Actions: []PolicyChoiceAction{}}
-		for _, a := range situationActions[sit] {
+		for _, a := range offered(sit) {
 			if ok, _ := PolicyAccepts(sit, a); ok && ActionDo[a] != "" {
 				c.Actions = append(c.Actions, PolicyChoiceAction{Action: a, Do: Capitalize(ActionDo[a])})
 			}

@@ -57,11 +57,23 @@ func (e *Engine) notice(d core.Demand, kind, reason string) {
 	e.noticeWith(d, kind, reason, "")
 }
 
+// noticeHeirs are the notices that take the place of an older one: a product that chose its states
+// before them gets them through the one they replace (an open PR/MR that needs a human check, a
+// stop for an unverifiable criterion that used to be a failure, a demand given up at a stop that was
+// a failure).
+var noticeHeirs = map[string]string{core.NoticeHumanCheck: "pr_open", core.UnverifiablePending: "error", core.NoticeGivenUp: "error"}
+
 // noticeWith sends the notice of a stop with one more line under its reason: the recommendation of
 // the coordinator (coordinator.go), when there is one.
 func (e *Engine) noticeWith(d core.Demand, kind, reason, line string) {
+	e.noticeAsking(d, kind, reason, line, "")
+}
+
+// noticeAsking is noticeWith with the question of the coordinator to a person (ask_person, giveup.go)
+// first, above the reason; empty: none.
+func (e *Engine) noticeAsking(d core.Demand, kind, reason, line, question string) {
 	p := e.currentProduct(d)
-	if len(p.NotifyStates) > 0 && !core.Contains(p.NotifyStates, kind) {
+	if len(p.NotifyStates) > 0 && !core.Contains(p.NotifyStates, kind) && !core.Contains(p.NotifyStates, noticeHeirs[kind]) {
 		return
 	}
 	label := core.NoticeNames[kind]
@@ -77,7 +89,7 @@ func (e *Engine) noticeWith(d core.Demand, kind, reason, line string) {
 	if env, err := e.testEnv(&d); err == nil {
 		secrets = append(secrets, env.Values()...)
 	}
-	text := security.Redact(noticeTextWith(d, p.Name, kind, reason, line, e.PublicURL), secrets...)
+	text := security.Redact(noticeTextAsking(d, p.Name, kind, reason, line, question, e.PublicURL), secrets...)
 	e.deliver([]string{d.ID}, label, notify.GoogleChat{URL: hook, Client: e.NotifyClient}, text, secrets)
 }
 
@@ -171,8 +183,17 @@ func noticeText(d core.Demand, product, kind, reason, public string) string {
 
 // noticeTextWith is noticeText with one more line under the reason (empty: none).
 func noticeTextWith(d core.Demand, product, kind, reason, line, public string) string {
+	return noticeTextAsking(d, product, kind, reason, line, "", public)
+}
+
+// noticeTextAsking is noticeTextWith with the question of the coordinator to a person right under the
+// title (empty: none).
+func noticeTextAsking(d core.Demand, product, kind, reason, line, question, public string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "*%s*: %s\n", core.NoticeNames[kind], notify.Plain(d.Title))
+	if question = strings.TrimSpace(notify.Plain(question)); question != "" {
+		b.WriteString("*Pergunta do coordenador:* " + notify.Clip(question, core.MaxAskText) + "\n")
+	}
 	b.WriteString("Produto: " + notify.Plain(product))
 	if k := noticeKinds[d.Kind]; k != "" {
 		b.WriteString(" · Tipo: " + k)
@@ -183,6 +204,8 @@ func noticeTextWith(d core.Demand, product, kind, reason, line, public string) s
 	reason = notify.Clip(strings.TrimSpace(notify.Plain(reason)), maxNoticeReason)
 	if kind == "pr_open" {
 		b.WriteString("\nPR/MR: " + reason)
+	} else if kind == core.NoticeHumanCheck {
+		b.WriteString("\nEntrega: " + reason)
 	} else if kind == core.NoticeTestDone {
 		b.WriteString("\nResultado: " + reason)
 	} else if reason != "" {

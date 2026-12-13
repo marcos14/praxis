@@ -164,13 +164,19 @@ func (e *Engine) proofTick(ctx context.Context) {
 			defer cancel()
 			runs, reason := e.runProof(runCtx, doc, d)
 			e.mu.Lock()
-			defer e.mu.Unlock()
 			delete(e.active, doc.ID)
 			if ctx.Err() != nil {
 				// The controller is stopping: recoverProofs queues it again.
+				e.mu.Unlock()
 				return
 			}
-			e.endProof(doc, runs, reason)
+			act := e.endProof(doc, runs, reason)
+			e.mu.Unlock()
+			if act != "" {
+				// The proof answered the stop by rule and an authorization allows ignoring the problems:
+				// it runs now, out of the engine lock, checked again inside the decision lock (policy.go).
+				e.actByPolicy(ctx, act)
+			}
 		}(doc, d)
 	}
 }
@@ -318,16 +324,18 @@ func proofRun(ctx context.Context, attempt int, name string, it core.Preexisting
 }
 
 // endProof records the result of a proof in its problems (or, with reason, why it did not run) and,
-// when the demand is still at the stop of the proof, opens a new coordination of the stop, which
-// reads the proof. Under mu.
-func (e *Engine) endProof(doc core.ProofDoc, runs map[int][]core.ProofRun, reason string) {
+// when the demand is still at the stop of the proof, answers the stop again: by rule, without a model
+// and without an account, when every undecided problem came out proven (ruleAnswer); otherwise with a
+// new coordination of the stop, which reads the proof. It returns the coordination whose action an
+// authorization allowed: the caller runs it (actByPolicy) once the engine lock is released. Under mu.
+func (e *Engine) endProof(doc core.ProofDoc, runs map[int][]core.ProofRun, reason string) (act string) {
 	doc.Status, doc.FinishedAt = core.ProofDone, core.Now()
 	if err := e.Store.Put(core.ProofKind, doc.ID, doc); err != nil {
 		slog.Error("persistência de prova", "id", doc.ID, "erro", err)
 	}
 	var d core.Demand
 	if e.Store.Get("demand", doc.DemandID, &d) != nil || d.Preexisting == nil {
-		return
+		return ""
 	}
 	parts := []string{}
 	for _, i := range doc.Items {
@@ -350,15 +358,13 @@ func (e *Engine) endProof(doc core.ProofDoc, runs map[int][]core.ProofRun, reaso
 	d.UpdatedAt = core.Now()
 	if err := e.Store.Put("demand", d.ID, d); err != nil {
 		slog.Error("persistência de demanda", "id", d.ID, "erro", err)
-		return
+		return ""
 	}
 	if len(parts) == 0 {
-		return
+		return ""
 	}
 	e.Store.Event(d.ID, "proof", "Prova no commit de destino. "+strings.Join(parts, " "))
 	if reason == "" && core.Stopped(d) && e.currentStop(d.ID) == doc.StopEventID && LoadSettings(e.Store, core.DefaultSettings).Shadow() {
-		// The coordinator reads the proof: a new diagnosis of the same stop, with no notice (the
-		// person was already told of the stop).
 		kind := d.Status
 		if list, err := e.Store.Coordinations(d.ID); err == nil {
 			for _, c := range list {
@@ -368,8 +374,60 @@ func (e *Engine) endProof(doc core.ProofDoc, runs map[int][]core.ProofRun, reaso
 				}
 			}
 		}
+		if id, acts, ok := e.ruleAnswer(d, kind, doc.StopEventID); ok {
+			if acts {
+				return id
+			}
+			return ""
+		}
+		// The coordinator reads the proof: a new diagnosis of the same stop, with no notice (the
+		// person was already told of the stop).
 		e.coordinate(d, kind, "", "", doc.StopEventID)
 	}
+	return ""
+}
+
+// ruleAnswer answers the stop stop (of kind kind) of d by rule when every undecided preexisting
+// problem of it is proven at the target commit (core.ProvenAnswer): a coordination done with no run,
+// no account and no model, marked core.RuleProof, which supersedes the open one of the demand and
+// then follows the path of any answer (recordAnswer): the authorizations of mode never, the ceilings and
+// the same cause repeated, and, in auto, the authorization that covers ignoring the problems, under
+// every one of its conditions. id is the coordination; acts, whether an action is pending. False when
+// the rule does not answer: a proof not proven in full, or an answer the rules of the coordinator
+// would refuse. Under mu.
+func (e *Engine) ruleAnswer(d core.Demand, kind string, stop int64) (id string, acts, ok bool) {
+	sit := core.Classify(d, "", nil)
+	if !sit.Coordinated() || sit.HumanOnly() {
+		return "", false, false
+	}
+	answer, ok := core.ProvenAnswer(d, sit)
+	if !ok {
+		return "", false, false
+	}
+	pending := len(answer.Recommendation.Action.Choices)
+	if err := core.ValidateCoordination(answer, sit, d.ID, pending); err != nil {
+		slog.Warn("resposta por regra recusada", "demanda", d.ID, "erro", err)
+		return "", false, false
+	}
+	var cause *core.StopPrint
+	occurrence := 0
+	if s, _, found := e.CauseOf(d.ID, stop); found {
+		cause, occurrence = &s.Print, s.Occurrence
+	}
+	e.coordMu.Lock()
+	defer e.coordMu.Unlock()
+	open, err := e.Store.Coordinations(d.ID, core.CoordQueued, core.CoordRunning)
+	if err != nil {
+		return "", false, false
+	}
+	for _, c := range open {
+		e.closeCoordination(&c, core.CoordSuperseded, "")
+	}
+	now := core.Now()
+	c := core.CoordinationDoc{ID: core.ID(), DemandID: d.ID, StopEventID: stop, StopKind: kind, Situation: sit, Pending: pending, CandidateSHA: d.CandidateSHA,
+		Print: cause, Occurrence: occurrence, Status: core.CoordDone, Answer: answer, Rule: core.RuleProof, CreatedAt: now, StartedAt: now, FinishedAt: now}
+	acts = e.recordAnswer(&c, d)
+	return c.ID, acts, true
 }
 
 // recoverProofs, at the start, queues again the proofs the restart cut.

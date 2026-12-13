@@ -130,6 +130,24 @@ type Product struct {
 	// OwnerGone is the owner that left (user disabled or removed) while no other was chosen: the
 	// registration shows it and the administrators see it in their news.
 	OwnerGone *OwnerGone `json:"owner_gone,omitempty"`
+	// AttemptsPerCause is how many stops by the same cause a demand of the product has before the
+	// coordinator may only recommend an exit (ladder.go); zero: DefaultAttempts. From 2 to 5.
+	AttemptsPerCause int `json:"attempts_per_cause,omitempty"`
+	// Routes are the escalation routes of the authoring stages (analysis and development): the
+	// ordered rungs of harness and model a stopped stage may move to (ladder.go, next_route). Empty:
+	// no route, as before.
+	Routes map[Stage][]RouteRung `json:"routes,omitempty"`
+	// Trust is the level of trust of the coordinator in the product (trust.go), with who set it and when;
+	// nil: TrustAuthorized, the rule of before. TrustCeilings are the ceilings of full trust; nil: the
+	// defaults. Both change only through PUT /products/{id}/trust; a save of the product keeps them.
+	Trust         *Trust         `json:"trust,omitempty"`
+	TrustCeilings *TrustCeilings `json:"trust_ceilings,omitempty"`
+	// WaitDeadlineDays is the deadline of a wait for a person, in working days (waitdeadline.go): a
+	// stopped demand that waits that long for a decision is ended without conclusion. Zero: off, the
+	// default. WaitDeadlineAt is when it was last set: a wait counts from it when it is later than the
+	// stop. A save of the product keeps both unless the form sends them (wait_deadline: true).
+	WaitDeadlineDays int    `json:"wait_deadline_days,omitempty"`
+	WaitDeadlineAt   string `json:"wait_deadline_at,omitempty"`
 }
 
 // OwnerGone says who stopped being the owner of a product, and when.
@@ -147,15 +165,19 @@ const (
 	// NoticeTestDone: a demand of kind Test ended approved (testkind.go). Nobody is called: whoever
 	// asked for the test learns that it ended, and whether tests were pushed to the branch.
 	NoticeTestDone = "test_done"
+	// NoticeCoordinatorLate: stops wait for the analysis of the coordinator longer than they should
+	// (engine/health.go). It goes to the webhook of the installation and to the news of who manages
+	// the coordinator, not to a product: it is no state a product chooses (NoticeKinds).
+	NoticeCoordinatorLate = "coordinator_late"
 )
 
 // NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman), the
 // ends of the triage of the cards of the board (decision 39) and, last, the notices of the accounts
 // and of the old stops (decision 41), in the order the panel shows them; each one can send a notice.
-var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, "cycle_limit", "error", "pr_open", NoticeTestDone, NoticeTriageReady, NoticeTriageFailed, NoticeAgentInvalid, NoticeStaleDigest}
+var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending, "cycle_limit", "error", NoticeGivenUp, "pr_open", NoticeHumanCheck, NoticeTestDone, NoticeTriageReady, NoticeTriageFailed, NoticeAgentInvalid, NoticeStaleDigest}
 
 // NoticeNames are the NoticeKinds in business language, in notices and in the panel.
-var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", "pr_open": "PR/MR aberto aguardando merge", NoticeTestDone: "Teste de card concluído", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas"}
+var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", UnverifiablePending: "Aguardando decisão sobre critério não verificável", NoticeHumanCheck: "PR/MR aberto: precisa de conferência e testes humanos", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", NoticeGivenUp: GivenUpName, "pr_open": "PR/MR aberto aguardando merge", NoticeTestDone: "Teste de card concluído", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas", NoticeCoordinatorLate: "Coordenador sem analisar paradas"}
 
 type Agent struct {
 	ID      string  `json:"id"`
@@ -290,10 +312,34 @@ type Demand struct {
 	// Preexisting are the problems older than the demand that the latest approved analysis
 	// declared, with the human decision on each one (preexisting.go).
 	Preexisting *PreexistingBlock `json:"preexisting,omitempty"`
+	// Unverifiable are the acceptance criteria a stage declared it cannot verify on the platform,
+	// with the decision on each one (unverifiable.go); nil: none was declared.
+	Unverifiable *UnverifiableBlock `json:"unverifiable,omitempty"`
+	// HumanCheck marks a demand delivered (PR/MR opened or branch closed) with criteria accepted
+	// without verification: "Finalizado, precisa de conferência e testes humanos".
+	HumanCheck bool `json:"human_check,omitempty"`
+	// CardCheck is the write of the human check to the card of the demand (writeback.go); nil:
+	// nothing to write.
+	CardCheck *CardCheck `json:"card_check,omitempty"`
+	// GivenUp is the report of the latest give-up of the demand (giveup.go): kept after a person
+	// reopened it (GivenUp.Reopened), for the history. The demand is given up while Status is GivenUp.
+	GivenUp *GiveUpReport `json:"given_up,omitempty"`
+	// CardNotes are the writes of the give-up and of its reopening to the card of the demand, the same
+	// way as CardCheck (engine/writeback.go), oldest first.
+	CardNotes []CardCheck `json:"card_notes,omitempty"`
 	// Owner is the user responsible for the demand (question.go): who created it in the panel or
 	// released it, when that is a user; editable with demands.operate. Empty: the owner of the
 	// product answers for it.
 	Owner string `json:"owner,omitempty"`
+	// StageModel is the model of the harness a stage runs with, over the model of the account for
+	// the role (set by the escalation route, ladder.go); empty: the account's.
+	StageModel map[Stage]string `json:"stage_model,omitempty"`
+	// RouteRung is the rung of the route of the product in force in each authoring stage, from 1;
+	// absent: the stage is not on the route (no route, or a person chose its harness).
+	RouteRung map[Stage]int `json:"route_rung,omitempty"`
+	// RouteFresh are the stages whose route changed and that did not run since: the draw does not
+	// prefer the account that worked on them before (engine.Choose).
+	RouteFresh []Stage `json:"route_fresh,omitempty"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
@@ -560,11 +606,17 @@ type Report struct {
 	// Preexisting, only in an approved analysis, are the problems older than the demand that make
 	// a mandatory check fail or get in the way of the request (preexisting.go); empty elsewhere.
 	Preexisting []Preexisting `json:"preexisting,omitempty"`
+	// Unverifiable, only in development, testing and review, are the acceptance criteria the
+	// platform cannot verify (unverifiable.go); empty elsewhere and when there is none.
+	Unverifiable []Unverifiable `json:"unverifiable,omitempty"`
 	// Triage, only in the run of a triage of a card (triage.go), is its answer; null elsewhere.
 	Triage *TriageReport `json:"triage,omitempty"`
 	// Coordination, only in the run of a coordination (coordination.go), is its answer; null
 	// elsewhere.
 	Coordination *CoordinationAnswer `json:"coordination,omitempty"`
+	// CodeAnswer, only in the run that answers a question about the code the model of the coordinator
+	// asked (coordination.go, CodeAnalysis), is its answer; null elsewhere.
+	CodeAnswer *CodeAnswer `json:"code_answer,omitempty"`
 	// Chat, only in the run of a turn of the chat (chat.go), is its answer; null elsewhere.
 	Chat *ChatAnswer `json:"chat,omitempty"`
 }
@@ -608,6 +660,7 @@ type Run struct {
 	Stage      Stage         `json:"stage"`
 	AgentID    string        `json:"agent_id"`
 	Harness    string        `json:"harness"`
+	Model      string        `json:"model,omitempty"` // the model that answered a coordination in the controller (Harness ModelHarness), or the model of a stage set by the escalation route (Demand.StageModel); empty otherwise: the account's
 	Iteration  int           `json:"iteration"`
 	Status     string        `json:"status"`
 	InputSHA   string        `json:"input_sha"`
@@ -730,6 +783,12 @@ func ValidateProduct(p *Product) error {
 	if err := ValidateLadder(p.Ladder); err != nil {
 		return err
 	}
+	if err := validateEscalation(p); err != nil {
+		return err
+	}
+	if err := ValidateWaitDeadline(p.WaitDeadlineDays); err != nil {
+		return err
+	}
 	// A reference-only product receives no demand: nothing of it is ever checked.
 	if len(p.Checks) == 0 && !p.ReferenceOnly {
 		return errors.New("cadastre pelo menos um comando de verificação obrigatório")
@@ -754,7 +813,7 @@ func ValidateProduct(p *Product) error {
 		}
 		if c.TimeoutSeconds == 0 {
 			p.Checks[i].TimeoutSeconds = 600
-		} else if c.TimeoutSeconds < 1 || c.TimeoutSeconds > 7200 {
+		} else if c.TimeoutSeconds < 1 || c.TimeoutSeconds > MaxCheckTimeout {
 			return errors.New("timeout da verificação inválido")
 		}
 	}
@@ -896,6 +955,15 @@ func ValidateReport(kind string, s Stage, r Report) error {
 			return validateTriageReport(r.Triage)
 		}
 		return nil
+	}
+	// The criteria the platform cannot verify (unverifiable.go): the closed list and the limits, in
+	// any verdict. Whether a passed report may list them depends on the decisions of the demand
+	// (NotAccepted), which the engine checks.
+	// The other stages never declare them: the executor drops the field (runner/stage.go).
+	if DeclaresUnverifiable(s) {
+		if err := ValidateUnverifiable(r.Unverifiable); err != nil {
+			return errors.New("parecer inválido: " + err.Error())
+		}
 	}
 	if r.Verdict == "passed" {
 		if s == Analysis && len(r.Plan) == 0 {

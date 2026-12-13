@@ -17,6 +17,12 @@ import (
 
 func apiFixture(t *testing.T) (*httptest.Server, *store.Store) {
 	t.Helper()
+	return apiFixtureWith(t, nil)
+}
+
+// apiFixtureWith is apiFixture with a change to the engine before the server starts.
+func apiFixtureWith(t *testing.T, change func(*engine.Engine)) (*httptest.Server, *store.Store) {
+	t.Helper()
 	dir := t.TempDir()
 	s, err := store.Open(filepath.Join(dir, "db"))
 	if err != nil {
@@ -33,6 +39,9 @@ func apiFixture(t *testing.T) (*httptest.Server, *store.Store) {
 		}
 	}
 	a := &Server{Store: s, Vault: v, Engine: engine.New(s, v, nil, nil, nil, dir), Web: http.NotFoundHandler()}
+	if change != nil {
+		change(a.Engine)
+	}
 	ts := httptest.NewServer(a.Handler())
 	t.Cleanup(func() { ts.Close(); s.Close() })
 	return ts, s

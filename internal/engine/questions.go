@@ -340,7 +340,11 @@ func (e *Engine) reach(q *core.QuestionDoc, i int, now time.Time, d core.Demand,
 	if r.Role == core.RungWebhook {
 		if q.Notice != nil && !q.WebhookSent {
 			q.WebhookSent = true
-			e.noticeWith(d, q.Notice.Kind, q.Notice.Reason, q.NoticeLine)
+			question := ""
+			if q.Ask != nil {
+				question = q.Ask.Text
+			}
+			e.noticeAsking(d, q.Notice.Kind, q.Notice.Reason, q.NoticeLine, question)
 			e.questionEvent(q.DemandID, "question_sent", fmt.Sprintf("Pergunta enviada ao espaço do produto no chat da equipe: ninguém respondeu em %s.", core.Elapsed(time.Duration(r.AfterMin)*time.Minute)))
 		}
 		return 0
@@ -461,7 +465,8 @@ func (e *Engine) questionCoordinated(c core.CoordinationDoc, line string) {
 		if c.Status == core.CoordDone && c.Text != "" && c.Answer != nil {
 			act := c.Answer.Recommendation.Action.Action
 			q.Recommendation, q.Risk, q.NoticeLine = c.Text, core.RiskOf(act), line
-			if core.RiskOf(act) == core.RiskSafe && !q.Situation.HumanOnly() {
+			// Asking a person is safe, but its question is read on the demand before it goes.
+			if core.RiskOf(act) == core.RiskSafe && !q.Situation.HumanOnly() && act != core.ActAskPerson {
 				q.QuickAction = act
 			}
 			for _, n := range q.Notified {
@@ -598,10 +603,14 @@ func (e *Engine) answered(qid string, actor Actor, act core.CoordAction) {
 	if err := e.Store.Put(core.QuestionKind, q.ID, q); err != nil {
 		slog.Error("persistência de pergunta", "id", q.ID, "erro", err)
 	}
-	way := map[string]string{core.ViaNotification: " pela notificação", core.ViaChat: " pelo chat"}[via]
+	way := map[string]string{core.ViaNotification: " pela notificação", core.ViaChat: " pelo chat", core.ViaMCP: " por MCP"}[via]
 	msg := fmt.Sprintf("%s respondeu%s em %s.", actor.Name, way, core.Elapsed(elapsed))
 	closed := fmt.Sprintf("Respondida por %s às %s.", actor.Name, core.InZone(now).Format("15:04"))
 	switch {
+	case actor.Kind == ActorCoordinator && actor.Trust != nil:
+		// The coordinator resolved it under the full trust of the product (trust.go): nobody answered.
+		msg = fmt.Sprintf("Resolvida pelo coordenador, em confiança plena do produto (ligada por %s), %s depois da parada.", actor.Trust.SetBy, core.Elapsed(elapsed))
+		closed = fmt.Sprintf("Resolvida pelo coordenador, em confiança plena do produto, às %s.", core.InZone(now).Format("15:04"))
 	case actor.Kind == ActorCoordinator:
 		// The coordinator resolved it under an authorization: nobody answered (phase 2).
 		msg = fmt.Sprintf("Resolvida pelo coordenador, com autorização de %s, %s depois da parada.", actor.AuthorizedBy, core.Elapsed(elapsed))
@@ -639,6 +648,13 @@ func pushMessage(q core.QuestionDoc, d core.Demand, p core.Product, userID strin
 		m.Title = d.Product.Name
 	}
 	m.Body = q.Summary + "."
+	if q.Ask != nil && closed == "" {
+		// The question of the coordinator goes first (ask_person, giveup.go).
+		m.Body = "Pergunta do coordenador: " + notifyClip(q.Ask.Text, pushAskMax) + " " + m.Body
+		if q.NoOwner {
+			m.Body += " Este produto não tem responsável: defina um no cadastro do produto."
+		}
+	}
 	if closed != "" {
 		m.Closed, m.Body = true, q.Summary+". "+closed
 		return m

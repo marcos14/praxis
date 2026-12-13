@@ -87,6 +87,9 @@ func Column(d Demand) string {
 		return "cancelled"
 	case d.Status == "pr_open" || d.Status == Closed:
 		return "done"
+	case d.Status == GivenUp:
+		// Ended without conclusion (giveup.go): with the ended ones, marked, until a person reopens it.
+		return "done"
 	case d.Status == AwaitingApproval:
 		return "analysis"
 	case d.Status == RuleBlocked && d.Stage == Review:
@@ -100,6 +103,11 @@ func Column(d Demand) string {
 	case d.Status == PreexistingPending:
 		// Declared by a later stage: it waits in the column of that stage.
 		return map[Stage]string{Development: "development", Testing: "testing", Review: "review"}[d.Preexisting.Stage]
+	case d.Status == UnverifiablePending:
+		// It waits in the column of the stage that declared the criteria.
+		if col := map[Stage]string{Development: "development", Testing: "testing", Review: "review"}[d.Stage]; col != "" {
+			return col
+		}
 	case InBacklog(d):
 		return "backlog"
 	case CycleLimitReached(d):
@@ -166,7 +174,7 @@ var BoardLanes = []BoardLane{
 // its family (api/board.go); its lane still places it among the stages.
 func Lane(d Demand) (lane, group string) {
 	switch {
-	case d.Status == "cancelled" || d.Status == Closed:
+	case d.Status == "cancelled" || d.Status == Closed || d.Status == GivenUp:
 		return "", ""
 	case d.Status == "pr_open":
 		return string(Publish), "merge"

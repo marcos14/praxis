@@ -287,8 +287,13 @@ func (s *Server) form(r *http.Request, p core.Policy, origin string) policyForm 
 		f.Fixed = append(f.Fixed, "Não retoma se o último erro for igual ao anterior.")
 	case core.ActDecidePreexisting:
 		f.Fixed = append(f.Fixed, "Só ignora um problema com prova no commit de destino (2 de 2 execuções).")
+	case core.ActDecideUnverifiable:
+		f.Fixed = append(f.Fixed, "Só decide com confiança alta e com o código da demanda já feito.")
 	}
-	f.Fixed = append(f.Fixed, "O coordenador nunca age com confiança baixa, nem quando a mesma situação se repete 3 vezes no mesmo commit.")
+	f.Fixed = append(f.Fixed, "O coordenador nunca age com confiança baixa, nem quando a mesma causa para a demanda tantas vezes quanto as tentativas por causa do produto (3 por padrão), a não ser para perguntar a uma pessoa ou encerrar sem conclusão.")
+	if p.Action == core.ActGuide || p.Action == core.ActMoreCycles || p.Action == core.ActNextRoute {
+		f.Fixed = append(f.Fixed, "Um caminho já tentado para a mesma causa não é recomendado de novo: a orientação conta pela estratégia, e a troca de rota pelo harness e pelo modelo.")
+	}
 	f.Accepts, f.Why = core.PolicyAccepts(p.Situation, p.Action)
 	// The defaults of the conditions, as the save would fill them.
 	if f.Accepts {

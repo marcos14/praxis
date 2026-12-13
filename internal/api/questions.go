@@ -117,6 +117,17 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, errors.New("via: use screen, notification ou chat"))
 		return
 	}
+	if in.Kind == "" && strings.TrimSpace(in.Text) != "" {
+		// An answer in words to the question of the coordinator (ask_person): it does not decide the
+		// stop, it goes back to the analysis (engine.AnswerPerson).
+		q, err := s.Engine.AnswerPerson(r.PathValue("id"), in.Text, a)
+		if err != nil {
+			questionProblem(w, err)
+			return
+		}
+		respond(w, 200, s.Engine.QuestionView(q, viewer(r), time.Now()))
+		return
+	}
 	d, err := s.Engine.AnswerQuestion(r.Context(), r.PathValue("id"), in.Action, a)
 	if err != nil {
 		questionProblem(w, err)

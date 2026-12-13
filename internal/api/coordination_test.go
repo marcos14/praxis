@@ -135,6 +135,41 @@ func TestCoordinationReachesThePanelOnlyInShadowMode(t *testing.T) {
 	}
 }
 
+// The screen of the coordinator gets its health, and a stop answered by rule, without a model, is
+// told apart on the page of the demand and in the list, and counted apart from the agreement.
+func TestCoordinatorHealthAndRuleAnswer(t *testing.T) {
+	ts, s := apiFixture(t)
+	req(t, ts, "PUT", "/coordinator", "admin", `{"mode":"shadow"}`, nil)
+	d, c := stoppedWithCoordination(t, s, core.CoordAction{Action: core.ActApplyLimits})
+	agreed := true
+	c.Rule, c.RunID = core.RuleProof, ""
+	c.Outcome = &core.CoordinationOutcome{DecidedBy: "admin", Via: core.ViaScreen, Agreed: &agreed, Action: c.Answer.Recommendation.Action}
+	s.Put(core.CoordinationKind, c.ID, c)
+	_, body := req(t, ts, "GET", "/coordinator", "admin", "", nil)
+	var out struct {
+		Health    map[string]any
+		Agreement []map[string]any
+		Recent    []map[string]any
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	h := out.Health
+	if h == nil || h["answerer"] != "agent_accounts" || h["answerer_text"] != "Contas de agente" || h["mode"] != core.CoordinatorShadow || h["summary"] == "" || h["alert_after_minutes"] != float64(15) {
+		t.Fatalf("%v", h)
+	}
+	if len(out.Agreement) != 1 || out.Agreement[0]["rule"] != float64(1) || out.Agreement[0]["cases"] != float64(0) {
+		t.Fatalf("%v", out.Agreement)
+	}
+	if len(out.Recent) != 1 || out.Recent[0]["rule"] != "Respondida por regra, sem modelo: prova confirmada" {
+		t.Fatalf("%v", out.Recent)
+	}
+	_, body = req(t, ts, "GET", "/demands/"+d.ID, "viewer", "", nil)
+	if !strings.Contains(body, `"rule":"Respondida por regra, sem modelo: prova confirmada"`) {
+		t.Fatal(body)
+	}
+}
+
 // The dossier follows the rule of reading of the demand.
 func TestDossierRoute(t *testing.T) {
 	ts, s := apiFixture(t)
@@ -148,5 +183,55 @@ func TestDossierRoute(t *testing.T) {
 	}
 	if code, _ := req(t, ts, "GET", "/demands/"+d.ID+"/dossier", "", "", nil); code != 401 {
 		t.Fatal(code)
+	}
+}
+
+// The ledger of the causes of a demand follows the rule of reading of the demand; a demand stopped
+// before the ledger existed gets it rebuilt from its events, and its page says which occurrence of its
+// cause the stop of now is, with what was tried for it, in any mode of the coordinator.
+func TestAttemptsRoute(t *testing.T) {
+	ts, s := apiFixture(t)
+	d, _ := stoppedWithCoordination(t, s, core.CoordAction{Action: core.ActApplyLimits})
+	before, _ := s.EventID(d.ID, "control", "Retomada por Ana.")
+	s.MarkEvents(d.ID, before-1, []string{"control"}, "Ana", core.ViaScreen)
+	s.EventID(d.ID, "error", "limite de tempo da etapa esgotado (90 min)")
+
+	code, body := req(t, ts, "GET", "/demands/"+d.ID+"/attempts", "viewer", "", nil)
+	var l struct {
+		Stops []struct {
+			Occurrence int
+			Repeat     string
+			Print      core.StopPrint
+		}
+		Attempts []struct {
+			By       string
+			Returned bool
+			Text     string
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &l); code != 200 || err != nil || len(l.Stops) != 2 || l.Stops[1].Occurrence != 2 || l.Stops[1].Repeat != "2ª parada pela mesma causa nesta demanda" || l.Stops[0].Print.Hash != l.Stops[1].Print.Hash {
+		t.Fatal(code, err, body)
+	}
+	if len(l.Attempts) != 1 || l.Attempts[0].By != "Ana" || !l.Attempts[0].Returned || !strings.Contains(l.Attempts[0].Text, "a causa voltou depois") {
+		t.Fatal(body)
+	}
+	if code, _ := req(t, ts, "GET", "/demands/nao-existe/attempts", "viewer", "", nil); code != 404 {
+		t.Fatal(code)
+	}
+	if code, _ := req(t, ts, "GET", "/demands/"+d.ID+"/attempts", "", "", nil); code != 401 {
+		t.Fatal(code)
+	}
+	// The page of the demand, with the coordinator off.
+	_, body = req(t, ts, "GET", "/demands/"+d.ID, "viewer", "", nil)
+	var view struct {
+		Cause *struct {
+			Occurrence int
+			Repeat     string
+			Attempts   []struct{ Text string }
+		}
+	}
+	json.Unmarshal([]byte(body), &view)
+	if c := view.Cause; c == nil || c.Occurrence != 2 || len(c.Attempts) != 1 || strings.Contains(body, `"coordination"`) {
+		t.Fatal(body)
 	}
 }
