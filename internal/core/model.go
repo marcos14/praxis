@@ -90,6 +90,7 @@ type Product struct {
 	Instructions        string           `json:"instructions"`
 	StageHarness        map[Stage]string `json:"stage_harness"`
 	Checks              []Check          `json:"checks"`
+	GateReuse           *GateReusePolicy `json:"gate_reuse,omitempty"`
 	TestPatterns        []string         `json:"test_patterns"`
 	MaxConcurrent       int              `json:"max_concurrent"`
 	MaxIterations       int              `json:"max_iterations"`
@@ -650,6 +651,7 @@ type CheckResult struct {
 	// artifact folder (gates/NN-name/...).
 	Artifacts []string      `json:"artifacts,omitempty"`
 	Failure   *CheckFailure `json:"failure,omitempty"`
+	Reused    *ReusedCheck  `json:"reused,omitempty"`
 }
 
 // EvidenceDir is where a gate leaves evidence files, relative to its workspace. The gate
@@ -668,22 +670,23 @@ func (c CheckResult) HitLimit() bool {
 }
 
 type Run struct {
-	ID         string        `json:"id"`
-	DemandID   string        `json:"demand_id"`
-	Stage      Stage         `json:"stage"`
-	AgentID    string        `json:"agent_id"`
-	Harness    string        `json:"harness"`
-	Model      string        `json:"model,omitempty"` // the model that answered a coordination in the controller (Harness ModelHarness), or the model of a stage set by the escalation route (Demand.StageModel); empty otherwise: the account's
-	Iteration  int           `json:"iteration"`
-	Status     string        `json:"status"`
-	InputSHA   string        `json:"input_sha"`
-	OutputSHA  string        `json:"output_sha,omitempty"`
-	Report     *Report       `json:"report,omitempty"`
-	Checks     []CheckResult `json:"checks"`
-	Error      string        `json:"error,omitempty"`
-	StartedAt  string        `json:"started_at"`
-	FinishedAt string        `json:"finished_at,omitempty"`
-	Times      PhaseTimes    `json:"times,omitempty"`
+	ID         string           `json:"id"`
+	DemandID   string           `json:"demand_id"`
+	Stage      Stage            `json:"stage"`
+	AgentID    string           `json:"agent_id"`
+	Harness    string           `json:"harness"`
+	Model      string           `json:"model,omitempty"` // the model that answered a coordination in the controller (Harness ModelHarness), or the model of a stage set by the escalation route (Demand.StageModel); empty otherwise: the account's
+	Iteration  int              `json:"iteration"`
+	Status     string           `json:"status"`
+	InputSHA   string           `json:"input_sha"`
+	OutputSHA  string           `json:"output_sha,omitempty"`
+	Report     *Report          `json:"report,omitempty"`
+	Checks     []CheckResult    `json:"checks"`
+	GateReuse  *GateReuseResult `json:"gate_reuse,omitempty"`
+	Error      string           `json:"error,omitempty"`
+	StartedAt  string           `json:"started_at"`
+	FinishedAt string           `json:"finished_at,omitempty"`
+	Times      PhaseTimes       `json:"times,omitempty"`
 
 	CheckpointResult *CheckpointResult `json:"checkpoint_result,omitempty"`
 
@@ -809,6 +812,9 @@ func ValidateProduct(p *Product) error {
 	// A reference-only product receives no demand: nothing of it is ever checked.
 	if len(p.Checks) == 0 && !p.ReferenceOnly {
 		return errors.New("cadastre pelo menos um comando de verificação obrigatório")
+	}
+	if err := ValidateGateReuse(p.GateReuse); err != nil {
+		return err
 	}
 	names := map[string]bool{}
 	for i, c := range p.Checks {

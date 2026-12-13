@@ -3573,6 +3573,10 @@ function productForm(p={}){
     '<div class="form-hint">Instruções detalhadas e skills ficam na pasta <code>.praxis</code> do repositório do produto: versionadas com o código e revisadas no PR. Use este campo só para um complemento curto. Testes e homologação seguem a versão da pasta na branch de destino.</div>'+
     '<div class="form-hint">Cadastre comandos reproduzíveis. Inclua testes de API e navegador quando o produto tiver esses fluxos. Todos precisam passar para que o PR seja aberto. O container tem Node, Go, Python e Chromium; outras stacks usam uma imagem própria.</div>'+
     `<div id="checks">${(p.checks||[{name:'Testes unitários',kind:'unit',command:'',timeout_seconds:600}]).map(checkRow).join('')}</div><button type="button" id="add-check" class="btn small">${icon('plus')}Adicionar verificação</button>`+
+    '<div class="form-section"><h3>Reuso de verificações</h3></div>'+
+    `<label class="checkbox-label"><input type="checkbox" name="gate_reuse_hermetic" ${p.gate_reuse?.hermetic?'checked':''}>Declaro que a rodada completa é determinística, com dependências e fixtures somente no Git ou na imagem, e autorizo executá-la sem rede</label>`+
+    field('Versão pública do ambiente de verificação','gate_reuse_version',p.gate_reuse?.environment_version||'','Ex.: testes-v1 (nunca um segredo)')+
+    '<div class="form-hint">Desligado por padrão. Somente Linux, com todos os comandos de compilação ou testes unitários, sem verificações condicionais, fontes externas de compilação, segredos de teste, dispensas ou recursos compartilhados. Dependências externas e relógio/dados mutáveis impedem declarar determinismo. A imagem é identificada e fixada pelo conteúdo real. Reutiliza a rodada inteira da mesma demanda e commit por até 7 dias, após conferir evidências; não reutiliza pareceres dos agentes nem arquivos de build. As limitações ou falta de prova fazem os comandos executar normalmente, com o motivo no resultado. A opção fica congelada na demanda; desligar ou mudar a versão no cadastro revoga novos reusos das antigas.</div>'+
     '<div class="form-section"><h3>Ambiente de teste (segredos)</h3></div><div class="form-hint">Variáveis entregues às etapas e às verificações deste produto, como senhas de bancos e sistemas de teste. Os valores ficam no cofre e nunca são exibidos; os agentes recebem só os nomes e a descrição do arquivo <code>.praxis/ambiente-teste.env</code> do repositório. Valores com até 4 caracteres não são mascarados nos registros.</div>'+
     `<div id="env-rows">${(p.test_env||[]).map(n=>envRow(n)).join('')}</div><button type="button" id="add-env" class="btn small">${icon('plus')}Adicionar variável</button>`+
     triageFields(p)+
@@ -3596,6 +3600,7 @@ function productForm(p={}){
     // The deadline of a wait goes with its flag: a client without the field keeps the saved one.
     data.wait_deadline_days=Number(data.wait_deadline_days)||0;data.wait_deadline=true;
     data.checks=$$('#checks .check-row',form).map(row=>({name:$('[name=check_name]',row).value,kind:$('[name=check_kind]',row).value,command:$('[name=check_command]',row).value,paths:$('[name=check_paths]',row).value.split(',').map(x=>x.trim()).filter(Boolean),timeout_seconds:Number($('[name=check_timeout]',row).value)}));
+    data.gate_reuse=fd.has('gate_reuse_hermetic')?{hermetic:true,environment_version:String(fd.get('gate_reuse_version')||'').trim()}:null;delete data.gate_reuse_hermetic;delete data.gate_reuse_version;
     data.reference_only=fd.has('reference_only');
     // A reference-only product needs no checks: the empty suggested row is not sent.
     if(data.reference_only)data.checks=data.checks.filter(c=>c.command.trim());
@@ -4093,11 +4098,13 @@ const eventIcons={route_changed:'arrow',route_started:'arrow',test_branch:'branc
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 // The report of a run in Execuções: its summary and findings (findingsHTML), then the checks, each
 // with how it went; the output of a failed one is folded under the list (all, with the command).
+Object.assign(eventTitles,{gate_reuse:'Reuso de verificações',scope_accepted:'Escopo da entrega confirmado'});
+Object.assign(eventIcons,{gate_reuse:'shield',scope_accepted:'user'});
 const runFindings=r=>findingsHTML(r.report?.findings,{summary:r.report?.summary||'',key:'r'});
 function runChecks(r,all){
   const cs=r.checks||[];if(!cs.length)return '';
-  const how=c=>c.skipped?'não se aplica':c.passed?'passou':c.waived?'falhou, dispensada por decisão humana':c.failure?.reason==='timeout'?'tempo esgotado':c.failure?.reason==='infrastructure'?'ambiente indisponível':'falhou';
-  return `<div class="px run-checks"><ul class="ctl-checks">${cs.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${how(c)}${c.skipped?'':' · '+(c.duration_ms/1000).toFixed(1)+' s'}${all&&c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</span></li>`).join('')}</ul>`+
+  const how=c=>c.reused?'passou por reuso da rodada completa':c.skipped?'não se aplica':c.passed?'passou, executada nesta rodada':c.waived?'falhou, dispensada por decisão humana':c.failure?.reason==='timeout'?'tempo esgotado':c.failure?.reason==='infrastructure'?'ambiente indisponível':'falhou';
+  return `<div class="px run-checks">${r.gate_reuse?`<p class="px-muted">${esc(r.gate_reuse.reason)}</p>`:''}<ul class="ctl-checks">${cs.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${how(c)}${c.reused?` · origem ${esc(c.reused.run_id)}, commit ${esc(c.reused.candidate_sha)}, ${esc(c.reused.finished_at)} (${(c.reused.duration_ms/1000).toFixed(1)} s na origem)`:c.skipped?'':' · '+(c.duration_ms/1000).toFixed(1)+' s'}${all&&c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</span></li>`).join('')}</ul>`+
     cs.map((c,i)=>all||!c.passed?pxMore(`Ver a saída de ${c.name}${c.passed?'':', que falhou'} (${lineSize(c.output)})`,(c.command?'$ '+c.command+'\n\n':'')+(c.output||''),'c'+i):'').join('')+'</div>';
 }
 // One action of a demand, the same from its page and from outside it (the board, the list). On the

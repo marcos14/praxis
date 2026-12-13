@@ -162,6 +162,9 @@ func body(d core.Demand, runs []core.Run, max int) string {
 			if r.Report != nil {
 				b += ": " + r.Report.Summary
 			}
+			if r.GateReuse != nil {
+				b += "\n  - Verificações: " + r.GateReuse.Reason
+			}
 			for _, ch := range r.Checks {
 				result := fmt.Sprint(ch.Passed)
 				if ch.Skipped {
@@ -169,6 +172,11 @@ func body(d core.Demand, runs []core.Run, max int) string {
 				}
 				if ch.Waived {
 					result = "FALHOU, dispensada por decisão humana (problema preexistente; veja abaixo)"
+				}
+				if ch.Reused != nil {
+					result = "PASSOU por reuso da rodada completa; origem " + ch.Reused.RunID + ", commit " + ch.Reused.CandidateSHA + ", concluída em " + ch.Reused.FinishedAt
+				} else if ch.Passed && !ch.Skipped {
+					result = "PASSOU, executada nesta rodada"
 				}
 				b += "\n  - " + ch.Name + ": " + result + " (" + firstLine(ch.Command) + ")"
 			}

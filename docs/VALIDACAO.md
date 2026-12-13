@@ -1484,6 +1484,7 @@ PR remoto. Preparo atômico/proveniência e cache ainda são partes seguintes.
 | Pipeline, navegação, checkpoints e progress em Docker com harness falso | ok: engine 121 s, runner 25 s na rodada final |
 | `-race`: confirmações concorrentes de escopo e recuperação de commits/tipo teste | ok; engine 4 s |
 | Seleções nativas de preparo/escopo/sincronização/rotas e revisão independente | ok; última seleção após o ajuste de identidade: gitops 44 s, engine 85 s |
+| Conferência adicional do checkpoint Docker no snapshot isolado do commit `c1092c1` | ok, 15 s: `TestDockerDevelopmentCheckpoint`, cenários blocked e JSON inválido com retomada |
 
 Os cenários cobrem intenção gravada antes da branch, checkout interrompido com arquivo
 presente e lock abandonado, índice divergente preservado, referência congelada apesar de
@@ -1505,11 +1506,50 @@ revelou e corrigiu a aceitação de metadados recentes copiados como se fossem u
 A suíte completa final passou após ambos os ajustes. Falhas transitórias de clone/MSYS
 em rodadas nativas foram verificadas novamente em execução sequencial com acesso de teste
 adequado, sem afrouxar asserções. A revisão independente não deixou achados bloqueantes.
+O filtro inicial da rodada Docker não incluía o nome `TestDockerDevelopmentCheckpoint`;
+a conferência adicional acima verificou esse teste no código exato da fase 1C. As próximas
+rodadas usam o filtro completo `^TestDocker` para não omitir cenários pelo nome.
 
 Limites: arquivos extras ou modificados e transições sem registro confiável são preservados
 para conferência, não reparados à força. Listas por arquivo não provam autoria de todas as
 linhas. A visualização do diff no dossiê é limitada a 512 KiB e informa o corte. Sem medição
 em produto grande, VM Windows real, modelo pago, PR remoto ou alteração de produção.
+
+## Autonomia e fluxo, fase 1D (2026-12-13, decisão 63)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, vet e build (`validate-linux.ps1 -Phase phase1d-final`) | ok: engine 164 s, runner 118 s, API 35 s |
+| Windows: API/core/web/cmd e build | ok; API 58 s na rodada final |
+| `PRAXIS_DOCKER_TEST=1 go test -p 1 ./internal/engine ./internal/runner -run '^TestDocker' -count=1 -timeout 10m` | ok: engine 167 s, runner 22 s; filtro completo |
+| Reuso real de ponta a ponta, `TestDockerPipelineGateReuse`, e gates herméticos, `TestDockerHermeticGateRound` | ok também na execução isolada: 28 s e 2 s |
+| `-race` nos registros, barreira durável, retomada e falha posterior | ok: store 7 s, engine 4 s |
+| Docker falso em Linux: identidade da imagem apesar de mudança da tag e rede desligada | ok |
+| Node, Compose, revisão independente e `git diff --check` | ok; rótulos finais do histórico também verificados por Node/web e builds Windows/Linux |
+
+O teste integrado usa Router, Docker real, imagem de harness falso, motor e SQLite. Build
+produz arquivo usado pelo gate unitário; os dois verificam rede somente loopback e ausência
+de credencial. A segunda sessão real do testador mantém o candidato, reutiliza a rodada
+sem chamar gates novamente e recebe cópias íntegras das evidências, com origem e duração.
+Não empresta homologação nem abre PR, e o hit não renova a validade do registro original.
+
+As regressões cobrem reabertura do SQLite, mudança de cada componente da identidade,
+revogação no cadastro atual, ambiente mutável/cofre/fontes, origem incompleta ou dispensada,
+falha nova mesmo com manifesto antigo restaurado, hit interrompido, limite/expiração,
+evidências ausentes/alteradas/binárias/grandes e links. Falha de coleta ou mascaramento
+impede armazenamento para reuso; o resultado normal continua identificado como executado.
+
+A bateria encontrou uma expectativa antiga do rótulo do PR, atualizada sem remover a
+conferência de primeira linha, limite e rodapé. O Docker real revelou que imagens sem
+`Config.Volumes` faziam a consulta falhar: o campo agora é lido por `index` opcional,
+sem consultar `Config.Env`, mantendo a recusa de volumes declarados. A bateria completa
+final passou após a correção.
+
+Limites: reuso desligado por padrão, intrademanda e apenas da rodada Linux inteira de
+build/unit, sem rede, caminhos condicionais, dispensas, recursos compartilhados, TestEnv
+ou fontes de compilação externas. Evidências reutilizáveis são textos UTF-8 limitados;
+resultados de outro tipo continuam executando normalmente. Não houve habilitação em
+produto real, benchmark de ganho, VM Windows real, modelo pago ou PR remoto.
 
 ## O que depende do cadastro real
 

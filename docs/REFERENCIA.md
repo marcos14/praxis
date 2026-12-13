@@ -492,6 +492,47 @@ antigo sem metadados, sozinho, não bloqueia quando os commits efetivamente entr
 comprovados. O coordenador, uma orientação textual ou uma retomada não substituem o
 aceite. A saída manual sem PR e as demandas do tipo teste mantêm seus fluxos próprios.
 
+**Reuso de verificações.** Desligado por padrão, é uma declaração administrativa no
+cadastro do produto: a rodada inteira é determinística, todas as dependências/fixtures
+estão no Git ou na imagem e os gates podem executar sem rede. Exige uma versão pública
+do ambiente, nunca um segredo. A configuração fica congelada na demanda; desligar no
+cadastro atual ou mudar essa versão impede novos reusos nas demandas antigas, sem
+transplantar comandos ou verificações para elas.
+
+A capacidade inicial é Linux, somente rodadas inteiras de compilação e testes unitários,
+sem caminhos condicionais, dispensas, ambiente de teste do cofre, recursos compartilhados
+ou fontes externas de compilação. Essas condições são conferidas também no ambiente
+efetivamente carregado. Relógio, serviços externos ou dados mutáveis impedem declarar
+determinismo. Produtos sem identidade suficiente seguem executando normalmente, com o
+motivo no resultado. O conjunto de gates obrigatórios permanece o mesmo.
+
+O controlador identifica e fixa a imagem pelo ID SHA-256 real e desliga a rede dos gates
+elegíveis. A identidade inclui demanda/produto, candidato e árvore, base/destino, branches,
+comandos na ordem e configurações, versão do ambiente, imagem, daemon e características
+do Docker, ferramentas da plataforma e contrato de execução. `GateReuseContract` deve
+mudar quando execução, snapshot, coleta ou mascaramento alterarem a validade de resultados
+anteriores. Tags mutáveis e identificação incompleta não bastam para reutilizar aprovação.
+
+Só uma rodada integral aprovada, concluída e conferida pode ser origem. O parecer do
+testador continua novo e a homologação mantém sua identidade independente. No hit, todos
+os gates são reaproveitados juntos: nenhum gate posterior depende de uma saída de build
+que foi pulada. Workspaces e binários de build não são copiados do resultado antigo.
+
+O registro guarda hashes e referências à execução original. São até 256 registros na
+instalação, um por demanda, com manifesto de até 1 MiB e validade de sete dias, sem renovar
+essa validade ao reutilizar. Evidências reutilizáveis são textos UTF-8 mascarados: até 500
+arquivos, 8 MiB por arquivo e 32 MiB no total. Binários e resultados fora desse contrato
+continuam como evidência normal da execução, mas impedem o cache. Falta, alteração ou
+falha de coleta/mascaramento exige execução nova; a cópia é publicada inteira para não
+deixar evidências parciais no caminho de uma rodada real.
+
+Uma tentativa posterior real ou interrompida impede reaproveitar o sucesso antigo,
+mesmo se a exclusão do registro de cache falhar. Apenas hits completos e aprovados são
+ignorados nessa comparação. O painel, a API e o PR mostram se cada verificação executou
+ou foi reutilizada, com execução, commit, data e duração originais. O tempo original não
+é contabilizado como uma nova execução. Pareceres, decisões humanas e carimbos de outro
+candidato nunca são reaproveitados por esse mecanismo.
+
 **Skills do repositório.** Além das skills de `.praxis/skills`, o prompt manda todo
 agente, em qualquer harness, listar `.claude/skills` (ou `.agents/skills`) do workspace,
 ler o `SKILL.md` da que corresponder à tarefa e seguir o roteiro; passos que pedem

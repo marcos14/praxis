@@ -72,14 +72,16 @@ func envInPatch(patch []byte, env runner.TestEnv) error {
 
 // redactGate masks the test environment in the gate output (including the evidence summary
 // appended by keepEvidence) and in its evidence files.
-func redactGate(cr *core.CheckResult, output string, env runner.TestEnv) {
+func redactGate(cr *core.CheckResult, output string, env runner.TestEnv) error {
 	if len(env) == 0 {
-		return
+		return nil
 	}
 	cr.Output = security.Redact(cr.Output, env.Values()...)
 	if err := runner.RedactFiles(output, cr.Artifacts, env.Values()); err != nil {
 		cr.Output += "\nEvidências da verificação não mascaradas: " + err.Error()
+		return err
 	}
+	return nil
 }
 
 func short(sha string) string {

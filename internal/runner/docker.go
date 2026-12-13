@@ -315,7 +315,8 @@ func (d *Docker) Check(parent context.Context, demand core.Demand, workspace str
 		err = writeNavegador(kit)
 	}
 	if err == nil {
-		err = d.container(ctx, name, demand.Product.RunnerImage, UseLabels(demand.ID, "gate", c.Name, demand.Product.RunnerImage), mounts, vars, env, []string{"/bin/sh", "-lc", c.Command}, "", stream)
+		image, labels := gateImage(ctx, demand.Product.RunnerImage, UseLabels(demand.ID, "gate", c.Name, demand.Product.RunnerImage))
+		err = d.container(ctx, name, image, labels, mounts, vars, env, []string{"/bin/sh", "-lc", c.Command}, "", stream)
 	}
 	if err != nil && ctx.Err() != nil {
 		err = limitError(parent, ctx, limit, err)

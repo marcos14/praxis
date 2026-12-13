@@ -2271,3 +2271,33 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Validado: suíte completa Linux/vet/build, Windows/API/core/web/build, Node/Compose,
     pipeline/navegação/checkpoints Docker, concorrência com race e revisão independente.
     Detalhes e limitações em docs/VALIDACAO.md. Sem VM real, produção ou chamadas pagas.
+63. 2026-12-13: fase 1D, reuso administrativo de rodada integral hermética.
+    - GateReuse fica desligado por padrão e congelado na demanda: declaração de determinismo,
+      dependências/fixtures somente no Git ou imagem e versão pública do ambiente. Linux,
+      todos os gates build/unit, sem Paths, dispensas, TestEnv, recursos compartilhados ou
+      fontes externas de compilação. Cadastro atual pode revogar, nunca habilitar por si
+      só uma demanda antiga. Identidade incompleta segue execução normal com motivo.
+    - Imagem inspecionada e fixada no ID SHA-256, gates sem rede; fingerprint inclui daemon,
+      CPU/kernel/arquitetura/driver/versões, ferramentas montadas, candidato/árvore,
+      base/destino/branches, comandos/ordem/configuração e versão do ambiente, sem valores
+      de segredo. Campo opcional Config.Volumes usa index; Env não é lido. Volumes implícitos
+      impedem reuso. GateReuseContract deve mudar quando execução, snapshot, coleta ou
+      mascaramento alterarem a validade dos resultados (inclusive novas regras de resultado).
+    - Somente rodada completa aprovada e conferida vira origem. Hit pula todos os gates,
+      preservando dependências entre build e unit sem copiar binários/workspace antigo.
+      Testador tem sessão/parecer novo; testes/homologação/publicação continuam vinculados
+      ao candidato correto. Resultado mostra origem, commit, data e duração originais,
+      sem cobrar essa duração como execução nova; painel e PR distinguem reuso de execução.
+    - Um manifesto por demanda, até 256 na instalação, 1 MiB cada e sete dias de validade,
+      sem renovação por hit. Evidências de texto UTF-8 mascaradas: 500 arquivos, 8 MiB por
+      arquivo e 32 MiB total; hashes, caminhos e conteúdo conferidos antes da cópia integral.
+      Falha/coleta incompleta/mascaramento/arquivo ausente/alterado/binário impede cache.
+      Evicção só remove metadados, não histórico/evidência. Falha no cache não vira aprovação.
+    - Barreira durável usa ordem de inserção das runs, não relógio: tentativa posterior
+      real ou interrompida impede sucesso antigo mesmo se Delete falhar. Só hits completos,
+      aprovados e sem erro são ignorados; nenhum hit se torna origem ou renova TTL.
+    Validado: suíte completa Linux/vet/build, Windows/API/core/web/build, Node/Compose,
+    race, Docker falso e conjunto Docker completo. Hit real com nova sessão do testador,
+    gates dependentes offline e evidência íntegra comprovado no pipeline. Revisão sem
+    bloqueantes; docs/VALIDACAO.md registra correções e limites. Sem ativação em produção,
+    modelo pago, VM real, PR remoto ou promessa de ganho já medido nos produtos.

@@ -127,7 +127,7 @@ func TestPullRequestTextFitsTheProvider(t *testing.T) {
 	script := "set A=1\r\n" + strings.Repeat("msbuild projeto.dproj /t:Build\r\n", 200)
 	runs := []core.Run{{Stage: core.Testing, Status: "passed", OutputSHA: "abc", Report: &core.Report{Summary: strings.Repeat("ç", 3000)}, Checks: []core.CheckResult{{Name: "Compilar", Passed: true, Command: script}}}}
 	d := core.Demand{ID: "x", Title: "Demand", Description: strings.Repeat("pedido\n", 300), Branch: "b", CandidateSHA: "abc", TestedSHA: "abc", ReviewedSHA: "abc"}
-	if b := body(d, runs, 0); !strings.Contains(b, "- Compilar: true (set A=1 …)") || strings.Contains(b, "msbuild") {
+	if b := body(d, runs, 0); !strings.Contains(b, "- Compilar: PASSOU, executada nesta rodada (set A=1 …)") || strings.Contains(b, "msbuild") {
 		t.Fatal("check command not reduced to its first line")
 	}
 	short := body(d, runs, azureDescription)

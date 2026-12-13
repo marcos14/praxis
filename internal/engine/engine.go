@@ -1532,7 +1532,7 @@ func (e *Engine) snapshot(ctx context.Context, d *core.Demand, dest string) (str
 
 // keepEvidence moves the files a gate left in PRAXIS_EVIDENCE to the run's artifacts and puts
 // the evidence summary in the gate output when the tool did not print it already.
-func keepEvidence(cr *core.CheckResult, gateDir, output string, index int) {
+func keepEvidence(cr *core.CheckResult, gateDir, output string, index int) error {
 	files, summary, err := runner.CollectEvidence(gateDir, output, index, cr.Name)
 	cr.Artifacts = files
 	summary = strings.ReplaceAll(summary, "\r", "")
@@ -1542,6 +1542,7 @@ func keepEvidence(cr *core.CheckResult, gateDir, output string, index int) {
 	if err != nil {
 		cr.Output += "\nEvidências da verificação não recolhidas: " + err.Error()
 	}
+	return err
 }
 
 func (e *Engine) rework(d *core.Demand, feedback []string) {
@@ -1813,6 +1814,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		return nil
 	}
 	r := core.Run{ID: core.ID(), DemandID: d.ID, Stage: d.Stage, AgentID: a.ID, Harness: a.Harness, Iteration: d.Iteration, Status: "running", InputSHA: d.CandidateSHA, StartedAt: core.Now(), Checks: []core.CheckResult{}}
+	var gateReuse *gateRoundReuse
 	// The escalation route may set the model of the stage over the account's (ladder.go).
 	r.Model = stageModel(*d, a)
 	if err = e.Store.Put("run", r.ID, r); err != nil {
@@ -1836,6 +1838,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		if err := e.Store.Put("run", r.ID, r); err != nil && stepErr == nil {
 			stepErr = err
+		}
+		if stepErr == nil && ctx.Err() == nil {
+			if why := e.saveGateReuse(*d, r, gateReuse); why != "" && r.GateReuse != nil {
+				r.GateReuse.Reason = why
+				_ = e.Store.Put("run", r.ID, r)
+			}
 		}
 	}()
 	workspace := filepath.Join(e.Root, "runs", r.ID, "workspace")
@@ -2252,11 +2260,20 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		// The gates receive the cases a human waived (PRAXIS_WAIVED_CASES): the tools of the
 		// platform leave them out of the run.
 		ctx := runner.WithWaivedCases(ctx, core.WaivedCases(*d))
+		ctx, gateReuse = e.prepareGateReuse(ctx, *d, &r)
+		reused := e.loadGateReuse(*d, &r, gateReuse)
+		if d.Product.GateReuse != nil && d.Product.GateReuse.Hermetic && !reused {
+			// Once this round must run again, an older success cannot hide its failure.
+			_ = e.Store.Delete("gate_reuse", d.ID)
+		}
+		if r.GateReuse != nil {
+			e.Store.Event(d.ID, "gate_reuse", r.GateReuse.Reason)
+		}
 		// The gates of the round share one VM when the executor can (runner.GateOpener): a VM
 		// for each costs a boot and the repository again. A session that is lost (hung VM,
 		// gate over its limit) is dropped and the gates left get a VM each.
 		var session runner.GateSession
-		if opener, ok := e.Runner.(runner.GateOpener); ok && len(applicable) > 1 {
+		if opener, ok := e.Runner.(runner.GateOpener); ok && len(applicable) > 1 && !reused {
 			if session, err = opener.OpenGates(ctx, gated, gateDir); err != nil {
 				return err
 			}
@@ -2278,7 +2295,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			}
 			return e.Runner.Check(ctx, gated, gateDir, check, live)
 		}
-		for i, check := range d.Product.Checks {
+		checksToRun := d.Product.Checks
+		if reused {
+			checksToRun = nil // whole round only: no remaining gate can need skipped build outputs
+		}
+		for i, check := range checksToRun {
 			if check.TimeoutSeconds <= 0 {
 				check.TimeoutSeconds = 600
 			}
@@ -2303,8 +2324,18 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			}
 			e.setGate(d.ID, nil)
 			cr.TimedOut = gateTimedOut(ctx, checkErr)
-			keepEvidence(&cr, gateDir, filepath.Join(e.Root, "runs", r.ID, "output"), i+1)
-			redactGate(&cr, filepath.Join(e.Root, "runs", r.ID, "output"), env)
+			if gateReuse != nil && (checkErr != nil || !cr.Passed || checkReuseEvidence(filepath.Join(gateDir, core.EvidenceDir)) != nil) {
+				gateReuse.valid = false
+			}
+			collectErr := keepEvidence(&cr, gateDir, filepath.Join(e.Root, "runs", r.ID, "output"), i+1)
+			maskErr := redactGate(&cr, filepath.Join(e.Root, "runs", r.ID, "output"), env)
+			if gateReuse != nil {
+				cr.Output = security.Redact(cr.Output)
+				_, _, reuseErr := reusableEvidence(e.Root, r.ID, []core.CheckResult{cr}, true)
+				if collectErr != nil || maskErr != nil || reuseErr != nil {
+					gateReuse.valid = false
+				}
+			}
 			cr.Failure = checkFailure(cr, checkErr, r.ID)
 			r.Checks = append(r.Checks, cr)
 			e.Store.Event(d.ID, "check", check.Name+": "+fmt.Sprint(cr.Passed))
@@ -2343,6 +2374,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return err
 		}
 		if len(changed) > 0 {
+			if gateReuse != nil {
+				gateReuse.valid = false
+			}
 			functional = true
 			failures = append(failures, "Verificações alteraram arquivos versionáveis: "+strings.Join(changed, ", "))
 		}
@@ -2362,6 +2396,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return nil
 		}
 		d.GateFeedback = nil
+		if gateReuse != nil && !gateReuse.valid && !reused {
+			r.GateReuse.Reason = "rodada executada; resultado ou evidência não atende ao contrato de reuso"
+		}
 		d.TestedSHA = d.CandidateSHA
 		d.Stage = core.Review
 		if core.TestOnly(*d) {
