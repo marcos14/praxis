@@ -47,7 +47,7 @@ func failingUnit() core.Preexisting {
 // A bug whose analysis declares a preexisting problem stops before development, is never
 // scheduled, and goes on once a human decides. Ignored, the gate it makes fail is waived: the
 // failure is recorded and the demand reaches its PR.
-func TestBugPreexistingIgnoredWaivesTheGate(t *testing.T) {
+func TestBugLegacyPreexistingDecisionIsHistoryWithoutExactWaiver(t *testing.T) {
 	e, d, a, f, pub := fixture(t)
 	pr := &preRunner{ruleRunner: &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: keepsRule(), core.Review: keepsRule()}}, problems: []core.Preexisting{failingUnit()}}
 	e.Runner = pr
@@ -86,8 +86,9 @@ func TestBugPreexistingIgnoredWaivesTheGate(t *testing.T) {
 	}
 	*d = decided
 	f.failCheck = true
-	untilPR(t, e, d, a)
-	if pub.calls != 1 {
+	step(t, e, d, a)
+	step(t, e, d, a)
+	if pub.calls != 0 || d.TestedSHA != "" {
 		t.Fatal(pub.calls)
 	}
 	if p := f.prompts[core.Development]; !strings.Contains(p, "A IGNORAR") || strings.Contains(p, "A RESOLVER") {
@@ -100,8 +101,8 @@ func TestBugPreexistingIgnoredWaivesTheGate(t *testing.T) {
 			waived = waived || (c.Waived && !c.Passed)
 		}
 	}
-	if !waived {
-		t.Fatal("gate not recorded as waived")
+	if waived {
+		t.Fatal("legacy history invented a bounded decision")
 	}
 }
 
@@ -207,8 +208,8 @@ func TestDevelopmentPreexistingIgnoredGoesOnToTesting(t *testing.T) {
 	}
 	*d = decided
 	f.failCheck = true
-	untilPR(t, e, d, a)
-	if pub.calls != 1 {
+	step(t, e, d, a)
+	if pub.calls != 0 || d.TestedSHA != "" {
 		t.Fatal(pub.calls)
 	}
 }

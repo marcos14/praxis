@@ -309,6 +309,8 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/scope/accept", `{"text":"escopo conferido"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/proposal/return", `{"text":"falta"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/rule/accept", ""},
+	{core.PermDemandsDecide, "POST", "/demands/nao-existe/preexisting/decisions", "{}"},
+	{core.PermDemandsDecide, "POST", "/demands/nao-existe/preexisting/decisions/nao-existe/revoke", `{"revision":1,"reason":"revisar"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/rule/convert", `{"text":"vira melhoria"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/link/create", `{"kind":"bug"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/link/skip", `{"text":"segue sem ela"}`},

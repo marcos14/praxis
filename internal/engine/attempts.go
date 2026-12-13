@@ -283,7 +283,7 @@ func stopFacts(ev core.Event, stage core.Stage, since string, runs []core.Run) c
 		return f
 	}
 	for _, c := range last.Checks {
-		if c.Passed || c.Waived || c.Skipped {
+		if c.Passed || c.Waived || c.Skipped || c.EffectivePassed != nil && *c.EffectivePassed {
 			continue
 		}
 		f.Failed = append(f.Failed, c.Name)

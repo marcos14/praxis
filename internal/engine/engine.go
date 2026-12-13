@@ -51,19 +51,21 @@ type active struct {
 	cancel         context.CancelFunc
 }
 type Engine struct {
-	Store         *store.Store
-	Vault         *security.Vault
-	Git           *gitops.Git
-	Runner        runner.Executor
-	Publisher     forge.Publisher
-	Root          string
-	MaxConcurrent int
-	MaxVMs        int // simultaneous demands on Windows products; each one works in a VM
-	mu            sync.Mutex
-	active        map[string]active
-	held          map[string]string // demands that wait for resources of the server, with the reason
-	gates         map[string]*gate  // product check in progress, by demand
-	following     map[string]bool   // demands whose source moves to the commit of their linked demand (link.go)
+	// Product-scoped publication barriers. Take before mu; never hold mu for I/O.
+	decisionBarriers sync.Map
+	Store            *store.Store
+	Vault            *security.Vault
+	Git              *gitops.Git
+	Runner           runner.Executor
+	Publisher        forge.Publisher
+	Root             string
+	MaxConcurrent    int
+	MaxVMs           int // simultaneous demands on Windows products; each one works in a VM
+	mu               sync.Mutex
+	active           map[string]active
+	held             map[string]string // demands that wait for resources of the server, with the reason
+	gates            map[string]*gate  // product check in progress, by demand
+	following        map[string]bool   // demands whose source moves to the commit of their linked demand (link.go)
 	// Demands that wait for a shared resource of their products (resource.go): the wait in words, of
 	// the latest round, and the resource each one was recorded waiting for (one event per wait).
 	waits      map[string]string
@@ -1282,6 +1284,9 @@ func (e *Engine) ApproveProposal(id, by string, choices []string) (core.Demand, 
 	if err != nil {
 		return d, err
 	}
+	if err := e.validatePreexistingChoices(&d, choices); err != nil {
+		return d, err
+	}
 	decided, err := core.DecidePreexisting(&d, choices, "", by)
 	if err != nil {
 		return d, err
@@ -1398,6 +1403,9 @@ func (e *Engine) AcceptRule(id, text, by string, choices []string) (core.Demand,
 		d.Stage = core.Publish
 	default:
 		return d, ErrNoRuleBlock
+	}
+	if err := e.validatePreexistingChoices(&d, choices); err != nil {
+		return d, err
 	}
 	decided, err := core.DecidePreexisting(&d, choices, text, by)
 	if err != nil {
@@ -1755,6 +1763,15 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if d.Stage == core.Publish && core.Manual(*d) {
 		return e.close(ctx, d, token)
 	}
+	if d.Stage == core.Review {
+		e.mu.Lock()
+		err = e.validateDecisionPublication(d)
+		e.mu.Unlock()
+		if err != nil {
+			invalidateDecisionValidation(d)
+			return err
+		}
+	}
 	if d.Stage == core.Testing || d.Stage == core.Review || d.Stage == core.Publish {
 		// A merge with the target committed with conflicts (MergeTarget) is resolved by
 		// development: nothing with the markers is tested, reviewed or published.
@@ -1801,14 +1818,29 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return nil
 		}
 		d.ScopeHold = false
-		if err = e.Git.Push(ctx, *d, token); err != nil {
+		err = func() error {
+			barrier := e.decisionBarrier(d.ProductID)
+			barrier.RLock()
+			defer barrier.RUnlock()
+			if err := e.validateDecisionPublication(d); err != nil {
+				invalidateDecisionValidation(d)
+				return err
+			}
+			if err := e.Git.Push(ctx, *d, token); err != nil {
+				return err
+			}
+			// Push can take long enough for a bounded decision to expire.
+			if err := e.validateDecisionPublication(d); err != nil {
+				invalidateDecisionValidation(d)
+				return err
+			}
+			runs, err := e.Store.Runs(d.ID)
+			if err != nil {
+				return err
+			}
+			d.PRURL, err = e.Publisher.Open(ctx, *d, runs, token)
 			return err
-		}
-		runs, err := e.Store.Runs(d.ID)
-		if err != nil {
-			return err
-		}
-		d.PRURL, err = e.Publisher.Open(ctx, *d, runs, token)
+		}()
 		if err != nil {
 			return err
 		}
@@ -1942,7 +1974,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		// A demand approved in the triage before the context was frozen in it gets it from its card.
 		d.Triage = e.triageOrigin(*d)
 	}
-	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.PreexistingSection(*d, d.Stage) + runner.UnverifiableSection(*d, d.Stage) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
+	decisions, err := e.PreexistingDecisions(d.ID)
+	if err != nil {
+		return err
+	}
+	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.PreexistingSection(*d, d.Stage) + runner.PreexistingDecisionsSection(*d, decisions) + runner.UnverifiableSection(*d, d.Stage) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
 	if checkpointBase != nil && r.CheckpointResult != nil {
 		prompt += "\n\nRECUPERAÇÃO DE TRABALHO\n" + r.CheckpointResult.Detail + "\n"
 	}
@@ -2015,7 +2051,22 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			e.Store.Event(d.ID, "preexisting", "A análise parou por problema preexistente, mas entregou o parecer completo: segue como aprovada e o problema vai para decisão humana.")
 		}
 	}
-	if err = core.ValidateReport(d.Kind, d.Stage, res.Report); err != nil {
+	var decisionRound *core.Run
+	if d.Stage == core.Review && d.DecisionValidationRunID != "" {
+		var observed core.Run
+		if err = e.Store.Get("run", d.DecisionValidationRunID, &observed); err != nil {
+			return err
+		}
+		if err = e.validateDecisionRound(d, &observed); err != nil {
+			invalidateDecisionValidation(d)
+			return err
+		}
+		decisionRound = &observed
+	}
+	if err = e.validateReportDecisions(*d, d.Stage, res.Report, decisionRound, d.Stage == core.Development || d.Stage == core.Testing); err != nil {
+		if d.Stage == core.Review && decisionRound != nil {
+			invalidateDecisionValidation(d)
+		}
 		return err
 	}
 	ledger, err := core.ConsolidateFindings(d.FindingsLedger, res.Report, d.Stage)
@@ -2277,7 +2328,6 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		structured := []core.CheckFailure{}
 		operational := false
 		functional := false
-		waived := core.WaivedChecks(*d)
 		// The gates receive the cases a human waived (PRAXIS_WAIVED_CASES): the tools of the
 		// platform leave them out of the run.
 		// Legacy names cannot select a stable failure signature. Observe every case;
@@ -2286,7 +2336,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		caseSources := caseSourceDigest(ctx, d.Workspace, d.CandidateSHA)
 		ctx, gateReuse = e.prepareGateReuse(ctx, *d, &r)
 		var observation *core.ObservationEnvironment
-		if d.Product.Health != nil {
+		if d.Product.Health != nil || len(decisions) > 0 {
 			ctx, observation = e.observeEnvironment(ctx, *d, d.CandidateSHA, d.Workspace)
 		}
 		reused := e.loadGateReuse(*d, &r, gateReuse)
@@ -2385,18 +2435,18 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 				}
 			}
 			cr.Failure = checkFailure(cr, checkErr, r.ID)
+			if err := e.applyExactDecisions(*d, &cr); err != nil {
+				return err
+			}
 			r.Checks = append(r.Checks, cr)
 			e.Store.Event(d.ID, "check", check.Name+": "+fmt.Sprint(cr.Passed))
-			if problems := waived[check.Name]; !cr.Passed && len(problems) > 0 && waivable(ctx, checkErr) && legacyWholeCheckWaiver(*d, cr) {
-				// A human ignored a preexisting problem that makes this check fail (decision 35).
-				cr.Waived = true
-				r.Checks[len(r.Checks)-1] = cr
-				e.Store.Event(d.ID, "check", check.Name+": falhou, dispensada por decisão humana (problema preexistente: "+strings.Join(problems, "; ")+")")
+			if cr.EffectivePassed != nil && *cr.EffectivePassed {
+				e.Store.Event(d.ID, "check", check.Name+": falhou; aceite efetivo por decisão exata: "+core.DecisionApplicationsText(cr))
 				continue
 			}
 			if checkErr != nil || !cr.Passed {
 				if cr.Failure != nil {
-					structured = append(structured, *cr.Failure)
+					structured = append(structured, pendingDecisionFailure(cr))
 					operational = operational || cr.Failure.Reason == "timeout" || cr.Failure.Reason == "infrastructure"
 					functional = functional || cr.Failure.Reason == "functional"
 					failures = append(failures, check.Name+": "+cr.Failure.Message+". Consulte os resultados e as evidências da execução.")
@@ -2435,6 +2485,31 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return nil
 		}
 		d.GateFeedback = nil
+		if err := e.validateDecisionRound(d, &r); err != nil {
+			// Judgment is pending, but the executor completed. Keep this canonical
+			// observation available for an explicit human redefinition of resolve.
+			d.Status, d.Error = "failed", err.Error()
+			d.TestedSHA, d.ReviewedSHA = "", ""
+			r.Status = "changes_requested"
+			e.waitHuman(*d, "error", d.Error)
+			return nil
+		}
+		if err := e.validateReportDecisions(*d, core.Testing, res.Report, &r, false); err != nil {
+			return err
+		}
+		d.DecisionValidationRunID = ""
+		for _, c := range r.Checks {
+			if len(c.DecisionApplications) > 0 {
+				d.DecisionValidationRunID = r.ID
+			}
+		}
+		if d.Preexisting != nil {
+			for _, item := range d.Preexisting.Items {
+				if item.Decision == core.PreexistingResolve || len(item.DecisionIDs) > 0 {
+					d.DecisionValidationRunID = r.ID
+				}
+			}
+		}
 		if gateReuse != nil && !gateReuse.valid && !reused {
 			r.GateReuse.Reason = "rodada executada; resultado ou evidência não atende ao contrato de reuso"
 		}
@@ -2445,6 +2520,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			d.Stage = core.Publish
 		}
 	case core.Review:
+		if err := e.validateDecisionPublication(d); err != nil {
+			invalidateDecisionValidation(d)
+			return err
+		}
 		// A demand a human moved straight to review has no test of its own: it never opens a PR.
 		if d.TestedSHA != d.CandidateSHA && !core.Manual(*d) {
 			return errors.New("testes não correspondem ao commit revisado")

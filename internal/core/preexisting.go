@@ -64,6 +64,8 @@ const (
 
 // PreexistingItem is a declared problem with the human decision on it.
 type PreexistingItem struct {
+	DecisionIDs []string               `json:"decision_ids,omitempty"`
+	Resolution  *PreexistingResolution `json:"resolution,omitempty"`
 	Preexisting
 	Decision string `json:"decision,omitempty"`
 	By       string `json:"by,omitempty"`

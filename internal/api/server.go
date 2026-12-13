@@ -139,6 +139,9 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/demands/{id}/proposal/returns/{rid}/{name}", s.auth("", http.HandlerFunc(s.returnImage)))
 	m.Handle("POST /api/v1/demands/{id}/rule/accept", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.acceptRule)))
 	m.Handle("POST /api/v1/demands/{id}/preexisting", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.decidePreexisting)))
+	m.Handle("GET /api/v1/demands/{id}/preexisting/decisions", s.auth("", http.HandlerFunc(s.preexistingDecisions)))
+	m.Handle("POST /api/v1/demands/{id}/preexisting/decisions", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.createPreexistingDecision)))
+	m.Handle("POST /api/v1/demands/{id}/preexisting/decisions/{decision}/revoke", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.revokePreexistingDecision)))
 	m.Handle("POST /api/v1/demands/{id}/unverifiable", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.decideUnverifiable)))
 	m.Handle("POST /api/v1/demands/{id}/rule/convert", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.convertRule)))
 	m.Handle("POST /api/v1/demands/{id}/link/create", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.createLinked)))
@@ -469,11 +472,14 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	var saveErr error
 	if s.Engine != nil {
-		saveErr = s.Engine.WithProductRegistration(persist)
+		saveErr = s.Engine.WithProductRegistration(persist, p.ID)
 	} else {
 		saveErr = persist()
 	}
 	if saveErr != nil {
+		if errors.Is(saveErr, engine.ErrDecisionPublicationBusy) {
+			failureStatus = http.StatusConflict
+		}
 		problem(w, failureStatus, saveErr)
 		return
 	}
@@ -1335,6 +1341,11 @@ func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
 		}
 		// The recurring cause of its stop and the deadline of its wait (registry.go).
 		s.demandRegistry(r, view, d)
+		if decisions, decisionErr := s.exactDecisions(r, d); decisionErr == nil {
+			view["preexisting_decisions"] = decisions
+		} else {
+			view["preexisting_decisions_error"] = "As decisões não puderam ser atualizadas. Atualize a demanda antes de confirmar outra decisão."
+		}
 	}
 	switch {
 	case errors.Is(err, errNoDemand):

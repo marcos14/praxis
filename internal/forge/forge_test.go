@@ -223,9 +223,16 @@ func TestBodyListsPreexistingDecisions(t *testing.T) {
 	}}}
 	runs := []core.Run{{Stage: core.Testing, Status: "passed", OutputSHA: "c1", Checks: []core.CheckResult{{Name: "Integração", Command: "mvn verify", Waived: true}}}}
 	b := Body(d, runs)
-	for _, want := range []string{"Integração: FALHOU, dispensada por decisão humana", "Problemas preexistentes", "ProdutoIT.precoCalculado falha: ignorar e tratar fora do Praxis (verificações dispensadas: Integração), por Ana em 2026-12-03: card 1890", "Tela trava: resolver nesta demanda"} {
+	for _, want := range []string{"Integração: FALHOU, dispensada por decisão humana", "Problemas preexistentes", "ProdutoIT.precoCalculado falha: ignorar e tratar fora do Praxis (verificações citadas: Integração; nomes declarados não dispensam casos novos)", "decisão histórica sem delimitação por caso, por Ana em 2026-12-03: card 1890", "Tela trava: resolver nesta demanda; correção solicitada, ainda sem comprovação registrada"} {
 		if !strings.Contains(b, want) {
 			t.Fatal(want, b)
 		}
+	}
+	// Old runs changed Passed after a waiver. The human exception must remain
+	// visible rather than being described as an observed passing gate.
+	runs[0].Checks[0].Passed = true
+	b = Body(d, runs)
+	if !strings.Contains(b, "Integração: FALHOU, dispensada por decisão humana") || strings.Contains(b, "Integração: PASSOU") {
+		t.Fatal("legacy effective result hid the human waiver", b)
 	}
 }

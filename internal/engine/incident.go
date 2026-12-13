@@ -32,6 +32,9 @@ func incidentEvidence(d core.Demand, r core.Run, c core.CheckResult) core.Incide
 	cut = cut || n < len(evidence)
 	evidence = evidence[:n]
 	sha := r.InputSHA
+	if r.Stage == core.Testing && r.OutputSHA != "" {
+		sha = r.OutputSHA
+	}
 	if c.Environment != nil && c.Environment.CommitSHA != "" {
 		sha = c.Environment.CommitSHA
 	}
@@ -87,7 +90,7 @@ func componentsForRun(d core.Demand, r core.Run) []core.CauseComponent {
 	sort.Strings(resources)
 	seen := map[string]bool{}
 	for _, check := range r.Checks {
-		if check.Passed || check.Skipped || check.Waived || check.Reused != nil {
+		if check.Passed || check.Skipped || check.Waived || check.Reused != nil || check.EffectivePassed != nil && *check.EffectivePassed {
 			continue
 		}
 		base := core.CauseComponent{ProductID: d.ProductID, Check: check.Name, GateIdentity: componentGateIdentity(d.Product, check), Resources: resources, Source: "gate", IdentityState: "absent", Environment: check.Environment, Groupable: true, Evidence: incidentEvidence(d, r, check)}
@@ -131,6 +134,13 @@ func componentsForRun(d core.Demand, r core.Run) []core.CauseComponent {
 		observed := 0
 		if cases := check.CaseResults; cases != nil && cases.Version == core.CaseContract && cases.ReportState == "valid" && !cases.Truncated {
 			for _, item := range cases.Cases {
+				accepted := false
+				for _, use := range check.DecisionApplications {
+					accepted = accepted || use.CaseID == item.CaseID && use.Signature == item.Signature
+				}
+				if accepted {
+					continue
+				}
 				if item.Status != "failed" || item.ExpectedFailure || item.CaseID == "" || item.Signature == "" {
 					continue
 				}

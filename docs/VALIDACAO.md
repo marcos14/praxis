@@ -1669,6 +1669,45 @@ autenticados. A projeção consulta os incidentes pertinentes à parada e evita 
 leitura de execuções grandes. Não houve inspeção visual do painel, VM Windows real,
 implantação, mudança em produto real, chamada de modelo pago ou PR remoto.
 
+## Autonomia e fluxo, fase 2C2 (2026-12-13, decisão 67)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, vet e build (`validate-linux.ps1 -Phase phase2c2`) | ok: engine 198,81 s, runner 117,93 s, API 37,35 s |
+| Windows: API/core/web/cmd e build, sem excluir testes | ok; API 47,649 s, núcleo 0,232 s, painel 0,805 s |
+| Conjunto Docker completo, filtro `^TestDocker` | ok: engine 146,688 s, runner 20,628 s |
+| `-race`, decisões, opções e projeções | ok: engine 7,573 s, store 2,728 s |
+| Focados `TestExact`, consultas, PR, Node/Compose e revisão independente | ok; revisão sem bloqueantes conhecidos |
+
+O percurso integrado com executor/publicador falsos conserva o único comando de teste
+como `failed`, aplica a decisão exata apenas após a rodada canônica e chega ao PR. Uma
+segunda demanda usa prova canônica, resposta determinística e ActorCoordinator/Policy
+para adotar a decisão e chegar ao PR sem novo clique humano. Revogar, substituir, retomar
+e validar novamente volta internamente a Testes, sem ciclo funcional nem movimentação manual.
+O teste com publicador bloqueado confere que outro produto continua podendo ser alterado,
+enquanto alteração conflitante do mesmo produto recebe indisponibilidade imediata.
+
+As regressões cobrem CAS/idempotência, escopo/permissão, caso/assinatura/fonte/comando/ambiente
+distintos, prazo, revogação, snapshot desconhecido, contrato parcial e timeout. A observação
+original nunca é substituída pelo aceite efetivo. Caso A pode ter resolução comprovada no
+mesmo gate em que B continua falho com decisão válida; outras falhas permanecem bloqueantes.
+Resolver antes de haver uma falha canônica e problema de uso sem gate preservam a validação
+independente normal. Replaces conserva histórico, exige revogação explícita e nova rodada,
+tanto para fonte corrigida quanto para obrigação ainda pendente.
+
+Um conjunto de 10 mil casos verifica o matcher indexado. As consultas do painel leem
+snapshots limitados, sem segurar a trava de agendamento, e não decodificam runs de outros
+cards. Projeções SQL preservam falha/aceite opcional, SHA após alteração do testador e corte
+do histórico sem carregar os casos completos. Testes Node/API conferem permissões, evidência
+autenticada, conflito com preservação do rascunho, alcance integral/manual, indefinição de
+ambiente, renovação e as aplicações mais recentes. O PR mantém aviso de exceção sob o limite
+do provedor e não apresenta dispensa legada como teste aprovado.
+
+Durante os focados dos agentes, o sandbox impediu processos Git/MSYS; essa rodada parcial
+não foi considerada validação completa. A bateria Windows final acima executou todos os
+testes com a permissão de execução apropriada e passou. Não houve inspeção visual do painel,
+VM Windows real, implantação, alteração de produto real, modelo pago ou PR remoto.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

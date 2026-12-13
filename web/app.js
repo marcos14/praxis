@@ -1334,6 +1334,108 @@ function registryDemandHTML(v){
       (i.proposal?pxText('Proposta: '+i.proposal.text+' ('+i.proposal.status_label.toLowerCase()+').'):'')+incidentButtons(i)+`</article>`).join('')+
       (can('coordinator.manage')?'<p><a href="#/coordenador">Ver na página do Coordenador</a></p>':'')+`</div></section>`:'');
 }
+// Exact decisions are separate from incident progress and from the historical
+// declaration. Every identity below is projected from a canonical observation.
+function exactDecisionContextHTML(v){
+  const c=v.component||{},env=c.environment||{},facts=[['Verificação',c.check],['Alcance da falha',v.whole_check?'Verificação inteira sem granularidade':c.case_id||'Caso não delimitado'],['Assinatura da falha',c.signature],['Tipo de falha',c.failure_type],['Fonte do teste',c.source_digest],['Configuração dos casos',c.case_configuration],['Ferramenta',[c.case_adapter,c.case_tool_version].filter(Boolean).join(' ')],['Identidade do gate',c.gate_identity],['Versão do ambiente',env.environment_version],['Imagem observada',env.image],['Configuração observada',env.configuration],['Recursos compartilhados',(c.resources||[]).join(', ')]];
+  return `<dl class="px-facts">${facts.filter(([,value])=>value).map(([label,value])=>`<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>`+
+    (v.whole_check?'<p>Aceite manual de verificação inteira sem granularidade, somente nesta demanda e no candidato identificado. Equivalência do ambiente não comprovada; não é prova nem autorização de reuso.</p>':'')+
+    (!v.whole_check&&env.comparable!==true?'<p>O contexto público foi observado, mas não comprova equivalência do estado externo. O aceite humano pode ser local; reuso entre demandas exige baseline e ambiente comparáveis.</p>':'')+
+    (env.reason?`<p>${esc(env.reason)}</p>`:'')+incidentEvidenceHTML(v.evidence);
+}
+function exactDecisionItemHTML(v){
+  const expirable=!v.revoked_at&&v.status_label?.startsWith('Vigente'),expired=expirable&&Date.parse(v.expires_at)<=Date.now();
+  return `<article><h4>${esc(v.action_label)}</h4><span class="px-tag"${expirable?` data-exact-expiry="${esc(v.expires_at)}"`:''}>${esc(expired?'Expirada; novas aplicações exigem decisão válida':v.status_label)}</span><p>${esc(v.scope_label)} · válida até ${esc(date(v.expires_at))}</p>`+
+    `<p>${esc(v.effect)}</p><p>${esc(v.reason)}</p><p>Decidido por ${esc(v.by)} em ${esc(date(v.at))} · versão ${esc(v.revision)}. Responsável pela revisão: ${esc(v.reviewer)}.</p>`+
+    (v.revoked_at?`<p>Revogada por ${esc(v.revoked_by)} em ${esc(date(v.revoked_at))}: ${esc(v.revoke_reason)}</p>`:'')+
+    (v.supersedes?'<p>Esta decisão revisa uma decisão anterior, cujo histórico permanece preservado.</p>':'')+
+    `<details data-more="exact-decision-${esc(v.id)}"><summary>Escopo e evidência canônica</summary>${exactDecisionContextHTML(v)}${v.baseline?`<h5>Prova comparável no baseline</h5>${incidentEvidenceHTML(v.baseline)}`:''}<p>${esc(v.limits)}</p></details>`+
+    `<details data-more="exact-decision-uses-${esc(v.id)}"><summary>Aplicações e bloqueios nesta demanda (${(v.uses||[]).length})</summary>${(v.uses||[]).length?`<ul>${v.uses.map(u=>`<li>${u.demand_id?`<a href="${esc(demandHref(u.demand_id))}">Demanda</a> · `:''}${esc(date(u.at))} · ${esc(u.result)}${u.reason?`<p>${esc(u.reason)}</p>`:''}${u.evidence?incidentEvidenceHTML(u.evidence):''}</li>`).join('')}</ul>`:'<p>Nenhuma aplicação registrada nesta demanda. Registrar a decisão não inicia execução nem retoma a demanda.</p>'}</details>`+
+    (v.uses_truncated?`<p>Histórico parcial: ${esc((v.uses||[]).length)} de ${esc(v.uses_total)} aplicações nesta demanda. As demais permanecem nas execuções.</p>`:'')+
+    (v.can_revoke&&can('demands.decide')?`<div class="px-row"><button type="button" class="px-btn px-btn--sm" data-revoke-exact="${esc(v.id)}">Revogar decisão</button></div>`:'')+'</article>';
+}
+function exactDecisionsHTML(v){
+  if(v?.preexisting_decisions_error)return `<p role="alert">${esc(v.preexisting_decisions_error)}</p>`;
+  const x=v?.preexisting_decisions;if(!x)return '';
+  if(!x.items?.length&&!x.legacy?.length&&!x.options?.length&&!x.problems?.length)return '';
+  return `<section class="px-panel" aria-labelledby="exact-decisions-title"><header class="px-panel__head"><h3 class="px-panel__title" id="exact-decisions-title">Decisões sobre falhas observadas</h3></header><div class="px-panel__body px-stack">`+
+    '<p>A decisão vale somente para a falha e o contexto identificados. Falha nova, teste alterado, ambiente diferente, expiração ou revogação impedem o reuso. O resultado original continua registrado; os demais bloqueios e verificações permanecem.</p>'+
+    (x.legacy||[]).map(it=>`<article><h4>Decisão legada não delimitada</h4><p>${esc(it.problem)}</p><p>${esc(it.action_label)}${it.by?` · ${esc(it.by)} · ${esc(date(it.at))}`:''}</p><p>O histórico não identifica um caso canônico e não concede dispensa por caso. Delimite uma nova decisão a partir de evidência completa; nomes antigos não são convertidos em IDs.</p></article>`).join('')+
+    (x.uses_window_limited?'<p>As aplicações abaixo abrangem as 200 verificações mais recentes com decisões nesta demanda. Os totais contam somente essa janela; o histórico completo permanece nas execuções.</p>':'')+
+    (x.items||[]).map(exactDecisionItemHTML).join('')+
+    (x.items_truncated?`<p>Histórico parcial: ${esc(x.items.length)} de ${esc(x.items_total)} decisões relevantes. Os registros anteriores permanecem preservados.</p>`:'')+
+    (x.options_limited?'<p>Mostrando até 128 observações elegíveis. A lista não comprova ausência de outras falhas; consulte as execuções completas.</p>':'')+
+    (x.can_create&&can('demands.decide')?`<button type="button" class="px-btn" data-create-exact="${esc(v.demand.id)}">Delimitar decisão humana</button>`:'')+
+    (!x.options?.length?'<p>Nenhuma observação completa elegível para uma nova decisão. Consulte as provas e execuções; ausência de evidência não autoriza ignorar a falha.</p>':'')+'</div></section>';
+}
+const exactRequestID=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+function exactDecisionForm(d,x){
+  if(!x.can_create||!can('demands.decide'))return;
+  let requestID=exactRequestID();
+  const optionsHTML=()=>'<option value="">Escolha a observação</option>'+(x.options||[]).map((o,k)=>`<option value="${k}">${esc(o.check+' · '+o.name+' · '+o.commit_sha)}</option>`).join('');
+  formDialog('Delimitar decisão humana',esc(d.title),
+    '<div data-exact-current role="status"></div><p>Confirme a evidência, o efeito, o prazo e o alcance. Registrar esta decisão não retoma a demanda nem substitui a aprovação da proposta ou da regra. Depois, confirme o tratamento do problema na decisão da demanda.</p>'+
+    `<p>Produto: ${esc(x.product||d.product?.name||'Produto desta demanda')} · Tipo: ${esc(x.kind_label||'tipo desta demanda')}.</p>`+
+    select('Problema declarado','item',[['','Escolha o problema'],...(x.problems||[]).map(p=>[String(p.item),p.problem])],'')+
+    `<label class="field"><span>Observação canônica</span><select name="observation">${optionsHTML()}</select></label><div data-exact-evidence></div>`+
+    select('Tratamento','action',[['','Escolha o tratamento'],['ignore','Tratar a falha delimitada fora da demanda'],['resolve','Resolver nesta demanda; falta comprovar']],'')+
+    select('Alcance','scope',[['demand','Somente esta demanda'],...(x.can_product?[['product','Demandas deste produto e do mesmo tipo, no mesmo contexto']]:[])],'demand')+
+    '<div data-exact-baseline hidden></div><div data-exact-effect role="status"></div>'+
+    field('Válida até (horário local, no máximo 90 dias)','expires_at','','','datetime-local')+
+    field('Responsável pela revisão','reviewer','','Nome da pessoa responsável')+area('Motivo e condição de revisão','reason','','Explique o efeito aceito e quando revisar esta decisão.')+
+    '<p>A decisão anterior deve ser revogada antes da renovação ou revisão, mesmo quando expirada. O novo registro mantém o vínculo e o histórico anterior.</p>',async fd=>{
+      if(!x.can_create)throw new Error('A demanda não tem observação elegível para outra decisão. Feche e confira o estado atual.');
+      const raw=String(fd.get('observation')||''),item=String(fd.get('item')||''),o=raw===''?null:x.options[Number(raw)],action=String(fd.get('action')||''),scope=String(fd.get('scope')||'');
+      if(!o||item===''||!x.problems.some(p=>String(p.item)===item&&p.checks.includes(o.check)))throw new Error('Escolha o problema e uma observação da verificação que ele cita.');
+      if(!['ignore','resolve'].includes(action)||!['demand','product'].includes(scope))throw new Error('Escolha o tratamento e o alcance.');
+      if(o.resolution_only&&(action!=='resolve'||scope!=='demand'))throw new Error('A renovação ou redefinição da obrigação só permite resolver nesta demanda.');
+      if(scope==='product'&&(!x.can_product||!o.reusable||action!=='ignore'))throw new Error('Esta observação ou este tratamento não permite alcance entre demandas.');
+      const until=new Date(String(fd.get('expires_at')||'')),reason=String(fd.get('reason')||'').trim(),reviewer=String(fd.get('reviewer')||'').trim();
+      if(!Number.isFinite(+until)||+until<=Date.now()||+until>Date.now()+90*86400000||!reason||!reviewer)throw new Error('Informe prazo futuro de até 90 dias, motivo e responsável pela revisão.');
+      const baseline=scope==='product'?String(fd.get('baseline_run_id')||''):'';
+      if(scope==='product'&&!(o.baseline_run_ids||[]).includes(baseline))throw new Error('Escolha a prova comparável no baseline.');
+      const data={request_id:requestID,fingerprint:x.fingerprint,item:Number(item),run_id:o.run_id,check:o.check,case_id:o.case_id||'',whole_check:!!o.whole_check,baseline_run_id:baseline,replaces:o.replaces||'',action,scope,expires_at:until.toISOString(),reason,reviewer};
+      try{const result=await send('/demands/'+encodeURIComponent(d.id)+'/preexisting/decisions',data);toast(result.message);}
+      catch(err){
+        if(err.status===409&&err.response?.decisions){
+          x=err.response.decisions;requestID=exactRequestID();
+          $('[data-exact-current]',modal).innerHTML='<p>A declaração ou suas decisões mudou. Seu motivo e prazo foram preservados. Confira o estado atual e selecione novamente a observação antes de confirmar.</p>'+(x.items||[]).map(exactDecisionItemHTML).join('');
+          const problem=$('[name=item]',modal);problem.innerHTML='<option value="">Escolha o problema</option>'+(x.problems||[]).map(p=>`<option value="${p.item}">${esc(p.problem)}</option>`).join('');problem.value='';
+          const choice=$('[name=observation]',modal);choice.innerHTML=optionsHTML();choice.value='';choice.onchange();choice.focus();
+        }
+        throw err;
+      }
+    },'Registrar decisão delimitada');
+  const observation=$('[name=observation]',modal),action=$('[name=action]',modal),scope=$('[name=scope]',modal),item=$('[name=item]',modal);
+  const sync=()=>{
+    const o=observation.value===''?null:x.options[Number(observation.value)],product=scope.value==='product';
+    if(o?.resolution_only){action.value='resolve';scope.value='demand';}
+    for(const opt of action.options)if(opt.value==='ignore')opt.disabled=!!o?.resolution_only;
+    $('[data-exact-evidence]',modal).innerHTML=o?exactDecisionContextHTML(o)+(o.resolution_only?'<p>Renova ou redefine a obrigação a partir da observação selecionada, substituindo uma decisão previamente revogada. Não declara resolução. Nenhum teste é aceito ou dispensado: exige nova execução posterior completa para comprovar a recuperação.</p>':''):'';
+    for(const opt of scope.options)if(opt.value==='product')opt.disabled=!x.can_product||!o?.reusable||action.value!=='ignore';
+    if(product&&(!x.can_product||!o?.reusable||action.value!=='ignore'))scope.value='demand';
+    const baseline=$('[data-exact-baseline]',modal);baseline.hidden=scope.value!=='product';
+    baseline.innerHTML=baseline.hidden?'':select('Prova comparável no baseline','baseline_run_id',[['','Escolha a prova'],...(o.baselines||[]).map(e=>[e.run_id,e.stage+' · '+e.commit_sha+' · '+date(e.at)])],'')+(o.baselines||[]).map(e=>incidentEvidenceHTML(e)).join('');
+    $('[data-exact-effect]',modal).innerHTML=action.value==='resolve'?'<p>A correção entra no escopo quando o tratamento do problema for confirmado. Resolver não significa resolvido: só evidência posterior completa e equivalente comprova recuperação.</p>':action.value==='ignore'?`<p>${o?.whole_check?'A verificação inteira sem granularidade ficará explicitamente abrangida, somente nesta demanda e candidato. Equivalência do ambiente não comprovada: aceite manual, sem reuso entre demandas.':'Somente o caso, assinatura e contexto mostrados podem ser abrangidos.'} ${scope.value==='product'?'O alcance foi estendido explicitamente às demandas do mesmo produto e tipo; exige baseline comparável.':'O alcance é somente esta demanda.'} Falhas novas fora deste alcance, timeout e execução incompleta continuam bloqueando.</p>`:'';
+  };
+  observation.onchange=action.onchange=scope.onchange=sync;
+  item.onchange=()=>{const p=x.problems.find(p=>String(p.item)===item.value);for(const opt of observation.options)if(opt.value!=='')opt.disabled=!p?.checks.includes(x.options[Number(opt.value)].check);observation.value='';sync();};
+  for(const name of ['item','observation','action','scope','expires_at','reviewer','reason'])$('[name='+name+']',modal).required=true;
+  $('[name=reason]',modal).maxLength=1000;$('[name=reviewer]',modal).maxLength=1000;item.onchange();
+}
+function revokeExactDecision(d,v){
+  if(!v.can_revoke||!can('demands.decide'))return;
+  formDialog('Revogar decisão delimitada',esc(v.scope_label),exactDecisionItemHTML({...v,can_revoke:false})+area('Motivo da revogação','reason',''),async fd=>{
+    const reason=String(fd.get('reason')||'').trim();if(!reason)throw new Error('Informe o motivo da revogação.');
+    try{const result=await send('/demands/'+encodeURIComponent(d.id)+'/preexisting/decisions/'+encodeURIComponent(v.id)+'/revoke',{revision:v.revision,reason});toast(result.message);}
+    catch(err){if(err.status===409&&err.response?.decision){v=err.response.decision;throw new Error('A decisão mudou: '+v.status_label+'. O motivo foi preservado; feche e confira o estado atual.');}throw err;}
+  },'Revogar decisão');
+  $('[name=reason]',modal).required=true;
+}
+function bindExactDecisions(root,d){
+  $$('[data-create-exact]',root).forEach(b=>b.onclick=async()=>{b.disabled=true;try{exactDecisionForm(d,await request('/demands/'+encodeURIComponent(d.id)+'/preexisting/decisions'));}catch(err){toast(err.message);}finally{b.disabled=false;}});
+  $$('[data-revoke-exact]',root).forEach(b=>b.onclick=()=>{const v=state.detail?.preexisting_decisions?.items.find(v=>v.id===b.dataset.revokeExact);if(v)revokeExactDecision(d,v);});
+}
 function coordinatorView(){
   // #/coordenador/autorizacoes (the link of an action of the coordinator in a history) opens the tab.
   if(hashParts()[1]==='autorizacoes'){coordTab='policies';history.replaceState(null,'','#/coordenador');}
@@ -1844,6 +1946,7 @@ function detailView(){
   if(dec)bindPageDecision(d,dec);
   bindAsk(d);
   bindRegistry($('#content'),[],state.detail.recurrings||(state.detail.recurring?[state.detail.recurring]:[]));
+  bindExactDecisions($('#content'),d);
   // The block of the coordinator: its buttons, and the tag of the recommended option.
   if(adviceDone&&adviceDone.id!==d.id)adviceDone=null;
   const adv=state.detail.coordination;
@@ -1891,7 +1994,7 @@ function nowHTML(d,c,step,runs,dec){
   const run=runs.find(r=>r.status==='running'),last=runsByStart(runs.filter(r=>r.status!=='running')).at(-1);
   // Permitting more cycles and guiding have the reason it stopped as their evidence: it is not
   // shown twice.
-  const main=(dec?.acts.some(a=>a==='cycles'||a==='guide')?'':reasonHTML(d,step,runs))+causeHTML(d)+registryDemandHTML(state.detail)+
+  const main=(dec?.acts.some(a=>a==='cycles'||a==='guide')?'':reasonHTML(d,step,runs))+causeHTML(d)+registryDemandHTML(state.detail)+exactDecisionsHTML(state.detail)+
     (run?liveRunHTML(d,run):last?lastRunHTML(d,last):pxNotice('Nenhum agente trabalhou nesta demanda ainda. A execução aparece aqui e na aba Execuções quando um agente assumir; o próximo passo, acima, diz o que falta.'));
   // The diagnosis of the coordinator comes before the decision (Praxis 2 DS, Recomendacao); a
   // recommendation just applied says so once, above everything.
@@ -3346,8 +3449,8 @@ const linkWait=d=>d.link?.decision?.action==='created'&&!d.link.commit?' O desen
 // sends the demand back to development as a new cycle, unless that cycle is past the limit.
 function preThen(d,it,v){
   const c=it.checks||[],max=d.product.max_iterations,many=c.length>1;
-  if(v==='ignore')return 'Tratado fora do Praxis: a demanda não corrige o problema. '+(c.length?`${many?'As verificações':'A verificação'} ${c.join(', ')} ${many?'ficam dispensadas':'fica dispensada'} só nesta demanda; outra falha ${many?'nelas':'nela'} continua barrando.`:'Nenhuma verificação é dispensada.');
-  return 'A correção entra no pedido, também para o teste e a homologação.'+(!preLater(d)?'':d.iteration<max?` Volta ao desenvolvimento e gasta o ciclo ${d.iteration+1} de ${max}.`:` Como o ciclo ${d.iteration} de ${max} é o último, a demanda para no limite de ciclos e espera um humano.`);
+  if(v==='ignore')return 'Tratado fora do Praxis: a demanda não corrige o problema. '+(c.length?`Para ${c.join(', ')}, exige decisão delimitada vigente com evidência canônica. Somente o alcance confirmado pode ser dispensado; outras falhas e interrupções continuam barrando. Delimite a decisão no bloco de falhas observadas desta demanda.`:'Nenhuma verificação é dispensada.');
+  return 'A correção entra no pedido, também para o teste e a homologação. Continua pendente até evidência de resolução; escolher resolver não comprova recuperação.'+(!preLater(d)?'':d.iteration<max?` Volta ao desenvolvimento e gasta o ciclo ${d.iteration+1} de ${max}.`:` Como o ciclo ${d.iteration} de ${max} é o último, a demanda para no limite de ciclos e espera um humano.`);
 }
 function preGo(d,resolve){
   const max=d.product.max_iterations;
@@ -4309,9 +4412,9 @@ function bindCaseEvidence(root){
 }
 function runChecks(r,all){
   const cs=r.checks||[];if(!cs.length)return '';
-  const how=c=>c.reused?'passou por reuso da rodada completa':c.skipped?'não se aplica':c.passed?'passou, executada nesta rodada':c.waived?'falhou, dispensada por decisão humana':c.failure?.reason==='timeout'?'tempo esgotado':c.failure?.reason==='infrastructure'?'ambiente indisponível':'falhou';
+  const how=c=>c.reused?'passou por reuso da rodada completa':c.skipped?'não se aplica':c.passed?'passou, executada nesta rodada':c.effective_passed===true?'falhou; aceite por decisão delimitada registrado nesta execução':c.waived?'falhou; dispensa humana registrada nesta execução':c.failure?.reason==='timeout'?'tempo esgotado':c.failure?.reason==='infrastructure'?'ambiente indisponível':'falhou';
   return `<div class="px run-checks">${r.gate_reuse?`<p class="px-muted">${esc(r.gate_reuse.reason)}</p>`:''}<ul class="ctl-checks">${cs.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${how(c)}${c.reused?` · origem ${esc(c.reused.run_id)}, commit ${esc(c.reused.candidate_sha)}, ${esc(c.reused.finished_at)} (${(c.reused.duration_ms/1000).toFixed(1)} s na origem)`:c.skipped?'':' · '+esc(caseDuration(c))}${all&&c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</span></li>`).join('')}</ul>`+
-    cs.map((c,i)=>`<div class="check-cases">${c.case_results?`<h4>${esc(c.name)} · resultados por caso</h4>${caseResultsHTML(c.case_results,r.id)}`:''}${all||!c.passed?pxMore(`Ver a saída de ${c.name}${c.passed?'':', que falhou'} (${lineSize(c.output)})`,(c.command?'$ '+c.command+'\n\n':'')+(c.output||''),'c'+i):''}</div>`).join('')+'</div>';
+    cs.map((c,i)=>`<div class="check-cases">${c.decision_applications?.length?`<p>Aplicações registradas nesta execução; a validade é conferida novamente antes de continuar ou publicar.</p><ul>${c.decision_applications.map(a=>`<li>${esc(a.whole_check?'Verificação inteira sem granularidade':a.case_id)} · decisão ${esc(a.decision_id)} v${esc(a.revision)} · ${esc(a.by)} · válida até ${esc(date(a.expires_at))}. ${esc(a.reason)}</li>`).join('')}</ul>${c.effective_passed===false?'<p>Outras falhas ou condições continuam bloqueando esta verificação.</p>':''}`:''}${c.case_results?`<h4>${esc(c.name)} · resultados por caso</h4>${caseResultsHTML(c.case_results,r.id)}`:''}${all||!c.passed?pxMore(`Ver a saída de ${c.name}${c.passed?'':', que falhou'} (${lineSize(c.output)})`,(c.command?'$ '+c.command+'\n\n':'')+(c.output||''),'c'+i):''}</div>`).join('')+'</div>';
 }
 // One action of a demand, the same from its page and from outside it (the board, the list). On the
 // page a decision of the next step leads to its block in Agora (decideHere); elsewhere it opens the
@@ -5159,6 +5262,7 @@ async function pullScreen(id,seq,tx=screenTexts.vm){
   }
 }
 function tick(){
+  $$('[data-exact-expiry]').forEach(el=>{if(Date.parse(el.dataset.exactExpiry)<=now())el.textContent='Expirada; novas aplicações exigem decisão válida';});
   $$('[data-since]').forEach(el=>{const t=Date.parse(el.dataset.since);el.textContent=isNaN(t)?'—':span(now()-t);});
   $$('[data-ago]').forEach(el=>{const t=Date.parse(el.dataset.ago);el.textContent=isNaN(t)?'':now()-t<5000?'agora':'há '+span(now()-t);});
   $$('[data-wait]').forEach(el=>{const t=Date.parse(el.dataset.wait);if(!isNaN(t))el.textContent=waitText(now()-t);});

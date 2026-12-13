@@ -154,6 +154,7 @@ func body(d core.Demand, runs []core.Run, max int) string {
 	if s := core.HumanCheckSection(d); s != "" {
 		b = s + "\n"
 	}
+	b += decisionApplicationsSection(d, runs)
 	b += d.Description + "\n\nCritérios de aceite:\n" + d.Acceptance + "\n\nValidação independente\n\nCommit validado: " + d.CandidateSHA + "\nDestino verificado: " + d.TargetSHA + "\nDemanda: " + d.ID + "\n"
 	b += "\nProveniência e escopo da entrega\n\n" + core.ScopeSummary(d)
 	for _, r := range runs {
@@ -173,9 +174,17 @@ func body(d core.Demand, runs []core.Run, max int) string {
 				if ch.Waived {
 					result = "FALHOU, dispensada por decisão humana (problema preexistente; veja abaixo)"
 				}
+				if len(ch.DecisionApplications) > 0 {
+					result = "FALHOU, com decisão humana exata registrada; observação original preservada"
+					if ch.EffectivePassed != nil && *ch.EffectivePassed {
+						result += "; aceita no alcance das decisões abaixo"
+					} else {
+						result += "; ainda bloqueante"
+					}
+				}
 				if ch.Reused != nil {
 					result = "PASSOU por reuso da rodada completa; origem " + ch.Reused.RunID + ", commit " + ch.Reused.CandidateSHA + ", concluída em " + ch.Reused.FinishedAt
-				} else if ch.Passed && !ch.Skipped {
+				} else if ch.Passed && !ch.Skipped && !ch.Waived && len(ch.DecisionApplications) == 0 {
 					result = "PASSOU, executada nesta rodada"
 				}
 				b += "\n  - " + ch.Name + ": " + result + " (" + firstLine(ch.Command) + ")"
@@ -258,7 +267,19 @@ func preexistingSection(d core.Demand) string {
 		}
 		b += fmt.Sprintf("\n- %s: %s", string(problem), decision)
 		if it.Decision == core.PreexistingIgnore && len(it.Checks) > 0 {
-			b += " (verificações dispensadas: " + strings.Join(it.Checks, ", ") + ")"
+			b += " (verificações citadas: " + strings.Join(it.Checks, ", ") + "; nomes declarados não dispensam casos novos)"
+		}
+		if len(it.DecisionIDs) > 0 {
+			b += "; decisões delimitadas: " + strings.Join(it.DecisionIDs, ", ")
+		} else if it.Decision == core.PreexistingIgnore {
+			b += "; decisão histórica sem delimitação por caso"
+		}
+		if it.Decision == core.PreexistingResolve {
+			if it.Resolution == nil {
+				b += "; correção solicitada, ainda sem comprovação registrada"
+			} else {
+				b += fmt.Sprintf("; comprovação na execução %s, commit %s", it.Resolution.Evidence.RunID, it.Resolution.Evidence.CommitSHA)
+			}
 		}
 		if it.By != "" {
 			b += fmt.Sprintf(", por %s em %s", it.By, it.At)

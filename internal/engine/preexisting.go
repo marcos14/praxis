@@ -84,6 +84,9 @@ func (e *Engine) DecidePreexisting(id string, choices []string, text, by string)
 	for i, it := range d.Preexisting.Items {
 		pending[i] = it.Decision == ""
 	}
+	if err := e.validatePreexistingChoices(&d, choices); err != nil {
+		return d, err
+	}
 	message, err := core.DecidePreexisting(&d, choices, text, by)
 	if err != nil {
 		return d, err

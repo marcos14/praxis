@@ -235,7 +235,7 @@ func (e *Engine) facts(c core.CoordinationDoc, d core.Demand, p core.Policy, now
 				if it.Decision != "" {
 					continue
 				}
-				if k < len(rec.Choices) && rec.Choices[k] == core.PreexistingIgnore && !it.Proven() {
+				if k < len(rec.Choices) && rec.Choices[k] == core.PreexistingIgnore && !e.exactPreexistingProven(d, it) {
 					f.Unproven++
 				}
 				k++

@@ -130,6 +130,15 @@ func ControlAction(control string) string {
 // the decision lock right before the action, and never on a decision of a person. The errors are
 // the ones of the function of the engine that runs it, as they are.
 func (e *Engine) Execute(ctx context.Context, a Action, actor Actor) (core.Demand, error) {
+	if a.Kind == core.ActDecidePreexisting && actor.Kind == ActorCoordinator {
+		var current core.Demand
+		if err := e.Store.Get("demand", a.Demand, &current); err != nil {
+			return current, err
+		}
+		barrier := e.decisionBarrier(current.ProductID)
+		barrier.RLock()
+		defer barrier.RUnlock()
+	}
 	perm, ok := core.ActionPerm[a.Kind]
 	if !ok || actionEvents[a.Kind] == nil {
 		return core.Demand{}, ErrUnknownAction

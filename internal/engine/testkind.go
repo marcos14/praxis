@@ -70,6 +70,13 @@ func (e *Engine) finishTest(ctx context.Context, d *core.Demand, token string) e
 	if err != nil {
 		return err
 	}
+	barrier := e.decisionBarrier(d.ProductID)
+	barrier.RLock()
+	defer barrier.RUnlock()
+	if err := e.validateDecisionPublication(d); err != nil {
+		invalidateDecisionValidation(d)
+		return err
+	}
 	if len(files) > 0 {
 		if err = e.Git.PushTests(ctx, *d, token); errors.Is(err, gitops.ErrBranchMoved) {
 			e.Store.Event(d.ID, "test_branch", fmt.Sprintf("A branch %s recebeu commits enquanto os testes eram publicados: nada foi publicado, e o teste recomeça sobre o commit novo.", d.Test.Branch))

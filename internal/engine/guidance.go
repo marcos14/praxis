@@ -86,7 +86,14 @@ func (e *Engine) executionEnvironment(ctx context.Context, d *core.Demand) (runn
 	return e.testEnv(d)
 }
 
-func (e *Engine) WithProductRegistration(fn func() error) error {
+func (e *Engine) WithProductRegistration(fn func() error, productID ...string) error {
+	if len(productID) > 0 && productID[0] != "" {
+		barrier := e.decisionBarrier(productID[0])
+		if !barrier.TryLock() {
+			return ErrDecisionPublicationBusy
+		}
+		defer barrier.Unlock()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return fn()

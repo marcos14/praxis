@@ -135,6 +135,11 @@ func recoveredComponent(c core.CauseComponent, t core.RecoveryTarget, r core.Che
 	if r.Skipped || r.Waived || r.Reused != nil || r.TimedOut || r.DurationComplete == nil || !*r.DurationComplete {
 		return false
 	}
+	for _, use := range r.DecisionApplications {
+		if use.WholeCheck || c.CaseID != "" && use.CaseID == c.CaseID {
+			return false
+		}
+	}
 	if r.Failure != nil && r.Failure.Reason != "functional" {
 		return false
 	}

@@ -209,19 +209,21 @@ type AgentQuarantine struct {
 	DemandID string `json:"demand_id,omitempty"` // the demand whose stage met the refusal; empty in a triage
 }
 type Demand struct {
-	ID              string           `json:"id"`
-	ProductID       string           `json:"product_id"`
-	Product         Product          `json:"product"`
-	Title           string           `json:"title"`
-	Description     string           `json:"description"`
-	Acceptance      string           `json:"acceptance"`
-	StageHarness    map[Stage]string `json:"stage_harness"`
-	Status          string           `json:"status"`
-	Stage           Stage            `json:"stage"`
-	Iteration       int              `json:"iteration"`
-	ExecutionBudget ExecutionBudget  `json:"execution_budget,omitempty"`
-	GateFeedback    []CheckFailure   `json:"gate_feedback,omitempty"`
-	FindingsLedger  []Finding        `json:"findings_ledger,omitempty"`
+	// The canonical testing round whose exact exceptions/resolutions must remain valid.
+	DecisionValidationRunID string           `json:"decision_validation_run_id,omitempty"`
+	ID                      string           `json:"id"`
+	ProductID               string           `json:"product_id"`
+	Product                 Product          `json:"product"`
+	Title                   string           `json:"title"`
+	Description             string           `json:"description"`
+	Acceptance              string           `json:"acceptance"`
+	StageHarness            map[Stage]string `json:"stage_harness"`
+	Status                  string           `json:"status"`
+	Stage                   Stage            `json:"stage"`
+	Iteration               int              `json:"iteration"`
+	ExecutionBudget         ExecutionBudget  `json:"execution_budget,omitempty"`
+	GateFeedback            []CheckFailure   `json:"gate_feedback,omitempty"`
+	FindingsLedger          []Finding        `json:"findings_ledger,omitempty"`
 
 	Checkpoint       *Checkpoint       `json:"checkpoint,omitempty"`
 	CheckpointResult *CheckpointResult `json:"checkpoint_result,omitempty"`
@@ -594,9 +596,10 @@ type Evidence struct {
 	Artifact  string `json:"artifact"`
 }
 type TestEvidence struct {
-	Name    string `json:"name"`
-	Command string `json:"command"`
-	Status  string `json:"status"`
+	DecisionIDs []string `json:"decision_ids,omitempty"`
+	Name        string   `json:"name"`
+	Command     string   `json:"command"`
+	Status      string   `json:"status"`
 }
 type Report struct {
 	Verdict        string         `json:"verdict"`
@@ -636,11 +639,13 @@ type Report struct {
 	Chat *ChatAnswer `json:"chat,omitempty"`
 }
 type CheckResult struct {
-	Attempt int    `json:"attempt,omitempty"`
-	Name    string `json:"name"`
-	Kind    string `json:"kind"`
-	Command string `json:"command"`
-	Passed  bool   `json:"passed"`
+	EffectivePassed      *bool                 `json:"effective_passed,omitempty"`
+	DecisionApplications []DecisionApplication `json:"decision_applications,omitempty"`
+	Attempt              int                   `json:"attempt,omitempty"`
+	Name                 string                `json:"name"`
+	Kind                 string                `json:"kind"`
+	Command              string                `json:"command"`
+	Passed               bool                  `json:"passed"`
 	// Skipped marks a gate that did not run because the demand changed no file of its paths.
 	Skipped bool `json:"skipped,omitempty"`
 	// Waived marks a gate that failed but that a human waived in the demand by ignoring a

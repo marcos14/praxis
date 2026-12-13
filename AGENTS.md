@@ -2411,3 +2411,44 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       permanecem nas próximas partes; PreexistingItem.Proven continua sem conceder exceção.
     Validações e limites desta parte constam em docs/VALIDACAO.md. Não houve implantação,
     alteração de produto real, chamada paga nem PR remoto.
+67. 2026-12-13: fase 2C2, decisões exatas sobre problemas preexistentes. Documento
+    preexisting_decision/praxis-preexisting-decision-v1 registra julgamento humano, não
+    outra autorização operacional: autor/id/permissão, problema declarado, caso/assinatura,
+    fonte/comando/contexto canônicos, motivo, responsável pela revisão, validade de até
+    90 dias e escopo explícito. Criação usa chave idempotente e impressão da declaração;
+    revogação usa revisão. Documento, vínculo e evento são gravados na mesma transação.
+    - Alcance normal é a demanda. Produto e mesmo tipo exigem demands.decide mais a
+      autoridade existente do responsável/coordenador, caso granular e baseline comparável.
+      Outra demanda só adota pela ação existente, humana ou por Policy/Trust; o gate não
+      toma uma decisão global por conta própria. Resposta determinística confere prova
+      canônica atual e decisão vigente. Proven legado continua sem conceder autoridade.
+    - Julgamento humano local admite contexto público observado sem equivalência de estado
+      externo comprovada, identificado como limitação. WholeCheck exige aceite explícito
+      do gate inteiro sem granularidade, só nesta demanda/SHA/comando/configuração/prazo,
+      inclusive sem executor de observação; nunca vira prova ou autorização automática.
+      Dispensa ampla legada fica no histórico e exige delimitação, sem fabricar IDs/prazo.
+    - Todos os casos executam. Passed, assinatura e evidências originais são preservados;
+      EffectivePassed e DecisionApplications registram o aceite separado. Caso novo,
+      falha diferente, fonte/contexto alterado, timeout ou coleta incompleta bloqueiam.
+      Matcher valida gate/decisões uma vez e indexa por caso. Cache exclui exceções e usa
+      hermetic-round-v4-decisions-v1, sem reutilizar carimbo de dispensa como teste aprovado.
+    - Tests failed do parecer podem citar decision_ids, preservando a falha original.
+      Referência do agente não concede dispensa: documento/comando são conferidos, e os
+      gates canônicos atuais precisam confirmar cada exceção antes do aceite independente.
+      Prompts não mandam filtrar casos nem esconder testes falhos. PR destaca decisões e
+      validade antes do pedido, inclusive sob corte do provedor; legado não aparece PASSOU.
+    - Resolver é obrigação. Cada alvo delimitado exige observação completa posterior;
+      resolver A não exige remover a dispensa válida de B no mesmo gate. Mudança legítima
+      da definição pode ser redelimitada por humano a partir de caso aprovado, referindo
+      a decisão revogada e exigindo nova rodada. Problema sem gate e correção da análise
+      sem falha canônica anterior mantêm comprovação independente normal, sem inventar caso.
+    - Revogação/expiração/contexto são reconferidos ao testar, homologar e publicar,
+      incluindo entrega só de testes. Invalidade limpa carimbos e volta internamente a
+      Testes, sem marcar movimentação manual ou gastar ciclo funcional. Barreira por
+      produto protege envio sem segurar a trava global durante Git/HTTP; edição conflitante
+      retorna indisponibilidade imediata e produtos independentes continuam operando.
+    - API/painel usam projeções explícitas, evidência autenticada, limite/corte e conflitos
+      que preservam rascunho. Seletores não seguram o agendamento: leituras limitadas de
+      runs/baselines, índices e memoização por consulta; usos não carregam casos completos.
+    Validações, cenários e limites desta parte constam em docs/VALIDACAO.md. A autorização
+    de implementação não ativou políticas nem alterou demandas de produção.

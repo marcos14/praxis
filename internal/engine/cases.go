@@ -81,30 +81,6 @@ func caseEvidenceSummary(result core.CheckResult) ([]string, bool) {
 	return out, len(out) < len(result.Artifacts)
 }
 
-// Names declared before the case contract are not exact decisions on a case and
-// signature. A narrow legacy waiver must not become permission for another
-// failure. Whole-check decisions remain explicit only for non-granular tools;
-// migration and exact incident decisions belong to phase 2C.
-func legacyWholeCheckWaiver(d core.Demand, c core.CheckResult) bool {
-	if c.CaseResults != nil && c.CaseResults.ReportState != "absent" {
-		return false
-	}
-	if d.Preexisting == nil {
-		return false
-	}
-	found := false
-	for _, item := range d.Preexisting.Items {
-		if !core.Contains(item.Checks, c.Name) {
-			continue
-		}
-		if item.Decision != core.PreexistingIgnore || len(item.Cases) > 0 {
-			return false
-		}
-		found = true
-	}
-	return found
-}
-
 // caseProof compares observations only when a declaration already names actual
 // controller IDs and a prior candidate observation exists. It does not translate
 // a model's legacy names into authorization. Runtime environment equivalence and

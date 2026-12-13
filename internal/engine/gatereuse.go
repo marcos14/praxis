@@ -72,7 +72,7 @@ func (e *Engine) prepareGateReuse(ctx context.Context, d core.Demand, r *core.Ru
 	if len(runner.BuildSourcesFrom(ctx)) != 0 {
 		return refuse("fontes externas de compilação impedem reuso")
 	}
-	if len(core.WaivedChecks(d)) != 0 || len(core.WaivedCases(d)) != 0 {
+	if len(core.WaivedChecks(d)) != 0 || len(core.WaivedCases(d)) != 0 || d.DecisionValidationRunID != "" || d.Preexisting != nil {
 		return refuse("decisão de dispensa impede reuso da rodada inteira")
 	}
 	if !reuseID.MatchString(d.ID) || !reuseSHA.MatchString(d.CandidateSHA) || !reuseSHA.MatchString(d.BaseSHA) || !reuseSHA.MatchString(d.TargetSHA) {
@@ -192,7 +192,7 @@ func reusableChecks(checks []core.CheckResult, expected []core.Check) bool {
 		return false
 	}
 	for i, c := range checks {
-		if !c.Passed || c.Skipped || c.Waived || c.HitLimit() || c.Failure != nil || c.Reused != nil || c.Name != expected[i].Name || c.Kind != expected[i].Kind || c.Command != expected[i].Command || security.Redact(c.Output) != c.Output || security.Redact(c.Command) != c.Command {
+		if !c.Passed || len(c.DecisionApplications) > 0 || c.EffectivePassed != nil || c.Skipped || c.Waived || c.HitLimit() || c.Failure != nil || c.Reused != nil || c.Name != expected[i].Name || c.Kind != expected[i].Kind || c.Command != expected[i].Command || security.Redact(c.Output) != c.Output || security.Redact(c.Command) != c.Command {
 			return false
 		}
 	}

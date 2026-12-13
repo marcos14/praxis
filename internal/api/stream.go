@@ -143,6 +143,14 @@ func (s *Server) demandVersion(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A product-scoped decision can be revoked without changing this demand.
+	// Include only its digest in the stream version; no decision or private
+	// authoring context is emitted by the stream.
+	if s.Engine != nil {
+		if decisions, decisionErr := s.Engine.PreexistingDecisions(id); decisionErr == nil {
+			view["exact_decisions_version"] = security.Hash(core.JSON(decisions))
+		}
+	}
 	return security.Hash(core.JSON(view)), nil
 }
 

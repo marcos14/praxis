@@ -980,10 +980,11 @@ demanda fica na família "na fila" e a tela diz o que ela espera e, quando se sa
 - **Verificação dispensada.** Nomes legados de casos dispensados não são enviados como filtro
   dos gates oficiais: os testes executam e seu resultado continua visível. Uma decisão ampla
   antiga não dispensa uma falha observada em relatório estruturado por caso, nem converte
-  nomes em identificadores comprovados. Ferramenta sem granularidade mantém a decisão humana
-  explícita sobre o gate inteiro, quando ela não declara casos particulares. Timeout e falha
-  de infraestrutura nunca são dispensados por esse caminho. Decisões antigas permanecem no
-  histórico; a delimitação por caso e assinatura pertence à fase 2C do plano de autonomia.
+  nomes em identificadores comprovados. A decisão exata registra caso, assinatura, definição
+  do teste e contexto; o controlador aplica a exceção depois da execução completa. Ferramenta
+  sem granularidade exige decisão explícita sobre a verificação inteira, restrita à demanda.
+  Timeout, infraestrutura, caso novo e resultado incompleto continuam bloqueando. Decisões
+  antigas permanecem no histórico e não ganham alcance novo por migração.
 - **Parada antiga.** Demanda falha ou pausada sem atividade há 7 dias ou mais (configurável em
   Recursos, "Parada antiga a partir de") ganha a marca de tempo em destaque e entra no aviso
   "Resumo diário de demandas paradas", enviado uma vez por dia a partir das 08:00.
@@ -1055,11 +1056,11 @@ paradas" continua servindo para ela. A análise que uma versão anterior encerro
 "nenhuma conta com o papel de coordenação ficou livre", não conta: a parada é reaberta como as
 outras.
 
-**Prova confirmada, sem modelo.** Quando a prova no commit de destino confirma todos os problemas
-preexistentes pendentes, a parada é respondida por regra, sem modelo e sem conta: "Respondida por
-regra, sem modelo: prova confirmada", recomendando ignorar cada problema, com confiança alta. Em
-"Age com autorização", uma autorização que cubra ignorar problema preexistente vale para ela como
-para qualquer recomendação. Essas respostas ficam numa coluna à parte em Concordância.
+**Decisão apoiada em prova.** Uma prova confirma fatos; não concede dispensa. O coordenador
+só pode reutilizar uma decisão humana delimitada, vigente e compatível com o caso observado,
+sob as autorizações, condições e tetos do produto. O registro histórico `proven`, sozinho,
+não habilita ação automática. Respostas determinísticas continuam identificadas separadamente
+das respostas de modelo em Concordância.
 
 **Saúde do coordenador** (topo da tela Coordenador): uma frase com quantas paradas esperam
 análise, há quanto tempo a mais antiga espera e por quê, por exemplo "3 paradas esperam análise; a
@@ -1407,6 +1408,54 @@ legadas, com necessidade de nova validação. Não sustentam dispensa automátic
 de ambiente compara apenas execuções cuja equivalência foi comprovada; uma decisão exata
 continua necessária antes de autorizar dispensa. A solicitação humana de prova não exige
 habilitar as verificações automáticas de saúde, mas respeita orçamento e capacidade.
+
+**Decisões exatas.** A pessoa seleciona o problema declarado e uma falha observada pelo
+controlador. Assinatura, definição do teste, commit e evidência vêm da execução canônica;
+não são campos livres. A decisão registra autor, motivo, responsável pela revisão, alcance
+e prazo de até 90 dias. Registrar uma delimitação não muda por si só a decisão incorporada
+ao pedido nem comprova que a correção foi feita.
+
+O alcance padrão da escolha é uma demanda. Reuso em outras demandas exige escolha explícita,
+mesmo produto e tipo, caso identificado e baseline comparável. Além de `demands.decide`,
+essa abrangência exige a autoridade existente de responsável pelo produto ou de administração
+do coordenador. Ela não substitui a autorização operacional para o coordenador agir. Uma
+decisão de resolver acrescenta trabalho somente à demanda escolhida; não amplia pedidos
+de outros cards.
+
+Julgamento humano restrito à demanda pode se apoiar no contexto público observado mesmo
+quando o estado externo não é comparável; o painel informa essa limitação. Isso não é prova
+de equivalência e não habilita reuso autônomo. Uma ferramenta sem granularidade admite
+aceite humano explícito da verificação inteira, limitado ao candidato, comando, configuração
+e prazo registrados, inclusive quando a identidade de ambiente não está disponível.
+Falha operacional ou execução incompleta nunca é coberta por esse aceite.
+
+Os casos executam integralmente. O resultado original permanece falho, com a aceitação
+efetiva e as decisões aplicadas registradas separadamente. Nova assinatura, alteração do
+teste/comando/ambiente, expiração ou revogação impedem reuso. Pareceres e publicação precisam
+continuar compatíveis com as decisões vigentes. O PR destaca as exceções, sua autoria e
+validade; “resolver” aparece como correção solicitada até existir evidência de resolução.
+
+Uma decisão delimitada não é sobrescrita: sua substituição exige revogar e criar outra.
+Confirmações repetidas são idempotentes; uma confirmação com declaração ou revisão antiga
+recebe conflito e precisa ser conferida sobre o estado atual. A revogação conserva as
+aplicações e evidências anteriores como histórico.
+
+Quando a correção legítima altera a definição do teste, o humano pode redelimitar a obrigação
+de resolver usando o caso aprovado observado na nova versão. A substituição referencia a
+decisão anterior e exige outra execução posterior; não transforma a aprovação observada
+antes da decisão em resolução automática. Se o caso continua falho, também é possível
+renovar explicitamente a obrigação, sem declará-la resolvida. Em ambos os caminhos a decisão
+anterior deve ser revogada antes da substituição, inclusive quando seu prazo já venceu.
+Problemas de uso sem gate e correções declaradas
+na análise antes de qualquer falha canônica mantêm a comprovação independente normal do
+pedido; não recebem identificadores de casos inventados.
+
+Na API: `GET|POST /api/v1/demands/{id}/preexisting/decisions` e `POST
+/api/v1/demands/{id}/preexisting/decisions/{decision}/revoke`. A leitura fornece seletores
+canônicos e a impressão da declaração; a criação usa `request_id`, `fingerprint`, `item`,
+execução/verificação/caso selecionados, ação, alcance, validade, motivo e responsável pela
+revisão. A revogação exige revisão e motivo. A interface indica cortes das consultas e
+mostra aplicações da demanda atual, sem carregar todas as suítes históricas da instalação.
 
 Na API: `GET|POST /api/v1/policies`, `PUT /api/v1/policies/{id}`, `POST
 /api/v1/policies/{id}/revoke`, `GET /api/v1/policies/form`, `GET

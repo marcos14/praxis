@@ -353,6 +353,15 @@ func (e *Engine) RegistryProposals(productID string) []core.RegistryProposal {
 // lock of the saves of the products), and the change becomes a derived event (RegistryChanged). The
 // coordinator never calls it.
 func (e *Engine) ApplyRegistryProposal(id, owner, by, byID string, validate func(*core.Product) error) (core.RegistryProposal, core.Product, error) {
+	var pending core.RegistryProposal
+	if e.Store.Get(core.RegistryProposalKind, id, &pending) != nil {
+		return pending, core.Product{}, ErrNoProposalDoc
+	}
+	barrier := e.decisionBarrier(pending.ProductID)
+	if !barrier.TryLock() {
+		return pending, core.Product{}, ErrDecisionPublicationBusy
+	}
+	defer barrier.Unlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.registryMu.Lock()

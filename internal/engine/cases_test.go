@@ -2,8 +2,10 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,10 +19,19 @@ import (
 type observedCaseRunner struct {
 	*fakeRunner
 	partial bool
+	file    string
 }
 
 func (g *observedCaseRunner) Check(ctx context.Context, d core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
 	row := runner.GuestCase{File: "tests/suite.robot", Suite: []string{"Suite"}, Name: "known", SourceDigest: strings.Repeat("a", 64), Status: "failed", Attempts: []runner.GuestAttempt{{Status: "failed", FailureType: "assertion", Message: "expected 12, received 13", DurationMS: 10, DurationComplete: true, Evidence: []string{"observed.txt"}}}}
+	if g.file != "" {
+		row.File = g.file
+		b, err := os.ReadFile(filepath.Join(workspace, g.file))
+		if err != nil {
+			return core.CheckResult{}, err
+		}
+		row.SourceDigest = fmt.Sprintf("%x", sha256.Sum256(b))
+	}
 	other := row
 	other.Name = "new regression"
 	report := runner.GuestCaseReport{Version: core.CaseContract, Adapter: "robot", ToolVersion: "7.5.1", Configuration: `["suite.robot"]`, Complete: !g.partial, Expected: 2, Cases: []runner.GuestCase{row, other}}

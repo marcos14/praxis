@@ -90,6 +90,9 @@ func historyEntry(r core.Run) string {
 		if c.Waived {
 			state = "falhou, dispensada por decisão humana (problema preexistente)"
 		}
+		if c.EffectivePassed != nil && *c.EffectivePassed {
+			state = "falhou; aceite efetivo por decisão exata: " + core.DecisionApplicationsText(c)
+		}
 		fmt.Fprintf(&b, "Verificação obrigatória %q: %s\n", c.Name, state)
 	}
 	return b.String()

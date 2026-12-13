@@ -401,7 +401,7 @@ func (e *Engine) ruleAnswer(d core.Demand, kind string, stop int64) (id string, 
 	if !sit.Coordinated() || sit.HumanOnly() {
 		return "", false, false
 	}
-	answer, ok := core.ProvenAnswer(d, sit)
+	answer, ok := e.exactDecisionAnswer(d, sit)
 	if !ok {
 		return "", false, false
 	}
