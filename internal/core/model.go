@@ -172,15 +172,16 @@ const (
 	// (engine/health.go). It goes to the webhook of the installation and to the news of who manages
 	// the coordinator, not to a product: it is no state a product chooses (NoticeKinds).
 	NoticeCoordinatorLate = "coordinator_late"
+	NoticeRoomReview      = "decision_review"
 )
 
 // NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman), the
 // ends of the triage of the cards of the board (decision 39) and, last, the notices of the accounts
 // and of the old stops (decision 41), in the order the panel shows them; each one can send a notice.
-var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending, "cycle_limit", "error", NoticeGivenUp, "pr_open", NoticeHumanCheck, NoticeTestDone, NoticeTriageReady, NoticeTriageFailed, NoticeAgentInvalid, NoticeStaleDigest}
+var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending, "cycle_limit", "error", NoticeGivenUp, "pr_open", NoticeHumanCheck, NoticeTestDone, NoticeTriageReady, NoticeTriageFailed, NoticeAgentInvalid, NoticeStaleDigest, NoticeRoomReview}
 
 // NoticeNames are the NoticeKinds in business language, in notices and in the panel.
-var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", UnverifiablePending: "Aguardando decisão sobre critério não verificável", NoticeHumanCheck: "PR/MR aberto: precisa de conferência e testes humanos", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", NoticeGivenUp: GivenUpName, "pr_open": "PR/MR aberto aguardando merge", NoticeTestDone: "Teste de card concluído", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas", NoticeCoordinatorLate: "Coordenador sem analisar paradas"}
+var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", UnverifiablePending: "Aguardando decisão sobre critério não verificável", NoticeHumanCheck: "PR/MR aberto: precisa de conferência e testes humanos", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", NoticeGivenUp: GivenUpName, "pr_open": "PR/MR aberto aguardando merge", NoticeTestDone: "Teste de card concluído", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas", NoticeCoordinatorLate: "Coordenador sem analisar paradas", NoticeRoomReview: "Revisão de decisão aguardando resposta"}
 
 type Agent struct {
 	ID      string  `json:"id"`

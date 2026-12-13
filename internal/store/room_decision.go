@@ -43,6 +43,9 @@ func roomFactWatermark(q actorReader, expected int64) error {
 }
 
 func roomDecisionSources(q actorReader, x core.RoomDecision) error {
+	if x.Kind == "review" && x.ReviewVersion != "" {
+		return roomReviewSource(q, x)
+	}
 	get := func(kind, id string, v any) error {
 		var b []byte
 		if err := q.QueryRow("SELECT body FROM documents WHERE kind=? AND id=?", kind, id).Scan(&b); err != nil {
@@ -174,8 +177,10 @@ func (s *Store) PrepareRoomDecision(x core.RoomDecision) (core.RoomDecision, err
 	if err = roomDecisionSources(tx, x); err != nil {
 		return x, err
 	}
-	if err = roomFactWatermark(tx, x.FactBoundary); err != nil {
-		return x, err
+	if x.ReviewVersion == "" {
+		if err = roomFactWatermark(tx, x.FactBoundary); err != nil {
+			return x, err
+		}
 	}
 	x.CreatedBy = a.Name
 	if err = roomPut(tx, core.RoomDecisionKind, x.ID, x); err != nil {

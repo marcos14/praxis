@@ -1762,10 +1762,33 @@ resultado, a ação não é repetida: é preciso conferir a demanda. Uma decisã
 a fila ainda depende das etapas e verificações; encerramento sem conclusão não aparece
 como retomada.
 
-Enquanto a demanda continua parada, **pedir revisão** registra a discordância ligada à
-decisão anterior e abre uma pergunta ao responsável. Não revoga autorizações nem apaga
-decisões vigentes. A revisão posterior de decisões que já retomaram a demanda, ou em uma
-demanda pausada, será acrescentada na subfase 3C.
+**Pedir revisão** fica no histórico da decisão confirmada e funciona também depois da
+retomada, durante execução, em pausa ou após o encerramento. Quem participa da sala e tem
+permissão de conduzir demandas informa o motivo, confere a preparação e confirma o pedido.
+A revisão tem acompanhamento próprio: origem, autor, motivo, responsável, escada de avisos,
+estado e resposta. Não desfaz a decisão, pausa o card ou reabre desenvolvimento.
+
+O responsável autorizado registra uma resposta na revisão. Participação e autoridade são
+conferidas novamente ao gravar. A primeira resposta permanece; reentrega recupera o mesmo
+resultado, e uma resposta concorrente não a sobrescreve. Uma eventual mudança operacional
+exige a ação formal correspondente. A revisão não substitui uma pergunta de bloqueio nova,
+não vira orientação de etapa e não dispara reanálise por si só. Prazo vencido continua sendo
+pendência, sem aceite implícito.
+
+As revisões que a pessoa pode responder aparecem em **Sua vez**, com link para a sala,
+mesmo sem aparelho cadastrado para avisos. O histórico da sala conserva as respondidas.
+A escada usa responsáveis e disponibilidade atuais; não convida alguém automaticamente.
+O filtro de avisos do produto inclui "Revisão de decisão aguardando resposta". Os avisos
+externos não carregam o motivo nem a resposta da conversa.
+
+Revisões já confirmadas pela versão anterior conservam seu histórico. Uma preparação
+antiga ainda não confirmada precisa ser refeita no novo fluxo.
+
+O histórico de revisões usa `GET /rooms/{id}/reviews?before=...`; a resposta usa
+`POST /rooms/{id}/reviews/{review}/reply`, com `client_key` e `text`. As rotas exigem o
+acesso atual à sala. Pedidos usam a preparação e confirmação de decisões já existentes,
+com `kind=review` e referência à decisão de origem. `GET /room-reviews?before=...` lista
+as revisões pendentes que a pessoa pode responder, respeitando participação e autoridade.
 
 ## Conversa com o Praxis
 

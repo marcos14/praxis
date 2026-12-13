@@ -198,6 +198,9 @@ type QuestionNotice struct {
 
 // QuestionDoc is the question of one stop of a demand (docs/COORDENADOR.md 8.8).
 type QuestionDoc struct {
+	// RoomID is present only on the independent room_review document. These
+	// questions reuse the notice ladder, never the lifecycle of a demand stop.
+	RoomID      string    `json:"room_id,omitempty"`
 	ID          string    `json:"id"`
 	DemandID    string    `json:"demand_id"`
 	ProductID   string    `json:"product_id"`

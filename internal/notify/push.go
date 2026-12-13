@@ -523,7 +523,11 @@ func (p *Pusher) Flush(ctx context.Context) {
 func (p *Pusher) group(list []Message) notification {
 	products, ids := []string{}, map[string]bool{}
 	byName := map[string]int{}
+	reviews := 0
 	for _, m := range list {
+		if strings.HasPrefix(m.URL, "/#/rooms/") {
+			reviews++
+		}
 		if _, ok := byName[m.Product]; !ok {
 			products = append(products, m.Product)
 		}
@@ -548,6 +552,17 @@ func (p *Pusher) group(list []Message) notification {
 			parts = append(parts, fmt.Sprintf("%d de %s", byName[name], name))
 		}
 		n.Body = fmt.Sprintf("%d demandas aguardam decisão: %s.", len(list), core.Names(parts))
+	}
+	// Reviews may belong to running or ended demands. Their pending inbox is on
+	// Sua vez, not in the product's stopped-demand filter. Keep mixed groups there
+	// too, without copying any discussion text into the external notification.
+	if reviews > 0 {
+		n.URL = "/#/sua-vez"
+		if reviews == len(list) {
+			n.Body = fmt.Sprintf("%d pedidos de revisão aguardam resposta em Sua vez.", reviews)
+		} else {
+			n.Body = fmt.Sprintf("%d avisos aguardam sua atenção em Sua vez, incluindo pedidos de revisão.", len(list))
+		}
 	}
 	if p.Minimal {
 		n.Title, n.Body, n.URL = "Praxis", "Decisões aguardam você no Praxis", "/#/sua-vez"

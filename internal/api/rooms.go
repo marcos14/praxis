@@ -39,6 +39,9 @@ type roomRelatedView struct {
 }
 
 type roomView struct {
+	Reviews             []engine.RoomReviewView   `json:"reviews"`
+	ReviewsHasMore      bool                      `json:"reviews_has_more,omitempty"`
+	ReviewsNextBefore   string                    `json:"reviews_next_before,omitempty"`
 	Questions           []engine.RoomQuestionView `json:"questions"`
 	QuestionsTruncated  bool                      `json:"questions_truncated,omitempty"`
 	QuestionsNextAfter  string                    `json:"questions_next_after,omitempty"`

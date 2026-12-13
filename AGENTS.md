@@ -2539,3 +2539,26 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       Histórico e perguntas são paginados; DTOs excluem dados internos da admissão.
     Validações e limitações desta parte constam em docs/VALIDACAO.md. A implementação local
     não habilita automações ou altera conversas e demandas da produção.
+71. 2026-12-13: fase 3C, revisão de decisão depois da retomada. O pedido tipado da sala
+    passa a criar room_review, com origem, motivo, autor, responsável, escada e resposta
+    próprios. Vale na fila, execução, pausa e encerramento, além da demanda parada.
+    - Reutiliza a estrutura e a escada das perguntas, em outro tipo documental. Não ocupa
+      CurrentQuestion, não substitui uma parada nova, não fecha a pergunta de bloqueio e
+      não entra no contexto de coordenação ou das etapas. Pedir ou responder não muda a
+      demanda, carimbos, tentativas, autorização ou decisão de origem.
+    - Preparação confirma uma origem imutável, não o estado transitório da execução.
+      Confirmação grava pedido, resultado e entrada da sala numa transação, com identidade
+      e participação atuais. Resposta confere também a responsabilidade atual e a permissão
+      de conduzir demandas; ter recebido aviso antes não conserva autoridade revogada.
+      A primeira resposta permanece. Reentrega idêntica recupera o resultado; outra resposta
+      conflita, sem sobrescrever. Não há efeito operacional a repetir no reinício.
+    - Escada e notificações conservam seus mecanismos e limites. Revisão pendente aparece
+      em Sua vez para quem pode responder e acessar a sala, inclusive sem aparelho de push.
+      Avisos agrupados levam a esse destino. Conteúdo da conversa não vira texto externo
+      do aviso. Convite e participação não são concedidos pela escada.
+    - Prazo vencido continua pendente. A resposta humana encerra somente a revisão;
+      eventual alteração exige o serviço e a confirmação formais correspondentes.
+      Revisões já confirmadas antes da 3C conservam o histórico. Preparações antigas sem
+      vínculo imutável exigem novo preparo, sem executar o caminho antigo de pergunta.
+    Validações e limites estão em docs/VALIDACAO.md. Nenhuma conversa, produto ou demanda
+    de produção foi alterada pela implementação local.

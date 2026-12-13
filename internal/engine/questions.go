@@ -185,6 +185,7 @@ func (e *Engine) questionTick() {
 		return
 	}
 	e.questionLooked = now
+	defer e.roomReviewTick(now)
 	list, err := e.Store.OpenQuestions()
 	if err != nil || len(list) == 0 {
 		return
@@ -341,10 +342,14 @@ func (e *Engine) reach(q *core.QuestionDoc, i int, now time.Time, d core.Demand,
 		if q.Notice != nil && !q.WebhookSent {
 			q.WebhookSent = true
 			question := ""
-			if q.Ask != nil {
+			if q.Ask != nil && q.RoomID == "" {
 				question = q.Ask.Text
 			}
-			e.noticeAsking(d, q.Notice.Kind, q.Notice.Reason, q.NoticeLine, question)
+			line := q.NoticeLine
+			if q.RoomID != "" && e.PublicURL != "" {
+				line = "<" + strings.TrimRight(e.PublicURL, "/") + "/#/rooms/" + q.RoomID + "|Abrir a sala>"
+			}
+			e.noticeAsking(d, q.Notice.Kind, q.Notice.Reason, line, question)
 			e.questionEvent(q.DemandID, "question_sent", fmt.Sprintf("Pergunta enviada ao espaço do produto no chat da equipe: ninguém respondeu em %s.", core.Elapsed(time.Duration(r.AfterMin)*time.Minute)))
 		}
 		return 0
@@ -359,6 +364,8 @@ func (e *Engine) reach(q *core.QuestionDoc, i int, now time.Time, d core.Demand,
 		n := core.QuestionNotice{UserID: rp.id, Name: person.Name, Step: i, Role: rp.role, At: stamp(now), Channel: r.Channel}
 		if !person.Can(perm) {
 			n.Skipped = noPermission
+		} else if q.RoomID != "" && e.Store.RoomReviewCanReply(core.RoomReview{QuestionDoc: *q}, rp.id) != nil {
+			n.Skipped = "sem participação ou responsabilidade atual nesta sala"
 		} else if why := e.Store.Availability(rp.id).Unavailable(q.ProductID, now); why != "" {
 			n.Skipped = why
 		}
@@ -635,6 +642,9 @@ func (e *Engine) questionEvent(demandID, kind, message string) {
 func (e *Engine) pushClosed(q core.QuestionDoc, d core.Demand, p core.Product, body string) {
 	for _, n := range q.Notified {
 		if n.Pushed && n.Skipped == "" && n.UserID != q.AnsweredByID {
+			if q.RoomID != "" && e.Store.RoomReviewCanReply(core.RoomReview{QuestionDoc: q}, n.UserID) != nil {
+				continue
+			}
 			e.push(pushMessage(q, d, p, n.UserID, false, body), q.ID)
 		}
 	}
@@ -648,7 +658,10 @@ func pushMessage(q core.QuestionDoc, d core.Demand, p core.Product, userID strin
 		m.Title = d.Product.Name
 	}
 	m.Body = q.Summary + "."
-	if q.Ask != nil && closed == "" {
+	if q.RoomID != "" {
+		m.URL = "/#/rooms/" + q.RoomID
+	}
+	if q.Ask != nil && q.RoomID == "" && closed == "" {
 		// The question of the coordinator goes first (ask_person, giveup.go).
 		m.Body = "Pergunta do coordenador: " + notifyClip(q.Ask.Text, pushAskMax) + " " + m.Body
 		if q.NoOwner {
@@ -720,6 +733,15 @@ func (e *Engine) PushDelivered(qid, userID string, n int) {
 	defer e.questionMu.Unlock()
 	var q core.QuestionDoc
 	if e.Store.Get(core.QuestionKind, qid, &q) != nil {
+		var review core.RoomReview
+		if e.Store.Get(core.RoomReviewKind, qid, &review) == nil {
+			for i := range review.Notified {
+				if review.Notified[i].UserID == userID {
+					review.Notified[i].Devices = n
+				}
+			}
+			e.Store.Put(core.RoomReviewKind, review.ID, review)
+		}
 		return
 	}
 	for i := range q.Notified {

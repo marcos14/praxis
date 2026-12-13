@@ -149,12 +149,13 @@ type Engine struct {
 	// decisions of one demand, so the first answer is the one that counts; decidingNow marks the
 	// demands whose decision is running, so the tick does not take the end of their stop for a stop
 	// that ended without an answer.
-	Push           Pusher
-	questionMu     sync.Mutex
-	answerLocks    map[string]*sync.Mutex
-	decidingNow    map[string]int
-	questionLooked time.Time
-	morningLooked  time.Time // latest look at the summary of the morning (morning.go)
+	Push             Pusher
+	questionMu       sync.Mutex
+	answerLocks      map[string]*sync.Mutex
+	decidingNow      map[string]int
+	questionLooked   time.Time
+	roomReviewCursor string    // bounded, rotating ladder scan; reset after the last page
+	morningLooked    time.Time // latest look at the summary of the morning (morning.go)
 
 	// Chat of the coordinator (chat.go). chatMu guards the read-modify-write of the conversations
 	// and their messages; it is taken after mu, never before it. CanRead is the rule of reading of

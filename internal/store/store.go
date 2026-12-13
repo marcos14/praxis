@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS documents(kind TEXT NOT NULL,id TEXT NOT NULL,body TE
 CREATE INDEX IF NOT EXISTS reevaluation_queue ON documents(json_extract(body,'$.status'),created) WHERE kind='reevaluation';
 CREATE INDEX IF NOT EXISTS coordination_stop ON documents(json_extract(body,'$.demand_id'),json_extract(body,'$.stop_event_id'),json_extract(body,'$.created_at')) WHERE kind='coordination';
 CREATE INDEX IF NOT EXISTS room_messages ON documents(json_extract(body,'$.chat_id'),json_extract(body,'$.sequence')) WHERE kind='chat_message';
+CREATE INDEX IF NOT EXISTS room_review_open ON documents(json_extract(body,'$.status'),id) WHERE kind='room_review';
+CREATE INDEX IF NOT EXISTS room_review_room ON documents(json_extract(body,'$.room_id')) WHERE kind='room_review';
 CREATE UNIQUE INDEX IF NOT EXISTS room_message_key ON documents(json_extract(body,'$.chat_id'),json_extract(body,'$.author_id'),json_extract(body,'$.client_key')) WHERE kind='chat_message' AND json_extract(body,'$.client_key') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY,cipher BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,demand_id TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL,created TEXT NOT NULL);

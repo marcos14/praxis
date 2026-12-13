@@ -21,6 +21,7 @@ const stageNames={analysis:'Análise',development:'Desenvolvimento',testing:'Tes
 let permissions = ['chat.use'];
 const can = permission => permissions.includes(permission);
 const document = {hidden:false,activeElement:null};
+const state = {user:{id:'bia',kind:'user'},page:'sua-vez'};
 const nodes = new Map();
 const $ = selector => {
   if (!nodes.has(selector)) nodes.set(selector, {
@@ -37,7 +38,7 @@ const makeView = (extra={}) => ({id:'room',scope:'shared',title:'Sala de teste',
 const makeState = (view=makeView()) => {
   nodes.clear();modal.open=true;
   const s={id:'room',key:'room',view,contextInput:{id:'room'},mode:'',cursor:0,busy:false,sending:false,denied:false,timer:0,notice:''};
-  sharedRooms.active=s;sharedRooms.drafts={};sharedRooms.attempts={};sharedRooms.decisionDrafts={};sharedRooms.decisionAttempts={};return s;
+  sharedRooms.active=s;sharedRooms.drafts={};sharedRooms.attempts={};sharedRooms.decisionDrafts={};sharedRooms.decisionAttempts={};sharedRooms.reviewDrafts={};sharedRooms.reviewAttempts={};sharedRooms.inbox=null;return s;
 };
 let calls=[],requestHook=async () => makeView(),sendHook=async () => ({replayed:false});
 const request = async url => {calls.push({url});return requestHook(url);};
@@ -49,6 +50,7 @@ const exactDecisionContextHTML=v=>'<p>'+esc(v.name)+'</p>',exactDecisionItemHTML
 const formDialog=()=>{throw new Error('Shared room must keep the decision inside the room');},toast=()=>{};
 const question=(extra={})=>({demand_id:'demand',title:'Demanda <nova>',version:'facts-v1',question_id:'question',coordination_id:'coordination',block:'Caso <script> bloqueia',impact:'Duas demandas aguardam',evidence:['Resultado <img>'],attempts:'Duas tentativas',recommendation:'Conferir dados',alternatives:[{action:'Retomar',why_not:'Falta prova'}],stage_options:[{id:'testing',label:'Testes'},{id:'review',label:'Homologação'}],question:{phrase:'Com Bia',summary:'Escolha o próximo passo',ladder:[{who:'Bia',when:'agora',text:'Responsável atual'}]},actions:[{kind:'recommendation',label:'Preparar recomendação',can_prepare:true},{kind:'guidance',label:'Preparar orientação',can_prepare:true},{kind:'clarification',label:'Responder ao coordenador',can_prepare:true}],...extra});
 const decision=(extra={})=>({id:'decision',revision:1,status:'prepared',kind:'guidance',demand_id:'demand',scope:'Somente a demanda atual',effect:'Retoma com orientação às etapas escolhidas',text:'Investigar <script>',stages:['testing'],expires_at:'2027-01-01',confirm_until:'2026-12-14',created_by:'Ana',created_by_id:'ana',can_confirm:true,confirmation_author:{id:'bia',name:'Bia',kind:'user'},...extra});
+const review=(extra={})=>({id:'review',room_id:'room',demand_id:'demand',review_of:'prior-decision',review_summary:'Ana: prazo ajustado para 120 s',request_decision_id:'review-request',status:'open',text:'O prazo não resolve <script>',created_by:'Caio',created_by_id:'caio',created_at:'2026-12-13',with:'Bia',with_id:'bia',since:'2026-12-13',phrase:'Com Bia',ladder:[{who:'Bia',when:'agora',text:'Responsável atual'}],next_at:'2026-12-14',can_respond:true,...extra});
 const submitValues=async values=>{const form=$('[data-room-decision-form]');form.values=new FormData();for(const [k,v] of Object.entries(values))for(const item of Array.isArray(v)?v:[v])form.values.append(k,item);await form.onsubmit({preventDefault(){}});};
 
 (async () => {
@@ -259,18 +261,60 @@ const submitValues=async values=>{const form=$('[data-room-decision-form]');form
   s=makeState(makeView({questions:[question({actions:[{kind:'registry',registry_id:'proposal',label:'Preparar ajuste',can_prepare:true}]})]}));calls=[];sendHook=async()=>decision({kind:'registry',effect:'Altera somente o limite de Navegação de 60 para 120 s'});
   await sharedRoomDecisionStart(s,'demand','registry','proposal');await submitValues({});assert.equal(calls[0].data.registry_id,'proposal');assert.equal(calls[0].data.kind,'registry');assert.ok($('[data-room-confirmation]').innerHTML.includes('60 para 120'));assert.ok(!calls.some(c=>c.url.endsWith('/confirm')));
 
-  // Disagreement is a separate, explicit request to the responsible person; free text never revokes an earlier decision.
-  const reviewQuestion=question({actions:[{kind:'review',label:'Solicitar revisão ao responsável',can_prepare:true}]}),previousDecision=decision({id:'prior-decision',status:'succeeded',can_confirm:false,confirmed_by:'Ana',effect:'Prazo ajustado para 120 s'});
-  s=makeState(makeView({questions:[reviewQuestion],decisions:[previousDecision]}));calls=[];
+  // Historical decisions offer review independently of stopped questions, preserving a fixed origin and explicit confirmation.
+  const reviewQuestion=question({actions:[{kind:'review',label:'Solicitar revisão ao responsável',can_prepare:true}]}),previousDecision=decision({id:'prior-decision',status:'succeeded',can_confirm:false,can_request_review:true,confirmed_by:'Ana',effect:'Prazo ajustado para 120 s'});
+  s=makeState(makeView({questions:[],decisions:[previousDecision]}));calls=[];
   assert.ok(sharedRoomDecisionsHTML(s.view).includes('data-review-of="prior-decision"'));
-  sendHook=async()=>decision({id:'review-request',kind:'review',review_of:'prior-decision',review_summary:'Ana: prazo ajustado para 120 s',text:'Prazo não resolve a causa',effect:'Abre pergunta ao responsável sem revogar a decisão'});
-  await sharedRoomDecisionStart(s,'demand','review','','prior-decision');assert.ok($('[data-room-decision-editor]').innerHTML.includes('value="prior-decision" selected'));
-  await submitValues({review_of:'prior-decision',text:''});assert.equal(calls.length,0);
-  await submitValues({review_of:'other-demand-decision',text:'Discordo'});assert.equal(calls.length,0);
-  await submitValues({review_of:'prior-decision',text:'Prazo não resolve a causa'});assert.equal(calls.length,1);assert.equal(calls[0].data.kind,'review');assert.equal(calls[0].data.review_of,'prior-decision');assert.equal(calls[0].data.text,'Prazo não resolve a causa');assert.equal(calls[0].url,'/rooms/room/decisions');assert.ok(!calls.some(c=>c.url.endsWith('/confirm')));assert.ok($('[data-room-confirmation]').innerHTML.includes('Ana: prazo ajustado para 120 s'));assert.ok($('[data-room-confirmation]').innerHTML.includes('não revoga'));
-  s=makeState(makeView({questions:[question({actions:[{kind:'review',label:'Revisar',can_prepare:false,reason:'Sem permissão'}]})],decisions:[previousDecision]}));calls=[];await sharedRoomDecisionStart(s,'demand','review','','prior-decision');assert.equal(s.decisionEditor,undefined);assert.ok(!sharedRoomDecisionsHTML(s.view).includes('data-kind="review"'));
-  s=makeState(makeView({questions:[],decisions:[previousDecision]}));await sharedRoomDecisionStart(s,'demand','review','','prior-decision');assert.equal(s.decisionEditor,undefined);assert.ok(sharedRoomDecisionsHTML(s.view).includes('confira o estado e as ações da demanda'));assert.equal(calls.length,0);
-  s=makeState(makeView({questions:[reviewQuestion],decisions:[decision({id:'uncertain',status:'unknown',can_confirm:false})]}));assert.ok(sharedRoomDecisionsHTML(s.view).includes('data-review-of="uncertain"'));assert.ok(!sharedRoomDecisionsHTML(s.view).includes('data-room-action="preview-decision"'));
+  const preparedReview=decision({id:'review-request',kind:'review',review_of:'prior-decision',review_summary:'Ana: prazo ajustado para 120 s',text:'Prazo não resolve a causa',effect:'Abre pedido ao responsável sem revogar a decisão'});sendHook=async()=>preparedReview;
+  await sharedRoomDecisionStart(s,'demand','review','','prior-decision');assert.ok($('[data-room-decision-editor]').innerHTML.includes('Prazo ajustado para 120 s'));assert.ok($('[data-room-decision-editor]').innerHTML.includes('não reabre')||$('[data-room-decision-editor]').innerHTML.includes('nem reabre'));
+  await submitValues({text:''});assert.equal(calls.length,0);
+  await submitValues({review_of:'other-demand-decision',text:'Prazo não resolve a causa'});assert.equal(calls.length,1);assert.equal(calls[0].data.kind,'review');assert.equal(calls[0].data.review_of,'prior-decision');assert.equal(calls[0].data.text,'Prazo não resolve a causa');assert.equal(calls[0].data.version,undefined);assert.equal(calls[0].data.question_id,undefined);assert.equal(calls[0].url,'/rooms/room/decisions');assert.ok(!calls.some(c=>c.url.endsWith('/confirm')));assert.ok($('[data-room-confirmation]').innerHTML.includes('Ana: prazo ajustado para 120 s'));assert.ok($('[data-room-confirmation]').innerHTML.includes('não revoga'));
+  const successfulReview={...preparedReview,revision:2,status:'succeeded',can_confirm:false,result_id:'review',result:'Pedido de revisão registrado; demanda preservada.'};
+  sendHook=async()=>successfulReview;requestHook=async()=>makeView({questions:[q],decisions:[successfulReview,previousDecision],reviews:[review()]});await sharedRoomDecisionConfirm(s);
+  assert.equal(calls.filter(c=>c.method).length,2);assert.equal(calls[1].url,'/rooms/room/decisions/review-request/confirm');assert.equal(s.view.reviews[0].id,'review');assert.equal(s.view.questions[0].question_id,'question');assert.ok($('[data-room-reviews]').innerHTML.includes('Caio'));assert.ok($('[data-room-questions]').innerHTML.includes('Caso &lt;script&gt; bloqueia'));
+  s=makeState(makeView({questions:[reviewQuestion],decisions:[{...previousDecision,can_request_review:false,review_reason:'Sem permissão para pedir revisão'}]}));calls=[];await sharedRoomDecisionStart(s,'demand','review','','prior-decision');assert.equal(s.decisionEditor,undefined);assert.ok(!sharedRoomDecisionsHTML(s.view).includes('data-kind="review"'));assert.ok(sharedRoomDecisionsHTML(s.view).includes('Sem permissão'));assert.ok(!sharedRoomQuestionsHTML(s.view).includes('data-kind="review"'));
+  for(const status of ['queued','running','paused','pr_open','done','given_up']){s=makeState(makeView({status,questions:[],decisions:[previousDecision]}));await sharedRoomDecisionStart(s,'demand','review','','prior-decision');assert.equal(s.decisionEditor.review_of,'prior-decision');}
+  s=makeState(makeView({questions:[],decisions:[decision({id:'uncertain',status:'unknown',can_confirm:false,can_request_review:true})]}));assert.ok(sharedRoomDecisionsHTML(s.view).includes('data-review-of="uncertain"'));assert.ok(!sharedRoomDecisionsHTML(s.view).includes('data-room-action="preview-decision"'));
+  s=makeState(makeView({audit:true,decisions:[previousDecision]}));await sharedRoomDecisionStart(s,'demand','review','','prior-decision');assert.equal(s.decisionEditor,undefined);assert.ok(!sharedRoomDecisionsHTML(s.view).includes('data-kind="review"'));
+
+  // Request retries reuse their key, and polling a new stop preserves the independently drafted review.
+  s=makeState(makeView({questions:[],decisions:[previousDecision]}));calls=[];await sharedRoomDecisionStart(s,'demand','review','','prior-decision');const reviewEd=s.decisionEditor;sharedRooms.decisionDrafts[reviewEd.key]={text:'Motivo preservado'};
+  sendHook=async()=>{throw new Error('resposta perdida');};await sharedRoomDecisionPrepare(s,reviewEd,{review_of:'prior-decision',text:'Motivo preservado'});
+  requestHook=async()=>makeView({questions:[q],decisions:[previousDecision]});await sharedRoomLoad(s);assert.equal(s.decisionEditor,reviewEd);assert.equal(reviewEd.stale,false);assert.equal(sharedRooms.decisionDrafts[reviewEd.key].text,'Motivo preservado');
+  sendHook=async()=>preparedReview;await sharedRoomDecisionPrepare(s,reviewEd,{review_of:'prior-decision',text:'Motivo preservado'});const reviewSends=calls.filter(c=>c.method);assert.equal(reviewSends.length,2);assert.deepEqual(reviewSends[0].data,reviewSends[1].data);
+
+  // Review history escapes all authored text and shows attribution, owner, deadline and the recorded answer.
+  const reviewHTML=sharedRoomReviewsHTML(makeView({reviews:[review({response_by:'Automação',response_by_id:'key:reply',status:'answered',response:'Conferir <img>'})]}));
+  for(const text of ['Ana: prazo ajustado','Caio','Bia','Responsáveis e prazos','Prazo vencido não significa aceite','Automação · Integração','Conferir &lt;img&gt;','não alteram a decisão'])assert.ok(reviewHTML.includes(text),text);
+  assert.ok(!reviewHTML.includes('<script>'));assert.ok(!reviewHTML.includes('data-room-action="reply-review"'));
+  assert.ok(!sharedRoomReviewsHTML(makeView({audit:true,reviews:[review()]})).includes('data-room-action="reply-review"'));
+  assert.ok(!sharedRoomReviewsHTML(makeView({reviews:[review({can_respond:false,reason:'Somente responsável atual'})]})).includes('data-room-action="reply-review"'));
+
+  // The typed reply is separate from ordinary conversation and does not call any demand action.
+  s=makeState(makeView({questions:[q],reviews:[review()]}));calls=[];sharedRoomReviewStart(s,'review');assert.ok($('[data-room-review-editor]').innerHTML.includes('Esta resposta encerra somente o pedido de revisão'));
+  const replyEd=s.reviewEditor;$('[data-room-review-text]').value='Precisamos investigar';$('[data-room-review-form]').oninput();
+  requestHook=async()=>makeView({questions:[question({version:'new-stop'})],reviews:[review()]});await sharedRoomLoad(s);assert.equal(s.reviewEditor,replyEd);assert.equal($('[data-room-review-text]').value,'Precisamos investigar');assert.equal(replyEd.stale,false);
+  calls=[];await sharedRoomReviewReply(s,replyEd,'');assert.equal(calls.length,0);sendHook=async()=>{throw new Error('rede');};await sharedRoomReviewReply(s,replyEd,'Precisamos investigar');
+  assert.equal(sharedRooms.reviewDrafts[replyEd.key],'Precisamos investigar');assert.ok($('[data-room-review-notice]').textContent.includes('não duplica'));
+  const answeredReview=review({status:'answered',can_respond:false,response:'Precisamos investigar',response_by:'Bia',response_by_id:'bia',response_at:'2026-12-13'});
+  const reopenedReply={...s,reviewEditor:undefined};sharedRooms.active=reopenedReply;s=reopenedReply;sharedRoomReviewStart(s,'review');assert.equal($('[data-room-review-text]').value,'Precisamos investigar');
+  sendHook=async()=>answeredReview;requestHook=async()=>makeView({questions:[q],reviews:[answeredReview]});await $('[data-room-review-form]').onsubmit({preventDefault(){}});
+  const replySends=calls.filter(c=>c.method);assert.equal(replySends.length,2);assert.equal(replySends[0].url,'/rooms/room/reviews/review/reply');assert.deepEqual(replySends[0].data,replySends[1].data);assert.match(replySends[0].data.client_key,/^[a-f0-9-]{36}$/);assert.equal(s.reviewEditor,null);assert.equal(sharedRooms.reviewDrafts[replyEd.key],undefined);assert.equal(sharedRooms.reviewAttempts[replyEd.key],undefined);assert.equal(s.view.questions[0].question_id,'question');assert.ok(calls.every(c=>c.url.startsWith('/rooms/')));
+
+  // Current capability and ownership are checked again on every reply, and concurrent answers keep the person's draft.
+  for(const change of [{can_respond:false},{with_id:'carla',with:'Carla'},{since:'2026-12-14'},{status:'answered'}]){
+    s=makeState(makeView({reviews:[review()]}));sharedRoomReviewStart(s,'review');const ed=s.reviewEditor;sharedRooms.reviewDrafts[ed.key]='Minha resposta';s.view.reviews=[review(change)];sharedRoomPatch(s);calls=[];await sharedRoomReviewReply(s,ed,'Minha resposta');assert.equal(calls.length,0);assert.equal(ed.stale,true);assert.equal(sharedRooms.reviewDrafts[ed.key],'Minha resposta');assert.equal($('[data-room-review-submit]').disabled,true);
+  }
+  s=makeState(makeView({audit:true,reviews:[review()]}));sharedRoomReviewStart(s,'review');assert.equal(s.reviewEditor,undefined);
+  s=makeState(makeView({reviews:[review()]}));sharedRoomReviewStart(s,'review');const conflictReply=s.reviewEditor;sharedRooms.reviewDrafts[conflictReply.key]='Minha resposta';calls=[];
+  sendHook=async()=>{throw failure(409,'Já respondida',{review:answeredReview});};requestHook=async()=>makeView({reviews:[answeredReview]});await sharedRoomReviewReply(s,conflictReply,'Minha resposta');assert.equal(conflictReply.stale,true);assert.equal(sharedRooms.reviewDrafts[conflictReply.key],'Minha resposta');assert.ok($('[data-room-review-context]').innerHTML.includes('Resposta registrada por Bia'));assert.ok($('[data-room-reviews]').innerHTML.includes('Precisamos investigar'));const replyConflictCount=calls.length;await sharedRoomReviewReply(s,conflictReply,'Minha resposta');assert.equal(calls.length,replyConflictCount);
+  s.view.reviews=[];sharedRoomReviewPatch(s);assert.ok($('[data-room-review-context]').innerHTML.includes('Resposta registrada por Bia'));
+
+  // Review pages stay bounded and selected across polls without replacing the current questions.
+  const reviewsPage=makeView({questions:[q],reviews:[review()],reviews_has_more:true,reviews_next_before:'review-20'});s=makeState(reviewsPage);calls=[];
+  requestHook=async url=>url.includes('/reviews?')?{reviews:[review({id:'review-21'})],has_more:false,next_before:''}:JSON.parse(JSON.stringify(reviewsPage));
+  assert.ok(sharedRoomReviewsHTML(reviewsPage).includes('Revisões anteriores'));await sharedRoomSectionPage(s,'reviews','review-20');assert.equal(s.view.reviews.length,1);assert.equal(s.view.reviews[0].id,'review-21');assert.equal(s.view.questions[0].demand_id,'demand');assert.ok($('[data-room-reviews]').innerHTML.includes('Revisões mais recentes'));
+  await sharedRoomLoad(s);assert.equal(s.view.reviews[0].id,'review-21');assert.ok(calls.some(c=>c.url==='/rooms/room/reviews?before=review-20'));await sharedRoomSectionPage(s,'reviews','');assert.equal(s.view.reviews[0].id,'review');
 
   // An exact decision prepared by someone else exposes the canonical review owner and accepted condition.
   const canonicalPreview=sharedRoomDecisionDetailsHTML(decision({kind:'preexisting',preexisting:undefined,preexisting_context:{reviewer:'QA <responsável>',reason:'Exceção até corrigir A',effect:'Somente assinatura A',name:'Fonte canônica'}}));
@@ -296,5 +340,33 @@ const submitValues=async values=>{const form=$('[data-room-decision-form]');form
   // A revocation in the same open room also invalidates requests admitted before the loss of access.
   s=makeState(makeView({questions:[q],decisions:[prepared]}));let resolveOldRead;requestHook=()=>new Promise(resolve=>{resolveOldRead=resolve;});const oldRead=sharedRoomLoad(s);sharedRoomFailure(s,failure(403,'participação removida'));resolveOldRead(makeView({questions:[q],decisions:[prepared]}));await oldRead;assert.equal(s.view,null);assert.equal(s.denied,true);assert.equal($('[data-room-decisions]').innerHTML,'');
   s=makeState(makeView({decisions:[prepared]}));sharedRoomDecisionPreview(s,'decision');let resolveOldConfirm;sendHook=()=>new Promise(resolve=>{resolveOldConfirm=resolve;});const oldConfirm=sharedRoomDecisionConfirm(s);sharedRoomFailure(s,failure(403,'participação removida'));resolveOldConfirm(decision({status:'succeeded',result:'Histórico removido'}));await oldConfirm;assert.equal(s.view,null);assert.equal(s.confirmation,null);assert.equal($('[data-room-confirmation]').innerHTML,'');
+
+  // Late replies cannot cross access revocation or sign-in; only the own unsent response survives revocation.
+  s=makeState(makeView({reviews:[review()]}));sharedRoomReviewStart(s,'review');const revokedReply=s.reviewEditor;sharedRooms.reviewDrafts[revokedReply.key]='Ainda meu texto';let resolveRevokedReply;
+  sendHook=()=>new Promise(resolve=>{resolveRevokedReply=resolve;});const oldReply=sharedRoomReviewReply(s,revokedReply,'Ainda meu texto');sharedRoomFailure(s,failure(403,'participação removida'));
+  resolveRevokedReply(answeredReview);await oldReply;assert.equal(s.view,null);assert.equal(s.reviewEditor,null);assert.equal(sharedRooms.reviewDrafts[revokedReply.key],'Ainda meu texto');for(const key of ['reviews','review-editor'])assert.equal($('[data-room-'+key+']').innerHTML,'');
+  s=makeState(makeView({reviews:[review()]}));sharedRoomReviewStart(s,'review');const signingReply=s.reviewEditor;sharedRooms.reviewDrafts[signingReply.key]='Texto da sessão antiga';let rejectSignedReply;
+  sendHook=()=>new Promise((_,reject)=>{rejectSignedReply=reject;});const signedReply=sharedRoomReviewReply(s,signingReply,'Texto da sessão antiga');sharedRoomsReset();const nextReviewPerson=makeState();rejectSignedReply(failure(403,'antiga'));await signedReply;
+  assert.equal(sharedRooms.active,nextReviewPerson);assert.equal(nextReviewPerson.denied,false);assert.equal(Object.keys(sharedRooms.reviewDrafts).length,0);assert.equal(Object.keys(sharedRooms.reviewAttempts).length,0);assert.equal($('[data-room-reviews]').innerHTML,'');
+
+  // Sua vez makes actionable reviews discoverable without a notification device, with bounded independent pagination.
+  permissions=['chat.use','demands.operate'];sharedRooms.inbox=null;calls=[];
+  const inboxFirst={reviews:[review({demand_title:'Demanda <script>'})],has_more:true,next_before:'review-20'};
+  requestHook=async url=>url.includes('?before=')?{reviews:[review({id:'review-21',room_id:'room-two',demand_title:'Outra demanda'})],has_more:false,next_before:''}:inboxFirst;
+  await sharedRoomReviewInboxLoad();assert.equal(calls[0].url,'/room-reviews');assert.equal(sharedRoomReviewInboxPending(),true);
+  const inboxHTML=$('#you-reviews').innerHTML;for(const text of ['Revisões aguardando sua resposta','Demanda &lt;script&gt;','Ana: prazo ajustado','Responsável: Bia','href="#/rooms/room"','data-room-review-link="review"'])assert.ok(inboxHTML.includes(text),text);assert.ok(!inboxHTML.includes('<script>'));
+  await sharedRoomReviewInboxPage('review-20');assert.equal(calls[1].url,'/room-reviews?before=review-20');assert.equal(sharedRooms.inbox.page.reviews.length,1);assert.equal(sharedRooms.inbox.page.reviews[0].id,'review-21');assert.ok($('#you-reviews').innerHTML.includes('Revisões mais recentes'));
+  await sharedRoomReviewInboxLoad();assert.equal(calls[2].url,'/room-reviews?before=review-20');assert.equal(sharedRooms.inbox.page.reviews[0].id,'review-21');await sharedRoomReviewInboxPage('');assert.equal(sharedRooms.inbox.page.reviews[0].id,'review');
+  requestHook=async()=>({reviews:[],has_more:true,next_before:'filtered-20'});await sharedRoomReviewInboxLoad();assert.equal(sharedRoomReviewInboxPending(),true);assert.ok($('#you-reviews').innerHTML.includes('data-review-inbox="older"'));assert.ok($('#you-reviews').innerHTML.includes('Nenhuma revisão pendente nesta página'));
+  requestHook=async()=>inboxFirst;await sharedRoomReviewInboxLoad();
+  requestHook=async()=>{throw new Error('rede');};await sharedRoomReviewInboxLoad();assert.ok($('#you-reviews').innerHTML.includes('Não foi possível consultar'));assert.equal(sharedRooms.inbox.page.reviews[0].id,'review');
+  requestHook=async()=>{throw failure(403,'sem acesso');};await sharedRoomReviewInboxLoad();assert.equal(sharedRooms.inbox.page,null);assert.ok(!$('#you-reviews').innerHTML.includes('Demanda &lt;script&gt;'));
+  permissions=['chat.use'];calls=[];await sharedRoomReviewInboxLoad();assert.equal(calls.length,0);assert.equal(sharedRooms.inbox,null);assert.equal($('#you-reviews').innerHTML,'');assert.equal(sharedRoomReviewInboxPending(),false);
+
+  // Login reset, a room revocation, and a completed response invalidate an admitted inbox read.
+  permissions=['chat.use','demands.operate'];let resolveInbox;requestHook=()=>new Promise(resolve=>{resolveInbox=resolve;});const oldInbox=sharedRoomReviewInboxLoad();sharedRoomsReset();state.user={id:'next-person',kind:'user'};resolveInbox(inboxFirst);await oldInbox;assert.equal(sharedRooms.inbox,null);assert.ok(!$('#you-reviews').innerHTML.includes('Demanda &lt;script&gt;'));
+  s=makeState(makeView({reviews:[review()]}));let resolveRevokedInbox;requestHook=()=>new Promise(resolve=>{resolveRevokedInbox=resolve;});const revokedInbox=sharedRoomReviewInboxLoad();sharedRoomFailure(s,failure(403,'participação removida'));resolveRevokedInbox(inboxFirst);await revokedInbox;assert.equal(sharedRooms.inbox.page,null);assert.equal(sharedRooms.inbox.loading,false);
+  requestHook=async()=>({...inboxFirst,has_more:false});await sharedRoomReviewInboxLoad();assert.equal(sharedRooms.inbox.page.reviews.length,1);let resolveAnsweredInbox;requestHook=()=>new Promise(resolve=>{resolveAnsweredInbox=resolve;});const answeredInbox=sharedRoomReviewInboxLoad();sharedRoomReviewInboxRemove(r=>r.id==='review');resolveAnsweredInbox(inboxFirst);await answeredInbox;assert.equal(sharedRooms.inbox.page.reviews.length,0);assert.equal(sharedRoomReviewInboxPending(),false);assert.equal($('#you-reviews').innerHTML,'');
+  permissions=['chat.use'];
   console.log('Shared room interface checks passed');
 })().catch(err=>{console.error(err);process.exitCode=1;});

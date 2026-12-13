@@ -1815,6 +1815,47 @@ Windows real, implantação, alteração de conversas de produção, mensagem ex
 pago nem PR remoto. Os resultados verificam contratos do controlador e não demonstram
 qualidade de raciocínio de modelos ou alcance da meta de 80% em produção.
 
+## Autonomia e fluxo, fase 3C (2026-12-13, decisão 71)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, vet e build (`validate-linux.ps1 -Phase phase3c-final`) | ok: engine 257,23 s, runner 121,81 s, API 58,55 s |
+| Windows: API/core/web/cmd e build | Testes aprovados: API 71,54 s, núcleo 0,58 s, painel 2,25 s; build aprovado |
+| Conjunto Docker completo, filtro `^TestDocker` | ok: engine 169,81 s, runner 25,64 s |
+| `-race`, salas/revisões e agrupamento de avisos | ok: engine 29,167 s, store 2,826 s, API 7,814 s, notify 1,913 s |
+| Chromium com API/painel reais e dados sintéticos | ok: revisão após retomada, descoberta em Sua vez, resposta por outra pessoa e tela de 390 px |
+| Node, Compose, formatação e revisão independente | ok; sem achados de implementação remanescentes |
+
+Os cenários cobrem fila, execução, pausa e encerramento, alteração do estado entre preparo
+e confirmação, confirmação concorrente, primeira resposta, reentrega e reabertura do banco.
+A revisão conserva o pedido original, a demanda, os carimbos e as tentativas. Nova parada
+mantém sua própria pergunta; resposta à revisão não cria fato de reanálise nem HumanNote.
+Permissão, participação e responsabilidade atuais são conferidas antes de gravar.
+
+Setenta revisões exercitam paginação e continuidade da escada além do primeiro lote.
+Revisão avança mesmo com etapa ativa; callback tardio de entrega não sobrescreve a resposta.
+O inbox é filtrado por acesso e autoridade, com continuação mesmo em página sem itens
+visíveis. Ausência de aparelho não impede descobrir o pedido. Webhook respeita o filtro
+do produto, tem categoria definida e link para a sala; motivo e resposta privados não
+saem no aviso. Agrupamento misto e resumo da manhã levam a Sua vez.
+
+A revisão independente encontrou e corrigiu o caminho legado que ainda chamava AskPerson,
+o destino inacessível de avisos agrupados, o cursor de página vazia, o tipo de aviso ausente
+do catálogo e a escada dependente da situação da demanda. Preparações legadas agora exigem
+novo preparo; registros já confirmados permanecem no histórico.
+
+O navegador percorreu ação real de aplicar limites, confirmação simultânea, retomada,
+pedido de revisão, acesso pelo inbox e resposta de outra pessoa. Conferiu uma única
+aplicação da ação, nenhuma mudança operacional pelo pedido/resposta, autoria e ausência
+de autoridade para participante apenas de conversa. Foram inspecionados inbox, resposta
+e tela pequena; a composição da mensagem ganhou uma caixa própria no diálogo, corrigindo
+o layout herdado de display:contents. O texto da resposta permaneceu visível na área de
+rolagem, sem erros JavaScript ou rolagem horizontal.
+
+Não houve VM Windows real, aparelho real de push, mensagem externa, alteração de produção,
+modelo pago ou PR remoto. Os avisos foram exercitados com serviços falsos explícitos; o
+navegador usou container sem rede externa e servidor sem workers de execução.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

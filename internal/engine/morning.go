@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -57,6 +58,13 @@ func (e *Engine) morningTick() {
 	if err != nil {
 		return
 	}
+	reviews, err := e.Store.OpenRoomReviews()
+	if err != nil {
+		return
+	}
+	for _, review := range reviews {
+		list = append(list, review.QuestionDoc)
+	}
 	people, err := e.Store.People()
 	if err != nil {
 		return
@@ -71,6 +79,9 @@ func (e *Engine) morningTick() {
 		}
 		seen := map[string]bool{}
 		for _, n := range q.Notified {
+			if q.RoomID != "" && e.Store.RoomReviewCanReply(core.RoomReview{QuestionDoc: q}, n.UserID) != nil {
+				continue
+			}
 			// Only a rung that goes to the devices (core.LadderChannel): in the long ladder only the
 			// responsible person gets a push, in the morning too.
 			if _, ok := people[n.UserID]; !ok || seen[n.UserID] || n.Skipped == noPermission || n.Channel != core.ChannelPush {
@@ -108,6 +119,13 @@ func (e *Engine) morningTick() {
 		if len(mine) == 0 {
 			continue
 		}
-		e.push(PushMessage{UserID: id, Tag: "praxis-morning", Title: "", Body: core.MorningSummary(mine, start), URL: "/#/sua-vez", Morning: true}, "")
+		body, url := core.MorningSummary(mine, start), "/#/sua-vez"
+		for _, q := range mine {
+			if q.RoomID != "" {
+				body = fmt.Sprintf("%d pendências aguardam você, incluindo revisões de decisões nas salas.", len(mine))
+				break
+			}
+		}
+		e.push(PushMessage{UserID: id, Tag: "praxis-morning", Title: "", Body: body, URL: url, Morning: true}, "")
 	}
 }

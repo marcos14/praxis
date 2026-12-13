@@ -262,6 +262,9 @@ func (e *Engine) PrepareRoomDecision(owner, room string, in core.RoomDecisionInp
 		}
 		return old, nil
 	}
+	if in.Kind == "review" {
+		return e.prepareRoomReview(owner, c, a, d, in, requestID, digest)
+	}
 	x, err := e.roomContext(d)
 	if err != nil {
 		return x, err
@@ -409,6 +412,12 @@ func (e *Engine) ConfirmRoomDecision(ctx context.Context, owner, room, id string
 	if !a.Can(x.Permission) {
 		return x, store.ErrRoomForbidden
 	}
+	if x.Kind == "review" && x.ReviewVersion != "" {
+		return e.confirmRoomReview(owner, x, revision, d)
+	}
+	if x.Kind == "review" && x.Status == "prepared" {
+		return x, store.ErrRoomDecisionConflict
+	}
 	// Replays are observable results, never a fresh execution.
 	if x.Status != "prepared" {
 		return x, nil
@@ -531,14 +540,19 @@ func (e *Engine) RoomDecisionCanConfirm(owner string, x core.RoomDecision) (bool
 	if x.Status != "prepared" {
 		return false, "Esta decisão já foi confirmada."
 	}
+	if x.Kind == "review" && x.ReviewVersion == "" {
+		return false, "Esta prévia é anterior ao ciclo de revisão; prepare uma nova solicitação."
+	}
 	if !time.Now().Before(parseStamp(x.ConfirmUntil)) || x.ExpiresAt != "" && !time.Now().Before(parseStamp(x.ExpiresAt)) {
 		return false, "A validade da confirmação terminou; prepare uma nova decisão."
 	}
 	if err = e.Store.RoomDecisionCurrent(x); err != nil {
 		return false, err.Error()
 	}
-	if _, err = e.roomDecisionFacts(x); err != nil {
-		return false, err.Error()
+	if x.ReviewVersion == "" {
+		if _, err = e.roomDecisionFacts(x); err != nil {
+			return false, err.Error()
+		}
 	}
 	if x.Kind == "preexisting" && x.Preexisting != nil && x.Preexisting.Scope == "product" {
 		var d core.Demand

@@ -1913,7 +1913,7 @@ daria a ela (`Offered` do registro e o corte dentro da ferramenta: `listar_autor
 coordenador lê como antes. Protocolo, versões, limites, auditoria e a tabela das ferramentas:
 REFERENCIA.md, "Endpoint MCP".
 
-### 10.10 Salas compartilhadas e decisões (autonomia, fases 3A e 3B)
+### 10.10 Salas compartilhadas e decisões (autonomia, fases 3A a 3C)
 
 A Sala da equipe é uma conversa da demanda ou de um incidente, com participantes explícitos,
 endereço estável e histórico durável. Não é uma cópia da conversa privada com o modelo.
@@ -1937,6 +1937,12 @@ chega às etapas correspondentes. O debate completo não se torna instrução. U
 não muda o pedido original, a configuração congelada, as regras de negócio nem a obrigação
 de evidência independente. Decisão de preexistência continua usando o contrato exato e,
 entre demandas, o alcance autorizado e os mecanismos de Policy/Trust já existentes.
+
+Na fase 3C, pedir revisão de uma decisão confirmada cria um acompanhamento próprio,
+inclusive após retomada, execução, pausa ou encerramento. Reutiliza a escada de responsáveis,
+mas não ocupa a pergunta da parada nem recebe sua resposta. Responder à revisão registra
+um parecer humano; não desfaz efeitos nem autoriza nova operação. Uma nova parada conserva
+sua pergunta, e o fim de um prazo não resolve a discordância automaticamente.
 
 O manual de uso e o contrato efetivamente implementado estão em REFERENCIA.md,
 "Conversa compartilhada da equipe". A validação de cada parte consta em VALIDACAO.md.

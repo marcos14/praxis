@@ -11,6 +11,8 @@ import (
 )
 
 type roomDecisionView struct {
+	CanRequestReview   bool                `json:"can_request_review"`
+	ReviewReason       string              `json:"review_reason,omitempty"`
 	ID                 string              `json:"id"`
 	RoomID             string              `json:"room_id"`
 	Revision           int                 `json:"revision"`
@@ -66,8 +68,10 @@ func (s *Server) roomDecisionDTO(r *http.Request, x core.RoomDecision, audit boo
 	}
 	if !audit {
 		v.CanConfirm, v.Reason = s.Engine.RoomDecisionCanConfirm(chatOwner(r), x)
+		v.CanRequestReview, v.ReviewReason = s.Engine.RoomDecisionCanReview(chatOwner(r), x)
 	} else {
 		v.Reason = "Leitura de auditoria."
+		v.ReviewReason = v.Reason
 	}
 	return v
 }
@@ -90,7 +94,7 @@ func (s *Server) roomDecisionsDTO(r *http.Request, c core.ChatDoc, v *roomView) 
 	if more && len(decisions) > 0 {
 		v.DecisionsNextBefore = decisions[len(decisions)-1].ID
 	}
-	return nil
+	return s.roomReviewsDTO(r, c, v)
 }
 
 func (s *Server) roomDecisionProblem(w http.ResponseWriter, r *http.Request, x core.RoomDecision, err error) {

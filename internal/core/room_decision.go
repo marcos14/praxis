@@ -32,6 +32,7 @@ type RoomDecision struct {
 	Owner          string                    `json:"owner,omitempty"`
 	ReviewOf       string                    `json:"review_of,omitempty"`
 	ReviewSummary  string                    `json:"review_summary,omitempty"`
+	ReviewVersion  string                    `json:"review_version,omitempty"`
 	CreatedBy      string                    `json:"created_by"`
 	CreatedByID    string                    `json:"created_by_id"`
 	CreatedAt      string                    `json:"created_at"`

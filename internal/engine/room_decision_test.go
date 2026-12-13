@@ -314,8 +314,12 @@ func TestRoomDecisionQuestionClarificationAndExplicitReviewAreNotAcceptance(t *t
 		t.Fatal(out, err)
 	}
 	q, ok = e.CurrentQuestion(d)
-	if !ok || q.Ask == nil || !strings.Contains(q.Ask.Text, x.ID) || q.Ask.Reply != "" {
+	if !ok || q.Ask == nil || q.Ask.RepliedByID != "ana" {
 		t.Fatal(q)
+	}
+	var request core.RoomReview
+	if e.Store.Get(core.RoomReviewKind, out.ResultID, &request) != nil || request.ReviewOf != x.ID || request.Ask == nil || request.Ask.Text != in.Text || request.Ask.Reply != "" {
+		t.Fatal(request)
 	}
 	var old core.RoomDecision
 	e.Store.Get(core.RoomDecisionKind, x.ID, &old)

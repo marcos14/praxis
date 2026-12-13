@@ -29,7 +29,7 @@ O andamento abaixo distingue código implementado, validação e pendências ope
 | Fase 2D — reação a fatos novos | Implementada e validada | Fila e admissão atômicas, continuidade e avisos; suíte Linux/Windows, Docker, race e revisão; decisão 68 |
 | Fase 3A — conversas compartilhadas | Implementada e validada | Sala por demanda/incidente, autoria e acesso; suíte Linux/Windows, Docker, race e revisão; decisão 69 |
 | Fase 3B — decisões na conversa | Implementada e validada | Perguntas, confirmações tipadas, orientações com escopo e autoridade atual; bateria completa e navegador registrados em VALIDACAO.md |
-| Fase 3C — revisão após retomada | Aguardando validação da 3B | Pedido de revisão de decisão anterior em demanda já retomada ou pausada, sem desfazer ações implicitamente |
+| Fase 3C — revisão após retomada | Implementada e validada | Ciclo independente, inbox e avisos; suíte Linux/Windows, Docker, race, navegador e revisão; decisão 71 |
 | Fase 4 — autonomia e saída | Aguardando fase 3 | Fatos/simulação, avaliação e testabilidade; validar cada parte antes da seguinte |
 | Frente P — produtos | Dependências externas em levantamento | Nenhum repositório de produto alterado |
 | Fase 5 — Google Chat | Depende do chat interno e configuração externa | Nenhuma integração externa criada |
