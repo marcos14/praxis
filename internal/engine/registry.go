@@ -511,6 +511,5 @@ func (e *Engine) RegistryChanged(old, p core.Product, by, proposalID string) {
 	if len(limits) == 0 && len(resources) == 0 {
 		return
 	}
-	e.enqueueReeval(core.Reevaluation{Event: core.ReevalRegistry, Text: fmt.Sprintf("%s alterou o cadastro do produto %s: %s.", by, p.Name, text), By: by, ProductID: p.ID,
-		Limits: limits, Resources: resources, ProposalID: proposalID})
+	e.Store.AnnotateReevaluation("product", p.ID, by, proposalID)
 }

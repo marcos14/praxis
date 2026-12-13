@@ -36,6 +36,8 @@ func Open(file string) (*Store, error) {
 	s := &Store{DB: db}
 	_, err = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS documents(kind TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(kind,id));
+CREATE INDEX IF NOT EXISTS reevaluation_queue ON documents(json_extract(body,'$.status'),created) WHERE kind='reevaluation';
+CREATE INDEX IF NOT EXISTS coordination_stop ON documents(json_extract(body,'$.demand_id'),json_extract(body,'$.stop_event_id'),json_extract(body,'$.created_at')) WHERE kind='coordination';
 CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY,cipher BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,demand_id TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL,created TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS events_demand ON events(demand_id,id);
@@ -71,6 +73,23 @@ func (s *Store) Close() error { return s.DB.Close() }
 func (s *Store) Put(kind, id string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
+		return err
+	}
+	if factKind(kind) {
+		tx, err := s.DB.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err = documentFact(tx, kind, id, b); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT INTO documents(kind,id,body,created) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body", kind, id, string(b), core.Now()); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err == nil {
+			s.changes.Add(1)
+		}
 		return err
 	}
 	_, err = s.DB.Exec("INSERT INTO documents(kind,id,body,created) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body", kind, id, string(b), core.Now())
@@ -240,6 +259,7 @@ func (s *Store) CreateDemand(d core.Demand, key, hash string) (core.Demand, bool
 	s.changes.Add(1)
 	return d, false, err
 }
+
 // CreateLinked creates a linked demand and saves its demand of origin, which records the link, in
 // one transaction: neither exists without the other.
 func (s *Store) CreateLinked(linked, origin core.Demand) error {

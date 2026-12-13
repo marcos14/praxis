@@ -22,6 +22,9 @@ func (s *Store) SavePreexistingDecision(x core.PreexistingDecision, d *core.Dema
 		if err != nil {
 			return err
 		}
+		if err = documentFact(tx, kind, id, b); err != nil {
+			return err
+		}
 		_, err = tx.Exec("INSERT INTO documents(kind,id,body,created) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body", kind, id, string(b), core.Now())
 		return err
 	}

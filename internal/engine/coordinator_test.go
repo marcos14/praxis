@@ -801,8 +801,13 @@ func TestAcceptRecommendationAsksForTheProof(t *testing.T) {
 	if got.Status != core.PreexistingPending {
 		t.Fatal(got.Status)
 	}
-	// The proof is on its way: accepting again has nothing to prove.
-	if _, err := s.e.AcceptRecommendation(context.Background(), d.ID, c.ID, ana()); !errors.Is(err, ErrNothingToProve) {
+	// This recommendation already started an action. Repeating its acceptance
+	// is refused before a second proof can be queued, including after a restart.
+	if _, err := s.e.AcceptRecommendation(context.Background(), d.ID, c.ID, ana()); !errors.Is(err, ErrStaleRecommendation) {
 		t.Fatal(err)
+	}
+	proofs, err := s.e.Store.Proofs(d.ID, "")
+	if err != nil || len(proofs) != 1 {
+		t.Fatalf("duplicate proof: %+v %v", proofs, err)
 	}
 }

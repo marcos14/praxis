@@ -86,7 +86,7 @@ func (s *Server) newsItems(r *http.Request) ([]newsItem, string) {
 	// for who manages the coordinator; so are the model of the coordinator unavailable and its ceiling of
 	// spend reached (engine/coordmodel.go).
 	// recurring_cause, registry_proposal and reevaluation: a recurring cause opened or ended, a proposal of
-	// a change of the registration, the stops decided again (engine/recurring.go, registry.go,
+	// a change of the registration, the current stops scanned after a new fact (engine/recurring.go, registry.go,
 	// reevaluate.go), for who manages the coordinator (a proposal, also for who edits products).
 	// wait_deadline: a demand of the person will be ended at the deadline of its wait (waitdeadline.go).
 	events, _ := s.Store.EventsOf([]string{"pr_open", core.Closed, "owner_gone", "coordinated", core.NoticeCoordinatorLate, "coordinator_model_down", "coordinator_model_ceiling",
@@ -98,7 +98,7 @@ func (s *Server) newsItems(r *http.Request) ([]newsItem, string) {
 			if !who(r).Can(core.PermCoordinator) {
 				continue
 			}
-			item.Tone, item.What, item.Detail = "human", map[string]string{"recurring_cause": "Causa recorrente", "reevaluation": "Paradas reavaliadas"}[e.Kind], e.Message
+			item.Tone, item.What, item.Detail = "human", map[string]string{"recurring_cause": "Causa recorrente", "reevaluation": "Reavaliação por fato novo"}[e.Kind], e.Message
 		case "registry_proposal":
 			if e.DemandID != "" || !(who(r).Can(core.PermCoordinator) || who(r).Can(core.PermProducts)) {
 				continue

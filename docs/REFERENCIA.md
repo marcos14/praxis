@@ -1588,13 +1588,15 @@ dias), o coordenador não faz a mesma pergunta em outra demanda da causa: a reco
 uma pergunta aberta a uma pessoa sobre esta causa recorrente, na demanda #N, desde …: esta demanda espera a
 mesma resposta") e nada age por ela; uma pessoa continua podendo perguntar o que quiser. A pergunta, em
 "Sua vez" e na página da demanda, diz quantas outras demandas da causa esperam a resposta. A resposta fica
-na causa, vai para toda análise seguinte das demandas dela e reabre a análise de até 5 outras demandas que
-esperam (as paradas mais recentes primeiro); as demais leem a resposta na próxima análise.
+na causa, vai para toda análise seguinte das demandas dela e solicita novas análises das
+outras paradas afetadas. A fila percorre todas em lotes com continuação durável, inclusive
+após reinício; não há corte de cinco demandas por resposta.
 
 Esse compartilhamento só vale quando a parada tem uma causa inequívoca. Resposta antiga
 sobre uma parada inteira não é distribuída automaticamente entre componentes diferentes;
-uma parada ambígua ou truncada mantém sua própria necessidade de decisão. O chat de equipe
-e as decisões exatas entre demandas são entregas posteriores do plano de autonomia.
+uma parada ambígua ou truncada mantém sua própria necessidade de decisão. O texto da resposta
+é contexto para uma análise nova, sem conceder permissão operacional nem dispensa. Decisões
+exatas seguem o registro tipado e o alcance autorizado; o chat de equipe vem na fase seguinte.
 
 **Propostas de ajuste do cadastro.** Tipos conferidos em código: subir o limite de tempo de
 uma verificação (até 4 vezes o atual e até 7200 s), declarar uma base compartilhada
@@ -1634,15 +1636,44 @@ para o modelo, a ferramenta `propor_ajuste_cadastro`.
 
 ### Reavaliação depois de uma mudança
 
-Quando uma autorização é salva, o nível de confiança de um produto muda ou o cadastro de um produto muda,
-as paradas que esperam com uma análise de até 24 horas são decididas de novo, sem chamar o modelo e com as
-mesmas conferências de uma resposta nova (docs/COORDENADOR.md 9.9). Depois de uma mudança de limite, a
-parada que estourou aquele limite recebe uma resposta por regra ("o limite da verificação X subiu de A para
-B em <quando>, por <quem>") que aplica os limites do cadastro, se o nível ou uma autorização permitir, ou
-espera uma pessoa. Aplicar os limites depois de o cadastro subir um limite é um caminho novo para a
-escada da causa. Quando uma conta com o papel Coordenação volta, as paradas sem análise são analisadas na
-hora. A aba Causas recorrentes lista as reavaliações recentes; a linha reavaliada em Recomendações diz
-depois de quê.
+Autorização, confiança, cadastro, recuperação de conta, prova concluída, observação de saúde,
+incidente, decisão exata e resposta compartilhada podem trazer fatos novos. A alteração e o
+pedido de reavaliação são gravados na mesma transação. Mudanças relevantes do contrato da
+plataforma usam uma versão explícita: reiniciar o mesmo controlador não gera outra varredura.
+
+A fila procura as paradas afetadas em lotes de até 32, com cursor durável e sem limite de
+idade da parada. Confere a parada atual, o candidato, decisões já tomadas e o alcance do fato.
+Pausa, movimentação manual ou saída da parada impedem a nova análise. Uma análise criada
+depois do fato já recebe os dados atuais; não é duplicada. Recuperação de conta confere sua
+disponibilidade atual, inclusive quando a pausa venceu com o controlador desligado.
+
+Diagnóstico anterior fica **Obsoleto** e uma nova análise entra na fila. Invalidação,
+registro da nova análise e avanço do cursor são atômicos: reinício não perde os excedentes
+do lote nem duplica uma análise já registrada. A falta de conta ou o teto do coordenador
+mantém a nova análise aguardando; não torna a recomendação antiga válida novamente.
+Aviso da parada ainda retido acompanha a nova análise com o prazo original; aviso já
+enviado não é repetido pela troca de análise.
+
+Antes de executar uma recomendação, inclusive quando uma pessoa a aceita, o controlador
+registra sua admissão em uma transação. Fato novo já gravado impede a recomendação antiga
+mesmo que o tick ainda não a tenha marcado como obsoleta. Uma vez admitida, a ação já foi
+iniciada: fatos posteriores são tratados sem duplicá-la. Se houver reinício nesse intervalo,
+ela não é repetida automaticamente; resultado desconhecido exige conferência.
+
+A nova análise reconstrói os fatos. Quando houver regra determinística aplicável, usa-a;
+caso contrário, segue o processamento normal do coordenador. Uma mudança de limite pode
+produzir recomendação de aplicar os limites atuais; decisão exata exige prova e alcance
+vigentes. A regra de limite exige o aumento registrado no próprio fato, a geração mais
+recente da fonte e contexto ainda vigente. Alterar rota ou ambiente não torna uma diferença
+antiga de limites uma nova justificativa. Toda ação continua sujeita ao modo, Policy/Trust, escada, permissões, orçamento
+e conferência do estado imediatamente antes de agir. Um fato novo não aprova testes,
+não aplica cadastro e não concede permissão por si só. Com o coordenador desligado ou em
+dreno, a fila aguarda; no modo de observação ela analisa sem agir autonomamente.
+
+A aba Causas recorrentes mostra os 20 fatos mais recentes, total e indicação de corte,
+quantas paradas foram examinadas e quantas análises foram abertas. Cada fato mostra até
+64 resultados, mantendo os totais e a continuação. Recomendações liga a análise nova ao
+fato de origem; histórico antigo permanece identificado como tal.
 
 ### Prazo de espera por uma pessoa
 

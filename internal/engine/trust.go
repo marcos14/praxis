@@ -328,6 +328,9 @@ func (e *Engine) authorizeFull(a Action, actor Actor) (core.CoordinationDoc, cor
 	if level != core.TrustFull || actor.Trust == nil || p.Trust.SetAt != actor.Trust.SetAt || p.Trust.SetAt != c.Autonomy.TrustAt {
 		return no("o nível de confiança do produto mudou desde o diagnóstico")
 	}
+	if _, err := e.recommendationFactBoundary(c, d); err != nil {
+		return no("há fatos novos ou uma ação já iniciada desde o diagnóstico")
+	}
 	rec := c.Answer.Recommendation.Action
 	if rec.Action != a.Kind || rec.N != a.N || rec.Strategy != a.Strategy || rec.Text != a.Text || strings.Join(rec.Choices, ",") != strings.Join(a.Choices, ",") {
 		return no("a ação não é a recomendada")

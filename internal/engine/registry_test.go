@@ -306,9 +306,8 @@ func TestRegistryProposalOfTheCoordinator(t *testing.T) {
 	}
 }
 
-// An authorization saved after the analysis: the stop that waits is decided again with the checks of
-// a fresh answer and acts, with no request to a model or an agent. Not an analysis older than 24 hours,
-// nor a stop a person already decided.
+// New permission requests a fresh diagnosis, including an old stop. A person
+// who already decided it keeps control; the previous response never executes.
 func TestAuthorizationAfterTheAnalysisActs(t *testing.T) {
 	policy := core.Policy{Situation: core.SitStageTimeout, Action: core.ActApplyLimits, Mode: core.PolicyAlways, Conditions: core.PolicyConditions{OnlyIfLimitBelowProduct: true}}
 	setup := func(t *testing.T) coordSetup {
@@ -326,24 +325,22 @@ func TestAuthorizationAfterTheAnalysisActs(t *testing.T) {
 		}
 		tick(s.e)
 		d := load(t, s.e, s.d.ID)
-		if d.Status != "queued" || d.Product.StageTimeoutMinutes != 120 || s.run.calls() != 1 {
+		if d.Status != "queued" || d.Product.StageTimeoutMinutes != 120 || s.run.calls() != 2 {
 			t.Fatalf("%s %d", d.Status, s.run.calls())
 		}
 		if got := eventsOf(t, s.e, d.ID, "coordinated"); len(got) != 1 || !strings.Contains(got[0].Message, "Ana") {
 			t.Fatalf("%+v", got)
 		}
-		if got := eventsOf(t, s.e, d.ID, "coordination_reevaluated"); len(got) != 1 || !strings.Contains(got[0].Message, "com as mesmas conferências de uma resposta nova") {
-			t.Fatalf("%+v", got)
-		}
 		r := reevals(t, s.e)[0]
-		if r.Event != core.ReevalPolicy || r.Status != core.ReevalDone || len(r.Results) != 1 || !r.Results[0].Acted {
+		if r.Event != core.ReevalPolicy || r.Status != core.ReevalDone || len(r.Results) != 1 || r.Opened != 1 {
 			t.Fatalf("%+v", r)
 		}
 		if c := coordinations(t, s.e, d.ID)[0]; c.Autonomy == nil || c.Autonomy.Reevaluation != r.ID || c.Autonomy.Status != core.AutonomyActed {
 			t.Fatalf("%+v", c.Autonomy)
 		}
-		if !strings.Contains(allEvents(t, s.e), "1 com ação do coordenador") {
-			t.Fatal(allEvents(t, s.e))
+		old := coordinations(t, s.e, d.ID)[1]
+		if old.InvalidatedBy != r.ID || old.Status != core.CoordSuperseded {
+			t.Fatalf("old answer survived: %+v", old)
 		}
 	})
 	t.Run("older than 24 hours", func(t *testing.T) {
@@ -354,10 +351,10 @@ func TestAuthorizationAfterTheAnalysisActs(t *testing.T) {
 		p.Scope.ProductIDs = []string{s.d.ProductID}
 		s.e.SavePolicy(p, "Ana", "ana", "coordination")
 		tick(s.e)
-		if d := load(t, s.e, s.d.ID); d.Status != "failed" || len(eventsOf(t, s.e, d.ID, "coordinated")) != 0 {
+		if d := load(t, s.e, s.d.ID); d.Status != "queued" || s.run.calls() != 2 {
 			t.Fatal(d.Status)
 		}
-		if r := reevals(t, s.e)[0]; r.Status != core.ReevalDone || len(r.Results) != 1 || r.Results[0].Acted || !strings.Contains(r.Results[0].Text, "mais de 24 h") {
+		if r := reevals(t, s.e)[0]; r.Status != core.ReevalDone || len(r.Results) != 1 || r.Opened != 1 {
 			t.Fatalf("%+v", r)
 		}
 	})
@@ -397,7 +394,7 @@ func TestTrustRaisedAfterTheAnalysisActs(t *testing.T) {
 		t.Fatal(d.Status)
 	}
 	list := reevals(t, s.e)
-	if len(list) != 2 || list[1].Status != core.ReevalDone || len(list[1].Results) != 0 || list[0].Status != core.ReevalDone || len(list[0].Results) != 1 || list[0].Results[0].Acted {
+	if len(list) != 2 || list[1].Status != core.ReevalDone || list[1].Opened != 1 || list[0].Status != core.ReevalDone || list[0].Opened != 0 || s.run.calls() != 2 {
 		t.Fatalf("%+v", list)
 	}
 	// The normal path: a decision taken under a full trust that is not the one in force is refused.
@@ -415,7 +412,7 @@ func TestTrustRaisedAfterTheAnalysisActs(t *testing.T) {
 	// The derived event of the raise decides again at the level in force and acts.
 	tick(s.e)
 	d := load(t, s.e, s.d.ID)
-	if d.Status != "queued" || s.run.calls() != 1 {
+	if d.Status != "queued" || s.run.calls() != 3 {
 		t.Fatalf("%s %d", d.Status, s.run.calls())
 	}
 	if c = coordinations(t, s.e, s.d.ID)[0]; c.Autonomy == nil || c.Autonomy.Status != core.AutonomyActed || c.Autonomy.TrustAt != p.Trust.SetAt || c.Autonomy.Reevaluation == "" {

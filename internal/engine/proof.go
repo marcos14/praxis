@@ -321,22 +321,9 @@ func proofRun(ctx context.Context, attempt int, name string, it core.Preexisting
 // authorization allowed: the caller runs it (actByPolicy) once the engine lock is released. Under mu.
 func (e *Engine) endProof(doc core.ProofDoc, runs map[int][]core.ProofRun, reason string) (act string) {
 	doc.Status, doc.FinishedAt = core.ProofDone, core.Now()
-	if err := e.Store.Put(core.ProofKind, doc.ID, doc); err != nil {
-		slog.Error("persistência de prova", "id", doc.ID, "erro", err)
-	}
 	var d core.Demand
 	if e.Store.Get("demand", doc.DemandID, &d) != nil || d.Preexisting == nil {
 		return ""
-	}
-	{
-		var observed core.Run
-		if e.Store.Get("run", doc.ID, &observed) == nil {
-			observationDemand := d
-			if doc.Product != nil {
-				observationDemand.Product = *doc.Product
-			}
-			e.observeIncidentRun(observationDemand, observed)
-		}
 	}
 	parts := []string{}
 	for _, i := range doc.Items {
@@ -357,34 +344,24 @@ func (e *Engine) endProof(doc core.ProofDoc, runs map[int][]core.ProofRun, reaso
 		parts = append(parts, "“"+firstWords(it.Problem)+"”: "+core.ProofText(p))
 	}
 	d.UpdatedAt = core.Now()
-	if err := e.Store.Put("demand", d.ID, d); err != nil {
+	if err := e.Store.SaveProofResult(doc, d); err != nil {
 		slog.Error("persistência de demanda", "id", d.ID, "erro", err)
 		return ""
+	}
+	{
+		var observed core.Run
+		if e.Store.Get("run", doc.ID, &observed) == nil {
+			observationDemand := d
+			if doc.Product != nil {
+				observationDemand.Product = *doc.Product
+			}
+			e.observeIncidentRun(observationDemand, observed)
+		}
 	}
 	if len(parts) == 0 {
 		return ""
 	}
 	e.Store.Event(d.ID, "proof", "Prova no commit de destino. "+strings.Join(parts, " "))
-	if (reason == "" || len(runs) > 0) && core.Stopped(d) && e.currentStop(d.ID) == doc.StopEventID && LoadSettings(e.Store, core.DefaultSettings).Shadow() {
-		kind := d.Status
-		if list, err := e.Store.Coordinations(d.ID); err == nil {
-			for _, c := range list {
-				if c.StopEventID == doc.StopEventID {
-					kind = c.StopKind
-					break
-				}
-			}
-		}
-		if id, acts, ok := e.ruleAnswer(d, kind, doc.StopEventID); ok {
-			if acts {
-				return id
-			}
-			return ""
-		}
-		// The coordinator reads the proof: a new diagnosis of the same stop, with no notice (the
-		// person was already told of the stop).
-		e.coordinate(d, kind, "", "", doc.StopEventID)
-	}
 	return ""
 }
 

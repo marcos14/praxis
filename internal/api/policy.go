@@ -376,6 +376,14 @@ func (s *Server) policyFormFor(w http.ResponseWriter, r *http.Request) {
 		problem(w, 403, errPolicyForbidden)
 		return
 	}
+	if c.InvalidatedBy != "" {
+		problem(w, 409, errors.New("diagnóstico obsoleto por um fato novo; aguarde a nova análise da parada"))
+		return
+	}
+	if c.ActionClaim != "" {
+		problem(w, 409, errors.New(actionClaimNote(c)))
+		return
+	}
 	draft := core.DraftPolicy(c.Situation, c.Answer.Recommendation.Action, d)
 	// After "Rejeitar e sugerir outra ação" (decision 52) the rule is about the action the person
 	// named in place of the recommended one (action), and does not act by itself unless the person

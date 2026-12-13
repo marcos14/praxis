@@ -32,6 +32,9 @@ func (s *Store) PutWithSecrets(kind, id string, doc any, sealed map[string][]byt
 		return err
 	}
 	defer tx.Rollback()
+	if err = documentFact(tx, kind, id, b); err != nil {
+		return err
+	}
 	for _, key := range keys {
 		if _, err = tx.Exec("INSERT INTO secrets(id,cipher) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET cipher=excluded.cipher", key, sealed[key]); err != nil {
 			return err

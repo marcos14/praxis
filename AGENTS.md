@@ -2452,3 +2452,42 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       runs/baselines, índices e memoização por consulta; usos não carregam casos completos.
     Validações, cenários e limites desta parte constam em docs/VALIDACAO.md. A autorização
     de implementação não ativou políticas nem alterou demandas de produção.
+68. 2026-12-13: fase 2D, fatos novos reabrem análise sem reaplicar resposta antiga.
+    - A fila reevaluation recebe fato na mesma transação que altera sua fonte: cadastro
+      e cofre, autorização, conta disponível, prova concluída, saúde, recuperação de
+      incidente, decisão exata e resposta a pergunta compartilhada. Projeções semânticas
+      excluem logs, segredos e contadores incidentais; salvar diagnóstico não cria loop.
+      Cada alteração tem ID próprio, mesmo na sequência A → B → A. Contrato de plataforma
+      explícito só gera fato ao mudar de versão, nunca a cada reinício.
+    - Varredura por ordem de inserção, até 32 cards por tick, com cursor/barreiras duráveis
+      e sem idade máxima da parada. Invalidação, nova coordenação e cursor são atômicos.
+      Parada/candidato/decisão humana atuais são conferidos; pausa e movimento manual
+      permanecem soberanos. Conta com cooldown só fixa a abrangência quando o prazo vence,
+      incluindo paradas abertas durante a pausa e retomada após controlador desligado.
+    - Coordenação antiga fica superseded/InvalidatedBy e perde a recomendação acionável.
+      Aviso ainda retido passa atomicamente à nova, com prazo original; aviso já enviado
+      não é repetido. A nova reconstrói os dados; regra determinística quando cabível,
+      modelo no fluxo normal caso contrário. Modo off e dreno mantêm fila aguardando;
+      shadow não age. Falta de conta
+      ou teto não descarta cards nem revive resposta antiga. Tetos de análise são cobrados
+      na admissão, separados da criação da espera durável.
+      Regra de aumento exige delta do próprio fato, geração material mais recente da
+      fonte e projeção semântica ainda vigente. Alterar dono/rota/ambiente não transforma
+      uma diferença antiga de limites em justificativa nova; legado sem versão pede
+      análise normal. Evidência separa a edição do cadastro do efeito no snapshot.
+    - Resposta compartilhada continua exigindo causa inequívoca e é contexto, nunca poder
+      de decisão. Todos os cards afetados passam pela fila, sem o corte antigo de cinco.
+      Fonte/prova/saúde não concede dispensa, aprovação nem alteração do cadastro.
+    - Recomendação tem admissão durável de execução, também no aceite humano. Uma
+      transação confere os fatos posteriores, coordenação/parada/candidato e ausência de
+      admissão anterior. Fato gravado antes impede resposta velha mesmo antes do tick;
+      fato posterior concorre com ação já iniciada. A admissão não segura travas globais
+      durante Git/HTTP. Reinício não repete uma ação admitida de resultado desconhecido.
+      Ações humanas diretas conservam suas permissões e não dependem de recomendação.
+    - Painel distingue histórico obsoleto e nova análise, sem recuar a uma resposta ainda
+      mais antiga da mesma parada. Consulta recente mostra 20 fatos e até 64 resultados
+      por fato, com totais e cortes; metadados internos não são expostos no DTO.
+    Validado: suíte completa Linux/vet/build, Windows/API/core/web/build, Docker completo,
+    race, Node/Compose e revisão independente. docs/VALIDACAO.md registra as regressões
+    corrigidas e o teardown da VM simulada, sem mudanças do executor de produção.
+    A implementação não modifica políticas ou cards de produção.

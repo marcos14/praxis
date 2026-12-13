@@ -621,6 +621,7 @@ func TestProofAtTheTargetCommit(t *testing.T) {
 				t.Fatalf("%+v %v", d.Preexisting, err)
 			}
 			before := len(coordinations(t, s.e, d.ID))
+			previous, _ := s.e.CurrentCoordination(d)
 			s.e.mu.Lock()
 			s.e.proofTick(context.Background())
 			s.e.mu.Unlock()
@@ -636,7 +637,18 @@ func TestProofAtTheTargetCommit(t *testing.T) {
 			if events := allEvents(t, s.e); !strings.Contains(events, "proof_requested Ana pediu a prova no commit de destino") || !strings.Contains(events, "proof Prova no commit de destino.") {
 				t.Fatal(events)
 			}
-			// The coordinator reads the proof: a new diagnosis of the same stop.
+			// The completed proof is a durable fact: consuming it schedules exactly
+			// one fresh analysis of the same stop, without deciding the problem.
+			factTick(s.e)
+			fresh, ok := s.e.CurrentCoordination(got)
+			if !ok || fresh.ID == previous.ID || fresh.StopEventID != previous.StopEventID || fresh.Status != core.CoordQueued || fresh.Reevaluation == "" {
+				t.Fatalf("proof did not renew its own stop: previous=%+v fresh=%+v", previous, fresh)
+			}
+			got = load(t, s.e, d.ID)
+			if got.Status != core.PreexistingPending || got.Preexisting.Items[0].Decision != "" {
+				t.Fatalf("the fact decided: %+v", got)
+			}
+			factTick(s.e)
 			if after := len(coordinations(t, s.e, d.ID)); after != before+1 {
 				t.Fatalf("%d %d", before, after)
 			}

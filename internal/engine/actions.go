@@ -164,6 +164,21 @@ func (e *Engine) Execute(ctx context.Context, a Action, actor Actor) (core.Deman
 	var d core.Demand
 	err = e.Decide(a.Demand, actor, decision, func() error {
 		if actor.Kind != ActorCoordinator {
+			if actor.Coordination != "" {
+				c, err := e.readyRecommendation(a.Demand, actor.Coordination)
+				if err != nil {
+					return err
+				}
+				var current core.Demand
+				if err = e.Store.Get("demand", a.Demand, &current); err != nil {
+					return err
+				}
+				finish, err := e.claimRecommendation(c, current)
+				if err != nil {
+					return err
+				}
+				defer finish()
+			}
 			return e.run(ctx, a, actor, &d)
 		}
 		// The authorization is checked and the action taken under policyMu: a revocation waits for
@@ -176,6 +191,15 @@ func (e *Engine) Execute(ctx context.Context, a Action, actor Actor) (core.Deman
 			if err != nil {
 				return err
 			}
+			var current core.Demand
+			if err = e.Store.Get("demand", a.Demand, &current); err != nil {
+				return err
+			}
+			finish, err := e.claimRecommendation(c, current)
+			if err != nil {
+				return err
+			}
+			defer finish()
 			if err = e.run(ctx, a, actor, &d); err == nil {
 				e.actedFull(c, p, counters, a)
 			}
@@ -185,6 +209,15 @@ func (e *Engine) Execute(ctx context.Context, a Action, actor Actor) (core.Deman
 		if err != nil {
 			return err
 		}
+		var current core.Demand
+		if err = e.Store.Get("demand", a.Demand, &current); err != nil {
+			return err
+		}
+		finish, err := e.claimRecommendation(c, current)
+		if err != nil {
+			return err
+		}
+		defer finish()
 		if err = e.run(ctx, a, actor, &d); err == nil {
 			e.actedByPolicy(c, p, a)
 		}
@@ -337,6 +370,12 @@ func (e *Engine) readyRecommendation(id, coordID string) (core.CoordinationDoc, 
 	if coordID != "" && coordID != c.ID {
 		return c, ErrStaleRecommendation
 	}
+	if _, err := e.recommendationFactBoundary(c, d); err != nil {
+		if errors.Is(err, errFactOverflow) {
+			return c, err
+		}
+		return c, ErrStaleRecommendation
+	}
 	return c, nil
 }
 
@@ -368,6 +407,7 @@ func (e *Engine) takeRecommendation(ctx context.Context, id, coordID string, act
 	if risk := core.RiskOf(rec.Action); risk != core.RiskSafe && !(judgment && risk == core.RiskJudgment) {
 		return core.Demand{}, ErrNotSafe
 	}
+	actor.Coordination = c.ID
 	return e.Execute(ctx, Action{Kind: rec.Action, Demand: id, N: rec.N, Text: rec.Text, Choices: rec.Choices, Strategy: rec.Strategy}, actor)
 }
 

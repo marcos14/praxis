@@ -101,22 +101,27 @@ type reevalResultView struct {
 }
 
 type reevalView struct {
-	ID          string             `json:"id"`
-	Event       string             `json:"event"`
-	Text        string             `json:"text"`
-	Status      string             `json:"status"`
-	StatusLabel string             `json:"status_label"`
-	CreatedAt   string             `json:"created_at"`
-	FinishedAt  string             `json:"finished_at,omitempty"`
-	Error       string             `json:"error,omitempty"`
-	Results     []reevalResultView `json:"results"`
+	ID               string             `json:"id"`
+	Event            string             `json:"event"`
+	Text             string             `json:"text"`
+	Status           string             `json:"status"`
+	StatusLabel      string             `json:"status_label"`
+	CreatedAt        string             `json:"created_at"`
+	FinishedAt       string             `json:"finished_at,omitempty"`
+	Error            string             `json:"error,omitempty"`
+	Processed        int                `json:"processed"`
+	Opened           int                `json:"opened"`
+	ResultsTotal     int                `json:"results_total"`
+	ResultsTruncated bool               `json:"results_truncated"`
+	Legacy           bool               `json:"legacy,omitempty"`
+	Results          []reevalResultView `json:"results"`
 }
 
 var originNames = map[string]string{core.ProposedByRule: "O controlador, por regra, sem modelo", core.ProposedByModel: "O coordenador (modelo)", core.ProposedByAgent: "O coordenador (conta de agente)"}
 
 var proposalStatusNames = map[string]string{core.ProposalPending: "Aguardando uma pessoa", core.ProposalApplied: "Aplicada", core.ProposalDismissed: "Descartada"}
 
-var reevalStatusNames = map[string]string{core.ReevalQueued: "Na fila", core.ReevalRunning: "Em andamento", core.ReevalDone: "Feita", core.ReevalFailed: "Falhou"}
+var reevalStatusNames = map[string]string{core.ReevalQueued: "Varredura na fila", core.ReevalRunning: "Varredura em andamento", core.ReevalDone: "Varredura concluída", core.ReevalFailed: "Varredura falhou"}
 
 // reevalViewMax bounds the derived events the Coordenador page lists.
 const reevalViewMax = 20
@@ -230,16 +235,21 @@ func (s *Server) recurringViewOf(r *http.Request, it core.RecurringCause, names 
 }
 
 // reevaluationViews are the latest derived events, the most recent first.
-func (s *Server) reevaluationViews() []reevalView {
+func (s *Server) reevaluationViews() ([]reevalView, int, error) {
+	list, total, err := s.Store.ReevaluationsRecent(reevalViewMax)
+	if err != nil {
+		return nil, 0, err
+	}
 	out := []reevalView{}
 	demands := map[string]core.Demand{}
-	for _, re := range s.Engine.Reevaluations("") {
-		if len(out) == reevalViewMax {
-			break
-		}
+	for _, re := range list {
 		v := reevalView{ID: re.ID, Event: core.ReevalEventNames[re.Event], Text: re.Text, Status: re.Status, StatusLabel: reevalStatusNames[re.Status], CreatedAt: re.CreatedAt,
-			FinishedAt: re.FinishedAt, Error: re.Error, Results: []reevalResultView{}}
-		for _, x := range re.Results {
+			FinishedAt: re.FinishedAt, Error: re.Error, Processed: re.Processed, Opened: re.Opened, ResultsTotal: max(re.Opened, len(re.Results)),
+			ResultsTruncated: re.ResultsTruncated || len(re.Results) > store.ReevaluationResults, Legacy: re.Opened == 0 && len(re.Results) > 0, Results: []reevalResultView{}}
+		for i, x := range re.Results {
+			if i == store.ReevaluationResults {
+				break
+			}
 			d, ok := demands[x.DemandID]
 			if !ok {
 				s.Store.Get("demand", x.DemandID, &d)
@@ -249,7 +259,7 @@ func (s *Server) reevaluationViews() []reevalView {
 		}
 		out = append(out, v)
 	}
-	return out
+	return out, total, nil
 }
 
 // listProposals: GET /registry/proposals, the proposals of every product (the pending ones and the ones

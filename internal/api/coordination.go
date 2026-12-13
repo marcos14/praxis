@@ -55,6 +55,9 @@ type coordinationView struct {
 	Mark         *coordinationMark `json:"mark,omitempty"`
 	Alternatives []coordinationAlt `json:"alternatives,omitempty"`
 	Outcome      string            `json:"outcome,omitempty"`
+	// ActionNote records that this recommendation has already started an action.
+	// It exposes no claim identifier and never implies success without an outcome.
+	ActionNote string `json:"action_note,omitempty"`
 	// Phase 2 (policy.go). Authorizable: the recommendation may become an authorization ("Sempre
 	// nesta situação", for who may save one: the page says it in authorize). Autonomy says what the
 	// coordinator did, or will do, by itself, or why it did not.
@@ -75,6 +78,8 @@ type coordinationView struct {
 	// Rule says the stop was answered by rule, without a model and without an account
 	// ("Respondida por regra, sem modelo: prova confirmada"); empty when an agent answered.
 	Rule string `json:"rule,omitempty"`
+	// Reevaluated identifies the fact that opened this fresh analysis.
+	Reevaluated string `json:"reevaluated,omitempty"`
 	// Answered says the model analysed it, in one short clause ("Analisado pelo modelo z-ai/glm-5.3 em
 	// 4 s"); empty when an agent or a rule answered.
 	Answered string `json:"answered,omitempty"`
@@ -182,11 +187,32 @@ func (s *Server) coordinationOf(d core.Demand) *coordinationView {
 }
 
 func (s *Server) coordinationView(c core.CoordinationDoc, d core.Demand) coordinationView {
-	v := coordinationView{ID: c.ID, CreatedAt: c.CreatedAt, Risk: core.RiskHuman, Doc: c}
+	v := coordinationView{ID: c.ID, CreatedAt: c.CreatedAt, Risk: core.RiskHuman, Doc: c, ActionNote: actionClaimNote(c)}
+	if c.InvalidatedBy != "" {
+		v.State, v.Title = "superseded", "Diagnóstico obsoleto"
+		v.Note = "Um fato novo invalidou esta análise. Ela permanece no histórico e não pode ser aplicada."
+		if fact := s.reevaluationText(c.InvalidatedBy); fact != "" {
+			v.Note += " Fato novo: " + fact + "."
+		}
+		return v
+	}
+	if fact := s.reevaluationText(c.Reevaluation); fact != "" {
+		v.Reevaluated = "Nova análise depois de: " + fact + "."
+	}
 	switch c.Status {
 	case core.CoordQueued, core.CoordRunning:
 		v.State, v.Title = "preparing", "Diagnóstico em preparo"
 		v.Note = "O coordenador está lendo a demanda. O motivo da parada já está abaixo e as opções funcionam sem esperar por ele."
+		if c.Reevaluation != "" {
+			v.Title = "Nova análise da parada"
+			v.Note = "Um fato novo iniciou outra análise dos dados atuais. Ela aguarda os limites e a capacidade do coordenador; as opções abaixo continuam disponíveis."
+			if c.Status == core.CoordRunning {
+				v.Note = "O coordenador está analisando novamente a parada com os fatos atuais. As opções abaixo continuam disponíveis."
+			}
+			if fact := s.reevaluationText(c.Reevaluation); fact != "" {
+				v.Note += " Fato novo: " + fact + "."
+			}
+		}
 		if n := len(c.Failures); n > 0 && c.Status == core.CoordQueued {
 			// A run failed: the next one waits its turn (engine/coordinator.go).
 			last := strings.TrimSuffix(c.Failures[n-1].Reason, ".")
@@ -321,12 +347,39 @@ func (s *Server) coordinationView(c core.CoordinationDoc, d core.Demand) coordin
 			v.Outcome = fmt.Sprintf("%s não aplicou: “%s”.", o.DecidedBy, o.Reason)
 		case o.Declined:
 			v.Outcome = o.DecidedBy + " não aplicou a recomendação."
+		case c.ActionClaim != "":
+			by := o.DecidedBy
+			if o.ByCoordinator() {
+				by = "O coordenador"
+			}
+			if what := decidedNames[o.Action.Action]; what != "" {
+				v.Outcome = strings.TrimSpace(by+" "+what) + "."
+			}
 		}
 		if o.Never != "" {
 			v.Outcome += " E pediu para o coordenador nunca recomendar isto nesta situação."
 		}
 	}
+	if c.ActionClaim != "" {
+		v.Authorizable, v.Permission, v.Mark, v.Effect = false, "", nil, ""
+		// A failed or interrupted autonomous attempt is not an invitation to apply
+		// the same recommendation again from the screen.
+		v.Autonomy, v.AutonomyTone = "", ""
+	}
 	return v
+}
+
+func actionClaimNote(c core.CoordinationDoc) string {
+	if c.ActionClaim == "" {
+		return ""
+	}
+	if c.Outcome != nil {
+		return "A ação desta recomendação já foi iniciada. Confira o resultado registrado."
+	}
+	if c.ActionFinishedAt == "" {
+		return "Ação iniciada. Aguarde o resultado; esta recomendação não pode ser aplicada de novo."
+	}
+	return "A ação desta recomendação já foi iniciada, sem resultado de decisão registrado. Confira o resultado ou solicite uma nova análise."
 }
 
 // authorizedBy is who saved the authorization id ("" when it is gone).
@@ -517,8 +570,7 @@ type coordinatorRecent struct {
 	// with it: decided, declined, replaced or over). StateLabel is it in words.
 	State      string `json:"state"`
 	StateLabel string `json:"state_label"`
-	// Reevaluated says the recommendation was decided again by a derived event (engine/reevaluate.go):
-	// an authorization, the level of trust or the registration changed after it.
+	// Reevaluated identifies the new fact that opened this analysis or invalidated it.
 	Reevaluated string `json:"reevaluated,omitempty"`
 }
 
@@ -685,14 +737,14 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 	issues := map[string]*coordinatorIssue{}
 	since := time.Now().AddDate(0, 0, -issueDays).UTC().Format(time.RFC3339Nano)
 	for _, c := range list {
-		if c.Status == core.CoordSuperseded && c.RunID == "" {
+		if c.Status == core.CoordSuperseded && c.RunID == "" && c.InvalidatedBy == "" {
 			continue
 		}
 		d := demand(c.DemandID)
 		if len(recent) < coordinatorRecentMax {
 			row := s.recentRow(c, d)
 			row.Menu = s.recentMenuOf(c, d, current, rights)
-			if c.Outcome == nil && c.Status == core.CoordDone && current(d) == c.ID {
+			if c.Outcome == nil && c.ActionClaim == "" && c.Status == core.CoordDone && current(d) == c.ID {
 				// A proof asked for does not decide the stop, but the row says it is on its way.
 				if asked := proofAsked(d); asked != "" {
 					row.Decided = asked
@@ -803,7 +855,13 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 	out["recent"], out["agreement"], out["platform"] = recent, agreement, platform
 	// The recurring causes counted by the controller, the proposals of a change of the registration and
 	// the derived events (registry.go): they take the place of the causes grouped by the text.
-	out["recurring"], out["proposals"], out["reevaluations"] = s.recurringViews(r, ""), s.proposalViews(r, ""), s.reevaluationViews()
+	reevaluations, reevaluationsTotal, err := s.reevaluationViews()
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	out["recurring"], out["proposals"], out["reevaluations"] = s.recurringViews(r, ""), s.proposalViews(r, ""), reevaluations
+	out["reevaluations_total"], out["reevaluations_truncated"] = reevaluationsTotal, reevaluationsTotal > len(reevaluations)
 	out["response"] = s.responseTimes()
 	// How the coordinator is doing now: who answers, the stops that wait and why, the accounts with the
 	// role and the alert (engine/health.go).
@@ -818,11 +876,20 @@ func (s *Server) recentRow(c core.CoordinationDoc, d core.Demand) coordinatorRec
 	if row.Title == "" {
 		row.Title = "Demanda removida"
 	}
-	if c.Autonomy != nil && c.Autonomy.Reevaluation != "" {
-		var re core.Reevaluation
-		if s.Store.Get(core.ReevaluationKind, c.Autonomy.Reevaluation, &re) == nil {
-			row.Reevaluated = "Reavaliada depois de: " + strings.TrimSuffix(re.Text, ".")
+	if fact := s.reevaluationText(c.Reevaluation); fact != "" {
+		row.Reevaluated = "Nova análise depois de: " + fact
+	} else if c.Autonomy != nil && c.Autonomy.Reevaluation != "" {
+		if fact := s.reevaluationText(c.Autonomy.Reevaluation); fact != "" {
+			row.Reevaluated = "Reavaliação registrada no histórico: " + fact
 		}
+	}
+	if c.InvalidatedBy != "" {
+		row.Recommendation = "Diagnóstico obsoleto"
+		row.Decided = "Invalidado por um fato novo; a resposta anterior não pode ser aplicada"
+		if fact := s.reevaluationText(c.InvalidatedBy); fact != "" {
+			row.Reevaluated = "Invalidada depois de: " + fact
+		}
+		return row
 	}
 	switch c.Status {
 	case core.CoordQueued, core.CoordRunning:
@@ -870,10 +937,23 @@ func (s *Server) recentRow(c core.CoordinationDoc, d core.Demand) coordinatorRec
 		default:
 			row.Decided = o.DecidedBy + " " + what
 		}
+	} else if c.ActionClaim != "" {
+		row.Decided = actionClaimNote(c)
 	} else if c.Status == core.CoordDone && !core.Stopped(d) {
 		row.Decided = "A parada terminou sem passar pela decisão"
 	}
 	return row
+}
+
+func (s *Server) reevaluationText(id string) string {
+	if id == "" {
+		return ""
+	}
+	var re core.Reevaluation
+	if s.Store.Get(core.ReevaluationKind, id, &re) != nil {
+		return ""
+	}
+	return strings.TrimSuffix(re.Text, ".")
 }
 
 // proofAsked says, for a demand at the stop of a preexisting problem, the proof in the target commit
@@ -909,6 +989,8 @@ func proofOpen(d core.Demand) bool {
 func rowState(row *coordinatorRecent, c core.CoordinationDoc, d core.Demand, cur core.CoordinationDoc) {
 	set := func(state, label string) { row.State, row.StateLabel = state, label }
 	switch {
+	case c.InvalidatedBy != "":
+		set("handled", "Obsoleta")
 	case c.Status == core.CoordQueued || c.Status == core.CoordRunning:
 		set("progress", "Em análise")
 	case c.Status != core.CoordDone:
@@ -919,6 +1001,10 @@ func rowState(row *coordinatorRecent, c core.CoordinationDoc, d core.Demand, cur
 		set("handled", "Recusada")
 	case c.Outcome != nil:
 		set("handled", "Decidida")
+	case c.ActionClaim != "" && c.ActionFinishedAt == "":
+		set("progress", "Ação iniciada")
+	case c.ActionClaim != "":
+		set("handled", "Ação já iniciada")
 	case !core.Stopped(d):
 		set("handled", "Encerrada")
 	case cur.ID != c.ID:
@@ -941,7 +1027,7 @@ func rowState(row *coordinatorRecent, c core.CoordinationDoc, d core.Demand, cur
 // and that the coordinator is not taking by itself. With the coordinator off there is none.
 func (s *Server) recentMenuOf(c core.CoordinationDoc, d core.Demand, current func(core.Demand) string, rights policyRights) *recentMenu {
 	a := c.Answer
-	if c.Status != core.CoordDone || a == nil || c.Outcome != nil || c.Suppressed != "" || c.Situation.HumanOnly() || !s.coordinatorOn() {
+	if c.InvalidatedBy != "" || c.ActionClaim != "" || c.Status != core.CoordDone || a == nil || c.Outcome != nil || c.Suppressed != "" || c.Situation.HumanOnly() || !s.coordinatorOn() {
 		return nil
 	}
 	rec := a.Recommendation.Action
@@ -1193,10 +1279,10 @@ func lowerFirst(s string) string {
 }
 
 // boardCoordinations are the coordinations the board needs: none with the coordinator off; the
-// ready ones by demand, newest first, otherwise.
+// latest ones by demand and stop, whatever their status, otherwise.
 type boardCoordination struct {
-	s     *Server
-	ready map[string][]core.CoordinationDoc
+	s      *Server
+	latest map[string][]core.CoordinationDoc
 }
 
 func (s *Server) boardCoordinations() boardCoordination {
@@ -1204,13 +1290,13 @@ func (s *Server) boardCoordinations() boardCoordination {
 	if s.Engine == nil || !s.coordinatorOn() {
 		return b
 	}
-	list, err := s.Store.Coordinations("", core.CoordDone)
+	list, err := s.Store.CurrentStopCoordinations()
 	if err != nil {
 		return b
 	}
-	b.ready = map[string][]core.CoordinationDoc{}
+	b.latest = map[string][]core.CoordinationDoc{}
 	for _, c := range list {
-		b.ready[c.DemandID] = append(b.ready[c.DemandID], c)
+		b.latest[c.DemandID] = append(b.latest[c.DemandID], c)
 	}
 	return b
 }
@@ -1219,18 +1305,24 @@ func (s *Server) boardCoordinations() boardCoordination {
 // ("Recomendação: aplicar ..."), and its class; empty
 // without a ready coordination with a recommendation for this stop.
 func (b boardCoordination) line(d core.Demand) (string, string) {
-	list := b.ready[d.ID]
+	list := b.latest[d.ID]
 	if len(list) == 0 || !core.Stopped(d) {
 		return "", ""
 	}
 	stop, _ := b.s.Store.LastEventID(d.ID, core.StopKinds...)
 	for _, c := range list {
-		if c.StopEventID != stop || c.Answer == nil || c.Situation.HumanOnly() {
+		if c.StopEventID != stop {
 			continue
+		}
+		// A newer queued, failed or invalidated analysis makes every earlier answer
+		// of this stop historical. Never fall back to one of those recommendations.
+		if c.Status != core.CoordDone || c.InvalidatedBy != "" || c.ActionClaim != "" || c.Answer == nil || c.Situation.HumanOnly() {
+			return "", ""
 		}
 		if rec := b.s.Engine.RecommendationOf(c, d); rec != "" {
 			return "Recomendação: " + lowerFirst(rec) + ".", core.RiskOf(c.Answer.Recommendation.Action.Action)
 		}
+		return "", ""
 	}
 	return "", ""
 }

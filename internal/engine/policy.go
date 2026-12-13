@@ -613,6 +613,11 @@ func (e *Engine) authorize(a Action, actor Actor) (core.CoordinationDoc, core.Po
 	if reason := p.Refuse(e.facts(c, d, p, now)); reason != "" {
 		return no(reason)
 	}
+	// Preserve concrete refusals (such as revocation) before the general stale
+	// diagnosis check. The transactional claim remains the final action barrier.
+	if _, err := e.recommendationFactBoundary(c, d); err != nil {
+		return no("há fatos novos ou uma ação já iniciada desde o diagnóstico")
+	}
 	return c, p, nil
 }
 

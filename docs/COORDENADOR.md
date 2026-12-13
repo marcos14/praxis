@@ -1626,6 +1626,15 @@ da verificação ou da etapa, e vira um evento derivado (9.9).
 
 ### 9.9 Eventos derivados
 
+**Atualização de 13/12/2026, fase 2D:** o comportamento vigente está em
+[Reavaliação depois de uma mudança](REFERENCIA.md#reavaliação-depois-de-uma-mudança).
+O texto abaixo registra o desenho anterior. Agora a fonte e o fato são gravados juntos;
+o fato invalida a análise antiga e abre outra, com dados atuais, em vez de reexecutar sua
+recomendação. A varredura tem continuação durável, sem janela de 24 horas e sem o corte de
+cinco cards para respostas compartilhadas descrito em 9.8. Prova, saúde, incidente, decisão
+e atualização explícita de contrato também usam essa fila. Regras determinísticas são
+usadas quando aplicáveis; outras análises podem usar modelo, respeitando modo e tetos.
+
 Uma parada é decidida quando a análise chega. Uma mudança depois dela pode fazer a mesma resposta agir,
 ou responder a parada (`core.Reevaluation`, documento `reevaluation`; `internal/engine/reevaluate.go`).
 Cada mudança entra numa fila durável, tomada pelo tick uma por vez, com até 3 tentativas espaçadas e

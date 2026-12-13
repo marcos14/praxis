@@ -160,6 +160,11 @@ func TestRegistryProposalsByAPerson(t *testing.T) {
 	if s.Get("product", p.ID, &saved); saved.Owner != ana.ID {
 		t.Fatal(saved.Owner)
 	}
+	// The responsible person is also a new fact of the registration, durably
+	// recorded even though it does not raise a time limit.
+	if queue, _ = s.Reevaluations(core.ReevalQueued); len(queue) != 2 {
+		t.Fatalf("owner change did not add exactly one fact: %+v", queue)
+	}
 
 	// A hand edit that does what a proposal asks applies it, with what changed.
 	hand, err := e.ProposeRegistry(core.RegistryProposalInput{Kind: core.ProposeCheckLimit, Check: "unit", Seconds: 900}, d.ID, "c1", core.ProposedByAgent)
@@ -174,7 +179,7 @@ func TestRegistryProposalsByAPerson(t *testing.T) {
 	if s.Get(core.RegistryProposalKind, hand.ID, &applied); applied.Status != core.ProposalApplied || !strings.Contains(applied.Change, "alterado à mão") {
 		t.Fatalf("%+v", applied)
 	}
-	if queue, _ = s.Reevaluations(core.ReevalQueued); len(queue) != 2 {
+	if queue, _ = s.Reevaluations(core.ReevalQueued); len(queue) != 3 {
 		t.Fatalf("%+v", queue)
 	}
 

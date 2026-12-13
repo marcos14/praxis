@@ -66,7 +66,7 @@ func (e *Engine) coordinate(d core.Demand, eventKind, noticeKind, reason string,
 
 // Why a stop got no coordination (openCoordination).
 const (
-	coordOpened = iota
+	coordOpened   = iota
 	coordNotForIt // not a stop the coordinator analyses
 	coordOff
 	coordNoAccount
@@ -197,17 +197,8 @@ func (e *Engine) CurrentCoordination(d core.Demand) (core.CoordinationDoc, bool)
 	if !core.Stopped(d) {
 		return core.CoordinationDoc{}, false
 	}
-	list, err := e.Store.Coordinations(d.ID)
-	if err != nil || len(list) == 0 {
-		return core.CoordinationDoc{}, false
-	}
-	stop := e.currentStop(d.ID)
-	for _, c := range list {
-		if c.StopEventID == stop {
-			return c, true
-		}
-	}
-	return core.CoordinationDoc{}, false
+	c, err := e.Store.CurrentStopCoordination(d.ID, e.currentStop(d.ID))
+	return c, err == nil
 }
 
 // coordTick, under the engine lock, closes the coordinations whose stop is over, cancels the ones
@@ -311,6 +302,9 @@ func (e *Engine) coordTick(ctx context.Context, agents []core.Agent) {
 		if e.drain != nil {
 			return
 		}
+		if e.answerFactRule(ctx, c) {
+			continue
+		}
 		// The model answers without an account and without a place of MaxConcurrent (coordmodel.go).
 		if e.modelFor(c, set, now, hasAccounts) {
 			if len(e.modelRuns) >= modelMaxConcurrent {
@@ -318,6 +312,9 @@ func (e *Engine) coordTick(ctx context.Context, agents []core.Agent) {
 			}
 			var d core.Demand
 			if e.Store.Get("demand", c.DemandID, &d) != nil {
+				continue
+			}
+			if !e.admitFactAnalysis(&c, set) {
 				continue
 			}
 			if !e.startModelCoordination(ctx, c, d) {
@@ -339,6 +336,9 @@ func (e *Engine) coordTick(ctx context.Context, agents []core.Agent) {
 		}
 		var d core.Demand
 		if e.Store.Get("demand", c.DemandID, &d) != nil {
+			continue
+		}
+		if !e.admitFactAnalysis(&c, set) {
 			continue
 		}
 		// The limit of the run counts from its start, however long it waited in the queue.
@@ -398,10 +398,14 @@ func (e *Engine) retryCoordination(c *core.CoordinationDoc, d core.Demand, reaso
 	e.questionCoordinated(*c, "")
 }
 
-// coordSince is when the stop of a coordination happened (its creation); a day ago when unreadable, so
-// nothing waits on a broken date.
+// coordSince preserves the start of a held notice across renewed analyses; a day
+// ago when unreadable, so nothing waits on a broken date.
 func coordSince(c core.CoordinationDoc) time.Time {
-	t, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
+	since := c.CreatedAt
+	if c.Notice != nil && c.Notice.Since != "" {
+		since = c.Notice.Since
+	}
+	t, err := time.Parse(time.RFC3339Nano, since)
 	if err != nil {
 		return time.Now().Add(-24 * time.Hour)
 	}
@@ -630,6 +634,9 @@ func (e *Engine) recordAnswer(c *core.CoordinationDoc, d core.Demand) (act bool)
 		}
 	}
 	act = e.autonomy(c, d)
+	if c.Autonomy != nil && c.Reevaluation != "" {
+		c.Autonomy.Reevaluation = c.Reevaluation
+	}
 	// The sentence is kept as it was at the stop: applying the limits changes what it would say.
 	c.Text = e.recommendation(*c, d)
 	line := noticeLine(*c)

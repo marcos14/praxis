@@ -1708,6 +1708,50 @@ não foi considerada validação completa. A bateria Windows final acima executo
 testes com a permissão de execução apropriada e passou. Não houve inspeção visual do painel,
 VM Windows real, implantação, alteração de produto real, modelo pago ou PR remoto.
 
+## Autonomia e fluxo, fase 2D (2026-12-13, decisão 68)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, vet e build (`validate-linux.ps1 -Phase phase2d-verified`) | ok: engine 192,64 s, runner 119,89 s, API 37,81 s |
+| Windows: API/core/web/cmd e build, sem excluir testes | ok: API 56,155 s, núcleo 0,269 s, painel 1,162 s |
+| Conjunto Docker completo, filtro `^TestDocker`, versão final | ok: engine 180,310 s, runner 21,440 s |
+| `-race`, fatos/admissão/limites/revogação/prova | ok: engine 28,294 s, store 2,875 s |
+| VM simulada: teste de fontes repetido três vezes com `-race` | ok: runner 42,113 s |
+| Focados, Node/Compose, formatação e revisão independente | ok; sem bloqueantes conhecidos |
+
+A fila foi exercitada com 70 paradas antigas, lotes de 32, amostra de 64 resultados e
+continuação após reinício. Falha injetada no fato ou no cursor desfaz também fonte,
+segredo, invalidação e nova análise. A → B → A conserva eventos distintos; a regra de
+limite só usa a geração material mais recente, seu próprio delta e contexto vigente.
+Cadastro, prova, medição, incidente, decisão e conta produzem análise, sem aprovação por
+tabela. Medição autorizada usa seu orçamento próprio e não declara recuperação.
+
+Os cenários cobrem cooldown vencido durante desligamento, paradas abertas durante a pausa,
+modo off, decisão humana, movimentação manual, parada substituída, fonte removida, excesso
+defensivo de fatos e orçamento de análise cobrado no início. Resposta compartilhada alcança
+mais de cinco cards elegíveis, preservando o que uma pessoa já decidiu. A admissão da ação
+confere demanda/candidato/parada e a geração dos fatos numa transação: fonte anterior ao
+tick impede resposta velha; uma ação já admitida não se repete após concorrência ou reinício.
+
+A bateria completa encontrou regressões que os focados iniciais não cobriam. Uma mudança
+geral do cadastro aproveitava diferença antiga de limites para responder por regra;
+agora exige aumento causal e descrição separada do efeito no snapshot. A substituição
+da análise também descartava aviso retido; a transferência passou a ser atômica, conserva
+o prazo em cascatas e não recria aviso enviado. Revogação mantém seu motivo específico,
+e a prova inconclusiva continua pendente enquanto o fato agenda a nova análise.
+
+Foi corrigida ainda uma corrida preexistente no helper de VM simulada: a goroutine de
+sinal de vida continuava escrevendo durante a limpeza de TempDir. O teardown agora é
+idempotente e aguarda seu encerramento. A mudança é só no teste; nenhuma asserção foi
+retirada nem comportamento de produção alterado para contornar a falha. A tabela acima
+registra a bateria final aprovada, depois dessas correções.
+
+API/painel distinguem histórico obsoleto, análise nova e ação já admitida, sem oferecer
+reaplicação nem confundir tentativa com sucesso. Totais/cortes, permissões, ausência de
+IDs internos e impossibilidade de recuperar uma recomendação ainda mais antiga foram
+conferidos. Não houve inspeção visual em navegador, VM Windows real, implantação,
+alteração de produtos de produção, modelo pago ou PR remoto.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

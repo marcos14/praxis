@@ -120,6 +120,9 @@ func (o CoordinationOutcome) ByCoordinator() bool {
 // HeldNotice is the notice of a stop kept until its coordination ends, so it goes with the
 // recommendation in one line (engine/coordinator.go). Sent or given up, it is cleared.
 type HeldNotice struct {
+	// Since preserves the original notice deadline when a new fact replaces the
+	// queued diagnosis. Empty on older records: the coordination's creation.
+	Since  string `json:"since,omitempty"`
 	Kind   string `json:"kind"`
 	Reason string `json:"reason"`
 }
@@ -155,11 +158,20 @@ const (
 // CoordinationDoc is the document of one coordination, tied to the demand and to the event of
 // its stop (docs/COORDENADOR.md 7.6).
 type CoordinationDoc struct {
-	ID          string    `json:"id"`
-	DemandID    string    `json:"demand_id"`
-	StopEventID int64     `json:"stop_event_id"`
-	StopKind    string    `json:"stop_kind"`
-	Situation   Situation `json:"situation"`
+	// Reevaluation ties this fresh analysis to a fact. Admission is reserved under
+	// the normal coordinator ceilings before spending on an account or model.
+	Reevaluation       string    `json:"reevaluation,omitempty"`
+	AdmittedAt         string    `json:"admitted_at,omitempty"`
+	InvalidatedBy      string    `json:"invalidated_by,omitempty"`
+	ActionClaim        string    `json:"action_claim,omitempty"`
+	ActionStartedAt    string    `json:"action_started_at,omitempty"`
+	ActionFinishedAt   string    `json:"action_finished_at,omitempty"`
+	ActionFactBoundary int64     `json:"action_fact_boundary,omitempty"`
+	ID                 string    `json:"id"`
+	DemandID           string    `json:"demand_id"`
+	StopEventID        int64     `json:"stop_event_id"`
+	StopKind           string    `json:"stop_kind"`
+	Situation          Situation `json:"situation"`
 	// Pending is how many preexisting problems waited for a decision at the stop: the choices of
 	// a recommendation must be as many.
 	Pending  int                 `json:"pending,omitempty"`

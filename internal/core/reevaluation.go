@@ -3,14 +3,11 @@ package core
 import (
 	"fmt"
 	"strings"
-	"time"
 )
 
-// Derived events (docs/COORDENADOR.md 9.9; docs/COORDENADOR-ATIVO.md 3.8). A stop is evaluated when its
-// analysis arrives; a later change can make the same answer act, or answer the stop: an authorization
-// created or changed, the level of trust of a product changed, the registration of a product changed (a
-// proposal applied, or the form). Each change is one document of the durable queue (Reevaluation),
-// processed by the tick, retried when it fails and taken again after a restart. No model is called.
+// A durable fact invalidates obsolete diagnoses and schedules fresh analysis of
+// the current stop, regardless of age. The fact worker never calls a model;
+// normal coordination admission preserves its ceilings and authorization rules.
 
 // ReevaluationKind is the kind of the documents of the queue of the derived events.
 const ReevaluationKind = "reevaluation"
@@ -21,11 +18,16 @@ const (
 	ReevalTrust    = "trust"
 	ReevalRegistry = "registry"
 	ReevalAccount  = "account"
+	ReevalProof    = "proof"
+	ReevalHealth   = "health"
+	ReevalIncident = "incident"
+	ReevalDecision = "decision"
+	ReevalPlatform = "platform"
 )
 
 // ReevalEventNames say each event for a person.
 var ReevalEventNames = map[string]string{ReevalPolicy: "Autorização criada ou alterada", ReevalTrust: "Nível de confiança do produto alterado",
-	ReevalRegistry: "Cadastro do produto alterado", ReevalAccount: "Conta de agente de volta"}
+	ReevalRegistry: "Cadastro do produto alterado", ReevalAccount: "Conta de agente de volta", ReevalProof: "Prova concluída", ReevalHealth: "Nova observação de saúde", ReevalIncident: "Novo fato do incidente", ReevalDecision: "Decisão ou resposta humana", ReevalPlatform: "Contrato da plataforma atualizado"}
 
 // States of a re-evaluation.
 const (
@@ -34,10 +36,6 @@ const (
 	ReevalDone    = "done"
 	ReevalFailed  = "failed"
 )
-
-// ReevalMaxAge bounds the answers a re-evaluation acts on: an answer older than this is left for a
-// person, or for a new analysis.
-const ReevalMaxAge = 24 * time.Hour
 
 // LimitChange is a time limit of a product that went up: of a check (Check, in seconds) or of the
 // stages (Stage, in minutes).
@@ -127,7 +125,7 @@ func RegistryAnswer(d Demand, sit Situation, action, change string, evidence []s
 		if sit == SitStageTimeout {
 			what = "a etapa"
 		}
-		a.Diagnosis = Capitalize(strings.TrimSuffix(change, ".")) + ". A demanda parou por esse limite: com o limite novo do cadastro, " + what + " tem o tempo que precisa."
+		a.Diagnosis = Capitalize(strings.TrimSuffix(change, ".")) + ". A demanda parou por esse limite: o cadastro permite uma nova tentativa com mais tempo, sem comprovar que " + what + " terminará dentro dele."
 		a.Recommendation = Recommendation{Action: CoordAction{Action: ActApplyLimits, DemandID: d.ID},
 			Why:      "O cadastro do produto agora dá mais tempo ao que parou a demanda, e a demanda ainda tem o limite antigo.",
 			Expected: "A demanda recebe os limites do cadastro e é retomada; " + what + " termina dentro do limite novo.",
@@ -144,15 +142,30 @@ func RegistryAnswer(d Demand, sit Situation, action, change string, evidence []s
 
 // Reevaluation is one derived event in the durable queue.
 type Reevaluation struct {
-	ID    string `json:"id"`
-	Event string `json:"event"`
+	// Source identifies a durable fact, not a recommendation. The cursor traverses
+	// only demands/stops existing when it was committed, independently of age.
+	SourceKind       string `json:"source_kind,omitempty"`
+	SourceID         string `json:"source_id,omitempty"`
+	SourceVersion    string `json:"source_version,omitempty"`
+	DemandID         string `json:"demand_id,omitempty"`
+	StopEventID      int64  `json:"stop_event_id,omitempty"`
+	CandidateSHA     string `json:"candidate_sha,omitempty"`
+	Cursor           int64  `json:"cursor,omitempty"`
+	Boundary         int64  `json:"boundary,omitempty"`
+	EventBoundary    int64  `json:"event_boundary,omitempty"`
+	Processed        int    `json:"processed,omitempty"`
+	Opened           int    `json:"opened,omitempty"`
+	ResultsTruncated bool   `json:"results_truncated,omitempty"`
+	General          bool   `json:"general,omitempty"`
+	ID               string `json:"id"`
+	Event            string `json:"event"`
 	// Text is the event in words ("Ana criou a autorização …"); By who did it.
 	Text      string `json:"text"`
 	By        string `json:"by,omitempty"`
 	ProductID string `json:"product_id,omitempty"`
 	PolicyID  string `json:"policy_id,omitempty"`
-	// TrustAt is the moment the level of trust of ProductID was set (Trust.SetAt): a re-evaluation of a
-	// change of the level acts only while the product is still at that one.
+	// TrustAt records the change's provenance. New analysis always reconstructs
+	// the current trust, and action admission checks it again.
 	TrustAt   string           `json:"trust_at,omitempty"`
 	Limits    []LimitChange    `json:"limits,omitempty"`
 	Resources []ResourceChange `json:"resources,omitempty"`

@@ -26,7 +26,8 @@ O andamento abaixo distingue código implementado, validação e pendências ope
 | Fase 2B — saúde e recursos | Implementada e validada | Saúde durável, reservas e cadastro atômico; suíte Linux/Windows, Docker real e race; decisão 65 |
 | Fase 2C1 — incidentes compartilhados | Implementada e validada | Componentes, recuperação observada, concorrência e recaída; suíte Linux/Windows, Docker e race; decisão 66 |
 | Fase 2C2 — decisões exatas | Implementada e validada | Decisões tipadas, reuso via Policy/Trust, resolução e PR; suíte Linux/Windows, Docker e race; decisão 67 |
-| Fases 2D a 4 — plataforma | Aguardando parte anterior | Fatos duráveis, chat e autonomia; validar cada parte antes da seguinte |
+| Fase 2D — reação a fatos novos | Implementada e validada | Fila e admissão atômicas, continuidade e avisos; suíte Linux/Windows, Docker, race e revisão; decisão 68 |
+| Fases 3 a 4 — plataforma | Aguardando parte anterior | Chat compartilhado e autonomia; validar cada parte antes da seguinte |
 | Frente P — produtos | Dependências externas em levantamento | Nenhum repositório de produto alterado |
 | Fase 5 — Google Chat | Depende do chat interno e configuração externa | Nenhuma integração externa criada |
 

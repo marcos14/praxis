@@ -54,8 +54,9 @@ func (s *Store) Coordinations(demandID string, statuses ...string) ([]core.Coord
 // demand or, with an empty demand, of all. One superseded or failed before it ran cost nothing and
 // does not count, nor one answered by rule, without a model or an account (core.CoordinationDoc.Rule).
 func (s *Store) CoordinationsSince(since, demandID string) (int, error) {
-	q := "SELECT COUNT(*) FROM documents WHERE kind=? AND json_extract(body,'$.created_at')>=? AND NOT (json_extract(body,'$.status') IN (?,?) AND COALESCE(json_extract(body,'$.run_id'),'')='') AND COALESCE(json_extract(body,'$.rule'),'')=''"
+	q := "SELECT COUNT(*) FROM documents WHERE kind=? AND COALESCE(NULLIF(json_extract(body,'$.admitted_at'),''),json_extract(body,'$.created_at'))>=? AND NOT (json_extract(body,'$.status') IN (?,?) AND COALESCE(json_extract(body,'$.run_id'),'')='') AND COALESCE(json_extract(body,'$.rule'),'')=''"
 	args := []any{core.CoordinationKind, since, core.CoordSuperseded, core.CoordFailed}
+	q += " AND (COALESCE(json_extract(body,'$.reevaluation'),'')='' OR COALESCE(json_extract(body,'$.admitted_at'),'')!='')"
 	if demandID != "" {
 		q += " AND json_extract(body,'$.demand_id')=?"
 		args = append(args, demandID)

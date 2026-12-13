@@ -2,8 +2,6 @@ package engine
 
 import (
 	"fmt"
-	"log/slog"
-	"sort"
 	"strings"
 	"time"
 
@@ -16,8 +14,8 @@ import (
 // the recommendation (ladderRefusal), AskPerson refuses the coordinator, and the analyses of the other
 // demands read that they wait for the same answer. A person is never refused. When the person answers,
 // the answer is kept on the item, goes into the input of every later analysis of its demands, and the
-// analysis of the other demands that wait at the cause opens again (at most core.RecurringReopenMax per
-// answer, the most recent stops first).
+// analysis of other eligible demands waiting at the cause is requested through
+// the durable fact queue, in batches without a per-answer cutoff.
 
 // recurringOpenAsk is the question of the item still open at now: not answered, asked at most
 // core.RecurringAskOpen ago, and its question document still waits for the answer of that ask.
@@ -83,81 +81,23 @@ func (e *Engine) recurringAsked(d core.Demand, q core.QuestionDoc) {
 	e.saveRecurring(it)
 }
 
-// recurringAnswered records on its item the answer to the question q and opens again the analysis of
-// the other demands of the item that wait at its cause: at most core.RecurringReopenMax, the most recent
-// stops first, through the usual queue and ceilings; the rest keep the analysis they had and read the
-// answer in their next one. Under the decision lock of the demand of q, without mu.
+// recurringAnswered copies a persisted answer into the shared cause. Fanout is
+// driven by its durable question fact, with a cursor and no five-card cutoff.
 func (e *Engine) recurringAnswered(q core.QuestionDoc, by string) {
 	if q.Ask == nil || q.Ask.Reply == "" {
 		return
 	}
-	items, _ := e.Store.RecurringCauses(q.ProductID)
-	var it core.RecurringCause
-	found := false
-	for _, x := range items {
-		if x.Question != nil && x.Question.QuestionID == q.ID && x.Question.At == q.Ask.At {
-			it, found = x, true
-		}
-	}
-	if !found {
-		return
-	}
-	// The other demands that still wait at a stop of this cause, the most recent stop first.
-	type waiting struct {
-		d    core.Demand
-		stop int64
-		at   string
-	}
-	list := []waiting{}
-	for _, id := range it.Demands {
-		if id == q.DemandID {
-			continue
-		}
-		var d core.Demand
-		if e.Store.Get("demand", id, &d) != nil || !core.Stopped(d) {
-			continue
-		}
-		e.mu.Lock()
-		_, busy := e.active[id]
-		e.mu.Unlock()
-		stop := e.currentStop(id)
-		s, _, ok := e.CauseOf(id, stop)
-		if busy || !ok || !it.UnambiguousStop(s) {
-			continue
-		}
-		list = append(list, waiting{d, stop, s.At})
-	}
-	sort.SliceStable(list, func(i, j int) bool { return list[i].at > list[j].at })
-	reopened, left := []string{}, []string{}
-	for i, w := range list {
-		if i >= core.RecurringReopenMax {
-			left = append(left, w.d.ID)
-			continue
-		}
-		if e.openCoordination(w.d, e.stopKind(w.d.ID, w.stop), "", "", w.stop, by) == coordOpened {
-			reopened = append(reopened, w.d.ID)
-		} else {
-			left = append(left, w.d.ID)
-		}
-	}
 	e.registryMu.Lock()
-	if e.Store.Get(core.RecurringKind, it.ID, &it) == nil && it.Question != nil && it.Question.QuestionID == q.ID {
+	defer e.registryMu.Unlock()
+	items, _ := e.Store.RecurringCauses(q.ProductID)
+	for _, it := range items {
+		if it.Question == nil || it.Question.QuestionID != q.ID || it.Question.At != q.Ask.At || it.Question.RepliedAt == q.Ask.RepliedAt {
+			continue
+		}
 		it.Question.Reply, it.Question.RepliedBy, it.Question.RepliedAt = q.Ask.Reply, q.Ask.RepliedBy, q.Ask.RepliedAt
-		it.Question.Reopened, it.Question.Left = reopened, left
 		it.Answers = append(it.Answers, *it.Question)
 		e.saveRecurring(it)
 	}
-	e.registryMu.Unlock()
-	msg := fmt.Sprintf("%s respondeu à pergunta sobre a causa recorrente “%s” (“%s”): a resposta vale para as demandas dessa causa.", by, strings.TrimSuffix(it.Text, "."), q.Ask.Text)
-	if len(reopened) > 0 {
-		msg += fmt.Sprintf(" A análise de %s foi reaberta com ela.", count(len(reopened), "outra demanda", "outras demandas"))
-	}
-	if len(left) > 0 {
-		msg += fmt.Sprintf(" %s ficou com a análise que tinha (no máximo %d por resposta, ou o teto do coordenador): a resposta vai na próxima análise.",
-			core.Capitalize(count(len(left), "demanda", "demandas")), core.RecurringReopenMax)
-	}
-	e.Store.Event("", "recurring_cause", msg)
-	slog.Info("resposta de causa recorrente", "causa", it.ID, "reabertas", len(reopened), "restantes", len(left))
 }
 
 // recurringWaiting is how many other demands of the recurring cause of the question q wait at a stop of

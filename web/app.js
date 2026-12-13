@@ -1240,7 +1240,7 @@ function incidentButtons(i){
     (can('coordinator.manage')?`<button type="button" class="px-btn px-btn--sm" data-dismiss-recurring="${esc(i.id)}">Descartar agrupamento</button>`:'');
 }
 function recurringHTML(v,table,demandLink){
-  const items=v.recurring||[],proposals=v.proposals||[],reevals=v.reevaluations||[],byID=Object.fromEntries(proposals.map(p=>[p.id,p]));
+  const items=v.recurring||[],proposals=v.proposals||[],byID=Object.fromEntries(proposals.map(p=>[p.id,p]));
   const intro=pxText('O controlador reúne a mesma causa observada em 3 demandas do produto em 24 horas, mesmo em etapas diferentes. Cada componente mantém a verificação, o caso, a classe de falha e o ambiente. Uma parada pode ter vários incidentes. Mudança de cadastro é mitigação; inatividade não comprova recuperação. Nenhum estado do incidente aprova ou retoma demandas, nem dispensa os demais bloqueios.');
   const rows=items.map(i=>{const p=i.proposal?byID[i.proposal.id]||i.proposal:null;
     const end=i.active?incidentButtons(i):`<span class="px-table__sub">${esc(i.resolution||(i.reason?`${i.dismissed_by}: ${i.reason}`:''))}</span>`;
@@ -1250,9 +1250,21 @@ function recurringHTML(v,table,demandLink){
   const linked=new Set(items.filter(i=>i.proposal).map(i=>i.proposal.id)),alone=proposals.filter(p=>!linked.has(p.id));
   const props=alone.length?`<h4 class="px-heading">Propostas de ajuste e medição</h4>`+pxText('Propostas do controlador (por regra, com as durações registradas) ou do coordenador. Medição autoriza uma execução limitada. Ajustes de cadastro exigem o clique de quem edita produtos, em qualquer nível de confiança.')+
     table(['Produto','Proposta','Estado','Decidir'],alone.map(p=>`<tr><th scope="row">${esc(p.product)}<span class="px-table__sub">${esc(date(p.updated_at))}</span>${p.demand_id?`<span class="px-table__sub"><a href="${esc(demandHref(p.demand_id))}">Demanda de origem</a></span>`:''}</th><td>${proposalCell(p)}</td><td><span class="px-tag">${esc(p.status_label)}</span></td><td class="nowrap">${proposalButtons(p)}</td></tr>`).join('')):'';
-  const re=reevals.length?`<h4 class="px-heading">Reavaliações</h4>`+pxText('Quando uma autorização, o nível de confiança ou o cadastro muda, as paradas que esperam com uma análise de até 24 horas são decididas de novo, com as mesmas conferências de uma resposta nova e sem chamar o modelo.')+
-    table(['Quando','Mudança','Paradas'],reevals.map(r=>`<tr><td class="nowrap">${esc(date(r.created_at))}<span class="px-table__sub">${esc(r.status_label)}</span></td><th scope="row">${esc(r.event)}<span class="px-table__sub">${esc(r.text)}</span>${r.error?`<span class="px-table__sub">${esc(r.error)}</span>`:''}</th><td>${r.results.length?r.results.map(x=>`<span class="px-table__sub">${demandLink(x.demand_id,x.title||'Demanda removida',x.ref)}: ${esc(x.text)}</span>`).join(''):'<span class="px-muted">Nenhuma parada a decidir de novo</span>'}</td></tr>`).join('')):'';
-  return intro+(items.length?table(['Incidente e componente','Demandas e paradas','Proposta','Estado e recuperação'],rows):pxNotice('Nenhum incidente compartilhado nos últimos 30 dias.'))+props+re;
+  return intro+(items.length?table(['Incidente e componente','Demandas e paradas','Proposta','Estado e recuperação'],rows):pxNotice('Nenhum incidente compartilhado nos últimos 30 dias.'))+props+reevaluationsHTML(v,table,demandLink);
+}
+function reevaluationsHTML(v,table,demandLink){
+  const items=v.reevaluations||[];if(!items.length)return '';
+  const intro=pxText('Provas, observações do ambiente, mudanças no cadastro, decisões, autorizações, contas recuperadas e atualizações da plataforma podem provocar uma nova análise da parada atual, mesmo antiga. A varredura avança em lotes e conserva sua continuação. Diagnósticos obsoletos ficam no histórico; cada nova análise usa os fatos atuais e respeita os limites, as permissões e a capacidade do coordenador.');
+  const rows=items.map(r=>{
+    const results=r.results||[],pending=r.status==='queued'||r.status==='running';
+    const progress=r.legacy?'Registro histórico anterior à varredura por fatos; os resultados abaixo não são novas análises.':`${count(r.processed||0,'parada examinada','paradas examinadas')} · ${count(r.opened||0,'nova análise aberta','novas análises abertas')}`;
+    const empty=pending?'A varredura ainda está pendente; os próximos lotes serão processados.':r.status==='failed'?'A varredura terminou com falha; confira o motivo.':'Nenhuma nova análise registrada nesta varredura.';
+    return `<tr><td class="nowrap">${esc(date(r.created_at))}<span class="px-table__sub">${esc(r.status_label)}</span>${r.finished_at?`<span class="px-table__sub">Fim da varredura: ${esc(date(r.finished_at))}</span>`:''}</td><th scope="row">${esc(r.event)}<span class="px-table__sub">${esc(r.text)}</span>${r.error?`<span class="px-table__sub">${esc(r.error)}</span>`:''}</th>`+
+      `<td>${esc(progress)}${pending?'<span class="px-table__sub">A continuação dos lotes está preservada.</span>':''}<span class="px-table__sub">Abrir uma análise não significa aprovar ou retomar a demanda.</span></td>`+
+      `<td>${results.length?results.map(x=>`<span class="px-table__sub">${demandLink(x.demand_id,x.title||'Demanda removida',x.ref)}: ${esc(x.text)}</span>`).join(''):`<span class="px-muted">${esc(empty)}</span>`}${r.results_truncated?`<span class="px-table__sub">Resultados parciais: ${esc(count(results.length,'registro exibido','registros exibidos'))}${r.results_total!=null?' de '+esc(r.results_total):''}. Os totais acima incluem os demais.</span>`:''}</td></tr>`;
+  }).join('');
+  const cut=v.reevaluations_truncated?pxText(`Histórico parcial: ${count(items.length,'fato recente exibido','fatos recentes exibidos')} de ${v.reevaluations_total}.`):'';
+  return '<h4 class="px-heading">Reavaliações por fatos novos</h4>'+intro+cut+table(['Quando','Fato novo','Progresso da varredura','Paradas e novas análises'],rows);
 }
 // Apply or dismiss a proposal (products.manage) and dismiss a recurring cause (coordinator.manage).
 function bindRegistry(root,proposals,incidents=[]){
@@ -2487,11 +2499,12 @@ function adviceHTML(v,d,inDialog=false){
   const open=(cls='',more='')=>`<section class="px-advice${cls}"${inDialog?'':' id="advice" tabindex="-1"'} aria-labelledby="${tid}"${more}>`;
   if(v.state==='preparing')return open(' px-advice--wait',' aria-busy="true"')+head(`<span class="px-tag" data-ago="${esc(v.created_at)}"></span>`)+`<div class="px-advice__body">${pxText(v.note)}</div></section>`;
   if(v.state!=='ready')return open(' px-advice--wait')+head()+`<div class="px-advice__body">${pxText(v.note)}</div></section>`;
+  const origin=(v.reevaluated?pxText(v.reevaluated):'')+(v.action_note?pxText(v.action_note):'');
   const level=v.level?`<span class="px-level"><span class="px-level__pips" aria-hidden="true">${[1,2,3].map(i=>`<i${i<=v.level?' class="is-on"':''}></i>`).join('')}</span>${esc(v.confidence)}</span>`:'';
   // A stop answered by rule, without a model, says so before anything else (engine/proof.go).
   // An answer of the model in the controller says so too (engine/coordmodel.go).
   const tags=(v.rule?`<span class="px-tag px-tag--strong">${esc(v.rule)}</span>`:'')+(v.answered?`<span class="px-tag">${esc(v.answered)}</span>`:'')+(v.cause?`<span class="px-tag">${esc(v.cause)}</span>`:'')+level;
-  if(v.risk==='human')return open()+head(tags)+`<div class="px-advice__body">${pxText(v.diagnosis)}${v.points?.length?`<p class="px-overline">Pontos de atenção</p><ul class="px-points">${v.points.map(p=>`<li>${esc(p)}</li>`).join('')}</ul>`:''}${adviceCodeHTML(v.code)}</div></section>`;
+  if(v.risk==='human')return open()+head(tags)+`<div class="px-advice__body">${origin}${pxText(v.diagnosis)}${v.points?.length?`<p class="px-overline">Pontos de atenção</p><ul class="px-points">${v.points.map(p=>`<li>${esc(p)}</li>`).join('')}</ul>`:''}${adviceCodeHTML(v.code)}</div></section>`;
   // Evidence that names a run of the demand is a citation that opens it (on the page).
   const cite=e=>e.run_id&&!inDialog?` <a class="px-cite" href="${esc(demandHref(d.id,'execucoes'))}" data-open-run="${esc(e.run_id)}">ver a execução</a>`:'';
   // The occurrence of the cause comes from the ledger of the demand (server), not from the model.
@@ -2502,12 +2515,12 @@ function adviceHTML(v,d,inDialog=false){
     (v.would_act?`<dt>Em confiança plena</dt><dd>${esc(v.would_act.charAt(0).toUpperCase()+v.would_act.slice(1))}</dd>`:'');
   let rec='';
   if(v.recommendation){
-    const mine=can(v.permission),mark=v.mark;
+    const mine=can(v.permission),mark=v.action_note?null:v.mark;
     // "Sempre nesta situação" (phase 2): for who may save an authorization in the product of the
     // demand (the page says it), when the recommendation may become one.
-    const always=v.authorizable&&adviceAuthorize(d)&&!v.outcome&&v.autonomy_tone!=='auto'?'<button type="button" class="px-btn" data-advice="always">Sempre nesta situação</button>':'';
+    const always=v.authorizable&&!v.action_note&&adviceAuthorize(d)&&!v.outcome&&v.autonomy_tone!=='auto'?'<button type="button" class="px-btn" data-advice="always">Sempre nesta situação</button>':'';
     const acts=v.outcome?`<p class="px-advice__done px-muted">${esc(v.outcome)}</p>`:
-      v.risk==='safe'?(mine?'<button type="button" class="px-btn px-btn--primary" data-advice="apply">Aplicar recomendação</button>'+always+'<button type="button" class="px-btn" data-advice="decline">Não aplicar</button>':'<p class="px-advice__done px-muted">Aplicar pede uma permissão que a sua conta não tem.</p>'):
+      v.action_note?'':v.risk==='safe'?(mine?'<button type="button" class="px-btn px-btn--primary" data-advice="apply">Aplicar recomendação</button>'+always+'<button type="button" class="px-btn" data-advice="decline">Não aplicar</button>':'<p class="px-advice__done px-muted">Aplicar pede uma permissão que a sua conta não tem.</p>'):
       (inDialog?'':'<button type="button" class="px-btn" data-advice="go">Ir para a decisão</button>')+(mark?.text?'<button type="button" class="px-btn" data-advice="text">Usar este texto</button>':'')+always;
     rec=`<div class="px-advice__rec"><div class="px-advice__rec-main"><p class="px-overline">Recomendação</p><p class="px-advice__rec-title">${esc(v.recommendation)}</p>`+
       (v.strategy?`<p class="px-advice__rec-why">Estratégia: ${esc(v.strategy)}</p>`:'')+(v.why?`<p class="px-advice__rec-why">${esc(v.why)}</p>`:'')+(v.effect?`<p class="px-advice__rec-why">${esc(v.effect)}</p>`:'')+
@@ -2516,7 +2529,7 @@ function adviceHTML(v,d,inDialog=false){
       `</div>${acts?`<div class="px-advice__actions">${acts}</div>`:''}</div>`;
   }else if(v.note)rec=pxText(v.note);
   const alts=v.alternatives?.length?`<details class="px-more"><summary>${icon('chev')}${v.alternatives.length===1?'1 alternativa descartada':v.alternatives.length+' alternativas descartadas'}</summary><dl class="px-facts">${v.alternatives.map(a=>`<dt>${esc(a.action)}</dt><dd>${esc(a.why_not)}</dd>`).join('')}</dl></details>`:'';
-  return open()+head(tags)+`<div class="px-advice__body">${pxText(v.diagnosis)}${facts?`<dl class="px-facts">${facts}</dl>`:''}${v.ask_human?`<p class="px-advice__ask">${esc(v.ask_human)}</p>`:''}${rec}${alts}${adviceCodeHTML(v.code)}</div></section>`;
+  return open()+head(tags)+`<div class="px-advice__body">${origin}${pxText(v.diagnosis)}${facts?`<dl class="px-facts">${facts}</dl>`:''}${v.ask_human?`<p class="px-advice__ask">${esc(v.ask_human)}</p>`:''}${rec}${alts}${adviceCodeHTML(v.code)}</div></section>`;
 }
 // The analysis of the code the model asked of an agent account (engine/codeask.go): the question and
 // the answer, closed by default.
@@ -2530,7 +2543,7 @@ function adviceCodeHTML(c){
 // The option of the decision the coordinator recommends gets the tag "Recomendada"; nothing is
 // checked: whoever decides marks it.
 function markAdvice(form,v){
-  const m=v?.state==='ready'&&v.risk==='judgment'&&v.mark;if(!form||!m)return;
+  const m=v?.state==='ready'&&!v.action_note&&v.risk==='judgment'&&v.mark;if(!form||!m)return;
   if(m.act==='decide_preexisting'||m.act==='decide_unverifiable')(m.choices||[]).forEach((c,k)=>{
     const label=$(`input[name="${m.act==='decide_unverifiable'?'unv':'pre'}${k}"][value="${CSS.escape(c)}"]`,form)?.closest('.px-option')?.querySelector('.px-option__label');
     if(label&&!$('.px-tag',label))label.insertAdjacentHTML('beforeend',' <span class="px-tag">Recomendada</span>');
@@ -2545,7 +2558,7 @@ function useAdviceText(form,v){
 }
 // Binds the buttons of the block in root. form: the decision it serves; done: after applying.
 function bindAdvice(root,v,d,form,done=refresh){
-  if(!root||!v)return;
+  if(!root||!v||v.action_note)return;
   $$('[data-advice]',root).forEach(b=>b.onclick=async()=>{
     const a=b.dataset.advice;
     if(a==='text')return useAdviceText(form||$('#decision'),v);

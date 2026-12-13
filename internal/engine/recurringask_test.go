@@ -55,12 +55,12 @@ func reanalyse(t *testing.T, s coordSetup, id string) {
 // agent that recommends asking it at another demand has the recommendation taken out (the analysis
 // says the demand waits for the same answer), a person still asks whatever they want, and the
 // question says how many demands wait for it. The answer is kept on the item, goes into the input of
-// the analyses of its demands and opens them again, five at most, the most recent stops first; then
+// the analyses of its demands and opens every still-undecided matching stop; then
 // asking is allowed again, as it is seven days after the question.
 func TestOneQuestionPerRecurringCause(t *testing.T) {
 	s := coordFixture(t)
 	s.run.answer = bySituation(core.CoordAction{Action: core.ActAskPerson, Text: causeAsk}, "high")
-	others := recurringDemands(t, s, 6)
+	others := recurringDemands(t, s, 8)
 	settle(t, s.e)
 	// No question yet: every analysis may recommend it.
 	for _, d := range append([]core.Demand{*s.d}, others...) {
@@ -110,10 +110,10 @@ func TestOneQuestionPerRecurringCause(t *testing.T) {
 		t.Fatal("no question")
 	}
 	viewer := Viewer{UserID: "ana", Permissions: []string{core.PermDemandsOperate, core.PermDemandsDecide, core.PermCoordinator}}
-	if v := s.e.QuestionView(qd, viewer, time.Now()); v.Ask == nil || v.Ask.Waiting != "Mais 6 demandas da mesma causa recorrente esperam esta resposta." {
+	if v := s.e.QuestionView(qd, viewer, time.Now()); v.Ask == nil || v.Ask.Waiting != "Mais 8 demandas da mesma causa recorrente esperam esta resposta." {
 		t.Fatalf("%+v", v.Ask)
 	}
-	if turn, ok := s.e.TurnOf(qd, viewer, time.Now()); ok && turn.AskWaiting != "Mais 6 demandas da mesma causa recorrente esperam esta resposta." {
+	if turn, ok := s.e.TurnOf(qd, viewer, time.Now()); ok && turn.AskWaiting != "Mais 8 demandas da mesma causa recorrente esperam esta resposta." {
 		t.Fatalf("%+v", turn)
 	}
 	// Seven days later the question is no longer open: asking is allowed again.
@@ -126,7 +126,7 @@ func TestOneQuestionPerRecurringCause(t *testing.T) {
 	if why := s.e.recurringAskBlocked(load(t, s.e, others[0].ID), s.e.currentStop(others[0].ID)); why == "" {
 		t.Fatal("not blocked")
 	}
-	// The answer: on the item, five other demands analysed again (the most recent stops), one left.
+	// The answer is durable; its fact reaches every matching stop, without a cutoff.
 	before := s.run.calls()
 	answer := "120 minutos, como no cadastro; não pergunte de novo."
 	anaUser := Actor{Kind: ActorHuman, Name: "Ana", UserID: "ana", Via: core.ViaScreen, Permissions: []string{core.PermDemandsOperate, core.PermDemandsDecide, core.PermCoordinator}}
@@ -134,24 +134,17 @@ func TestOneQuestionPerRecurringCause(t *testing.T) {
 		t.Fatal(err)
 	}
 	it = recurringItems(t, s.e, s.d.ProductID)[0]
-	if it.Question.Reply != answer || it.Question.RepliedBy != "Ana" || len(it.Answers) != 1 || len(it.Question.Reopened) != 5 || len(it.Question.Left) != 1 {
+	if it.Question.Reply != answer || it.Question.RepliedBy != "Ana" || len(it.Answers) != 1 {
 		t.Fatalf("%+v", it.Question)
-	}
-	for _, id := range it.Question.Reopened {
-		if id == it.Question.Left[0] || id == s.d.ID {
-			t.Fatal(it.Question)
-		}
-	}
-	if got := eventsOf(t, s.e, "", "recurring_cause"); !strings.Contains(got[len(got)-1].Message, "A análise de 5 outras demandas foi reaberta com ela.") || !strings.Contains(got[len(got)-1].Message, "1 demanda ficou com a análise que tinha") {
-		t.Fatalf("%+v", got)
 	}
 	if why := s.e.recurringAskBlocked(load(t, s.e, others[0].ID), s.e.currentStop(others[0].ID)); why != "" {
 		t.Fatal(why)
 	}
 	s.run.answer = bySituation(core.CoordAction{Action: core.ActNone}, "high")
 	settle(t, s.e)
-	// The demand that asked and the five reopened: six analyses, each with the answer.
-	if got := s.run.calls() - before; got != 6 {
+	// The origin and seven undecided others receive a new analysis. The card on
+	// which Ana asked her own question retains that human decision.
+	if got := s.run.calls() - before; got != 8 {
 		t.Fatal(got)
 	}
 	withAnswer := 0
@@ -160,14 +153,20 @@ func TestOneQuestionPerRecurringCause(t *testing.T) {
 			withAnswer++
 		}
 	}
-	if withAnswer != 6 {
+	if withAnswer != 8 {
 		t.Fatal(withAnswer)
 	}
-	// A later analysis of the one left reads the answer too.
-	reanalyse(t, s, it.Question.Left[0])
-	settle(t, s.e)
-	if !strings.Contains(lastPrompt(s), answer) || strings.Contains(lastPrompt(s), "Pergunta aberta a uma pessoa") {
-		t.Fatal(lastPrompt(s))
+	for _, d := range others {
+		c, ok := s.e.CurrentCoordination(d)
+		if d.ID == others[1].ID {
+			if !ok || c.Outcome == nil || c.Reevaluation != "" {
+				t.Fatal("human decision overwritten", c)
+			}
+			continue
+		}
+		if !ok || c.Status != core.CoordDone || c.Reevaluation == "" {
+			t.Fatalf("fanout missed %s: %+v", d.ID, c)
+		}
 	}
 }
 

@@ -481,7 +481,7 @@ func (e *Engine) ReactivateAgent(id, by string) (core.Agent, error) {
 // reactivated) a derived event (reevaluate.go): the stops that waited for an account are looked at now.
 func (e *Engine) AgentSaved(a core.Agent, by string) {
 	if a.Enabled && a.CredentialID != "" && a.Quarantine == nil && core.Contains(stagesOf(a.Roles), string(core.Coordination)) {
-		e.AccountBack(fmt.Sprintf("%s deixou a conta %s disponível para a coordenação.", by, a.Name), by)
+		e.Store.AnnotateReevaluation("agent", a.ID, by, "")
 	}
 }
 

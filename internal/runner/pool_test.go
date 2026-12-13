@@ -59,26 +59,39 @@ func keptVM(t *testing.T) *keptTest {
 			t.Errorf("loop not written before the boot: %q", job)
 		}
 		disk := t.TempDir()
+		fontes := filepath.Join(t.TempDir(), "fontes")
 		stop := make(chan struct{})
+		done := make(chan struct{})
+		var stopOnce sync.Once
+		stopVM := func() {
+			stopOnce.Do(func() {
+				close(stop)
+				<-done
+				k.mu.Lock()
+				k.dropped[name] = true
+				k.mu.Unlock()
+			})
+		}
+		// Stop the simulated guest before TempDir removes files it still writes.
+		// Register before publishing the boot to a test waiting on Warm.
+		t.Cleanup(stopVM)
 		k.mu.Lock()
 		k.boots = append(k.boots, name)
 		k.disks[name] = disk
 		// The folder that plays C:\w holds C:\w\fontes and the sources of compilation.
-		k.fontes[name] = filepath.Join(t.TempDir(), "fontes")
+		k.fontes[name] = fontes
 		os.MkdirAll(k.fontes[name], 0755)
 		k.where[name] = map[string]string{}
 		k.extracted[name] = map[string]string{}
 		k.mu.Unlock()
-		go k.serve(name, share.Root, disk, stop)
+		go func() {
+			defer close(done)
+			k.serve(name, share.Root, disk, stop)
+		}()
 		guest := k.sessionGuest(name, share.Root)
 		guest.alive = func(context.Context) error { return nil }
 		guest.diagnose = func() (string, error) { return "diagnóstico", nil }
-		return guest, func() {
-			close(stop)
-			k.mu.Lock()
-			k.dropped[name] = true
-			k.mu.Unlock()
-		}, nil
+		return guest, stopVM, nil
 	}
 	return k
 }
