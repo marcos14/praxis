@@ -144,18 +144,34 @@ func (s *Store) actor(a Actor) Actor {
 // user by its id, or the access key "key:<id>", with the permissions of its role read now. A user
 // disabled or removed, or a key revoked, is sql.ErrNoRows.
 func (s *Store) OwnerActor(owner string) (Actor, error) {
-	if id, ok := strings.CutPrefix(owner, "key:"); ok {
-		a := Actor{Kind: "key"}
-		if err := s.DB.QueryRow("SELECT id,name,role FROM tokens WHERE id=?", id).Scan(&a.ID, &a.Name, &a.Role); err != nil {
+	return ownerActor(s.DB, owner)
+}
+
+// The same identity resolution is used inside a room transaction so membership
+// and current account permissions are checked at the write's linearization point.
+type actorReader interface{ QueryRow(string, ...any) *sql.Row }
+
+func ownerActor(q actorReader, owner string) (Actor, error) {
+	resolve := func(a Actor) (Actor, error) {
+		r, err := scanRole(q.QueryRow("SELECT id,name,description,permissions FROM roles WHERE id=?", a.Role).Scan)
+		if err != nil {
 			return a, err
 		}
-		return s.actor(a), nil
+		a.RoleName, a.Permissions = r.Name, r.Permissions
+		return a, nil
+	}
+	if id, ok := strings.CutPrefix(owner, "key:"); ok {
+		a := Actor{Kind: "key"}
+		if err := q.QueryRow("SELECT id,name,role FROM tokens WHERE id=?", id).Scan(&a.ID, &a.Name, &a.Role); err != nil {
+			return a, err
+		}
+		return resolve(a)
 	}
 	a := Actor{Kind: "user"}
-	if err := s.DB.QueryRow("SELECT id,name,email,role_id,must_change FROM users WHERE id=? AND enabled=1", owner).Scan(&a.ID, &a.Name, &a.Email, &a.Role, &a.MustChange); err != nil {
+	if err := q.QueryRow("SELECT id,name,email,role_id,must_change FROM users WHERE id=? AND enabled=1", owner).Scan(&a.ID, &a.Name, &a.Email, &a.Role, &a.MustChange); err != nil {
 		return a, err
 	}
-	return s.actor(a), nil
+	return resolve(a)
 }
 
 // KeyActor is the access key with this hash, sent as a bearer token.

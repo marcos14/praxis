@@ -334,7 +334,7 @@ func (e *Engine) runChatModel(ctx context.Context, clock *analysisClock, t core.
 		res.err = err
 		return res
 	}
-	if err := e.Store.Get(core.ChatKind, t.ChatID, &ct.chat); err != nil {
+	if err := e.Store.Get(core.ChatKind, t.ChatID, &ct.chat); err != nil || ct.chat.Shared() {
 		return fail(ErrChatNotFound)
 	}
 	msgs, err := e.Store.ChatMessages(ct.chat.ID)

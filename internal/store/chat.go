@@ -36,7 +36,7 @@ func scanDocs[T any](s *Store, q string, args ...any) ([]T, error) {
 // Chats returns the conversations of one owner, the most recent first; an empty owner reads every
 // conversation (the audit). With demandID, only the ones tied to that demand.
 func (s *Store) Chats(owner, demandID string) ([]core.ChatDoc, error) {
-	q, args := "SELECT body FROM documents WHERE kind=?", []any{core.ChatKind}
+	q, args := "SELECT body FROM documents WHERE kind=? AND COALESCE(json_extract(body,'$.scope'),'')=''", []any{core.ChatKind}
 	if owner != "" {
 		q += " AND json_extract(body,'$.owner')=?"
 		args = append(args, owner)
@@ -58,6 +58,7 @@ func (s *Store) ChatMessages(chatID string) ([]core.ChatMessage, error) {
 // conversation, oldest first.
 func (s *Store) Turns(statuses ...string) ([]core.ChatMessage, error) {
 	q, args := "SELECT body FROM documents WHERE kind=? AND json_extract(body,'$.role')=?", []any{core.ChatMessageKind, core.ChatAssistant}
+	q += " AND NOT EXISTS(SELECT 1 FROM documents c WHERE c.kind='chat' AND c.id=json_extract(documents.body,'$.chat_id') AND json_extract(c.body,'$.scope')='shared')"
 	if len(statuses) > 0 {
 		marks := make([]string, len(statuses))
 		for i, st := range statuses {
@@ -75,6 +76,7 @@ func (s *Store) Turns(statuses ...string) ([]core.ChatMessage, error) {
 func (s *Store) TurnsSince(since, owner string) (int, error) {
 	q := "SELECT COUNT(*) FROM documents m WHERE m.kind=? AND json_extract(m.body,'$.role')=? AND json_extract(m.body,'$.created_at')>=? AND NOT (json_extract(m.body,'$.status')=? AND COALESCE(json_extract(m.body,'$.run_id'),'')='')"
 	args := []any{core.ChatMessageKind, core.ChatAssistant, since, core.TurnCancelled}
+	q += " AND NOT EXISTS(SELECT 1 FROM documents c WHERE c.kind='chat' AND c.id=json_extract(m.body,'$.chat_id') AND json_extract(c.body,'$.scope')='shared')"
 	if owner != "" {
 		q += " AND json_extract(m.body,'$.chat_id') IN (SELECT id FROM documents WHERE kind=? AND json_extract(body,'$.owner')=?)"
 		args = append(args, core.ChatKind, owner)
@@ -90,6 +92,7 @@ func (s *Store) TurnsSince(since, owner string) (int, error) {
 func (s *Store) TurnAskedSince(since, owner string, k int) (string, error) {
 	q := "SELECT json_extract(m.body,'$.created_at') FROM documents m WHERE m.kind=? AND json_extract(m.body,'$.role')=? AND json_extract(m.body,'$.created_at')>=? AND NOT (json_extract(m.body,'$.status')=? AND COALESCE(json_extract(m.body,'$.run_id'),'')='')"
 	args := []any{core.ChatMessageKind, core.ChatAssistant, since, core.TurnCancelled}
+	q += " AND NOT EXISTS(SELECT 1 FROM documents c WHERE c.kind='chat' AND c.id=json_extract(m.body,'$.chat_id') AND json_extract(c.body,'$.scope')='shared')"
 	if owner != "" {
 		q += " AND json_extract(m.body,'$.chat_id') IN (SELECT id FROM documents WHERE kind=? AND json_extract(body,'$.owner')=?)"
 		args = append(args, core.ChatKind, owner)
@@ -113,7 +116,7 @@ func (s *Store) DeleteChatsBefore(before string) (chats int, runs []string, err 
 		return 0, nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query("SELECT id FROM documents c WHERE c.kind=? AND json_extract(c.body,'$.updated_at')<? AND NOT EXISTS (SELECT 1 FROM documents m WHERE m.kind=? AND json_extract(m.body,'$.chat_id')=c.id AND json_extract(m.body,'$.status') IN (?,?))",
+	rows, err := tx.Query("SELECT id FROM documents c WHERE c.kind=? AND COALESCE(json_extract(c.body,'$.scope'),'')='' AND json_extract(c.body,'$.updated_at')<? AND NOT EXISTS (SELECT 1 FROM documents m WHERE m.kind=? AND json_extract(m.body,'$.chat_id')=c.id AND json_extract(m.body,'$.status') IN (?,?))",
 		core.ChatKind, before, core.ChatMessageKind, core.TurnQueued, core.TurnRunning)
 	if err != nil {
 		return 0, nil, err

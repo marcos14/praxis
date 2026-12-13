@@ -1752,6 +1752,33 @@ IDs internos e impossibilidade de recuperar uma recomendação ainda mais antiga
 conferidos. Não houve inspeção visual em navegador, VM Windows real, implantação,
 alteração de produtos de produção, modelo pago ou PR remoto.
 
+## Autonomia e fluxo, fase 3A (2026-12-13, decisão 69)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, vet e build (`validate-linux.ps1 -Phase phase3a-verified`) | ok: engine 195,07 s, runner 119,28 s, API 33,15 s |
+| Windows: API/core/web/cmd e build, sem excluir testes | ok: API 51,285 s, núcleo 0,555 s, painel 1,576 s |
+| Conjunto Docker completo, filtro `^TestDocker` | ok: engine 158,808 s, runner 21,989 s |
+| `-race`, salas em store/API | ok: store 1,805 s, API 2,703 s |
+| Node, Compose, formatação e revisão independente | ok; sem bloqueantes conhecidos |
+
+Criação e envio foram exercitados com 20 chamadas concorrentes, idempotência persistida
+após reabertura do banco, conflito de payload, edição concorrente de participantes,
+paginação, remoção, desativação e perda de permissão. Autoria vem da sessão, distinguindo
+integração de pessoa. Salas funcionam sem modelo configurado e não criam turnos, execuções
+ou aprovações. Caminhos privados, atividade, ações e retenção não passam a ler salas.
+
+API e testes Node conferem capacidades, auditoria explícita, links demanda/incidente,
+escape, mensagem repetida após falha de rede, rascunho digitado durante envio e conflito
+de participantes. A revisão corrigiu três falhas: chamada inválida no editor, limite de
+histórico impedindo revogar acesso e confirmação de envio antigo apagando rascunho de uma
+nova sessão. Os cenários têm regressões; respostas atrasadas não redesenham outra sessão.
+O teste Node final também foi executado diretamente depois do ajuste de leitura CRLF.
+
+Não houve inspeção visual em navegador, VM Windows real, alteração da produção, envio
+externo, modelo pago ou PR remoto. Esta parte oferece conversa humana; perguntas e ações
+estruturadas do coordenador seguem na fase 3B.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

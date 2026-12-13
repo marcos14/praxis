@@ -188,6 +188,14 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/preexisting/prove", s.auth("", http.HandlerFunc(s.provePreexisting)))
 	// The chat (chat.go): the conversations of a person with chat.use; an action of an answer asks
 	// the permission of the action itself, checked by the engine (Execute). The audit reads them all.
+	m.Handle("POST /api/v1/rooms", s.auth(core.PermChat, http.HandlerFunc(s.openRoom)))
+	m.Handle("GET /api/v1/rooms/context", s.auth(core.PermChat, http.HandlerFunc(s.roomContext)))
+	m.Handle("GET /api/v1/rooms/{id}", s.auth(core.PermChat, http.HandlerFunc(s.room)))
+	m.Handle("GET /api/v1/rooms/{id}/audit", s.auth(core.PermUsers, http.HandlerFunc(s.roomAudit)))
+	m.Handle("POST /api/v1/rooms/{id}/messages", s.auth(core.PermChat, http.HandlerFunc(s.sendRoomMessage)))
+	m.Handle("GET /api/v1/rooms/{id}/participants", s.auth(core.PermChat, http.HandlerFunc(s.getRoomParticipants)))
+	m.Handle("PUT /api/v1/rooms/{id}/participants", s.auth(core.PermChat, http.HandlerFunc(s.setRoomParticipants)))
+	m.Handle("GET /api/v1/rooms/{id}/candidates", s.auth(core.PermChat, http.HandlerFunc(s.roomCandidates)))
 	m.Handle("POST /api/v1/chat", s.auth(core.PermChat, http.HandlerFunc(s.openChat)))
 	m.Handle("GET /api/v1/chat", s.auth(core.PermChat, http.HandlerFunc(s.chats)))
 	m.Handle("GET /api/v1/chat/audit", s.auth(core.PermUsers, http.HandlerFunc(s.chatAudit)))

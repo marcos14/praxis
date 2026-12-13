@@ -2491,3 +2491,24 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     race, Node/Compose e revisão independente. docs/VALIDACAO.md registra as regressões
     corrigidas e o teardown da VM simulada, sem mudanças do executor de produção.
     A implementação não modifica políticas ou cards de produção.
+69. 2026-12-13: fase 3A, conversa compartilhada por demanda ou incidente. Sala humana
+    usa ChatDoc com scope=shared e identidade determinada pela entidade, sem copiar a
+    conversa privada nem executar modelo. Mensagens comuns não decidem nem orientam etapas.
+    - Criador e responsáveis/suplentes atuais habilitados entram inicialmente. Acesso
+      exige participação e chat.use atuais; autoria vem da sessão, com identidade técnica
+      key:<id> explicitamente apresentada como integração. Não se atribui a mensagem da
+      chave a uma pessoa. Candidatos a convite são pessoas ativas com chat.use.
+    - Criador participante, responsável/suplente atual participante ou users.manage com
+      chat.use administra participantes. A permissão de conversar não concede autorização
+      de negócio. Auditoria administrativa é leitura explícita registrada, sem convite
+      implícito nem escrita. Alterar participantes usa revisão concorrente.
+    - Criação, sequência, autoria e mensagem são duráveis; envio usa chave idempotente por
+      autor/sala, recusando repetição com outro conteúdo. Resposta cita só mensagem da
+      mesma sala. Histórico é paginado; limite de mensagens não impede remover acesso.
+      Permissão e participação são reconferidas na transação de escrita e nas leituras.
+    - Rotas, worker, atividade, ações e retenção do chat privado excluem salas compartilhadas.
+      O painel oferece endereço estável, autoria, participantes, histórico e consulta
+      periódica; abertura não depende de modelo configurado. Conversa não muda pedido,
+      snapshot, decisões ou evidências. Perguntas e confirmações tipadas ficam para a 3B.
+    Validações e limitações desta parte constam em docs/VALIDACAO.md. Nenhuma integração
+    externa ou conversa de produção foi criada.

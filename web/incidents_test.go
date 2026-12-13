@@ -20,7 +20,7 @@ func TestIncidentPresentationAndStaleDeclaration(t *testing.T) {
 		}
 		return js[a:b]
 	}
-	code := part("function incidentEvidenceHTML(", "function recurringHTML(") + part("function registryDemandHTML(", "function coordinatorView(") + part("function updateIncident(", "function measureProposal(")
+	code := part("const sharedRoomEntry=", "function bindSharedRooms(") + part("function incidentEvidenceHTML(", "function recurringHTML(") + part("function registryDemandHTML(", "function coordinatorView(") + part("function updateIncident(", "function measureProposal(")
 	check := `
 const assert=require('assert');
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');

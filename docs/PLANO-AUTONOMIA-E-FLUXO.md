@@ -27,7 +27,9 @@ O andamento abaixo distingue código implementado, validação e pendências ope
 | Fase 2C1 — incidentes compartilhados | Implementada e validada | Componentes, recuperação observada, concorrência e recaída; suíte Linux/Windows, Docker e race; decisão 66 |
 | Fase 2C2 — decisões exatas | Implementada e validada | Decisões tipadas, reuso via Policy/Trust, resolução e PR; suíte Linux/Windows, Docker e race; decisão 67 |
 | Fase 2D — reação a fatos novos | Implementada e validada | Fila e admissão atômicas, continuidade e avisos; suíte Linux/Windows, Docker, race e revisão; decisão 68 |
-| Fases 3 a 4 — plataforma | Aguardando parte anterior | Chat compartilhado e autonomia; validar cada parte antes da seguinte |
+| Fase 3A — conversas compartilhadas | Implementada e validada | Sala por demanda/incidente, autoria e acesso; suíte Linux/Windows, Docker, race e revisão; decisão 69 |
+| Fase 3B — decisões na conversa | Aguardando 3A | Perguntas do coordenador, confirmações e orientações estruturadas |
+| Fase 4 — autonomia e saída | Aguardando fase 3 | Fatos/simulação, avaliação e testabilidade; validar cada parte antes da seguinte |
 | Frente P — produtos | Dependências externas em levantamento | Nenhum repositório de produto alterado |
 | Fase 5 — Google Chat | Depende do chat interno e configuração externa | Nenhuma integração externa criada |
 
@@ -344,6 +346,10 @@ parada antiga recebe reavaliação quando a condição muda; teste Windows sem c
 prova aparece como indisponível, nunca como recomendação executável.
 
 ### Fase 3 — chat interno compartilhado
+
+Execução em duas entregas sequenciais, com bateria completa em cada uma: **3A** estabelece
+as conversas de equipe, autoria, participação e histórico; **3B** liga as perguntas do
+coordenador, confirmações tipadas e orientações às etapas. Mensagem comum não executa ação.
 
 Uma conversa por demanda e uma por incidente comum, ligadas entre si. Preservar chats
 privados atuais como privados. Participantes e leitura de evidências seguem permissões

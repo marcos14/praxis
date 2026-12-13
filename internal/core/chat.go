@@ -45,15 +45,20 @@ const (
 // access key; DemandID, when it is tied to a demand. Turns counts the questions, Actions the
 // actions executed from it, for the list of the audit.
 type ChatDoc struct {
-	ID        string `json:"id"`
-	Owner     string `json:"owner"`
-	OwnerName string `json:"owner_name"`
-	DemandID  string `json:"demand_id,omitempty"`
-	Title     string `json:"title"`
-	Turns     int    `json:"turns"`
-	Actions   int    `json:"actions"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	Scope        string            `json:"scope,omitempty"`
+	IncidentID   string            `json:"incident_id,omitempty"`
+	Participants []ChatParticipant `json:"participants,omitempty"`
+	Revision     int               `json:"revision,omitempty"`
+	Sequence     int64             `json:"sequence,omitempty"`
+	ID           string            `json:"id"`
+	Owner        string            `json:"owner"`
+	OwnerName    string            `json:"owner_name"`
+	DemandID     string            `json:"demand_id,omitempty"`
+	Title        string            `json:"title"`
+	Turns        int               `json:"turns"`
+	Actions      int               `json:"actions"`
+	CreatedAt    string            `json:"created_at"`
+	UpdatedAt    string            `json:"updated_at"`
 }
 
 // ChatCite is a citation of an answer: what it points to (a demand, a run, a gate, an event, a file
@@ -90,19 +95,23 @@ type ChatExecuted struct {
 // (Stops, by demand), so an action of a stop already resolved is refused; a message of the system
 // says what happened (an action done, a turn that failed).
 type ChatMessage struct {
-	ID       string           `json:"id"`
-	ChatID   string           `json:"chat_id"`
-	Role     string           `json:"role"`
-	Text     string           `json:"text,omitempty"`
-	Mentions []string         `json:"mentions,omitempty"`
-	ReplyTo  string           `json:"reply_to,omitempty"`
-	Status   string           `json:"status,omitempty"`
-	AgentID  string           `json:"agent_id,omitempty"`
-	RunID    string           `json:"run_id,omitempty"`
-	Error    string           `json:"error,omitempty"`
-	Answer   *ChatAnswer      `json:"answer,omitempty"`
-	Stops    map[string]int64 `json:"stops,omitempty"`
-	Executed []ChatExecuted   `json:"executed,omitempty"`
+	Sequence   int64            `json:"sequence,omitempty"`
+	AuthorID   string           `json:"author_id,omitempty"`
+	AuthorName string           `json:"author_name,omitempty"`
+	ClientKey  string           `json:"client_key,omitempty"`
+	ID         string           `json:"id"`
+	ChatID     string           `json:"chat_id"`
+	Role       string           `json:"role"`
+	Text       string           `json:"text,omitempty"`
+	Mentions   []string         `json:"mentions,omitempty"`
+	ReplyTo    string           `json:"reply_to,omitempty"`
+	Status     string           `json:"status,omitempty"`
+	AgentID    string           `json:"agent_id,omitempty"`
+	RunID      string           `json:"run_id,omitempty"`
+	Error      string           `json:"error,omitempty"`
+	Answer     *ChatAnswer      `json:"answer,omitempty"`
+	Stops      map[string]int64 `json:"stops,omitempty"`
+	Executed   []ChatExecuted   `json:"executed,omitempty"`
 	// Dropped are the actions of the answer the validation took out (a decision of a person, a
 	// demand out of the context), for the audit; the text of the answer stays.
 	Dropped    []string `json:"dropped,omitempty"`

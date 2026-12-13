@@ -247,6 +247,14 @@ func TestPasswordChangeAndMustChange(t *testing.T) {
 type accessProbe struct{ perm, method, path, body string }
 
 var accessProbes = []accessProbe{
+	{core.PermChat, "POST", "/rooms", "{}"},
+	{core.PermChat, "GET", "/rooms/context?demand_id=nao-existe", ""},
+	{core.PermChat, "GET", "/rooms/nao-existe", ""},
+	{core.PermChat, "POST", "/rooms/nao-existe/messages", `{"text":"Mensagem","client_key":"envio123"}`},
+	{core.PermChat, "GET", "/rooms/nao-existe/participants", ""},
+	{core.PermChat, "PUT", "/rooms/nao-existe/participants", `{"revision":1,"participants":[]}`},
+	{core.PermChat, "GET", "/rooms/nao-existe/candidates", ""},
+	{core.PermUsers, "GET", "/rooms/nao-existe/audit", ""},
 	{core.PermUsers, "GET", "/users", ""},
 	{core.PermUsers, "POST", "/users", "{}"},
 	{core.PermUsers, "PUT", "/users/nao-existe", "{}"},

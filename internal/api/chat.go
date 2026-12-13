@@ -59,7 +59,7 @@ func (s *Server) runReadable(r *http.Request, run core.Run) bool {
 	if s.Store.Get(core.ChatKind, run.DemandID, &c) != nil {
 		return false
 	}
-	return c.Owner == chatOwner(r) || who(r).Can(core.PermUsers)
+	return !c.Shared() && (c.Owner == chatOwner(r) || who(r).Can(core.PermUsers))
 }
 
 // Proof runs belong to a proof document, so they do not enter the demand's
@@ -462,7 +462,7 @@ func (s *Server) chatMentions(text, owner, except string) []string {
 // chatOf reads a conversation of the person of the request.
 func (s *Server) chatOf(r *http.Request) (core.ChatDoc, error) {
 	var c core.ChatDoc
-	if err := s.Store.Get(core.ChatKind, r.PathValue("id"), &c); err != nil || c.Owner != chatOwner(r) {
+	if err := s.Store.Get(core.ChatKind, r.PathValue("id"), &c); err != nil || c.Shared() || c.Owner != chatOwner(r) {
 		return c, engine.ErrChatNotFound
 	}
 	return c, nil
@@ -710,7 +710,7 @@ func (s *Server) chatAudit(w http.ResponseWriter, r *http.Request) {
 // read only, its actions never clickable here.
 func (s *Server) chatAuditOne(w http.ResponseWriter, r *http.Request) {
 	var c core.ChatDoc
-	if err := s.Store.Get(core.ChatKind, r.PathValue("id"), &c); err != nil {
+	if err := s.Store.Get(core.ChatKind, r.PathValue("id"), &c); err != nil || c.Shared() {
 		chatProblem(w, engine.ErrChatNotFound)
 		return
 	}

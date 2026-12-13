@@ -259,6 +259,7 @@ const loginStory=()=>`<section class="login-story">${brand()}<h1>Uma demanda.<br
 let loginMode='password';
 function loginView(mode=loginMode){
   watchStop();
+  sharedRoomsReset();
   loginMode=mode;const key=mode==='key';
   $('#app').innerHTML=`<main class="login">${loginStory()}<section class="login-form-wrap"><form class="login-form" id="login-form"><div class="eyebrow">Seu espaço de trabalho</div><h2>Bem-vindo ao Praxis 2</h2><p>Entre para acompanhar entregas e transformar necessidades do produto em soluções.</p>${key?'<label class="field"><span>Chave de acesso</span><input name="token" type="password" autocomplete="current-password" required placeholder="Sua chave de acesso"></label>':'<label class="field"><span>E-mail</span><input name="email" type="email" autocomplete="username" required placeholder="voce@empresa.com"></label><label class="field"><span>Senha</span><input name="password" type="password" autocomplete="current-password" required placeholder="Sua senha"></label>'}<p class="form-error" id="login-error" role="alert"></p><button class="btn primary" type="submit">Entrar no espaço de trabalho</button><button class="btn text login-switch" type="button" id="login-mode">${key?'Entrar com e-mail e senha':'Entrar com chave de acesso'}</button><p class="login-help">${key?'A chave de acesso serve às integrações pela API e ao primeiro uso.':'Solicite seu acesso ao administrador.'} No primeiro uso, entre com a chave inicial do arquivo local data/bootstrap-token.txt e cadastre o primeiro usuário em Usuários.</p></form></section></main>`;
   $('#login-mode').onclick=()=>{loginView(key?'password':'key');$('#login-form input').focus();};
@@ -292,7 +293,7 @@ function passwordForm(){
 }
 async function logout(){try{await request('/session',{method:'DELETE'})}catch{}state.user=null;chatHide();Object.assign(chat,{view:null,list:null,drafts:{},openFor:{},pendingRun:null});loginView();}
 function route(){
-  const parts=hashParts();state.page=sideItems.some(([p])=>p===parts[0])?parts[0]:'sua-vez';
+  const parts=hashParts();state.page=parts[0]==='rooms'?'rooms':sideItems.some(([p])=>p===parts[0])?parts[0]:'sua-vez';
   if(pagePerms[state.page]&&!can(pagePerms[state.page])&&!(state.page==='coordenador'&&(!state.products||ownsProduct()))){state.page='sua-vez';parts.length=0;history.replaceState(null,'','#/sua-vez');}
   return parts;
 }
@@ -340,18 +341,19 @@ async function refresh(){
     drawDrain();
     watchDetail();
     chatRoute();
+    sharedRoomRoute();
   }catch(err){toast(err.message)}finally{refreshBusy=false;if(refreshAgain){refreshAgain=false;refresh();}}
 }
 // The shell is drawn once per sign-in: the menu stays (with the focus a keyboard put on it) and only
 // the main area is drawn again.
 function render(){
-  const pageTitle=state.detail||state.detailError?'Detalhes da demanda':({'sua-vez':'Sua vez',overview:'Visão geral',board:'Quadro',triage:'Triagem',demands:'Demandas',team:'Equipe',resources:'Recursos',products:'Produtos',agents:'Agentes',coordenador:'Coordenador',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Sua vez');
+  const pageTitle=state.detail||state.detailError?'Detalhes da demanda':({'sua-vez':'Sua vez',overview:'Visão geral',board:'Quadro',triage:'Triagem',demands:'Demandas',rooms:'Sala da equipe',team:'Equipe',resources:'Recursos',products:'Produtos',agents:'Agentes',coordenador:'Coordenador',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Sua vez');
   if(!$('#side'))$('#app').innerHTML='<div class="shell"><nav class="px px-side side" id="side" aria-label="Principal"></nav><main class="main" id="main"></main><aside class="chat-rail" id="chat-rail" aria-label="Conversa com o Praxis" hidden></aside></div>';
   drawSide();
   $('#main').innerHTML=`<header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content drain-note" id="drain-note" hidden></div><div class="content" id="content" data-page="${state.detail||state.detailError?'':esc(state.page)}"></div>`;
   drawDrain();
   const allowed=p=>state.page===p&&(can(pagePerms[p])||p==='coordenador'&&ownsProduct());
-  if(state.detail)detailView();else if(state.detailError)detailErrorView();else if(state.page==='board')boardView();else if(state.page==='triage')triageView();else if(state.page==='team')teamView();else if(state.page==='resources')resourcesView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('coordenador'))coordinatorView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else if(state.page==='overview')overviewView();else youView();
+  if(state.detail)detailView();else if(state.detailError)detailErrorView();else if(state.page==='rooms')sharedRoomLanding();else if(state.page==='board')boardView();else if(state.page==='triage')triageView();else if(state.page==='team')teamView();else if(state.page==='resources')resourcesView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('coordenador'))coordinatorView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else if(state.page==='overview')overviewView();else youView();
 }
 // The menu is drawn again only when its links change (permissions, triage, the user), so a link keeps
 // the focus across refreshes; the open page (aria-current; the page of a demand is under Demandas)
@@ -1235,15 +1237,14 @@ function incidentRecoveryHTML(i){
     (i.previous_id?'<p class="px-muted">Nova ocorrência ligada a um incidente anterior encerrado; o histórico anterior permanece preservado.</p>':'');
 }
 function incidentButtons(i){
-  if(!i.active)return '';
-  return (i.can_update&&can('products.manage')?`<button type="button" class="px-btn px-btn--sm" data-update-incident="${esc(i.id)}">Registrar andamento</button>`:'')+
-    (can('coordinator.manage')?`<button type="button" class="px-btn px-btn--sm" data-dismiss-recurring="${esc(i.id)}">Descartar agrupamento</button>`:'');
+  return sharedRoomEntry('incident',i.id)+(i.active?(i.can_update&&can('products.manage')?`<button type="button" class="px-btn px-btn--sm" data-update-incident="${esc(i.id)}">Registrar andamento</button>`:'')+
+    (can('coordinator.manage')?`<button type="button" class="px-btn px-btn--sm" data-dismiss-recurring="${esc(i.id)}">Descartar agrupamento</button>`:''):'');
 }
 function recurringHTML(v,table,demandLink){
   const items=v.recurring||[],proposals=v.proposals||[],byID=Object.fromEntries(proposals.map(p=>[p.id,p]));
   const intro=pxText('O controlador reúne a mesma causa observada em 3 demandas do produto em 24 horas, mesmo em etapas diferentes. Cada componente mantém a verificação, o caso, a classe de falha e o ambiente. Uma parada pode ter vários incidentes. Mudança de cadastro é mitigação; inatividade não comprova recuperação. Nenhum estado do incidente aprova ou retoma demandas, nem dispensa os demais bloqueios.');
   const rows=items.map(i=>{const p=i.proposal?byID[i.proposal.id]||i.proposal:null;
-    const end=i.active?incidentButtons(i):`<span class="px-table__sub">${esc(i.resolution||(i.reason?`${i.dismissed_by}: ${i.reason}`:''))}</span>`;
+    const end=incidentButtons(i)+(!i.active?`<span class="px-table__sub">${esc(i.resolution||(i.reason?`${i.dismissed_by}: ${i.reason}`:''))}</span>`:'');
     return `<tr><th scope="row">${esc(i.text)}<span class="px-table__sub">${esc(i.product)} · ${esc(i.situation)} · desde ${esc(date(i.first_at))}</span>${incidentComponentHTML(i)}${i.diagnosis?`<span class="px-table__sub">Primeiro diagnóstico: ${esc(i.diagnosis)}</span>`:''}${recurringAskLine(i.question,demandLink)}</th>`+
       `<td>${esc(count(i.demands.length,'demanda','demandas'))} · ${esc(count(i.stops,'parada','paradas'))}<span class="px-table__sub">Última: ${esc(date(i.last_at))}</span>${i.demands.map(d=>`<span class="px-table__sub">${demandLink(d.id,d.title,d.ref)}</span>`).join('')}</td>`+
       `<td>${p?proposalCell(p)+proposalButtons(p):'<span class="px-muted">Nenhuma ainda</span>'}</td><td><span class="px-tag${i.active?' px-tag--strong':''}">${esc(i.status_label)}</span>${incidentRecoveryHTML(i)}${end}</td></tr>`;}).join('');
@@ -1269,6 +1270,7 @@ function reevaluationsHTML(v,table,demandLink){
 // Apply or dismiss a proposal (products.manage) and dismiss a recurring cause (coordinator.manage).
 function bindRegistry(root,proposals,incidents=[]){
   if(!root)return;
+  bindSharedRooms(root);
   bindProductHealth(root);
   const find=id=>(proposals||[]).find(p=>p.id===id)||state.proposals?.proposals?.find(p=>p.id===id);
   $$('[data-apply-proposal]',root).forEach(b=>b.onclick=()=>applyProposal(find(b.dataset.applyProposal)));
@@ -1794,7 +1796,7 @@ function routesHTML(d){
 // Header of the page of a demand: the way back, number, product and kind, the whole title and the
 // menu of the actions that are not the next step.
 function demandHead(d,more){
-  return `<header class="px detail-head"><div class="px-row"><a href="${esc(listBack)}">Demandas</a><span class="px-muted" aria-hidden="true">/</span>${d.ref?`<span class="px-tag px-tag--strong">#${esc(d.ref)}</span>`:''}<span class="px-tag">${esc(d.product.name)}</span>${demandKinds[d.kind]?`<span class="px-tag">${icon(kindIcon(d.kind))}${esc(demandKinds[d.kind])}</span>`:''}<span class="px-muted">${d.kind==='test'?`Rodada ${esc(d.iteration)}`:`Ciclo ${esc(d.iteration)} de ${esc(d.product.max_iterations)}`} · Recebida em ${esc(date(d.created_at))}</span><span class="detail-live" id="detail-live"></span></div><div class="detail-head__acts">${chatOn()&&can('chat.use')?`<button type="button" class="px-btn" data-chat-ask aria-controls="chat-rail" aria-expanded="false">${icon('message')}Perguntar</button>`:''}${moreMenu(more)}</div><h1 class="px-title detail-title">${esc(d.title)}</h1></header>`;
+  return `<header class="px detail-head"><div class="px-row"><a href="${esc(listBack)}">Demandas</a><span class="px-muted" aria-hidden="true">/</span>${d.ref?`<span class="px-tag px-tag--strong">#${esc(d.ref)}</span>`:''}<span class="px-tag">${esc(d.product.name)}</span>${demandKinds[d.kind]?`<span class="px-tag">${icon(kindIcon(d.kind))}${esc(demandKinds[d.kind])}</span>`:''}<span class="px-muted">${d.kind==='test'?`Rodada ${esc(d.iteration)}`:`Ciclo ${esc(d.iteration)} de ${esc(d.product.max_iterations)}`} · Recebida em ${esc(date(d.created_at))}</span><span class="detail-live" id="detail-live"></span></div><div class="detail-head__acts">${sharedRoomEntry('demand',d.id)}${chatOn()&&can('chat.use')?`<button type="button" class="px-btn" data-chat-ask aria-controls="chat-rail" aria-expanded="false" title="Conversa privada com o Praxis">${icon('message')}Perguntar</button>`:''}${moreMenu(more)}</div><h1 class="px-title detail-title">${esc(d.title)}</h1></header>`;
 }
 // "Mais ações": every action of the card that is not the next step, with the permissions of the
 // card; cancelling, destructive, comes last (moreMenu puts it after the rest).
@@ -2747,6 +2749,195 @@ function bindPolicies(root,list,done=refresh){
     b.disabled=true;
     try{const r=await send('/policies/'+encodeURIComponent(v.id)+'/revoke',{});toast(r.message);await done();}catch(err){toast(err.message)}finally{b.disabled=false}
   });
+}
+// Shared rooms contain human messages only. Capabilities come from /rooms, independently of the
+// private assistant chat, its model, and its accounts. One bounded page is kept at a time.
+const sharedRooms={active:null,drafts:{},attempts:{},route:''};
+const sharedRoomPath=(id,tail='')=>'/rooms/'+encodeURIComponent(id)+(tail?'/'+tail:'');
+const sharedRoomHref=id=>'#/rooms/'+encodeURIComponent(id);
+const sharedRoomEntry=(kind,id)=>can('chat.use')?`<button type="button" class="px-btn px-btn--sm" data-team-room="${esc(id)}" data-room-kind="${esc(kind)}">${icon('team')}Sala da equipe</button>`:'';
+function bindSharedRooms(root){
+  $$('[data-team-room]',root).forEach(b=>b.onclick=()=>sharedRoomOpen({[b.dataset.roomKind+'_id']:b.dataset.teamRoom}));
+}
+function sharedRoomsReset(){
+  const s=sharedRooms.active;sharedRooms.active=null;clearTimeout(s?.timer);
+  sharedRooms.drafts={};sharedRooms.attempts={};sharedRooms.route='';
+  if(s){if(modal.open)modal.close();modal.innerHTML='';modal.onclick=null;modal.className='';}
+}
+function sharedRoomLanding(){
+  const id=hashParts()[1];
+  $('#content').innerHTML=`<section class="px px-panel"><header class="px-panel__head"><h1 class="px-panel__title">Sala da equipe</h1></header><div class="px-panel__body px-stack"><p>Conversa compartilhada entre os participantes da demanda ou do incidente. Cada mensagem tem autoria; conversar não aprova nem executa ações.</p>${id&&can('chat.use')?'<button type="button" class="px-btn" data-room-reopen>Abrir sala da equipe</button>':'<p>Você não tem acesso a esta sala. Entre com um acesso autorizado ou solicite um convite.</p>'}<a href="#/demands">Voltar às demandas</a></div></section>`;
+  const b=$('[data-room-reopen]');if(b)b.onclick=()=>sharedRoomOpen({id});
+}
+function sharedRoomRoute(){
+  const p=hashParts(),id=p[0]==='rooms'?p[1]:'';
+  if(!id){sharedRooms.route='';return;}
+  if(sharedRooms.route===id||!can('chat.use')||modal.open)return;
+  sharedRooms.route=id;sharedRoomOpen({id});
+}
+function sharedRoomLive(s){return sharedRooms.active===s&&modal.open;}
+function sharedRoomNotice(s,text){s.notice=text;const el=$('[data-room-notice]',modal);if(sharedRoomLive(s)&&el)el.textContent=text;}
+function sharedRoomFailure(s,err){
+  if(!sharedRoomLive(s))return;
+  if([401,403,404].includes(err.status)){
+    s.view=null;s.context=null;s.editor=null;s.denied=true;s.canAudit=!!err.response?.can_audit;clearTimeout(s.timer);
+    $('#modal-title',modal).textContent='Sala da equipe';
+    $('[data-room-log]',modal).innerHTML='';$('[data-room-people]',modal).innerHTML='';$('[data-room-editor]',modal).innerHTML='';$('[data-room-related]',modal).innerHTML='';$('[data-room-pages]',modal).innerHTML='';
+    sharedRoomNotice(s,err.status===404?'Esta sala não está disponível.':'Você não tem mais acesso a esta sala. Solicite um convite ou a revisão do seu acesso. Seu texto não enviado foi preservado nesta sessão.');
+  }else sharedRoomNotice(s,'Não foi possível atualizar a sala. '+err.message+' Seu rascunho foi preservado.');
+  sharedRoomPatch(s);
+}
+function sharedRoomMessagesHTML(messages){
+  return messages.length?messages.map(m=>`<article class="px-msg"><p class="px-msg__who">${m.role==='system'?'Registro da sala · ':''}${esc(m.author_name||'Pessoa indisponível')}${m.author_kind==='key'?' · Integração':''} · <time datetime="${esc(m.at)}">${esc(date(m.at))}</time></p><p class="px-msg__text">${esc(m.text)}</p></article>`).join(''):'<p class="px-muted">Ainda não há mensagens. Use a sala para conversar com as pessoas da equipe.</p>';
+}
+const sharedRoomPerson=p=>(p.name||'Pessoa indisponível')+(p.kind==='key'?' · Integração':'')+(p.active===false?' · acesso inativo':'');
+function sharedRoomPeopleHTML(v){
+  return `<p class="px-overline">Participantes (${v.participants.length})</p><ul class="px-list">${v.participants.map(p=>`<li>${esc(sharedRoomPerson(p))}</li>`).join('')}</ul>`+
+    (v.can_manage&&!v.audit?'<button type="button" class="px-btn px-btn--sm" data-room-action="manage">Convidar ou remover pessoas</button>':'');
+}
+function sharedRoomPagePath(s,mode='',cursor=0){
+  return sharedRoomPath(s.id,s.audit?'audit':'')+'?limit=50'+(mode?'&'+mode+'='+encodeURIComponent(cursor):'');
+}
+function sharedRoomPatch(s,scroll=false){
+  if(!sharedRoomLive(s))return;
+  const v=s.view,put=(key,html)=>{const el=$('[data-room-'+key+']',modal);if(el&&el.innerHTML!==html)el.innerHTML=html;};
+  const field=$('[data-room-text]',modal),button=$('[data-room-action="send"]',modal);
+  field.disabled=!v?.can_send||v.audit||s.denied;button.hidden=!v?.can_send||v.audit||s.denied;button.disabled=s.sending||s.busy;
+  const create=$('[data-room-action="create"]',modal);create.hidden=!s.context?.can_create||!!v||s.denied;create.disabled=s.busy;
+  const audit=$('[data-room-action="audit"]',modal);audit.hidden=!(s.context?.can_audit||s.canAudit)||!!v;audit.disabled=s.busy;
+  $('[data-room-action="reload"]',modal).disabled=s.busy;
+  $('[data-room-compose-note]',modal).textContent=v?.audit?'Leitura para auditoria. Este acesso não permite enviar mensagens ou alterar participantes.':v&&!v.can_send?'Seu acesso permite somente ler esta sala.':'Mensagens para as pessoas da sala. O Praxis não responde nem executa ações aqui.';
+  if(!v)return;
+  $('#modal-title',modal).textContent=v.title||'Sala da equipe';
+  put('people',sharedRoomPeopleHTML(v));
+  put('related',`<a href="${esc(sharedRoomHref(v.id))}">Link permanente desta sala</a>`+(v.demand_id?` · <a href="${esc(demandHref(v.demand_id))}">Ver demanda</a>`:'')+(v.related||[]).filter(x=>x.kind==='demand'||x.room_id).map(x=>`<p><a href="${esc(x.kind==='demand'?demandHref(x.id):sharedRoomHref(x.room_id))}">${esc(x.title)}</a></p>`).join('')+(v.related_truncated?'<p>A lista de demandas e incidentes relacionados é parcial.</p>':''));
+  const log=$('[data-room-log]',modal),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40;
+  put('log',sharedRoomMessagesHTML(v.messages));if(scroll||atEnd)log.scrollTop=log.scrollHeight;
+  put('pages',`<p class="px-muted">Até 50 mensagens por página.${s.mode?' Histórico anterior; volte às mais recentes para acompanhar a conversa.':''}</p><div class="px-row">${s.older?'<button type="button" class="px-btn px-btn--sm" data-room-action="older">Mensagens anteriores</button>':''}${s.newer?'<button type="button" class="px-btn px-btn--sm" data-room-action="newer">Mensagens seguintes</button>':''}${s.mode?'<button type="button" class="px-btn px-btn--sm" data-room-action="latest">Mais recentes</button>':''}</div>`);
+  $$('[data-room-pages] button',modal).forEach(b=>b.disabled=s.busy);
+  if(s.editor&&!v.can_manage){s.editor=null;put('editor','<p>Você não pode mais alterar os participantes desta sala.</p>');}
+}
+async function sharedRoomOpen(context){
+  if(modal.open)return;
+  const s={id:context.id||'',contextInput:context,key:context.id||Object.entries(context).map(([k,v])=>k+':'+v).join(''),view:null,mode:'',cursor:0,busy:true,sending:false,timer:0,notice:'Carregando a sala…'},back=document.activeElement;
+  sharedRooms.active=s;
+  modal.className='px px-dialog';
+  modal.innerHTML=`<header class="px-dialog__head"><div class="px-dialog__heading"><p class="px-overline">Conversa compartilhada</p><h2 class="px-dialog__title" id="modal-title">Sala da equipe</h2><p class="px-dialog__sub">Mensagens visíveis aos participantes. A conversa privada com o Praxis fica separada.</p></div><button type="button" class="px-icon-btn" data-room-action="close" aria-label="Fechar sala da equipe">${icon('close')}</button></header>`+
+    '<div class="px-dialog__body px-stack"><p data-room-notice role="status">Carregando a sala…</p><div class="px-row"><button type="button" class="px-btn px-btn--sm" data-room-action="reload">Atualizar sala</button><button type="button" class="px-btn px-btn--primary" data-room-action="create" hidden>Criar sala da equipe</button><button type="button" class="px-btn px-btn--sm" data-room-action="audit" hidden>Ler para auditoria</button></div><div data-room-related></div><details data-room-participants><summary>Participantes da sala</summary><div class="px-stack" data-room-people></div></details><div class="px-stack" data-room-editor></div><div data-room-pages></div><div class="px-chat__log chat-audit" role="log" aria-label="Mensagens da equipe" data-room-log></div></div>'+
+    '<form class="px-chat__compose" data-room-form><label class="px-field"><span class="px-field__label">Mensagem para a equipe</span><textarea class="px-textarea" data-room-text rows="3" maxlength="4000" disabled></textarea></label><p class="px-field__hint" data-room-compose-note>Mensagens para as pessoas da sala. O Praxis não responde nem executa ações aqui.</p><p class="px-field__error" data-room-error role="alert"></p><div class="px-row"><button type="submit" class="px-btn px-btn--primary" data-room-action="send" hidden>Enviar mensagem</button></div></form>';
+  const field=$('[data-room-text]',modal);field.value=sharedRooms.drafts[s.key]||'';field.oninput=()=>{sharedRooms.drafts[s.key]=field.value;};
+  $('[data-room-form]',modal).onsubmit=e=>{e.preventDefault();sharedRoomSend(s);};
+  modal.onclick=e=>{
+    const b=e.target.closest('button,a');if(!b||!modal.contains(b))return;
+    if(b.tagName==='A'){modal.close();return;}
+    const action=b.dataset.roomAction;if(!action||b.disabled)return;
+    if(action==='close')return modal.close();
+    if(action==='create')return sharedRoomLoad(s,true);
+    if(action==='audit'){s.audit=true;s.denied=false;return sharedRoomLoad(s);}
+    if(action==='reload')return sharedRoomLoad(s);
+    if(action==='older')return sharedRoomPage(s,'before',s.view.first_sequence);
+    if(action==='newer')return sharedRoomPage(s,'after',s.view.last_sequence);
+    if(action==='latest')return sharedRoomPage(s);
+    if(action==='manage')return sharedRoomManage(s);
+    if(action==='cancel-people'){s.editor=null;$('[data-room-editor]',modal).innerHTML='';return;}
+    if(action==='save-people')return sharedRoomSavePeople(s);
+    if(action==='people-next')return sharedRoomCandidates(s,s.editor.page+1);
+    if(action==='people-back')return sharedRoomCandidates(s,s.editor.page-1);
+    if(action==='remove-person'){s.editor.selected.delete(b.dataset.person);sharedRoomEditorPatch(s);}
+  };
+  modal.addEventListener('close',()=>{clearTimeout(s.timer);if(sharedRooms.active!==s)return;sharedRooms.active=null;modal.onclick=null;modal.className='';if(back?.isConnected)back.focus({preventScroll:true});},{once:true});
+  modal.showModal();await sharedRoomLoad(s);
+}
+async function sharedRoomLoad(s,create=false){
+  if(!sharedRoomLive(s)||s.loading||(create&&!s.context?.can_create))return;
+  s.loading=true;s.busy=true;sharedRoomPatch(s);
+  try{
+    let v;
+    if(create)v=await send('/rooms',s.contextInput);
+    else if(s.id)v=await request(sharedRoomPagePath(s,s.mode,s.cursor));
+    else{
+      const c=await request('/rooms/context?'+new URLSearchParams(s.contextInput));if(!sharedRoomLive(s))return;
+      s.context=c;
+      if(c.can_audit&&c.id)s.id=c.id;
+      if(c.can_open&&c.id){s.id=c.id;v=await request(sharedRoomPagePath(s));}
+      else sharedRoomNotice(s,c.reason||(c.can_create?'Ainda não há sala para esta equipe. Ao criar, confira quem participa antes de enviar a primeira mensagem.':'Você não participa desta sala. Solicite um convite a quem administra os participantes.'));
+    }
+    if(!sharedRoomLive(s))return;
+    if(v){
+      if(s.key!==v.id){sharedRooms.drafts[v.id]=sharedRooms.drafts[s.key]||sharedRooms.drafts[v.id]||'';s.key=v.id;$('[data-room-text]',modal).value=sharedRooms.drafts[s.key]||'';}
+      s.id=v.id;s.view=v;s.denied=false;s.older=s.mode==='after'?!!v.messages.length:!!v.has_more;s.newer=s.mode==='before'?!!v.messages.length:s.mode==='after'&&!!v.has_more;
+      if(create)$('[data-room-participants]',modal).open=true;
+      sharedRoomNotice(s,'');
+    }
+  }catch(err){sharedRoomFailure(s,err);}
+  finally{if(sharedRoomLive(s)){s.loading=false;s.busy=false;sharedRoomPatch(s);sharedRoomPoll(s);}}
+}
+function sharedRoomPoll(s){
+  clearTimeout(s.timer);if(!sharedRoomLive(s)||!s.view||!s.id||s.denied)return;
+  s.timer=setTimeout(()=>{if(document.hidden||s.sending||s.editor?.saving){sharedRoomPoll(s);return;}sharedRoomLoad(s);},4000);
+}
+async function sharedRoomPage(s,mode='',cursor=0){
+  if(s.busy||s.sending)return;s.mode=mode;s.cursor=cursor;await sharedRoomLoad(s);
+}
+function sharedRoomRequestKey(){
+  const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
+  const h=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');
+}
+async function sharedRoomSend(s){
+  if(!sharedRoomLive(s)||!s.view?.can_send||s.view.audit||s.sending||s.busy||s.denied)return;
+  const field=$('[data-room-text]',modal),text=field.value.trim(),error=$('[data-room-error]',modal);if(!text){field.focus();return;}
+  if(text.length>4000){error.textContent='A mensagem deve ter até 4.000 caracteres.';return;}
+  const old=sharedRooms.attempts[s.key],attempt=old?.text===text?old:{text,client_key:sharedRoomRequestKey()};sharedRooms.attempts[s.key]=attempt;
+  s.sending=true;error.textContent='';sharedRoomPatch(s);
+  try{
+    await send(sharedRoomPath(s.id,'messages'),attempt);
+    if(!sharedRoomLive(s))return;
+    if(sharedRooms.attempts[s.key]===attempt)delete sharedRooms.attempts[s.key];
+    if((sharedRooms.drafts[s.key]||'').trim()===text)sharedRooms.drafts[s.key]='';
+    if(field.value.trim()===text)field.value='';
+    s.mode='';s.cursor=0;await sharedRoomLoad(s);sharedRoomPatch(s,true);
+  }catch(err){
+    if(!sharedRoomLive(s))return;
+    error.textContent='Não foi possível confirmar o envio. Seu texto foi preservado; enviar novamente o mesmo texto não duplica a mensagem. '+err.message;
+    if([401,403,404].includes(err.status))sharedRoomFailure(s,err);
+  }finally{if(sharedRoomLive(s)){s.sending=false;sharedRoomPatch(s);sharedRoomPoll(s);}}
+}
+async function sharedRoomManage(s){
+  if(!s.view?.can_manage||s.view.audit||s.editor)return;
+  s.editor={revision:s.view.revision,selected:new Map(s.view.participants.map(p=>[p.id,p])),candidates:[],page:0,cursors:[''],has_more:false,notice:'',saving:false};
+  sharedRoomEditorPatch(s);await sharedRoomCandidates(s,0);
+}
+function sharedRoomEditorPatch(s){
+  const ed=s.editor;if(!sharedRoomLive(s)||!ed)return;
+  $('[data-room-editor]',modal).innerHTML=`<section class="px-stack" aria-labelledby="room-people-title"><h3 class="px-heading" id="room-people-title">Convidar ou remover pessoas</h3><p>Os participantes podem ler todo o histórico. O convite não concede permissão para administrar ou decidir demandas. Remover alguém encerra seu acesso à sala.</p><p role="status">${esc(ed.notice)}</p><p>Participantes após salvar (${ed.selected.size} de 50):</p><ul class="px-list">${[...ed.selected.values()].map(p=>`<li>${esc(sharedRoomPerson(p))} <button type="button" class="px-btn px-btn--sm" data-room-action="remove-person" data-person="${esc(p.id)}" aria-label="Remover ${esc(p.name)} da seleção">Remover</button></li>`).join('')}</ul><label class="px-field"><span class="px-field__label">Convidar pessoa</span><select class="px-select" data-room-invite><option value="">Escolha uma pessoa</option>${ed.candidates.filter(p=>!ed.selected.has(p.id)).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>${!ed.candidates.length?'<p class="px-muted">Nenhuma pessoa disponível nesta página.</p>':''}<div class="px-row">${ed.page?'<button type="button" class="px-btn px-btn--sm" data-room-action="people-back">Pessoas anteriores</button>':''}${ed.has_more?'<button type="button" class="px-btn px-btn--sm" data-room-action="people-next">Mais pessoas</button>':''}</div><p class="px-muted">A lista mostra até 100 pessoas por página. Somente pessoas ativas com acesso a conversas podem ser convidadas.</p><div class="px-row"><button type="button" class="px-btn" data-room-action="cancel-people">Cancelar alterações</button><button type="button" class="px-btn px-btn--primary" data-room-action="save-people">Salvar participantes</button></div></section>`;
+  const select=$('[data-room-invite]',modal);select.onchange=()=>{const p=ed.candidates.find(p=>p.id===select.value);if(!p)return;if(ed.selected.size>=50){ed.notice='A sala aceita até 50 participantes.';}else{ed.selected.set(p.id,p);ed.notice='';}sharedRoomEditorPatch(s);};
+  $$('button,select',$('[data-room-editor]',modal)).forEach(b=>b.disabled=ed.saving||ed.loading||!s.view?.can_manage);
+}
+async function sharedRoomCandidates(s,page){
+  const ed=s.editor;if(!ed||ed.loading||page<0||(!ed.cursors[page]&&page>0))return;
+  ed.loading=true;sharedRoomEditorPatch(s);
+  try{
+    const r=await request(sharedRoomPath(s.id,'candidates')+'?limit=100&after='+encodeURIComponent(ed.cursors[page]));
+    if(!sharedRoomLive(s)||s.editor!==ed)return;
+    ed.page=page;ed.candidates=r.candidates;ed.has_more=r.has_more;if(r.has_more)ed.cursors[page+1]=r.next_after;
+  }catch(err){if(sharedRoomLive(s)&&s.editor===ed){ed.notice='Não foi possível carregar as pessoas. '+err.message;if([401,403,404].includes(err.status))sharedRoomFailure(s,err);}}
+  finally{ed.loading=false;if(s.editor===ed)sharedRoomEditorPatch(s);}
+}
+async function sharedRoomSavePeople(s){
+  const ed=s.editor;if(!ed||ed.saving||ed.loading||!s.view?.can_manage||s.view.audit)return;
+  ed.saving=true;ed.notice='';sharedRoomEditorPatch(s);
+  try{
+    await send(sharedRoomPath(s.id,'participants'),{revision:ed.revision,participants:[...ed.selected.keys()]},'PUT');
+    if(!sharedRoomLive(s))return;s.editor=null;$('[data-room-editor]',modal).innerHTML='';await sharedRoomLoad(s);
+  }catch(err){
+    if(!sharedRoomLive(s)||s.editor!==ed)return;
+    if(err.status===409&&err.response?.revision){
+      const r=err.response;ed.revision=r.revision;s.view={...s.view,revision:r.revision,participants:r.participants,can_manage:r.can_manage};
+      ed.notice='Os participantes mudaram enquanto você editava. Sua seleção foi preservada. Confira os participantes atuais acima e revise sua seleção antes de salvar novamente.';
+      $('[data-room-participants]',modal).open=true;sharedRoomPatch(s);
+    }else if([401,403,404].includes(err.status))sharedRoomFailure(s,err);
+    else ed.notice='Não foi possível salvar os participantes. Sua seleção foi preservada. '+err.message;
+  }finally{ed.saving=false;if(s.editor===ed)sharedRoomEditorPatch(s);}
 }
 // Conversa (Praxis 2 DS, Conversa; phase 3 of the coordinator): the Praxis answers questions about a
 // demand or the board in the side rail. It only reads: an action of an answer is a button that runs
@@ -5286,7 +5477,7 @@ setInterval(tick,1000);
 // Another tab of the demand on screen only shows it (tabRoute), another tab, page or search of the
 // list on screen only redraws it (listRoute); any other address loads its page.
 // Leaving the page (back, a link) gives up a confirmation still open: it asked about what was there.
-window.addEventListener('hashchange',()=>{if(ask.open)ask.close();if(!tabRoute()&&!listRoute())refresh();});
+window.addEventListener('hashchange',()=>{if(ask.open)ask.close();if(sharedRooms.active&&modal.open)modal.close();if(!tabRoute()&&!listRoute())refresh();});
 // The page of a demand is not refreshed on a timer (see watch): it would redraw under the reader.
 // Neither is a page under a dialog: the board and the list would move the control it goes back to.
 // The page refreshes by itself, except while something is open, typed in or changed and not saved.

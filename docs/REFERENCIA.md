@@ -1698,6 +1698,44 @@ gravado fica). A página da demanda traz `wait_deadline` (`days`, `since`, `due_
 demanda a cada aviso.
 
 
+## Conversa compartilhada da equipe
+
+A demanda e cada incidente podem ter uma **Sala da equipe**, com endereço próprio para
+compartilhar. A sala reúne as pessoas que estão investigando aquele assunto. Abrir a mesma
+sala novamente continua o histórico; não cria outra conversa. Ela funciona sem conta de
+agente ou modelo disponível. Mensagens comuns são conversa entre participantes: não iniciam
+execução nem aprovam decisões.
+
+Na criação entram quem abriu a sala e os responsáveis/substitutos habilitados pelo assunto.
+A lista de participantes fica visível. Convidados precisam estar ativos e ter **Conversa
+com o Praxis** (`chat.use`); o convite não acrescenta essa permissão nem qualquer outra.
+Quem perde a participação, é desativado ou deixa de ter a permissão perde o acesso nas
+consultas seguintes. O criador e os responsáveis atuais, enquanto participantes, podem
+administrar a lista. Quem administra usuários e também tem `chat.use` pode fazer essa
+administração; acesso de auditoria sozinho não permite enviar mensagens.
+
+Cada mensagem mostra seu autor. Uma chave de API que participa aparece como integração,
+sem representar uma pessoa nem assumir as permissões de quem responde pelo produto. O
+seletor de convites oferece pessoas; uma chave já participante pode ser removida. Conversar
+não concede poder de conduzir ou decidir demandas: essas ações conservam suas permissões.
+
+O histórico é carregado em páginas, com atualização das mensagens novas. Reenviar o mesmo
+envio após uma interrupção não publica uma segunda cópia. Alterações concorrentes na lista
+de participantes apresentam conflito e o estado atual, sem sobrescrever a escolha anterior
+silenciosamente. Respostas apontam para mensagens da própria sala.
+Cada mensagem aceita até 4.000 caracteres; a sala admite até 50 participantes. A API
+limita cada página a 100 mensagens. Ao atingir 100 mil registros, novos textos são
+recusados, mas ainda é possível remover participantes e consultar o histórico.
+
+Os chats privados existentes continuam privados e não são copiados para a sala. A auditoria
+administrativa é somente leitura e fica registrada. A limpeza periódica dos chats privados
+não remove o histórico compartilhado das demandas e incidentes. Evidências continuam usando
+links autenticados do painel.
+
+As perguntas automáticas do coordenador, confirmações de decisões e orientações dirigidas
+às etapas fazem parte da entrega seguinte, fase 3B. Mensagem solta nesta sala não substitui
+os comandos de decisão da demanda.
+
 ## Conversa com o Praxis
 
 A conversa ajuda a entender uma demanda ou o quadro antes de decidir (decisão 48). O Praxis **só

@@ -188,7 +188,7 @@ func (e *Engine) Ask(chatID, owner, question string, mentions []string) (core.Ch
 	e.chatMu.Lock()
 	defer e.chatMu.Unlock()
 	var c core.ChatDoc
-	if e.Store.Get(core.ChatKind, chatID, &c) != nil || c.Owner != owner {
+	if e.Store.Get(core.ChatKind, chatID, &c) != nil || c.Shared() || c.Owner != owner {
 		return core.ChatMessage{}, core.ChatMessage{}, ErrChatNotFound
 	}
 	if open, _ := e.openTurn(chatID); open != nil {
@@ -223,7 +223,7 @@ func (e *Engine) Retry(chatID, owner string) (core.ChatMessage, error) {
 	e.chatMu.Lock()
 	defer e.chatMu.Unlock()
 	var c core.ChatDoc
-	if e.Store.Get(core.ChatKind, chatID, &c) != nil || c.Owner != owner {
+	if e.Store.Get(core.ChatKind, chatID, &c) != nil || c.Shared() || c.Owner != owner {
 		return core.ChatMessage{}, ErrChatNotFound
 	}
 	msgs, err := e.Store.ChatMessages(chatID)
@@ -258,7 +258,7 @@ func (e *Engine) Retry(chatID, owner string) (core.ChatMessage, error) {
 func (e *Engine) Cancel(chatID, owner string) (core.ChatMessage, error) {
 	e.chatMu.Lock()
 	var c core.ChatDoc
-	if e.Store.Get(core.ChatKind, chatID, &c) != nil || c.Owner != owner {
+	if e.Store.Get(core.ChatKind, chatID, &c) != nil || c.Shared() || c.Owner != owner {
 		e.chatMu.Unlock()
 		return core.ChatMessage{}, ErrChatNotFound
 	}
@@ -447,6 +447,9 @@ func (e *Engine) Readable(owner string, d core.Demand) bool {
 // chatBuild builds the context of a turn of the conversation c: the dossier of its demand and the
 // code of the product, or the board; and the dossiers of the demands the question names.
 func (e *Engine) chatBuild(ctx context.Context, c core.ChatDoc, question core.ChatMessage) (chatContext, error) {
+	if c.Shared() {
+		return chatContext{}, ErrChatNotFound
+	}
 	out := chatContext{files: map[string][]byte{}, readable: map[string]bool{}}
 	if c.DemandID != "" {
 		var d core.Demand
@@ -616,7 +619,7 @@ func chatHistory(msgs []core.ChatMessage, upTo string, max int) string {
 // the validation dropped.
 func (e *Engine) runChat(ctx context.Context, t core.ChatMessage, a core.Agent, l core.ChatLimits) (answer *core.ChatAnswer, runID string, stops map[string]int64, dropped []string, err error) {
 	var c core.ChatDoc
-	if err = e.Store.Get(core.ChatKind, t.ChatID, &c); err != nil {
+	if err = e.Store.Get(core.ChatKind, t.ChatID, &c); err != nil || c.Shared() {
 		return nil, "", nil, nil, ErrChatNotFound
 	}
 	msgs, err := e.Store.ChatMessages(c.ID)
@@ -840,6 +843,10 @@ func (e *Engine) failTurn(id, reason string) {
 
 // addSystem writes a message of the system in a conversation. Under chatMu.
 func (e *Engine) addSystem(chatID, text string) core.ChatMessage {
+	var c core.ChatDoc
+	if e.Store.Get(core.ChatKind, chatID, &c) == nil && c.Shared() {
+		return core.ChatMessage{}
+	}
 	m := core.ChatMessage{ID: core.ID(), ChatID: chatID, Role: core.ChatSystem, Text: text, CreatedAt: core.Now()}
 	if err := e.Store.Put(core.ChatMessageKind, m.ID, m); err != nil {
 		slog.Error("persistência de conversa", "id", m.ID, "erro", err)
@@ -851,7 +858,7 @@ func (e *Engine) addSystem(chatID, text string) core.ChatMessage {
 // touchChat marks a conversation as changed now (the order of the list, the retention). Under chatMu.
 func (e *Engine) touchChat(chatID string) {
 	var c core.ChatDoc
-	if e.Store.Get(core.ChatKind, chatID, &c) == nil {
+	if e.Store.Get(core.ChatKind, chatID, &c) == nil && !c.Shared() {
 		c.UpdatedAt = core.Now()
 		e.Store.Put(core.ChatKind, c.ID, c)
 	}
@@ -1088,7 +1095,7 @@ func (e *Engine) resolvedBy(t core.ChatMessage, demandID string) error {
 // chatTurn reads a turn of a conversation of owner (empty owner: any, for the audit).
 func (e *Engine) chatTurn(chatID, msgID, owner string) (core.ChatDoc, core.ChatMessage, error) {
 	var c core.ChatDoc
-	if e.Store.Get(core.ChatKind, chatID, &c) != nil || (owner != "" && c.Owner != owner) {
+	if e.Store.Get(core.ChatKind, chatID, &c) != nil || c.Shared() || (owner != "" && c.Owner != owner) {
 		return c, core.ChatMessage{}, ErrChatNotFound
 	}
 	var t core.ChatMessage
@@ -1156,6 +1163,10 @@ var chatDone = map[string]string{
 func (e *Engine) ChatActionDone(chatID, msgID string, n int, actor Actor, act core.CoordAction) core.ChatMessage {
 	e.chatMu.Lock()
 	defer e.chatMu.Unlock()
+	var existing core.ChatDoc
+	if e.Store.Get(core.ChatKind, chatID, &existing) == nil && existing.Shared() {
+		return core.ChatMessage{}
+	}
 	now := time.Now()
 	done := chatDone[act.Action]
 	if act.Action == core.ActMoreCycles {
@@ -1174,7 +1185,7 @@ func (e *Engine) ChatActionDone(chatID, msgID string, n int, actor Actor, act co
 		e.Store.Put(core.ChatMessageKind, t.ID, t)
 	}
 	var c core.ChatDoc
-	if e.Store.Get(core.ChatKind, chatID, &c) == nil {
+	if e.Store.Get(core.ChatKind, chatID, &c) == nil && !c.Shared() {
 		c.Actions++
 		e.Store.Put(core.ChatKind, c.ID, c)
 	}
