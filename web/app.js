@@ -1383,11 +1383,12 @@ function exactDecisionsHTML(v){
     (!x.options?.length?'<p>Nenhuma observação completa elegível para uma nova decisão. Consulte as provas e execuções; ausência de evidência não autoriza ignorar a falha.</p>':'')+'</div></section>';
 }
 const exactRequestID=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-function exactDecisionForm(d,x){
+function exactDecisionForm(d,x,options={}){
   if(!x.can_create||!can('demands.decide'))return;
+  const host=options.root||modal,render=options.render||formDialog;
   let requestID=exactRequestID();
   const optionsHTML=()=>'<option value="">Escolha a observação</option>'+(x.options||[]).map((o,k)=>`<option value="${k}">${esc(o.check+' · '+o.name+' · '+o.commit_sha)}</option>`).join('');
-  formDialog('Delimitar decisão humana',esc(d.title),
+  render('Delimitar decisão humana',esc(d.title),
     '<div data-exact-current role="status"></div><p>Confirme a evidência, o efeito, o prazo e o alcance. Registrar esta decisão não retoma a demanda nem substitui a aprovação da proposta ou da regra. Depois, confirme o tratamento do problema na decisão da demanda.</p>'+
     `<p>Produto: ${esc(x.product||d.product?.name||'Produto desta demanda')} · Tipo: ${esc(x.kind_label||'tipo desta demanda')}.</p>`+
     select('Problema declarado','item',[['','Escolha o problema'],...(x.problems||[]).map(p=>[String(p.item),p.problem])],'')+
@@ -1409,33 +1410,33 @@ function exactDecisionForm(d,x){
       const baseline=scope==='product'?String(fd.get('baseline_run_id')||''):'';
       if(scope==='product'&&!(o.baseline_run_ids||[]).includes(baseline))throw new Error('Escolha a prova comparável no baseline.');
       const data={request_id:requestID,fingerprint:x.fingerprint,item:Number(item),run_id:o.run_id,check:o.check,case_id:o.case_id||'',whole_check:!!o.whole_check,baseline_run_id:baseline,replaces:o.replaces||'',action,scope,expires_at:until.toISOString(),reason,reviewer};
-      try{const result=await send('/demands/'+encodeURIComponent(d.id)+'/preexisting/decisions',data);toast(result.message);}
+      try{if(options.submit)await options.submit(data);else{const result=await send('/demands/'+encodeURIComponent(d.id)+'/preexisting/decisions',data);toast(result.message);}}
       catch(err){
         if(err.status===409&&err.response?.decisions){
           x=err.response.decisions;requestID=exactRequestID();
-          $('[data-exact-current]',modal).innerHTML='<p>A declaração ou suas decisões mudou. Seu motivo e prazo foram preservados. Confira o estado atual e selecione novamente a observação antes de confirmar.</p>'+(x.items||[]).map(exactDecisionItemHTML).join('');
-          const problem=$('[name=item]',modal);problem.innerHTML='<option value="">Escolha o problema</option>'+(x.problems||[]).map(p=>`<option value="${p.item}">${esc(p.problem)}</option>`).join('');problem.value='';
-          const choice=$('[name=observation]',modal);choice.innerHTML=optionsHTML();choice.value='';choice.onchange();choice.focus();
+          $('[data-exact-current]',host).innerHTML='<p>A declaração ou suas decisões mudou. Seu motivo e prazo foram preservados. Confira o estado atual e selecione novamente a observação antes de confirmar.</p>'+(x.items||[]).map(exactDecisionItemHTML).join('');
+          const problem=$('[name=item]',host);problem.innerHTML='<option value="">Escolha o problema</option>'+(x.problems||[]).map(p=>`<option value="${p.item}">${esc(p.problem)}</option>`).join('');problem.value='';
+          const choice=$('[name=observation]',host);choice.innerHTML=optionsHTML();choice.value='';choice.onchange();choice.focus();
         }
         throw err;
       }
-    },'Registrar decisão delimitada');
-  const observation=$('[name=observation]',modal),action=$('[name=action]',modal),scope=$('[name=scope]',modal),item=$('[name=item]',modal);
+    },options.submit?'Preparar decisão na sala':'Registrar decisão delimitada');
+  const observation=$('[name=observation]',host),action=$('[name=action]',host),scope=$('[name=scope]',host),item=$('[name=item]',host);
   const sync=()=>{
     const o=observation.value===''?null:x.options[Number(observation.value)],product=scope.value==='product';
     if(o?.resolution_only){action.value='resolve';scope.value='demand';}
     for(const opt of action.options)if(opt.value==='ignore')opt.disabled=!!o?.resolution_only;
-    $('[data-exact-evidence]',modal).innerHTML=o?exactDecisionContextHTML(o)+(o.resolution_only?'<p>Renova ou redefine a obrigação a partir da observação selecionada, substituindo uma decisão previamente revogada. Não declara resolução. Nenhum teste é aceito ou dispensado: exige nova execução posterior completa para comprovar a recuperação.</p>':''):'';
+    $('[data-exact-evidence]',host).innerHTML=o?exactDecisionContextHTML(o)+(o.resolution_only?'<p>Renova ou redefine a obrigação a partir da observação selecionada, substituindo uma decisão previamente revogada. Não declara resolução. Nenhum teste é aceito ou dispensado: exige nova execução posterior completa para comprovar a recuperação.</p>':''):'';
     for(const opt of scope.options)if(opt.value==='product')opt.disabled=!x.can_product||!o?.reusable||action.value!=='ignore';
     if(product&&(!x.can_product||!o?.reusable||action.value!=='ignore'))scope.value='demand';
-    const baseline=$('[data-exact-baseline]',modal);baseline.hidden=scope.value!=='product';
+    const baseline=$('[data-exact-baseline]',host);baseline.hidden=scope.value!=='product';
     baseline.innerHTML=baseline.hidden?'':select('Prova comparável no baseline','baseline_run_id',[['','Escolha a prova'],...(o.baselines||[]).map(e=>[e.run_id,e.stage+' · '+e.commit_sha+' · '+date(e.at)])],'')+(o.baselines||[]).map(e=>incidentEvidenceHTML(e)).join('');
-    $('[data-exact-effect]',modal).innerHTML=action.value==='resolve'?'<p>A correção entra no escopo quando o tratamento do problema for confirmado. Resolver não significa resolvido: só evidência posterior completa e equivalente comprova recuperação.</p>':action.value==='ignore'?`<p>${o?.whole_check?'A verificação inteira sem granularidade ficará explicitamente abrangida, somente nesta demanda e candidato. Equivalência do ambiente não comprovada: aceite manual, sem reuso entre demandas.':'Somente o caso, assinatura e contexto mostrados podem ser abrangidos.'} ${scope.value==='product'?'O alcance foi estendido explicitamente às demandas do mesmo produto e tipo; exige baseline comparável.':'O alcance é somente esta demanda.'} Falhas novas fora deste alcance, timeout e execução incompleta continuam bloqueando.</p>`:'';
+    $('[data-exact-effect]',host).innerHTML=action.value==='resolve'?'<p>A correção entra no escopo quando o tratamento do problema for confirmado. Resolver não significa resolvido: só evidência posterior completa e equivalente comprova recuperação.</p>':action.value==='ignore'?`<p>${o?.whole_check?'A verificação inteira sem granularidade ficará explicitamente abrangida, somente nesta demanda e candidato. Equivalência do ambiente não comprovada: aceite manual, sem reuso entre demandas.':'Somente o caso, assinatura e contexto mostrados podem ser abrangidos.'} ${scope.value==='product'?'O alcance foi estendido explicitamente às demandas do mesmo produto e tipo; exige baseline comparável.':'O alcance é somente esta demanda.'} Falhas novas fora deste alcance, timeout e execução incompleta continuam bloqueando.</p>`:'';
   };
   observation.onchange=action.onchange=scope.onchange=sync;
   item.onchange=()=>{const p=x.problems.find(p=>String(p.item)===item.value);for(const opt of observation.options)if(opt.value!=='')opt.disabled=!p?.checks.includes(x.options[Number(opt.value)].check);observation.value='';sync();};
-  for(const name of ['item','observation','action','scope','expires_at','reviewer','reason'])$('[name='+name+']',modal).required=true;
-  $('[name=reason]',modal).maxLength=1000;$('[name=reviewer]',modal).maxLength=1000;item.onchange();
+  for(const name of ['item','observation','action','scope','expires_at','reviewer','reason'])$('[name='+name+']',host).required=true;
+  $('[name=reason]',host).maxLength=1000;$('[name=reviewer]',host).maxLength=1000;item.onchange();
 }
 function revokeExactDecision(d,v){
   if(!v.can_revoke||!can('demands.decide'))return;
@@ -2750,9 +2751,9 @@ function bindPolicies(root,list,done=refresh){
     try{const r=await send('/policies/'+encodeURIComponent(v.id)+'/revoke',{});toast(r.message);await done();}catch(err){toast(err.message)}finally{b.disabled=false}
   });
 }
-// Shared rooms contain human messages only. Capabilities come from /rooms, independently of the
+// Shared rooms keep messages separate from typed decisions. Capabilities come from /rooms, independently of the
 // private assistant chat, its model, and its accounts. One bounded page is kept at a time.
-const sharedRooms={active:null,drafts:{},attempts:{},route:''};
+const sharedRooms={active:null,drafts:{},attempts:{},decisionDrafts:{},decisionAttempts:{},route:''};
 const sharedRoomPath=(id,tail='')=>'/rooms/'+encodeURIComponent(id)+(tail?'/'+tail:'');
 const sharedRoomHref=id=>'#/rooms/'+encodeURIComponent(id);
 const sharedRoomEntry=(kind,id)=>can('chat.use')?`<button type="button" class="px-btn px-btn--sm" data-team-room="${esc(id)}" data-room-kind="${esc(kind)}">${icon('team')}Sala da equipe</button>`:'';
@@ -2761,7 +2762,7 @@ function bindSharedRooms(root){
 }
 function sharedRoomsReset(){
   const s=sharedRooms.active;sharedRooms.active=null;clearTimeout(s?.timer);
-  sharedRooms.drafts={};sharedRooms.attempts={};sharedRooms.route='';
+  sharedRooms.drafts={};sharedRooms.attempts={};sharedRooms.decisionDrafts={};sharedRooms.decisionAttempts={};sharedRooms.route='';
   if(s){if(modal.open)modal.close();modal.innerHTML='';modal.onclick=null;modal.className='';}
 }
 function sharedRoomLanding(){
@@ -2776,13 +2777,15 @@ function sharedRoomRoute(){
   sharedRooms.route=id;sharedRoomOpen({id});
 }
 function sharedRoomLive(s){return sharedRooms.active===s&&modal.open;}
+function sharedRoomResponseCurrent(s,epoch){return sharedRoomLive(s)&&(s.accessEpoch||0)===epoch;}
 function sharedRoomNotice(s,text){s.notice=text;const el=$('[data-room-notice]',modal);if(sharedRoomLive(s)&&el)el.textContent=text;}
 function sharedRoomFailure(s,err){
   if(!sharedRoomLive(s))return;
   if([401,403,404].includes(err.status)){
-    s.view=null;s.context=null;s.editor=null;s.denied=true;s.canAudit=!!err.response?.can_audit;clearTimeout(s.timer);
+    s.accessEpoch=(s.accessEpoch||0)+1;
+    s.view=null;s.context=null;s.editor=null;s.decisionEditor=null;s.confirmation=null;s.denied=true;s.canAudit=!!err.response?.can_audit;clearTimeout(s.timer);
     $('#modal-title',modal).textContent='Sala da equipe';
-    $('[data-room-log]',modal).innerHTML='';$('[data-room-people]',modal).innerHTML='';$('[data-room-editor]',modal).innerHTML='';$('[data-room-related]',modal).innerHTML='';$('[data-room-pages]',modal).innerHTML='';
+    for(const key of ['log','people','editor','related','pages','questions','decisions','decision-editor','confirmation'])$('[data-room-'+key+']',modal).innerHTML='';
     sharedRoomNotice(s,err.status===404?'Esta sala não está disponível.':'Você não tem mais acesso a esta sala. Solicite um convite ou a revisão do seu acesso. Seu texto não enviado foi preservado nesta sessão.');
   }else sharedRoomNotice(s,'Não foi possível atualizar a sala. '+err.message+' Seu rascunho foi preservado.');
   sharedRoomPatch(s);
@@ -2805,11 +2808,12 @@ function sharedRoomPatch(s,scroll=false){
   field.disabled=!v?.can_send||v.audit||s.denied;button.hidden=!v?.can_send||v.audit||s.denied;button.disabled=s.sending||s.busy;
   const create=$('[data-room-action="create"]',modal);create.hidden=!s.context?.can_create||!!v||s.denied;create.disabled=s.busy;
   const audit=$('[data-room-action="audit"]',modal);audit.hidden=!(s.context?.can_audit||s.canAudit)||!!v;audit.disabled=s.busy;
-  $('[data-room-action="reload"]',modal).disabled=s.busy;
-  $('[data-room-compose-note]',modal).textContent=v?.audit?'Leitura para auditoria. Este acesso não permite enviar mensagens ou alterar participantes.':v&&!v.can_send?'Seu acesso permite somente ler esta sala.':'Mensagens para as pessoas da sala. O Praxis não responde nem executa ações aqui.';
+  $('[data-room-action="reload"]',modal).disabled=s.busy||s.confirming||s.decisionEditor?.saving||s.decisionEditor?.loading;
+  $('[data-room-compose-note]',modal).textContent=v?.audit?'Leitura para auditoria. Este acesso não permite enviar mensagens, preparar ou confirmar decisões.':v&&!v.can_send?'Seu acesso permite somente ler esta sala.':'Mensagens para as pessoas da sala. O Praxis não responde a estas mensagens. Decisões exigem preparar e confirmar o registro específico abaixo.';
   if(!v)return;
   $('#modal-title',modal).textContent=v.title||'Sala da equipe';
   put('people',sharedRoomPeopleHTML(v));
+  put('questions',sharedRoomQuestionsHTML(v,s.questionsAfter));put('decisions',sharedRoomDecisionsHTML(v,s.decisionsBefore));sharedRoomDecisionPatch(s);
   put('related',`<a href="${esc(sharedRoomHref(v.id))}">Link permanente desta sala</a>`+(v.demand_id?` · <a href="${esc(demandHref(v.demand_id))}">Ver demanda</a>`:'')+(v.related||[]).filter(x=>x.kind==='demand'||x.room_id).map(x=>`<p><a href="${esc(x.kind==='demand'?demandHref(x.id):sharedRoomHref(x.room_id))}">${esc(x.title)}</a></p>`).join('')+(v.related_truncated?'<p>A lista de demandas e incidentes relacionados é parcial.</p>':''));
   const log=$('[data-room-log]',modal),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40;
   put('log',sharedRoomMessagesHTML(v.messages));if(scroll||atEnd)log.scrollTop=log.scrollHeight;
@@ -2823,7 +2827,7 @@ async function sharedRoomOpen(context){
   sharedRooms.active=s;
   modal.className='px px-dialog';
   modal.innerHTML=`<header class="px-dialog__head"><div class="px-dialog__heading"><p class="px-overline">Conversa compartilhada</p><h2 class="px-dialog__title" id="modal-title">Sala da equipe</h2><p class="px-dialog__sub">Mensagens visíveis aos participantes. A conversa privada com o Praxis fica separada.</p></div><button type="button" class="px-icon-btn" data-room-action="close" aria-label="Fechar sala da equipe">${icon('close')}</button></header>`+
-    '<div class="px-dialog__body px-stack"><p data-room-notice role="status">Carregando a sala…</p><div class="px-row"><button type="button" class="px-btn px-btn--sm" data-room-action="reload">Atualizar sala</button><button type="button" class="px-btn px-btn--primary" data-room-action="create" hidden>Criar sala da equipe</button><button type="button" class="px-btn px-btn--sm" data-room-action="audit" hidden>Ler para auditoria</button></div><div data-room-related></div><details data-room-participants><summary>Participantes da sala</summary><div class="px-stack" data-room-people></div></details><div class="px-stack" data-room-editor></div><div data-room-pages></div><div class="px-chat__log chat-audit" role="log" aria-label="Mensagens da equipe" data-room-log></div></div>'+
+    '<div class="px-dialog__body px-stack"><p data-room-notice role="status">Carregando a sala…</p><div class="px-row"><button type="button" class="px-btn px-btn--sm" data-room-action="reload">Atualizar sala</button><button type="button" class="px-btn px-btn--primary" data-room-action="create" hidden>Criar sala da equipe</button><button type="button" class="px-btn px-btn--sm" data-room-action="audit" hidden>Ler para auditoria</button></div><div data-room-related></div><details data-room-participants><summary>Participantes da sala</summary><div class="px-stack" data-room-people></div></details><div class="px-stack" data-room-editor></div><div class="px-stack" data-room-questions></div><div class="px-stack" data-room-decision-editor></div><div class="px-stack" data-room-confirmation></div><div class="px-stack" data-room-decisions></div><div data-room-pages></div><div class="px-chat__log chat-audit" role="log" aria-label="Mensagens da equipe" data-room-log></div></div>'+
     '<form class="px-chat__compose" data-room-form><label class="px-field"><span class="px-field__label">Mensagem para a equipe</span><textarea class="px-textarea" data-room-text rows="3" maxlength="4000" disabled></textarea></label><p class="px-field__hint" data-room-compose-note>Mensagens para as pessoas da sala. O Praxis não responde nem executa ações aqui.</p><p class="px-field__error" data-room-error role="alert"></p><div class="px-row"><button type="submit" class="px-btn px-btn--primary" data-room-action="send" hidden>Enviar mensagem</button></div></form>';
   const field=$('[data-room-text]',modal);field.value=sharedRooms.drafts[s.key]||'';field.oninput=()=>{sharedRooms.drafts[s.key]=field.value;};
   $('[data-room-form]',modal).onsubmit=e=>{e.preventDefault();sharedRoomSend(s);};
@@ -2838,7 +2842,16 @@ async function sharedRoomOpen(context){
     if(action==='older')return sharedRoomPage(s,'before',s.view.first_sequence);
     if(action==='newer')return sharedRoomPage(s,'after',s.view.last_sequence);
     if(action==='latest')return sharedRoomPage(s);
+    if(action==='questions-next')return sharedRoomSectionPage(s,'questions',s.view.questions_next_after);
+    if(action==='questions-first')return sharedRoomSectionPage(s,'questions','');
+    if(action==='decisions-older')return sharedRoomSectionPage(s,'decisions',s.view.decisions_next_before);
+    if(action==='decisions-latest')return sharedRoomSectionPage(s,'decisions','');
     if(action==='manage')return sharedRoomManage(s);
+    if(action==='prepare-decision')return sharedRoomDecisionStart(s,b.dataset.demand,b.dataset.kind,b.dataset.registry,b.dataset.reviewOf);
+    if(action==='cancel-decision'){s.decisionEditor=null;$('[data-room-decision-editor]',modal).innerHTML='';return;}
+    if(action==='preview-decision')return sharedRoomDecisionPreview(s,b.dataset.decision);
+    if(action==='close-confirmation'){s.confirmation=null;return sharedRoomDecisionPatch(s);}
+    if(action==='confirm-decision')return sharedRoomDecisionConfirm(s);
     if(action==='cancel-people'){s.editor=null;$('[data-room-editor]',modal).innerHTML='';return;}
     if(action==='save-people')return sharedRoomSavePeople(s);
     if(action==='people-next')return sharedRoomCandidates(s,s.editor.page+1);
@@ -2849,21 +2862,24 @@ async function sharedRoomOpen(context){
   modal.showModal();await sharedRoomLoad(s);
 }
 async function sharedRoomLoad(s,create=false){
-  if(!sharedRoomLive(s)||s.loading||(create&&!s.context?.can_create))return;
+  if(!sharedRoomLive(s)||s.loading||s.decisionEditor?.saving||s.decisionEditor?.loading||(create&&!s.context?.can_create))return;
+  const epoch=s.accessEpoch||0;
   s.loading=true;s.busy=true;sharedRoomPatch(s);
   try{
     let v;
     if(create)v=await send('/rooms',s.contextInput);
     else if(s.id)v=await request(sharedRoomPagePath(s,s.mode,s.cursor));
     else{
-      const c=await request('/rooms/context?'+new URLSearchParams(s.contextInput));if(!sharedRoomLive(s))return;
+      const c=await request('/rooms/context?'+new URLSearchParams(s.contextInput));if(!sharedRoomResponseCurrent(s,epoch))return;
       s.context=c;
       if(c.can_audit&&c.id)s.id=c.id;
       if(c.can_open&&c.id){s.id=c.id;v=await request(sharedRoomPagePath(s));}
       else sharedRoomNotice(s,c.reason||(c.can_create?'Ainda não há sala para esta equipe. Ao criar, confira quem participa antes de enviar a primeira mensagem.':'Você não participa desta sala. Solicite um convite a quem administra os participantes.'));
     }
-    if(!sharedRoomLive(s))return;
+    if(!sharedRoomResponseCurrent(s,epoch))return;
     if(v){
+      if(!v.audit&&s.questionsAfter){const page=await request(sharedRoomPath(v.id,'questions')+'?after='+encodeURIComponent(s.questionsAfter));if(!sharedRoomResponseCurrent(s,epoch))return;v.questions=page.questions;v.questions_truncated=page.has_more;v.questions_next_after=page.next_after;}
+      if(!v.audit&&s.decisionsBefore){const page=await request(sharedRoomPath(v.id,'decisions')+'?before='+encodeURIComponent(s.decisionsBefore));if(!sharedRoomResponseCurrent(s,epoch))return;v.decisions=page.decisions;v.decisions_has_more=page.has_more;v.decisions_next_before=page.next_before;}
       if(s.key!==v.id){sharedRooms.drafts[v.id]=sharedRooms.drafts[s.key]||sharedRooms.drafts[v.id]||'';s.key=v.id;$('[data-room-text]',modal).value=sharedRooms.drafts[s.key]||'';}
       s.id=v.id;s.view=v;s.denied=false;s.older=s.mode==='after'?!!v.messages.length:!!v.has_more;s.newer=s.mode==='before'?!!v.messages.length:s.mode==='after'&&!!v.has_more;
       if(create)$('[data-room-participants]',modal).open=true;
@@ -2874,10 +2890,15 @@ async function sharedRoomLoad(s,create=false){
 }
 function sharedRoomPoll(s){
   clearTimeout(s.timer);if(!sharedRoomLive(s)||!s.view||!s.id||s.denied)return;
-  s.timer=setTimeout(()=>{if(document.hidden||s.sending||s.editor?.saving){sharedRoomPoll(s);return;}sharedRoomLoad(s);},4000);
+  s.timer=setTimeout(()=>{if(document.hidden||s.sending||s.editor?.saving||s.decisionEditor?.saving||s.decisionEditor?.loading||s.confirming){sharedRoomPoll(s);return;}sharedRoomLoad(s);},4000);
 }
 async function sharedRoomPage(s,mode='',cursor=0){
   if(s.busy||s.sending)return;s.mode=mode;s.cursor=cursor;await sharedRoomLoad(s);
+}
+async function sharedRoomSectionPage(s,section,cursor){
+  if(!sharedRoomLive(s)||s.busy||s.sending||s.confirming||s.decisionEditor?.saving||s.decisionEditor?.loading||s.view?.audit||cursor==null)return;
+  if(section==='questions')s.questionsAfter=cursor;else if(section==='decisions')s.decisionsBefore=cursor;else return;
+  await sharedRoomLoad(s);
 }
 function sharedRoomRequestKey(){
   const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
@@ -2885,13 +2906,14 @@ function sharedRoomRequestKey(){
 }
 async function sharedRoomSend(s){
   if(!sharedRoomLive(s)||!s.view?.can_send||s.view.audit||s.sending||s.busy||s.denied)return;
+  const epoch=s.accessEpoch||0;
   const field=$('[data-room-text]',modal),text=field.value.trim(),error=$('[data-room-error]',modal);if(!text){field.focus();return;}
   if(text.length>4000){error.textContent='A mensagem deve ter até 4.000 caracteres.';return;}
   const old=sharedRooms.attempts[s.key],attempt=old?.text===text?old:{text,client_key:sharedRoomRequestKey()};sharedRooms.attempts[s.key]=attempt;
   s.sending=true;error.textContent='';sharedRoomPatch(s);
   try{
     await send(sharedRoomPath(s.id,'messages'),attempt);
-    if(!sharedRoomLive(s))return;
+    if(!sharedRoomResponseCurrent(s,epoch))return;
     if(sharedRooms.attempts[s.key]===attempt)delete sharedRooms.attempts[s.key];
     if((sharedRooms.drafts[s.key]||'').trim()===text)sharedRooms.drafts[s.key]='';
     if(field.value.trim()===text)field.value='';
@@ -2938,6 +2960,184 @@ async function sharedRoomSavePeople(s){
     }else if([401,403,404].includes(err.status))sharedRoomFailure(s,err);
     else ed.notice='Não foi possível salvar os participantes. Sua seleção foi preservada. '+err.message;
   }finally{ed.saving=false;if(s.editor===ed)sharedRoomEditorPatch(s);}
+}
+const sharedRoomDecisionKinds={recommendation:'Recomendação',guidance:'Orientação às etapas',clarification:'Resposta ao coordenador',preexisting:'Decisão sobre problema preexistente',registry:'Ajuste de cadastro',review:'Pedido de revisão ao responsável'};
+const sharedRoomDecisionStatuses={prepared:'Aguardando confirmação',running:'Execução em andamento',succeeded:'Resultado registrado',failed:'Não concluída',unknown:'Resultado desconhecido; conferir antes de agir'};
+const sharedRoomDecisionWho=a=>a?(a.name||'Acesso atual')+(a.kind==='key'?' · Integração':''):'Acesso atual';
+function sharedRoomQuestionsHTML(v,after=''){
+  const questions=v.questions||[];if(!questions.length&&!after&&!v.questions_truncated)return '';
+  return '<h3 class="px-heading">Perguntas e decisões atuais</h3><p class="px-muted">A participação na sala permite conversar. Cada decisão usa a permissão atual de quem confirma; uma mensagem como “sim” não confirma nada.</p>'+questions.map(q=>{
+    const list=(title,items)=>`<dt>${esc(title)}</dt><dd>${items?.length?'<ul>'+items.map(x=>`<li>${esc(x)}</li>`).join('')+'</ul>':'Não registrada.'}</dd>`;
+    const actions=(q.actions||[]).map(a=>!v.audit&&a.can_prepare?`<button type="button" class="px-btn px-btn--sm" data-room-action="prepare-decision" data-demand="${esc(q.demand_id)}" data-kind="${esc(a.kind)}"${a.registry_id?` data-registry="${esc(a.registry_id)}"`:''}>${esc(a.label)}</button>`:`<p class="px-muted">${esc(a.label)}${a.reason?': '+esc(a.reason):v.audit?' · somente leitura':''}</p>`).join('');
+    return `<section class="px-panel"><header class="px-panel__head"><h4 class="px-panel__title">${esc(q.title)}</h4></header><div class="px-panel__body px-stack">`+
+      (q.question?.phrase?`<p>${esc(q.question.phrase)}</p>`:'')+
+      `<dl><dt>Bloqueio</dt><dd>${esc(q.block||'Não informado.')}</dd><dt>Impacto</dt><dd>${esc(q.impact||'Não informado.')}</dd>${list('Evidências',q.evidence)}<dt>Tentativas</dt><dd>${esc(q.attempts||'Não registradas.')}</dd><dt>Decisão necessária</dt><dd>${esc(q.question?.ask?.text||q.question?.summary||q.decision_needed||q.block)}</dd><dt>Recomendação</dt><dd>${esc(q.recommendation||'Sem recomendação pronta.')}</dd>${list('Alternativas consideradas',(q.alternatives||[]).map(a=>(a.label||a.action)+': '+a.why_not))}</dl>`+
+      (q.question?.ladder?.length?`<details><summary>Responsáveis e prazos</summary><ul>${q.question.ladder.map(r=>`<li>${esc([r.who,r.when,r.text].filter(Boolean).join(' · '))}</li>`).join('')}</ul></details>`:'')+
+      `<div class="px-row">${actions}</div><a href="${esc(demandHref(q.demand_id))}">Conferir a demanda e as evidências completas</a></div></section>`;
+  }).join('')+(v.questions_truncated?'<p class="px-muted">Até 20 demandas por página; há outras perguntas deste incidente.</p>':'')+
+    (!v.audit?`<div class="px-row">${after?'<button type="button" class="px-btn px-btn--sm" data-room-action="questions-first">Primeiras perguntas</button>':''}${v.questions_truncated&&v.questions_next_after?'<button type="button" class="px-btn px-btn--sm" data-room-action="questions-next">Próximas perguntas</button>':''}</div>`:'');
+}
+function sharedRoomDecisionDetailsHTML(d){
+  return `<p><strong>${esc(d.action_label||sharedRoomDecisionKinds[d.kind]||'Decisão')}</strong> · ${esc(d.status_label||sharedRoomDecisionStatuses[d.status]||'Estado indisponível')}</p>`+
+    `<dl><dt>Alcance</dt><dd>${esc(d.scope)}</dd><dt>Efeito exato</dt><dd>${esc(d.effect)}</dd>`+
+    (d.stages?.length?`<dt>Etapas destinatárias</dt><dd>${d.stages.map(x=>esc(stageNames[x]||x)).join(', ')}</dd>`:'')+
+    (d.expires_at?`<dt>Válida até</dt><dd>${esc(date(d.expires_at))}</dd>`:'')+
+    (d.confirm_until?`<dt>Esta confirmação pode ser feita até</dt><dd>${esc(date(d.confirm_until))}</dd>`:'')+'</dl>'+
+    (d.preexisting_context?`<p><strong>Responsável pela revisão:</strong> ${esc(d.preexisting_context.reviewer)}</p><p>${esc(d.preexisting_context.reason)}</p><p>${esc(d.preexisting_context.effect)}</p>`+exactDecisionContextHTML(d.preexisting_context)+(d.preexisting_context.baseline?'<h4 class="px-heading">Prova comparável no baseline</h4>'+incidentEvidenceHTML(d.preexisting_context.baseline):'')+(d.preexisting_context.limits?`<p>${esc(d.preexisting_context.limits)}</p>`:''):'')+
+    (d.review_of?`<p><strong>Decisão a revisar:</strong> ${esc(d.review_summary||'Decisão anterior vinculada a este pedido na sala.')} A revisão não revoga nem altera o resultado anterior.</p>`:'')+
+    (d.text?`<p class="px-msg__text">${esc(d.text)}</p>`:'')+
+    `<p class="px-muted">Preparada por ${esc(d.created_by||'Acesso indisponível')}${String(d.created_by_id||'').startsWith('key:')?' · Integração':''}${d.created_at?' · '+esc(date(d.created_at)):''}.</p>`+
+    (d.confirmed_by?`<p>Confirmada por ${esc(d.confirmed_by)}${String(d.confirmed_by_id||'').startsWith('key:')?' · Integração':''}${d.confirmed_at?' · '+esc(date(d.confirmed_at)):''}.</p>`:'')+
+    (d.result?`<p><strong>Resultado observado:</strong> ${esc(d.result)}</p>`:'')+(d.error?`<p class="px-field__error">${esc(d.error)}</p>`:'');
+}
+function sharedRoomDecisionsHTML(v,before=''){
+  const decisions=v.decisions||[];if(!decisions.length&&!before)return '';
+  return '<h3 class="px-heading">Decisões registradas na sala</h3>'+decisions.map(d=>`<article class="px-panel"><div class="px-panel__body px-stack">${sharedRoomDecisionDetailsHTML(d)}`+
+    (!v.audit&&d.can_confirm&&d.status==='prepared'?`<button type="button" class="px-btn" data-room-action="preview-decision" data-decision="${esc(d.id)}">Conferir decisão para confirmar</button>`:d.reason?`<p class="px-muted">${esc(d.reason)}</p>`:'')+
+    (!v.audit&&['succeeded','unknown'].includes(d.status)?(v.questions||[]).some(q=>q.demand_id===d.demand_id&&q.actions?.some(a=>a.kind==='review'&&a.can_prepare))?`<button type="button" class="px-btn px-btn--sm" data-room-action="prepare-decision" data-kind="review" data-demand="${esc(d.demand_id)}" data-review-of="${esc(d.id)}">Pedir revisão desta decisão</button>`:`<p class="px-muted">Para rever esta decisão, <a href="${esc(demandHref(d.demand_id))}">confira o estado e as ações da demanda</a>. A sala só encaminha revisão quando a demanda está parada e seu acesso permite.</p>`:'')+'</div></article>').join('')+
+    (v.decisions_has_more?'<p class="px-muted">Até 20 decisões por página; há registros anteriores.</p>':'')+
+    (!v.audit?`<div class="px-row">${before?'<button type="button" class="px-btn px-btn--sm" data-room-action="decisions-latest">Decisões mais recentes</button>':''}${v.decisions_has_more&&v.decisions_next_before?'<button type="button" class="px-btn px-btn--sm" data-room-action="decisions-older">Decisões anteriores</button>':''}</div>`:'');
+}
+function sharedRoomDecisionCurrent(s,ed){
+  const q=s.view?.questions?.find(q=>q.demand_id===ed.demand_id);
+  return !s.denied&&!s.view?.audit&&q?.version===ed.version&&q.actions?.some(a=>a.kind===ed.kind&&a.can_prepare&&(!ed.registry_id||a.registry_id===ed.registry_id));
+}
+function sharedRoomDecisionPatch(s){
+  if(!sharedRoomLive(s))return;
+  const ed=s.decisionEditor;
+  if(ed){
+    if(!sharedRoomDecisionCurrent(s,ed))ed.stale=true;
+    const note=$('[data-room-decision-notice]',modal);if(note)note.textContent=ed.notice||(ed.stale?'Os fatos ou as permissões mudaram. Seu texto foi preservado. Escolha novamente a decisão atual acima para conferir uma nova prévia.':'Preparar não executa. Confira a decisão concreta antes de confirmar.');
+    const prepare=$('[data-room-decision-prepare]',modal);if(prepare)prepare.disabled=ed.saving||ed.loading||ed.stale||s.busy;
+  }
+  const target=$('[data-room-confirmation]',modal),d=s.confirmation;
+  if(!d){target.innerHTML='';return;}
+  const current=s.view?.decisions?.find(x=>x.id===d.id);
+  if(current){if(current.revision!==d.revision){s.confirmationStale=true;s.confirmationNotice='O registro mudou enquanto esta prévia estava aberta. Confira a decisão atual antes de confirmar.';}s.confirmation=current;}
+  const v=s.confirmation,allowed=!!current&&!s.view.audit&&!s.denied&&v.can_confirm&&v.status==='prepared'&&!s.confirmationStale;
+  const html=`<section class="px-panel" aria-labelledby="room-confirm-title"><header class="px-panel__head"><h3 id="room-confirm-title" class="px-panel__title">Confirmar esta decisão concreta</h3></header><div class="px-panel__body px-stack">${sharedRoomDecisionDetailsHTML(v)}`+
+    `<p>Autoria deste aceite: ${esc(sharedRoomDecisionWho(v.confirmation_author))}. O controlador confere novamente a permissão, os fatos e a versão antes de executar.</p>`+
+    (s.confirmationNotice?`<p role="status">${esc(s.confirmationNotice)}</p>`:'')+
+    (!allowed?`<p class="px-muted">${esc(v.reason||'Esta prévia não permite confirmação. Atualize a sala e confira o registro atual.')}</p>`:'')+
+    `<div class="px-row"><button type="button" class="px-btn" data-room-action="close-confirmation">Fechar prévia</button>${allowed?`<button type="button" class="px-btn px-btn--primary" data-room-action="confirm-decision"${s.confirming||s.busy?' disabled':''}>${esc(v.confirm_label||'Confirmar: '+(v.action_label||sharedRoomDecisionKinds[v.kind]||'esta decisão'))}</button>`:''}</div></div></section>`;
+  if(target.innerHTML!==html)target.innerHTML=html;
+}
+function sharedRoomDecisionPreview(s,id){
+  if(!sharedRoomLive(s)||s.busy||s.confirming||s.view?.audit)return;
+  const d=s.view?.decisions?.find(x=>x.id===id);if(!d?.can_confirm||d.status!=='prepared')return;
+  s.confirmation=d;s.confirmationStale=false;s.confirmationNotice='';sharedRoomDecisionPatch(s);
+}
+function sharedRoomDecisionRemember(s,ed,form){
+  const values={};for(const [key,value] of new FormData(form)){if(typeof value!=='string')continue;if(key==='stage')values.stages=[...(values.stages||[]),value];else values[key]=value;}
+  sharedRooms.decisionDrafts[ed.key]=values;return values;
+}
+function sharedRoomDecisionRender(s,ed,title,body,save){
+  const root=$('[data-room-decision-editor]',modal);
+  root.innerHTML=`<section class="px-panel"><header class="px-panel__head"><h3 class="px-panel__title">${esc(title)}</h3></header><form class="px-panel__body px-stack" data-room-decision-form><p data-room-decision-notice role="status"></p>${body}<div class="px-row"><button type="button" class="px-btn" data-room-action="cancel-decision">Voltar à conversa</button><button class="px-btn px-btn--primary" type="submit" data-room-decision-prepare>Preparar decisão para conferir</button></div></form></section>`;
+  const form=$('[data-room-decision-form]',root);
+  form.oninput=()=>{if(sharedRoomLive(s)&&s.decisionEditor===ed)sharedRoomDecisionRemember(s,ed,form);};
+  form.onchange=form.oninput;
+  form.onsubmit=async event=>{
+    event.preventDefault();if(!sharedRoomLive(s)||s.decisionEditor!==ed||ed.saving||ed.stale||s.busy||!sharedRoomDecisionCurrent(s,ed))return;
+    sharedRoomDecisionRemember(s,ed,form);ed.notice='';
+    try{await save(new FormData(form));}catch(err){if(sharedRoomLive(s)&&s.decisionEditor===ed){ed.notice=err.message;sharedRoomDecisionPatch(s);}}
+  };
+  sharedRoomDecisionPatch(s);return root;
+}
+function sharedRoomDecisionRestore(s,ed){
+  const draft=sharedRooms.decisionDrafts[ed.key];if(!draft)return;
+  const root=$('[data-room-decision-editor]',modal);
+  for(const input of $$('input,textarea,select',root)){
+    if(input.name==='stage')input.checked=(draft.stages||[]).includes(input.value);
+    else if(['text','expires_at','reason','reviewer'].includes(input.name)&&draft[input.name]!=null)input.value=draft[input.name];
+  }
+}
+async function sharedRoomDecisionStart(s,demand,kind,registry='',reviewOf=''){
+  if(!sharedRoomLive(s)||s.busy||s.confirming||s.decisionEditor?.saving||s.decisionEditor?.loading||s.view?.audit)return;
+  const q=s.view?.questions?.find(q=>q.demand_id===demand),a=q?.actions?.find(a=>a.kind===kind&&a.can_prepare&&(!registry||a.registry_id===registry));
+  if(!a||!sharedRoomDecisionKinds[kind])return;
+  const ed={key:s.id+':'+demand+':'+kind,demand_id:demand,version:q.version,kind,registry_id:registry||a.registry_id||'',question:q,saving:false,stale:false,notice:''};
+  s.decisionEditor=ed;s.confirmation=null;s.confirmationNotice='';
+  const epoch=s.accessEpoch||0;
+  if(kind==='preexisting'){
+    let x=q.preexisting;
+    if(!x){
+      ed.loading=true;ed.notice='Carregando a evidência atual…';sharedRoomDecisionRender(s,ed,a.label,'',async()=>{});
+      try{
+        const current=await request(sharedRoomPath(s.id,'questions/'+encodeURIComponent(demand)));
+        if(!sharedRoomResponseCurrent(s,epoch)||s.decisionEditor!==ed)return;
+        ed.question=current;ed.version=current.version;s.view.questions=(s.view.questions||[]).map(item=>item.demand_id===demand?current:item);x=current.preexisting;
+        if(!sharedRoomDecisionCurrent(s,ed))throw new Error('A permissão ou a decisão mudou. Confira a pergunta atual.');
+      }catch(err){
+        if(!sharedRoomLive(s)||s.decisionEditor!==ed)return;
+        if([401,403,404].includes(err.status))sharedRoomFailure(s,err);else{ed.stale=true;ed.notice=err.message;sharedRoomDecisionPatch(s);}return;
+      }finally{if(sharedRoomLive(s)&&s.decisionEditor===ed){ed.loading=false;sharedRoomDecisionPatch(s);}}
+    }
+    if(!x){ed.stale=true;ed.notice='A evidência delimitada não está disponível. Atualize a sala.';sharedRoomDecisionRender(s,ed,a.label,'',async()=>{});return;}
+    if(!x.can_create||!can('demands.decide')){ed.stale=true;ed.notice='Nenhuma observação completa elegível para uma decisão com seu acesso atual. Confira as evidências e as permissões na demanda.';sharedRoomDecisionRender(s,ed,a.label,'',async()=>{});return;}
+    ed.notice='';
+    const host=$('[data-room-decision-editor]',modal);
+    exactDecisionForm({id:demand,title:q.title},x,{root:host,render:(title,sub,body,save)=>sharedRoomDecisionRender(s,ed,title,body,save),submit:data=>sharedRoomDecisionPrepare(s,ed,{preexisting:data})});
+  }else{
+    const text=['guidance','clarification','review'].includes(kind)?`<label class="px-field"><span class="px-field__label">${kind==='guidance'?'Orientação para as etapas selecionadas':kind==='review'?'Discordância e o que precisa ser revisto':'Resposta de contexto ao coordenador'}</span><textarea class="px-textarea" name="text" rows="4" maxlength="10000" required></textarea></label>`:'';
+    const stages=kind==='guidance'?`<fieldset><legend>Etapas que receberão esta orientação</legend>${(q.stage_options||[]).map(o=>`<label><input type="checkbox" name="stage" value="${esc(o.id)}"> ${esc(o.label)}</label>`).join('')}</fieldset><label class="px-field"><span class="px-field__label">Válida até (horário local, até 90 dias)</span><input class="px-input" type="datetime-local" name="expires_at" required></label><p>A orientação será entregue somente às etapas e pelo prazo confirmados. As demais mensagens da sala não viram instruções de etapa.</p>`:'';
+    const reviewable=(s.view.decisions||[]).filter(d=>d.demand_id===demand&&['succeeded','unknown'].includes(d.status));
+    const review=kind==='review'?`<label class="px-field"><span class="px-field__label">Decisão que precisa de revisão</span><select class="px-select" name="review_of" required><option value="">Escolha a decisão registrada</option>${reviewable.map(d=>`<option value="${esc(d.id)}"${d.id===reviewOf?' selected':''}>${esc([d.action_label||sharedRoomDecisionKinds[d.kind]||'Decisão',d.confirmed_by||d.created_by,date(d.confirmed_at||d.created_at),d.effect].filter(Boolean).join(' · '))}</option>`).join('')}</select></label>${!reviewable.length?'<p>Nenhuma decisão concluída aparece nesta página. Consulte as decisões anteriores abaixo e use “Pedir revisão desta decisão”.</p>':''}<p>O pedido abre uma pergunta ao responsável e segue os prazos existentes. Não revoga a decisão anterior, não pausa nem retoma a demanda e não concede autorização.</p>`:'';
+    sharedRoomDecisionRender(s,ed,a.label,`<p>${esc(q.title)}</p>`+review+text+stages+(kind==='clarification'?'<p>Esta resposta pede nova análise ao coordenador. Ela não aprova a demanda nem concede autorização.</p>':''),async fd=>{
+      const data={};if(text){data.text=String(fd.get('text')||'').trim();if(!data.text)throw new Error('Escreva o texto que deseja registrar.');}
+      if(kind==='review'){data.review_of=String(fd.get('review_of')||'');if(!reviewable.some(d=>d.id===data.review_of))throw new Error('Escolha uma decisão concluída desta demanda para solicitar revisão.');}
+      if(kind==='guidance'){
+        data.stages=fd.getAll('stage');if(!data.stages.length)throw new Error('Selecione ao menos uma etapa destinatária.');
+        const until=new Date(String(fd.get('expires_at')||''));if(!Number.isFinite(+until)||+until<=Date.now()||+until>Date.now()+90*86400000)throw new Error('Informe validade futura de até 90 dias.');data.expires_at=until.toISOString();
+      }
+      if(ed.registry_id)data.registry_id=ed.registry_id;
+      await sharedRoomDecisionPrepare(s,ed,data);
+    });
+  }
+  sharedRoomDecisionRestore(s,ed);sharedRoomDecisionPatch(s);
+}
+function sharedRoomDecisionUpsert(s,d){
+  if(!d?.id||!s.view)return;
+  s.view.decisions=[d,...(s.view.decisions||[]).filter(x=>x.id!==d.id)].slice(0,50);
+}
+async function sharedRoomDecisionPrepare(s,ed,data){
+  if(!sharedRoomLive(s)||s.decisionEditor!==ed||ed.saving||ed.stale||!sharedRoomDecisionCurrent(s,ed))return;
+  ed.saving=true;ed.notice='Preparando a decisão…';sharedRoomDecisionPatch(s);
+  const epoch=s.accessEpoch||0;
+  const payload={kind:ed.kind,demand_id:ed.demand_id,version:ed.version,coordination_id:ed.question.coordination_id||'',question_id:ed.question.question_id||'',...data};
+  const fingerprint=JSON.stringify({...payload,...(payload.preexisting?{preexisting:{...payload.preexisting,request_id:''}}:{})});
+  const previous=sharedRooms.decisionAttempts[ed.key],attempt=previous?.fingerprint===fingerprint?previous:{fingerprint,payload:{...payload,client_key:sharedRoomRequestKey()}};sharedRooms.decisionAttempts[ed.key]=attempt;
+  try{
+    const d=await send(sharedRoomPath(s.id,'decisions'),attempt.payload);
+    if(!sharedRoomResponseCurrent(s,epoch)||s.decisionEditor!==ed)return;
+    if(sharedRooms.decisionAttempts[ed.key]===attempt)delete sharedRooms.decisionAttempts[ed.key];
+    sharedRoomDecisionUpsert(s,d);s.decisionsBefore='';s.decisionEditor=null;$('[data-room-decision-editor]',modal).innerHTML='';
+    s.confirmation=d;s.confirmationStale=false;s.confirmationNotice='Decisão preparada. Confira alcance, efeito, validade e autoria antes de confirmar.';sharedRoomPatch(s);
+  }catch(err){
+    if(!sharedRoomLive(s)||s.decisionEditor!==ed)return;
+    if([401,403,404].includes(err.status))sharedRoomFailure(s,err);
+    else if(err.status===409){if(sharedRooms.decisionAttempts[ed.key]===attempt)delete sharedRooms.decisionAttempts[ed.key];ed.stale=true;ed.notice='Os fatos mudaram. Seu texto foi preservado; escolha a decisão atual novamente antes de preparar outra prévia. '+err.message;ed.saving=false;await sharedRoomLoad(s);}
+    else ed.notice='Não foi possível confirmar o preparo. Seu rascunho foi preservado; repetir os mesmos dados não duplica a decisão. '+err.message;
+  }finally{if(sharedRoomLive(s)&&s.decisionEditor===ed){ed.saving=false;sharedRoomDecisionPatch(s);sharedRoomPoll(s);}}
+}
+async function sharedRoomDecisionConfirm(s){
+  if(!sharedRoomLive(s)||s.confirming||s.busy||s.view?.audit||s.denied||s.confirmationStale)return;
+  const d=s.confirmation,current=s.view?.decisions?.find(x=>x.id===d?.id);
+  if(!d||!current?.can_confirm||current.status!=='prepared'||current.revision!==d.revision)return;
+  s.confirming=true;s.confirmationNotice='Confirmando a decisão com o controlador…';sharedRoomDecisionPatch(s);
+  const epoch=s.accessEpoch||0;
+  try{
+    const result=await send(sharedRoomPath(s.id,'decisions/'+encodeURIComponent(d.id)+'/confirm'),{revision:d.revision});
+    if(!sharedRoomResponseCurrent(s,epoch))return;
+    sharedRoomDecisionUpsert(s,result);s.confirmation=result;s.confirmationNotice=result.result||'A confirmação foi recebida. Consulte o resultado registrado; a ausência de resultado não significa sucesso.';sharedRoomPatch(s);
+  }catch(err){
+    if(!sharedRoomLive(s))return;
+    if([401,403,404].includes(err.status))sharedRoomFailure(s,err);
+    else if(err.status===409){
+      if(err.response?.decision){sharedRoomDecisionUpsert(s,err.response.decision);s.confirmation=err.response.decision;}
+      s.confirmationStale=true;s.confirmationNotice='Esta prévia mudou ou já foi decidida. Confira o registro atual antes de qualquer nova confirmação. '+err.message;await sharedRoomLoad(s);
+    }else s.confirmationNotice='O resultado da confirmação ainda não foi recebido. Repetir esta mesma confirmação consulta a mesma decisão e não executa duas vezes. '+err.message;
+  }finally{if(sharedRoomLive(s)){s.confirming=false;sharedRoomPatch(s);sharedRoomPoll(s);}}
 }
 // Conversa (Praxis 2 DS, Conversa; phase 3 of the coordinator): the Praxis answers questions about a
 // demand or the board in the side rail. It only reads: an action of an answer is a button that runs

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/engine"
 	"github.com/marcos14/praxis/internal/store"
 )
 
@@ -38,22 +39,28 @@ type roomRelatedView struct {
 }
 
 type roomView struct {
-	ID               string                `json:"id"`
-	Scope            string                `json:"scope"`
-	Title            string                `json:"title"`
-	DemandID         string                `json:"demand_id,omitempty"`
-	IncidentID       string                `json:"incident_id,omitempty"`
-	Revision         int                   `json:"revision"`
-	CanSend          bool                  `json:"can_send"`
-	CanManage        bool                  `json:"can_manage"`
-	Audit            bool                  `json:"audit"`
-	Participants     []roomParticipantView `json:"participants"`
-	Messages         []roomMessageView     `json:"messages"`
-	HasMore          bool                  `json:"has_more"`
-	FirstSequence    int64                 `json:"first_sequence"`
-	LastSequence     int64                 `json:"last_sequence"`
-	Related          []roomRelatedView     `json:"related"`
-	RelatedTruncated bool                  `json:"related_truncated,omitempty"`
+	Questions           []engine.RoomQuestionView `json:"questions"`
+	QuestionsTruncated  bool                      `json:"questions_truncated,omitempty"`
+	QuestionsNextAfter  string                    `json:"questions_next_after,omitempty"`
+	Decisions           []roomDecisionView        `json:"decisions"`
+	DecisionsHasMore    bool                      `json:"decisions_has_more,omitempty"`
+	DecisionsNextBefore string                    `json:"decisions_next_before,omitempty"`
+	ID                  string                    `json:"id"`
+	Scope               string                    `json:"scope"`
+	Title               string                    `json:"title"`
+	DemandID            string                    `json:"demand_id,omitempty"`
+	IncidentID          string                    `json:"incident_id,omitempty"`
+	Revision            int                       `json:"revision"`
+	CanSend             bool                      `json:"can_send"`
+	CanManage           bool                      `json:"can_manage"`
+	Audit               bool                      `json:"audit"`
+	Participants        []roomParticipantView     `json:"participants"`
+	Messages            []roomMessageView         `json:"messages"`
+	HasMore             bool                      `json:"has_more"`
+	FirstSequence       int64                     `json:"first_sequence"`
+	LastSequence        int64                     `json:"last_sequence"`
+	Related             []roomRelatedView         `json:"related"`
+	RelatedTruncated    bool                      `json:"related_truncated,omitempty"`
 }
 
 func roomIdentityKind(id string) string {
@@ -143,6 +150,9 @@ func (s *Server) roomDTO(r *http.Request, c core.ChatDoc, a store.Actor, audit b
 		v.FirstSequence, v.LastSequence = msgs[0].Sequence, msgs[len(msgs)-1].Sequence
 	}
 	s.roomRelated(r, c, &v)
+	if err = s.roomDecisionsDTO(r, c, &v); err != nil {
+		return v, err
+	}
 	// Recheck after projecting a page: a removal or permission revocation cannot
 	// turn a slow read into continuing access to later messages.
 	if _, _, err = s.Engine.Room(chatOwner(r), c.ID, audit); err != nil {

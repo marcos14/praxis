@@ -38,6 +38,10 @@ func (e *Engine) Guide(id, text, by string) (core.Demand, error) {
 
 // guide is Guide with the strategy of the guidance (core.Strategies; empty: none), named in the event.
 func (e *Engine) guide(id, text, strategy, by string, humanBudget ...bool) (core.Demand, error) {
+	return e.guideNote(id, text, strategy, by, nil, humanBudget...)
+}
+
+func (e *Engine) guideNote(id, text, strategy, by string, note *core.HumanNote, humanBudget ...bool) (core.Demand, error) {
 	text, err := core.CleanDecisionText(text, true)
 	if err != nil {
 		return core.Demand{}, err
@@ -66,7 +70,12 @@ func (e *Engine) guide(id, text, strategy, by string, humanBudget ...bool) (core
 	if grantAttempt(&d) {
 		e.Store.Event(id, "attempts_granted", by+" autorizou uma tentativa adicional com orientação: "+text)
 	}
-	d.HumanNotes = append(d.HumanNotes, core.HumanNote{By: by, At: core.Now(), Text: text})
+	n := core.HumanNote{By: by, At: core.Now(), Text: text}
+	if note != nil {
+		n = *note
+		n.By, n.At, n.Text = by, core.Now(), text
+	}
+	d.HumanNotes = append(d.HumanNotes, n)
 	d.Status, d.Error = "queued", ""
 	d.UpdatedAt = core.Now()
 	if err := e.Store.Put("demand", id, d); err != nil {

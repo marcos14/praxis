@@ -763,23 +763,7 @@ func (e *Engine) AnswerQuestion(ctx context.Context, id string, a Action, actor 
 // InProduct reports whether the user answers for the product of q: its owner or backup, a
 // co-responsible person (with the permission), or the responsible person for the demand.
 func (e *Engine) InProduct(q core.QuestionDoc, userID string) bool {
-	if userID == "" {
-		return false
-	}
-	var p core.Product
-	if e.Store.Get("product", q.ProductID, &p) == nil && (p.Owner == userID || p.OwnerBackup == userID) {
-		return true
-	}
-	var d core.Demand
-	if e.Store.Get("demand", q.DemandID, &d) == nil && d.Owner == userID {
-		return true
-	}
-	var s core.Subscription
-	if e.Store.Get(core.SubscriptionKind, core.SubscriptionID(userID, q.ProductID), &s) == nil && s.Level == core.SubCoresponsible {
-		people, err := e.Store.People()
-		return err == nil && people[userID].Can(core.PermCoresponsible)
-	}
-	return false
+	return e.Store.InProduct(q, userID)
 }
 
 func plural(n int, one, many string) string {

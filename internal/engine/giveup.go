@@ -343,6 +343,11 @@ func (e *Engine) AnswerPerson(qid, text string, actor Actor) (core.QuestionDoc, 
 	}
 	unlock := e.deciding(q.DemandID)
 	defer unlock()
+	if actor.admit != nil {
+		if err := actor.admit(); err != nil {
+			return q, err
+		}
+	}
 	e.questionMu.Lock()
 	if e.Store.Get(core.QuestionKind, qid, &q) != nil {
 		e.questionMu.Unlock()

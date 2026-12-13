@@ -120,6 +120,36 @@ type Person struct {
 // Can reports whether the person has the permission.
 func (p Person) Can(perm string) bool { return core.Contains(p.Permissions, perm) }
 
+// InProduct uses the same current responsibility check for question services and
+// their transactional room admission. Access keys never acquire a person's role.
+func (s *Store) InProduct(question core.QuestionDoc, userID string) bool {
+	return inProduct(s.DB, question, userID)
+}
+
+func inProduct(q actorReader, question core.QuestionDoc, userID string) bool {
+	if userID == "" {
+		return false
+	}
+	get := func(kind, id string, v any) bool {
+		var b []byte
+		return q.QueryRow("SELECT body FROM documents WHERE kind=? AND id=?", kind, id).Scan(&b) == nil && json.Unmarshal(b, v) == nil
+	}
+	var p core.Product
+	if get("product", question.ProductID, &p) && (p.Owner == userID || p.OwnerBackup == userID) {
+		return true
+	}
+	var d core.Demand
+	if get("demand", question.DemandID, &d) && d.Owner == userID {
+		return true
+	}
+	var subscription core.Subscription
+	if get(core.SubscriptionKind, core.SubscriptionID(userID, question.ProductID), &subscription) && subscription.Level == core.SubCoresponsible {
+		a, err := ownerActor(q, userID)
+		return err == nil && a.Kind == "user" && a.Can(core.PermCoresponsible)
+	}
+	return false
+}
+
 // People are the enabled users by id. A disabled or removed user is not in it, so leaves every
 // list of the questions.
 func (s *Store) People() (map[string]Person, error) {

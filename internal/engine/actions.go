@@ -41,6 +41,9 @@ const (
 // the coordinator under a policy. Via is the way it came: the screen, the chat, a notification or
 // an authorization (core.Via*).
 type Actor struct {
+	// admit is a controller-only durable room confirmation, never request data.
+	admit       func() error
+	note        *core.HumanNote
 	Kind        string
 	Name        string
 	Via         string
@@ -245,7 +248,7 @@ func (e *Engine) run(ctx context.Context, a Action, actor Actor, d *core.Demand)
 		case core.ActMoreCycles:
 			*d, err = e.moreCycles(a.Demand, a.N, a.Text, a.Strategy, by)
 		case core.ActGuide:
-			*d, err = e.guide(a.Demand, a.Text, a.Strategy, by, actor.Kind != ActorCoordinator)
+			*d, err = e.guideNote(a.Demand, a.Text, a.Strategy, by, actor.note, actor.Kind != ActorCoordinator)
 		case core.ActNextRoute:
 			*d, err = e.NextRoute(a.Demand, a.Text, a.Strategy, actor)
 		case core.ActDecidePreexisting:
@@ -286,6 +289,11 @@ func (e *Engine) Decide(id string, actor Actor, act core.CoordAction, run func()
 	// question is the one that counts, and the second finds the question answered (questions.go).
 	unlock := e.deciding(id)
 	defer unlock()
+	if actor.admit != nil {
+		if err := actor.admit(); err != nil {
+			return err
+		}
+	}
 	q, asked := e.openQuestion(id)
 	if actor.Question != "" && (!asked || q.ID != actor.Question) {
 		return e.questionClosed(actor.Question)

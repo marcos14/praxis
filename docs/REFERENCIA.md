@@ -1732,9 +1732,40 @@ administrativa é somente leitura e fica registrada. A limpeza periódica dos ch
 não remove o histórico compartilhado das demandas e incidentes. Evidências continuam usando
 links autenticados do painel.
 
-As perguntas automáticas do coordenador, confirmações de decisões e orientações dirigidas
-às etapas fazem parte da entrega seguinte, fase 3B. Mensagem solta nesta sala não substitui
-os comandos de decisão da demanda.
+As perguntas do coordenador aparecem separadas das mensagens, com bloqueio, impacto,
+evidências, tentativas, recomendação e alternativas. Elas usam os responsáveis, avisos e
+prazos já existentes. O histórico de mensagens, as perguntas e as decisões têm paginação
+própria; incidentes grandes continuam acessíveis por páginas e pela demanda correspondente.
+
+Uma decisão primeiro é **preparada**. A prévia mostra ação, alcance, efeito, autoria e,
+quando aplicável, validade e evidência. Só a confirmação executa, com as permissões atuais
+de quem confirma. A prévia vale por 15 minutos; fato pertinente novo, mudança da parada ou
+revogação de acesso pode invalidá-la antes. Mensagem como "sim" não é confirmação. Repetir
+uma requisição recupera o mesmo registro, sem executar duas vezes.
+
+As ações disponíveis incluem recomendações compatíveis, orientação e retomada,
+esclarecimento para reanálise, delimitação de problema preexistente e ajustes de cadastro
+compatíveis. Orientação exige etapas destinatárias e prazo futuro de até 90 dias; somente
+esse texto confirmado chega às etapas indicadas enquanto vigente. O debate da sala não
+vira instrução. Esclarecimento não autoriza ação nem aprova a demanda.
+
+O formulário de preexistência mostra o caso ou gate, a evidência, o alcance e a validade.
+Registrar a decisão não adota a exceção nem retoma outras demandas automaticamente: o
+coordenador ainda precisa de autorização operacional e correspondência exata. Ajustar o
+cadastro também não comprova recuperação nem troca silenciosamente o snapshot da demanda.
+Quando uma ação exige o formulário específico do card, a sala informa a indisponibilidade
+e mantém o acesso à demanda.
+
+O resultado distingue confirmação em andamento, resultado registrado, falha e resultado
+desconhecido. Se o controlador reiniciar depois da admissão e antes de registrar o
+resultado, a ação não é repetida: é preciso conferir a demanda. Uma decisão que retomou
+a fila ainda depende das etapas e verificações; encerramento sem conclusão não aparece
+como retomada.
+
+Enquanto a demanda continua parada, **pedir revisão** registra a discordância ligada à
+decisão anterior e abre uma pergunta ao responsável. Não revoga autorizações nem apaga
+decisões vigentes. A revisão posterior de decisões que já retomaram a demanda, ou em uma
+demanda pausada, será acrescentada na subfase 3C.
 
 ## Conversa com o Praxis
 

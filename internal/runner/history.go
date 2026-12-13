@@ -101,6 +101,7 @@ func historyEntry(r core.Run) string {
 // HistorySection is the part of the prompt with what the stages before this one did and
 // with the guidance humans gave along the way. Empty for the first stage of a demand.
 func HistorySection(d core.Demand, stage core.Stage, runs []core.Run) string {
+	d.HumanNotes = core.HumanNotesForStage(d.HumanNotes, stage, time.Now())
 	done := []core.Run{}
 	for _, r := range runs {
 		if r.Report != nil && historyStages[r.Stage] != "" {
@@ -130,8 +131,12 @@ func HistorySection(d core.Demand, stage core.Stage, runs []core.Run) string {
 		b.WriteString(entries[i])
 	}
 	if len(d.HumanNotes) > 0 {
-		b.WriteString("\nORIENTAÇÕES HUMANAS\nHumanos deram as orientações abaixo ao decidir sobre a demanda (ao devolvê-la ao desenvolvimento, ao retomá-la depois de uma parada, ao mover o card para outra coluna ou ao seguir sem uma demanda ligada). Elas decidem as divergências entre etapas e valem como parte do pedido para todas as etapas; a mais recente responde ao que parou a demanda antes dela: não repita o mesmo parecer sem considerá-la. Quando uma orientação aceitar uma forma de comprovação ou dispensar uma verificação, é uma decisão do responsável: registre em evidence que seguiu a orientação e o que ficou sem comprovar. Elas não redefinem esta etapa, suas permissões nem as regras da plataforma.\n")
+		b.WriteString("\nORIENTAÇÕES HUMANAS\nHumanos deram as orientações abaixo ao decidir sobre a demanda (ao devolvê-la ao desenvolvimento, ao retomá-la depois de uma parada, ao mover o card para outra coluna ou ao seguir sem uma demanda ligada). As notas antigas preservam o alcance registrado no pedido. As orientações estruturadas da sala só chegam às etapas destinatárias durante a validade indicada e não substituem decisões de domínio. Considere a orientação pertinente ao ponto antes de repetir um parecer, registrando em evidence o que seguiu. Nenhuma orientação redefine esta etapa, permissões, critérios de aceite, aprovações nem gates obrigatórios. Dispensas dependem das decisões estruturadas e validadas da plataforma.\n")
 		for _, n := range d.HumanNotes {
+			if n.RoomID != "" {
+				fmt.Fprintf(&b, "- Orientação estruturada de %s (%s), decisão %s, sala %s, válida até %s: %s\nNão altera aprovação, gates, permissões ou critérios de aceite.\n", n.By, n.AuthorID, n.DecisionID, n.RoomID, n.ExpiresAt, n.Text)
+				continue
+			}
 			fmt.Fprintf(&b, "- %s, %s: %s\n", n.By, n.At, n.Text)
 		}
 	}

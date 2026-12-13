@@ -2512,3 +2512,30 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       snapshot, decisões ou evidências. Perguntas e confirmações tipadas ficam para a 3B.
     Validações e limitações desta parte constam em docs/VALIDACAO.md. Nenhuma integração
     externa ou conversa de produção foi criada.
+70. 2026-12-13: fase 3B, perguntas e decisões nas salas compartilhadas. O painel projeta
+    as perguntas/coordenações duráveis existentes, com bloqueio, impacto, evidências,
+    tentativas e opções atuais. Conversar não depende de o coordenador poder agir.
+    - room_decision guarda uma preparação tipada, imutável, com origem, autor, alcance,
+      efeito e validade. Confirmar é outra operação, pela identidade e autoridade atuais
+      de quem confirma. Participar da sala não concede permissão de operar ou decidir.
+      Preparo idempotente recusa reutilizar a chave com dados diferentes.
+    - Admissão durável confere participação, permissão, versões da demanda/pergunta/
+      coordenação, fatos pertinentes e validade. Git/HTTP não executam em transação do
+      banco. Confirmações concorrentes e reentregas não repetem o efeito. Após reinício,
+      admissão sem resultado conhecido exige conferir o estado; não é reexecutada.
+    - Recomendação, orientação, esclarecimento, decisão exata e ajuste de cadastro usam
+      os serviços existentes. Delimitar uma falha ou editar cadastro não é adotar uma
+      exceção, aprovar a parada nem comprovar recuperação. Esclarecimento é contexto para
+      nova análise. Decisão de produto conserva Policy/Trust e correspondência exata.
+    - Orientações da sala têm autor, decisão de origem, etapas e prazo explícitos. Notas
+      antigas conservam sua compatibilidade; as novas são filtradas no prompt e nos dados
+      da etapa. Debate e mensagens comuns não são enviados como instrução. Pedido original,
+      snapshot, limites de permissão e evidências independentes continuam obrigatórios.
+    - Nesta parte, discordância é pedido explícito de revisão ligado à decisão anterior
+      enquanto a demanda está parada. Reabre pergunta ao responsável pelos mecanismos
+      existentes, sem revogar decisão ou autorização por texto. Revisão depois de retomada
+      ou em pausa fica na subfase 3C; esta parte não oferece essa capacidade. Resultado
+      registrado distingue retomada, encerramento, pendência e falha.
+      Histórico e perguntas são paginados; DTOs excluem dados internos da admissão.
+    Validações e limitações desta parte constam em docs/VALIDACAO.md. A implementação local
+    não habilita automações ou altera conversas e demandas da produção.

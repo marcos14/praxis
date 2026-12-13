@@ -1913,6 +1913,34 @@ daria a ela (`Offered` do registro e o corte dentro da ferramenta: `listar_autor
 coordenador lê como antes. Protocolo, versões, limites, auditoria e a tabela das ferramentas:
 REFERENCIA.md, "Endpoint MCP".
 
+### 10.10 Salas compartilhadas e decisões (autonomia, fases 3A e 3B)
+
+A Sala da equipe é uma conversa da demanda ou de um incidente, com participantes explícitos,
+endereço estável e histórico durável. Não é uma cópia da conversa privada com o modelo.
+Mensagens comuns são contribuições das pessoas; não aprovam, autorizam ou retomam trabalho.
+O chat interno pode funcionar sem modelo disponível.
+
+A fase 3B liga a sala aos documentos de pergunta e coordenação existentes. A pergunta reúne
+o bloqueio, o impacto, as evidências, as tentativas, a decisão necessária, a recomendação e
+as alternativas. Responsáveis, escada de avisos e prazos continuam no mesmo mecanismo.
+O identificador da pergunta e sua situação atual permitem distinguir uma resposta pendente
+de uma parada que já terminou ou mudou.
+
+A decisão é preparada como um registro tipado, com a ação e o alcance que serão confirmados.
+Conversa, preparação, admissão, resultado da ação e recuperação do bloqueio são coisas
+distintas. A confirmação usa a identidade e as permissões atuais de quem confirma, além da
+participação na sala. Não herda poderes de quem abriu a sala ou preparou a decisão. Conflitos
+e mudanças nos fatos exigem conferir a versão atual; não se executa uma recomendação antiga.
+
+Orientações aprovadas têm origem, autor, destino e validade. Somente o texto delimitado
+chega às etapas correspondentes. O debate completo não se torna instrução. Uma orientação
+não muda o pedido original, a configuração congelada, as regras de negócio nem a obrigação
+de evidência independente. Decisão de preexistência continua usando o contrato exato e,
+entre demandas, o alcance autorizado e os mecanismos de Policy/Trust já existentes.
+
+O manual de uso e o contrato efetivamente implementado estão em REFERENCIA.md,
+"Conversa compartilhada da equipe". A validação de cada parte consta em VALIDACAO.md.
+
 ## 11. Segurança
 
 - **Injeção pelo conteúdo.** Cards importados do Azure DevOps, pedidos, anexos, logs, pareceres
@@ -1925,7 +1953,8 @@ REFERENCIA.md, "Endpoint MCP".
   `security.Redact`. O container de coordenação e de chat não recebe variáveis de ambiente de
   teste do produto (diferente das etapas).
 - **Leitura.** Quem lê a demanda já lê atividade e logs (decisão 13). O dossiê não amplia isso.
-  Conversa é visível só ao dono e a quem tem `users.manage` (auditoria).
+  Conversa privada é visível só ao dono e a quem tem `users.manage` (auditoria). Sala
+  compartilhada exige participação e `chat.use` atuais, ou auditoria administrativa explícita.
 - **Auditoria.** Todo evento de ação autônoma leva política, autor da política e a resposta do
   coordenador. A tela de políticas mostra quantas vezes cada uma agiu.
 

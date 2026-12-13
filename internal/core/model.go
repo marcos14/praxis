@@ -360,9 +360,14 @@ type Demand struct {
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
 type HumanNote struct {
-	By   string `json:"by"`
-	At   string `json:"at"`
-	Text string `json:"text"`
+	AuthorID   string  `json:"author_id,omitempty"`
+	RoomID     string  `json:"room_id,omitempty"`
+	DecisionID string  `json:"decision_id,omitempty"`
+	Stages     []Stage `json:"stages,omitempty"`
+	ExpiresAt  string  `json:"expires_at,omitempty"`
+	By         string  `json:"by"`
+	At         string  `json:"at"`
+	Text       string  `json:"text"`
 }
 
 // RuleBlocked is the status of a bug whose analysis or review said the fix changes a business

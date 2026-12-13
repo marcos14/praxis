@@ -1779,6 +1779,42 @@ Não houve inspeção visual em navegador, VM Windows real, alteração da produ
 externo, modelo pago ou PR remoto. Esta parte oferece conversa humana; perguntas e ações
 estruturadas do coordenador seguem na fase 3B.
 
+## Autonomia e fluxo, fase 3B (2026-12-13, decisão 70)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, vet e build (`validate-linux.ps1 -Phase phase3b-final`) | ok: engine 243,92 s, runner 121,73 s, API 49,24 s |
+| Windows: API/core/web/cmd e build, sem excluir testes | ok: API 62,961 s, núcleo 0,494 s, painel 1,542 s |
+| Conjunto Docker completo, filtro `^TestDocker` | ok; runner 26,580 s |
+| `-race`, decisões de sala em engine/store/API | ok: engine 14,050 s, store 2,590 s, API 6,270 s |
+| Navegador Chromium, servidor real com dados sintéticos | ok: três pessoas, preparo, confirmação concorrente, permissões, desktop e largura de 390 px |
+| Node, Compose, formatação e revisão independente | ok; sem bloqueantes conhecidos nesta parte |
+
+Os testes verificam preparação sem efeito, confirmação por outra pessoa, autoria de quem
+confirma, idempotência, conflitos, reinício e resultado desconhecido. Mensagem comum não
+executa ação. Orientação conserva etapas e prazo; esclarecimento é contexto. Delimitar
+falha não a adota nem retoma a demanda. Ajustar cadastro preserva o snapshot congelado.
+Revisão nesta parte exige demanda parada; extensão após retomada será validada na 3C.
+
+Foram exercitadas paginação além dos primeiros 20 cards, consultas diretas, cursor sem
+resultados visíveis e excesso defensivo de fatos. Fatos de outro produto não invalidam a
+confirmação; perda de contexto pertinente a invalida. DTOs não revelam dados da admissão.
+Revogação de autoridade foi injetada depois da checagem inicial e antes da transação:
+permissão de coordenador, assinatura, suplência, responsável pelo produto ou pelo card e
+alcance da pergunta. Nenhuma delas permite confirmar com autoridade antiga.
+
+O navegador utilizou a API e o painel reais, sem iniciar workers, com banco e identidades
+sintéticos num container sem rede. Duas confirmações simultâneas produziram um único
+evento e uma retomada; uma pessoa apenas com chat não ganhou autoridade. Foram conferidos
+erros JavaScript, apresentação da confirmação, resultado e ausência de rolagem horizontal.
+A inspeção encontrou botões com atributo hidden sobreposto pelo CSS; a correção recebeu
+asserções no navegador. Capturas e roteiro ficam no material local ignorado de validação.
+
+A bateria final foi repetida após a correção da autoridade na transação. Não houve VM
+Windows real, implantação, alteração de conversas de produção, mensagem externa, modelo
+pago nem PR remoto. Os resultados verificam contratos do controlador e não demonstram
+qualidade de raciocínio de modelos ou alcance da meta de 80% em produção.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

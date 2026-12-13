@@ -136,6 +136,10 @@ func (e *Engine) decisionBaseline(d core.Demand, runID string, c core.CheckResul
 }
 
 func (e *Engine) CreatePreexistingDecision(id string, in core.PreexistingDecisionInput, actor core.DecisionActor) (core.PreexistingDecision, error) {
+	return e.preexistingDecision(id, in, actor, false)
+}
+
+func (e *Engine) preexistingDecision(id string, in core.PreexistingDecisionInput, actor core.DecisionActor, preview bool) (core.PreexistingDecision, error) {
 	x := core.PreexistingDecision{}
 	var owner core.Demand
 	if err := e.Store.Get("demand", id, &owner); err != nil {
@@ -250,6 +254,9 @@ func (e *Engine) CreatePreexistingDecision(id string, in core.PreexistingDecisio
 		if existing.Active(now) && existing.DemandID == id && existing.ItemFingerprint == x.ItemFingerprint && existing.Component.Check == x.Component.Check && (existing.Component.CaseID == x.Component.CaseID || existing.WholeCheck || x.WholeCheck) {
 			return existing, ErrPreexistingDecisionConflict
 		}
+	}
+	if preview {
+		return x, nil
 	}
 	if x.Replaces != "" {
 		kept := []string{}

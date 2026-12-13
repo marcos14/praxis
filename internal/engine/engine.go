@@ -402,6 +402,9 @@ func teamPossible(agents []core.Agent, d core.Demand, selected core.Agent) bool 
 	return assign(0)
 }
 func (e *Engine) Recover(ctx context.Context) error {
+	if err := e.Store.RecoverRoomDecisions(); err != nil {
+		return err
+	}
 	if err := e.Runner.Recover(ctx); err != nil {
 		return err
 	}
@@ -1987,6 +1990,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		runAgent.Model = r.Model
 	}
 	req := runner.Request{Demand: *d, Run: r, Agent: runAgent, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
+	req.Demand.HumanNotes = core.HumanNotesForStage(d.HumanNotes, r.Stage, time.Now())
 	req.Screens = e.proposalScreens(*d)
 	if len(d.ProposalReturns) > 0 {
 		req.Returns = core.ReturnImagesDir(e.Root, d.ID)
