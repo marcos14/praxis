@@ -152,7 +152,7 @@ func TestRecurringCauseIsOneItem(t *testing.T) {
 	if it := recurringItems(t, s.e, s.d.ProductID)[0]; it.Status != core.RecurringClosed || it.ClosedAt == "" {
 		t.Fatalf("%+v", it)
 	}
-	if got := eventsOf(t, s.e, "", "recurring_cause"); len(got) != 2 || !strings.Contains(got[1].Message, "parou de acontecer") {
+	if got := eventsOf(t, s.e, "", "recurring_cause"); len(got) != 2 || !strings.Contains(got[1].Message, "encerrada por inatividade") {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -215,7 +215,7 @@ func TestRegistryProposalByRuleAndItsApplication(t *testing.T) {
 			if p.Checks[0].TimeoutSeconds != 120 {
 				t.Fatalf("%+v", p.Checks)
 			}
-			if it := recurringItems(t, s.e, s.d.ProductID)[0]; it.Status != core.RecurringResolved || !strings.Contains(it.Resolution, "de 60 para 120 s") {
+			if it := recurringItems(t, s.e, s.d.ProductID)[0]; it.Status != core.RecurringMitigated || it.ResolvedAt != "" || !strings.Contains(it.Resolution, "de 60 para 120 s") {
 				t.Fatalf("%+v", it)
 			}
 			tick(s.e)

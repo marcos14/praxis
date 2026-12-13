@@ -328,6 +328,16 @@ func (e *Engine) endProof(doc core.ProofDoc, runs map[int][]core.ProofRun, reaso
 	if e.Store.Get("demand", doc.DemandID, &d) != nil || d.Preexisting == nil {
 		return ""
 	}
+	{
+		var observed core.Run
+		if e.Store.Get("run", doc.ID, &observed) == nil {
+			observationDemand := d
+			if doc.Product != nil {
+				observationDemand.Product = *doc.Product
+			}
+			e.observeIncidentRun(observationDemand, observed)
+		}
+	}
 	parts := []string{}
 	for _, i := range doc.Items {
 		if i >= len(d.Preexisting.Items) {

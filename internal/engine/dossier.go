@@ -138,6 +138,7 @@ func (e *Engine) Dossier(ctx context.Context, id string) (Dossier, error) {
 
 	out.Stops = dossierStops(events)
 	put("paradas.json", out.Stops)
+	put("incidentes.json", e.incidentSummaries(d, e.currentStop(d.ID)))
 	put("contas.json", e.dossierAccounts(agents))
 	put("fila.json", e.dossierQueue())
 	put("produto.json", dossierProduct(p))

@@ -37,6 +37,10 @@ func (e *Engine) recurringStop(d core.Demand, id int64) {
 	if !ok || s.Print.Hash == "" || s.Print.Situation.HumanOnly() || !s.Print.Situation.Coordinated() {
 		return
 	}
+	if s.ComponentVersion == core.IncidentContract {
+		e.componentRecurringStop(d, s)
+		return
+	}
 	now := recurringClock()
 	e.registryMu.Lock()
 	item, opened, ok := e.recurringAdd(d, s, now)
@@ -61,7 +65,7 @@ func (e *Engine) recurringAdd(d core.Demand, s core.LedgerStop, now time.Time) (
 	}
 	after := ""
 	for _, it := range items {
-		if it.Print != s.Print.Hash {
+		if it.Version != "" || it.Print != s.Print.Hash {
 			continue
 		}
 		if it.Active() {
@@ -136,7 +140,7 @@ func (e *Engine) productStops(productID, print string) []core.RecurringStop {
 			continue
 		}
 		for _, s := range l.Stops {
-			if s.Print.Hash == print {
+			if s.ComponentVersion == "" && s.Print.Hash == print {
 				out = append(out, core.RecurringStop{DemandID: d.ID, ProductID: productID, EventID: s.EventID, Print: print, At: s.At})
 			}
 		}
@@ -168,7 +172,7 @@ func (e *Engine) recurringDiagnosis(c core.CoordinationDoc, productID string) {
 	defer e.registryMu.Unlock()
 	items, _ := e.Store.RecurringCauses(productID)
 	for _, it := range items {
-		if it.Active() && it.Print == c.Print.Hash && it.Diagnosis == "" {
+		if it.Version == "" && it.Active() && it.Print == c.Print.Hash && it.Diagnosis == "" {
 			it.Diagnosis, it.DiagnosisCoordination = c.Answer.Diagnosis, c.ID
 			e.saveRecurring(it)
 		}
@@ -176,6 +180,8 @@ func (e *Engine) recurringDiagnosis(c core.CoordinationDoc, productID string) {
 }
 
 func (e *Engine) saveRecurring(it core.RecurringCause) {
+	it.Revision++
+	boundIncidentHistory(&it)
 	if err := e.Store.Put(core.RecurringKind, it.ID, it); err != nil {
 		slog.Error("persistência de causa recorrente", "id", it.ID, "erro", err)
 	}
@@ -214,10 +220,17 @@ func (e *Engine) RecurringOf(d core.Demand, stop int64) (core.RecurringCause, bo
 	if !ok {
 		return core.RecurringCause{}, false
 	}
+	if s.ComponentVersion != "" {
+		items := e.RecurringsOf(d, stop)
+		if len(items) == 1 && items[0].UnambiguousStop(s) {
+			return items[0], true
+		}
+		return core.RecurringCause{}, false
+	}
 	items, _ := e.Store.RecurringCauses(d.ProductID)
 	for i := len(items) - 1; i >= 0; i-- {
 		it := items[i]
-		if it.Print != s.Print.Hash {
+		if it.Version != "" || it.Print != s.Print.Hash {
 			continue
 		}
 		for _, st := range it.Stops {
@@ -260,7 +273,8 @@ func (e *Engine) DismissRecurring(id, reason, by string) (core.RecurringCause, e
 	if e.Store.Get(core.RecurringKind, id, &it) != nil || !it.Active() {
 		return it, ErrNoRecurring
 	}
-	it.Status, it.DismissedBy, it.DismissedAt, it.Reason = core.RecurringDismissed, by, core.Now(), reason
+	e.incidentTransition(&it, core.RecurringDismissed, reason, by)
+	it.DismissedBy, it.DismissedAt, it.Reason = by, core.Now(), reason
 	e.saveRecurring(it)
 	e.Store.Event("", "recurring_cause", fmt.Sprintf("%s descartou a causa recorrente “%s”: %s", by, strings.TrimSuffix(it.Text, "."), reason))
 	return it, nil
@@ -269,9 +283,10 @@ func (e *Engine) DismissRecurring(id, reason, by string) (core.RecurringCause, e
 // resolveRecurring marks the item resolved by a change of the registration (text says which, by whom).
 // Under registryMu.
 func (e *Engine) resolveRecurring(it core.RecurringCause, text string) {
-	it.Status, it.Resolution, it.ResolvedAt = core.RecurringResolved, text, core.Now()
+	e.incidentTransition(&it, core.RecurringMitigated, text, "")
+	it.Resolution = "Cadastro alterado; recuperação ainda não comprovada: " + text
 	e.saveRecurring(it)
-	e.Store.Event("", "recurring_cause", fmt.Sprintf("A causa recorrente “%s” foi resolvida por uma mudança no cadastro: %s.", strings.TrimSuffix(it.Text, "."), strings.TrimSuffix(text, ".")))
+	e.Store.Event("", "recurring_cause", fmt.Sprintf("A causa recorrente “%s” recebeu mitigação no cadastro, sem prova de recuperação: %s.", strings.TrimSuffix(it.Text, "."), strings.TrimSuffix(text, ".")))
 }
 
 // recurringTick, under mu, closes the items without a new stop for core.RecurringQuiet.
@@ -292,9 +307,10 @@ func (e *Engine) recurringTick() {
 			continue
 		}
 		if last := parseStamp(it.LastAt); !last.IsZero() && now.Sub(last) >= core.RecurringQuiet {
-			it.Status, it.ClosedAt = core.RecurringClosed, core.Now()
+			e.incidentTransition(&it, core.RecurringClosed, "nenhuma nova ocorrência na janela; ausência de execução não comprova recuperação", "")
+			it.ClosedAt = core.Now()
 			e.saveRecurring(it)
-			e.Store.Event("", "recurring_cause", fmt.Sprintf("A causa recorrente “%s” parou de acontecer: nenhuma parada por ela em %d dias.", strings.TrimSuffix(it.Text, "."), int(core.RecurringQuiet.Hours()/24)))
+			e.Store.Event("", "recurring_cause", fmt.Sprintf("A causa recorrente “%s” foi encerrada por inatividade: nenhuma parada por ela em %d dias; recuperação não comprovada.", strings.TrimSuffix(it.Text, "."), int(core.RecurringQuiet.Hours()/24)))
 		}
 	}
 }
@@ -303,6 +319,26 @@ func (e *Engine) recurringTick() {
 // cause, how many demands and stops, the proposal and the state, and the instruction not to diagnose it
 // again. Empty when the cause is no recurring one.
 func (e *Engine) recurringContext(c core.CoordinationDoc, d core.Demand) string {
+	items := e.RecurringsOf(d, c.StopEventID)
+	modern := false
+	for _, it := range items {
+		modern = modern || it.Version == core.IncidentContract
+	}
+	if modern {
+		var text strings.Builder
+		text.WriteString("\nINCIDENTES POR COMPONENTE (observações do controlador; não são dispensas)\n")
+		for _, it := range items[:min(len(items), 20)] {
+			fmt.Fprintf(&text, "%s. %s.\n", e.recurringLine(it), it.RecoveryLabel())
+		}
+		if len(items) > 20 {
+			text.WriteString("Lista limitada; consulte as evidências dos componentes restantes.\n")
+		}
+		text.WriteString("Cada componente continua independente; não use a declaração, o silêncio ou um incidente resolvido para aprovar/retomar a demanda.\n")
+		if it, ok := e.RecurringOf(d, c.StopEventID); ok {
+			text.WriteString(e.recurringAskContext(it, d))
+		}
+		return text.String()
+	}
 	it, ok := e.RecurringOf(d, c.StopEventID)
 	if !ok || !it.Active() {
 		return ""

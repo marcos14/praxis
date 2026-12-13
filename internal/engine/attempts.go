@@ -68,6 +68,11 @@ func (e *Engine) recordStop(d core.Demand, kind, message string, id int64) {
 		return
 	}
 	stop := core.LedgerStop{EventID: id, Kind: kind, At: ev.CreatedAt, Print: p, CandidateSHA: d.CandidateSHA, Iteration: d.Iteration}
+	stop.Components, stop.ComponentsTotal = stopComponents(d, stage, since, ev.CreatedAt, runs)
+	if stop.ComponentsTotal > 0 {
+		stop.ComponentVersion = core.IncidentContract
+		stop.ComponentsTruncated = stop.ComponentsTotal > len(stop.Components)
+	}
 	e.ledgerMu.Lock()
 	defer e.ledgerMu.Unlock()
 	l, ok := e.loadLedger(d.ID)

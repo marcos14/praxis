@@ -30,14 +30,18 @@ type CauseLedger struct {
 // the demand up to this one, this one included, share its print. Rebuilt marks a stop recorded from
 // the events, after the fact.
 type LedgerStop struct {
-	EventID      int64     `json:"event_id"`
-	Kind         string    `json:"kind"`
-	At           string    `json:"at"`
-	Print        StopPrint `json:"print"`
-	Occurrence   int       `json:"occurrence"`
-	CandidateSHA string    `json:"candidate_sha,omitempty"`
-	Iteration    int       `json:"iteration,omitempty"`
-	Rebuilt      bool      `json:"rebuilt,omitempty"`
+	ComponentVersion    string           `json:"component_version,omitempty"`
+	Components          []CauseComponent `json:"components,omitempty"`
+	ComponentsTotal     int              `json:"components_total,omitempty"`
+	ComponentsTruncated bool             `json:"components_truncated,omitempty"`
+	EventID             int64            `json:"event_id"`
+	Kind                string           `json:"kind"`
+	At                  string           `json:"at"`
+	Print               StopPrint        `json:"print"`
+	Occurrence          int              `json:"occurrence"`
+	CandidateSHA        string           `json:"candidate_sha,omitempty"`
+	Iteration           int              `json:"iteration,omitempty"`
+	Rebuilt             bool             `json:"rebuilt,omitempty"`
 }
 
 // Strategy is what defines an attempt for its comparison with the ones before it: the action and its

@@ -221,6 +221,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/registry/proposals/{id}/apply", s.auth(core.PermProducts, http.HandlerFunc(s.applyProposal)))
 	m.Handle("POST /api/v1/registry/proposals/{id}/dismiss", s.auth(core.PermProducts, http.HandlerFunc(s.dismissProposal)))
 	m.Handle("POST /api/v1/registry/recurring/{id}/dismiss", s.auth(core.PermCoordinator, http.HandlerFunc(s.dismissRecurring)))
+	m.Handle("POST /api/v1/registry/recurring/{id}/state", s.auth(core.PermProducts, http.HandlerFunc(s.updateIncident)))
 	m.Handle("GET /api/v1/me/subscriptions", s.auth("", http.HandlerFunc(s.mySubscriptions)))
 	m.Handle("GET /api/v1/me/availability", s.auth("", http.HandlerFunc(s.availability)))
 	m.Handle("PUT /api/v1/me/availability", s.auth("", http.HandlerFunc(s.availability)))
@@ -1333,7 +1334,7 @@ func (s *Server) demand(w http.ResponseWriter, r *http.Request) {
 			view["policy_uses"] = uses
 		}
 		// The recurring cause of its stop and the deadline of its wait (registry.go).
-		s.demandRegistry(view, d)
+		s.demandRegistry(r, view, d)
 	}
 	switch {
 	case errors.Is(err, errNoDemand):

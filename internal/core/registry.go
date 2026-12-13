@@ -41,27 +41,39 @@ const (
 )
 
 // RecurringStateNames say the states for a person.
-var RecurringStateNames = map[string]string{RecurringOpen: "Aberta", RecurringProposed: "Proposta aguardando", RecurringResolved: "Resolvida por mudança no cadastro",
-	RecurringDismissed: "Descartada por uma pessoa", RecurringClosed: "Encerrada: parou de acontecer"}
+var RecurringStateNames = map[string]string{RecurringOpen: "Aberta", RecurringProposed: "Proposta aguardando", RecurringResolved: "Resolvida (conferir evidência)",
+	RecurringMitigated: "Mitigada; falta comprovar recuperação", RecurringFixing: "Em correção", RecurringRecovering: "Recuperação em teste",
+	RecurringDismissed: "Descartada por uma pessoa", RecurringClosed: "Encerrada por inatividade; sem prova de recuperação"}
 
 // RecurringStop is one stop of a recurring cause.
 type RecurringStop struct {
-	DemandID  string `json:"demand_id"`
-	ProductID string `json:"product_id,omitempty"`
-	EventID   int64  `json:"event_id"`
-	Print     string `json:"print,omitempty"`
-	At        string `json:"at"`
+	ComponentID string            `json:"component_id,omitempty"`
+	Evidence    *IncidentEvidence `json:"evidence,omitempty"`
+	DemandID    string            `json:"demand_id"`
+	ProductID   string            `json:"product_id,omitempty"`
+	EventID     int64             `json:"event_id"`
+	Print       string            `json:"print,omitempty"`
+	At          string            `json:"at"`
 }
 
 // RecurringCause is one cause that stopped several demands of a product.
 type RecurringCause struct {
-	ID        string    `json:"id"`
-	ProductID string    `json:"product_id"`
-	Print     string    `json:"print"`
-	Key       string    `json:"key"`
-	Text      string    `json:"text"`
-	Situation Situation `json:"situation"`
-	Stage     Stage     `json:"stage,omitempty"`
+	Revision       int                  `json:"revision,omitempty"`
+	Version        string               `json:"version,omitempty"`
+	Component      *CauseComponent      `json:"component,omitempty"`
+	Recovery       *IncidentRecovery    `json:"recovery,omitempty"`
+	Owner          string               `json:"owner,omitempty"`
+	OwnerBackup    string               `json:"owner_backup,omitempty"`
+	History        []IncidentTransition `json:"history,omitempty"`
+	HistoryOmitted int                  `json:"history_omitted,omitempty"`
+	PreviousID     string               `json:"previous_id,omitempty"`
+	ID             string               `json:"id"`
+	ProductID      string               `json:"product_id"`
+	Print          string               `json:"print"`
+	Key            string               `json:"key"`
+	Text           string               `json:"text"`
+	Situation      Situation            `json:"situation"`
+	Stage          Stage                `json:"stage,omitempty"`
 	// Checks are the checks of the product the cause names as out of time (from the print), as the
 	// registration names them; empty for any other cause.
 	Checks  []string        `json:"checks,omitempty"`
@@ -135,7 +147,7 @@ func (q RecurringQuestion) DemandLabel() string {
 
 // Active reports whether the item still gathers the stops of its print (open, or with a proposal).
 func (r RecurringCause) Active() bool {
-	return r.Status == RecurringOpen || r.Status == RecurringProposed
+	return r.Status == RecurringOpen || r.Status == RecurringProposed || r.Status == RecurringMitigated || r.Status == RecurringFixing || r.Status == RecurringRecovering
 }
 
 // Ended is when the item stopped gathering stops (empty while it is active).

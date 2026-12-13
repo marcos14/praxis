@@ -302,6 +302,7 @@ var accessProbes = []accessProbe{
 	{core.PermProducts, "POST", "/registry/proposals/nao-existe/measure", `{"seconds":600}`},
 	{core.PermProducts, "POST", "/registry/proposals/nao-existe/dismiss", `{"reason":"não é o cadastro"}`},
 	{core.PermCoordinator, "POST", "/registry/recurring/nao-existe/dismiss", `{"reason":"não é um problema só"}`},
+	{core.PermProducts, "POST", "/registry/recurring/nao-existe/state", `{"status":"fixing","reason":"Correção iniciada"}`},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/pause", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/prioritize", ""},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/proposal/approve", ""},

@@ -1069,9 +1069,12 @@ func toolSameCause(e *Engine, ctx context.Context, t *toolCall) (string, error) 
 	}
 	prints := map[string]core.StopPrint{}
 	for _, s := range own.Stops {
-		prints[s.Print.Hash] = s.Print
+		if s.ComponentVersion == "" {
+			prints[s.Print.Hash] = s.Print
+		}
 	}
 	head := map[string]any{"demanda": t.demand.ID}
+	head["incidentes"] = e.incidentSummaries(t.demand, e.currentStop(t.demand.ID))
 	// The recurring causes of the product with a print of this demand (recurring.go): one problem, counted
 	// by the controller, with its proposal and its state.
 	// GET /products/{id}/registry gives them only to who manages products or the coordinator; anyone
@@ -1089,7 +1092,7 @@ func toolSameCause(e *Engine, ctx context.Context, t *toolCall) (string, error) 
 	recurring := []any{}
 	causes, _ := e.Store.RecurringCauses(t.demand.ProductID)
 	for i := len(causes) - 1; i >= 0; i-- {
-		if it := causes[i]; it.Active() {
+		if it := causes[i]; it.Version == "" && it.Active() {
 			if _, ok := prints[it.Print]; ok {
 				if !allCauses && it.ID != current {
 					left = true
@@ -1106,7 +1109,7 @@ func toolSameCause(e *Engine, ctx context.Context, t *toolCall) (string, error) 
 		head["aviso_causas"] = "Há causas recorrentes do produto ligadas a paradas anteriores desta demanda: só quem gerencia produtos ou o coordenador as lê."
 	}
 	if len(prints) == 0 {
-		head["aviso"] = "Esta demanda não tem parada com causa registrada."
+		head["aviso"] = "Nenhuma causa legada para comparação por impressão; os componentes observados estão em incidentes."
 		head["demandas"] = []any{}
 		return t.mask(toJSON(head)), nil
 	}
@@ -1126,7 +1129,7 @@ func toolSameCause(e *Engine, ctx context.Context, t *toolCall) (string, error) 
 		for hash, p := range prints {
 			n, last := 0, ""
 			for _, s := range l.Stops {
-				if s.Print.Hash == hash {
+				if s.ComponentVersion == "" && s.Print.Hash == hash {
 					n++
 					if s.At > last {
 						last = s.At

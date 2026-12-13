@@ -1850,10 +1850,16 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			r.Status = "failed"
 			r.Error = security.Redact(stepErr.Error())
 		}
-		if err := e.Store.Put("run", r.ID, r); err != nil && stepErr == nil {
-			stepErr = err
+		persistErr := e.Store.Put("run", r.ID, r)
+		if persistErr != nil && stepErr == nil {
+			stepErr = persistErr
 		}
 		e.healthFailure(*d, r)
+		if persistErr == nil {
+			e.mu.Lock()
+			e.observeIncidentRun(*d, r)
+			e.mu.Unlock()
+		}
 		if stepErr == nil && ctx.Err() == nil {
 			if why := e.saveGateReuse(*d, r, gateReuse); why != "" && r.GateReuse != nil {
 				r.GateReuse.Reason = why

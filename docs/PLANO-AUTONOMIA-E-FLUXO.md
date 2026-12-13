@@ -24,7 +24,7 @@ O andamento abaixo distingue código implementado, validação e pendências ope
 | Fase 1D — reuso de verificações | Implementada e validada | Rodada Linux hermética opt-in, identidade/evidências/barreira duráveis; suíte completa e hit real Docker; decisão 63 |
 | Fase 2A — resultados por caso | Implementada e validada | Contrato/artefatos, revisão de dispensas legadas, suíte completa Linux/Windows, Docker e Robot reais; decisão 64 |
 | Fase 2B — saúde e recursos | Implementada e validada | Saúde durável, reservas e cadastro atômico; suíte Linux/Windows, Docker real e race; decisão 65 |
-| Fase 2C1 — incidentes compartilhados | Aguardando início | Agrupamento por componentes e recuperação comprovada, antes das decisões reutilizáveis |
+| Fase 2C1 — incidentes compartilhados | Implementada e validada | Componentes, recuperação observada, concorrência e recaída; suíte Linux/Windows, Docker e race; decisão 66 |
 | Fases 2C2 a 4 — plataforma | Aguardando parte anterior | Decisões exatas, fatos duráveis, chat e autonomia; validar cada parte antes da seguinte |
 | Frente P — produtos | Dependências externas em levantamento | Nenhum repositório de produto alterado |
 | Fase 5 — Google Chat | Depende do chat interno e configuração externa | Nenhuma integração externa criada |
@@ -320,6 +320,10 @@ só deixa de bloquear depois da evidência de resolução; "resolver" não signi
 Uma decisão válida chega ao filtro do gate, ao contexto das etapas, ao validador e ao PR.
 Caso novo ou regressão nova continua bloqueando. Migração de decisões antigas amplas não
 inventa casos que nunca foram registrados: mantém o histórico e solicita delimitação quando necessária.
+
+Execução dividida em duas entregas sequenciais, ambas com bateria completa: **2C1** reúne
+componentes em incidentes e exige evidência de recuperação; **2C2** acrescenta decisões
+exatas, sua validade, aplicação e migração das dispensas. A primeira não concede dispensa.
 
 **2D. Reação a fatos novos.** Ampliar a fila durável existente: prova concluída, ambiente
 restaurado, cadastro alterado, decisão humana, autorização, conta recuperada ou atualização

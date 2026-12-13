@@ -803,7 +803,7 @@ func (s *Server) coordinator(w http.ResponseWriter, r *http.Request) {
 	out["recent"], out["agreement"], out["platform"] = recent, agreement, platform
 	// The recurring causes counted by the controller, the proposals of a change of the registration and
 	// the derived events (registry.go): they take the place of the causes grouped by the text.
-	out["recurring"], out["proposals"], out["reevaluations"] = s.recurringViews(""), s.proposalViews(r, ""), s.reevaluationViews()
+	out["recurring"], out["proposals"], out["reevaluations"] = s.recurringViews(r, ""), s.proposalViews(r, ""), s.reevaluationViews()
 	out["response"] = s.responseTimes()
 	// How the coordinator is doing now: who answers, the stops that wait and why, the accounts with the
 	// role and the alert (engine/health.go).

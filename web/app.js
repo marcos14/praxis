@@ -225,7 +225,7 @@ async function request(path, options = {}) {
     if(res.status===401 && path!=='/session'){state.user=null;loginView();}
     // A temporary password must be changed first: the server refuses everything else.
     else if(res.status===403 && data.error==='troque a senha para continuar' && state.user){state.user.must_change=true;if(ask.open)ask.close();if(modal.open)modal.close();if(!$('#password-form'))passwordView();}
-    throw new Error(data.error || 'Não foi possível concluir a ação.');
+    const error=new Error(data.error || 'Não foi possível concluir a ação.');error.status=res.status;error.response=data;throw error;
   }
   return data;
 }
@@ -879,7 +879,7 @@ function quotaResults(agents){
 // Age com autorização) with its ceilings, the authorizations, and what it recommended, how often the
 // people agreed, per situation, and the problems of the platform it saw. Every phrase comes from
 // GET /coordinator and GET /policies. The owner of a product sees only the authorizations of it.
-const coordTabs=[['recent','Recomendações'],['policies','Autorizações'],['agreement','Concordância'],['recurring','Causas recorrentes'],['response','Tempo de resposta']];
+const coordTabs=[['recent','Recomendações'],['policies','Autorizações'],['agreement','Concordância'],['recurring','Incidentes compartilhados'],['response','Tempo de resposta']];
 let coordTab='recent';
 // The tab Recomendações keeps apart what was already handled (decided, declined, replaced, over):
 // those rows are folded until the person asks for them.
@@ -1205,23 +1205,57 @@ function recurringAskLine(q,demandLink){
   return q.reply?`<span class="px-table__sub">Pergunta a uma pessoa (${where}): ${esc(q.text)} Resposta de ${esc(q.replied_by)}: ${esc(q.reply)}</span>`:
     `<span class="px-table__sub">Pergunta aberta a uma pessoa (${where}, ${esc(date(q.at))}): ${esc(q.text)} As outras demandas desta causa esperam a mesma resposta.</span>`;
 }
+function incidentEvidenceHTML(e){
+  if(!e)return '<p class="px-muted">Nenhuma evidência de execução disponível.</p>';
+  return `<p>${esc(e.stage)} · ${esc(e.check||'Execução')} · ${esc(date(e.at))}${e.attempt?` · tentativa ${esc(e.attempt)}`:''}${e.commit_sha?`<br>Commit observado: <code>${esc(e.commit_sha)}</code>`:''}</p>`+
+    (e.demand_id?`<p><a href="${esc(demandHref(e.demand_id))}">Demanda da observação</a></p>`:'')+
+    ((e.artifacts||[]).length?`<ul>${e.artifacts.map(a=>`<li><a href="${esc(a.url)}">${esc(a.name)}</a></li>`).join('')}</ul>`:'<p class="px-muted">Nenhum arquivo de evidência disponível.</p>')+
+    (e.truncated?'<p>A lista de evidências é parcial. Este resumo não comprova recuperação.</p>':'');
+}
+function incidentTargetHTML(t){
+  if(!t)return '<p class="px-muted">Alvo de recuperação ainda não registrado.</p>';
+  const role={candidate:'Candidato',origin:'Origem',target:'Destino'}[t.role]||'Alvo';
+  return `<p>${esc(role)}: <code>${esc(t.commit_sha)}</code><br>Registrado por ${esc(t.by)} em ${esc(date(t.at))}. <a href="${esc(demandHref(t.demand_id))}">Ver demanda do alvo</a></p>`;
+}
+function incidentComponentHTML(i){
+  const c=i.component;if(!c)return '<p class="px-muted">Registro legado sem componentes delimitados.</p>';
+  const env=c.environment,facts=[['Classe',c.class_label],['Verificação',c.check||'Não identificada'],['Caso',c.case_id||'Nenhum caso delimitado'],['Tipo de falha',c.failure_type],['Assinatura da falha',c.signature],['Recursos compartilhados',(c.resources||[]).join(', ')||'Nenhum registrado'],['Versão do ambiente',env?.environment_version||'Não observada']];
+  return `<dl class="px-facts">${facts.filter(([,v])=>v).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`+
+    (c.identity_state!=='observed'?'<p>Identidade incompleta: correlação suspeita; não permite comprovar recuperação.</p>':'')+
+    (env?.reason?`<p>${esc(env.reason)}</p>`:'')+
+    `<details data-more="incident-evidence-${esc(i.id)}"><summary>Evidência da falha</summary>${incidentEvidenceHTML(c.evidence)}</details>`;
+}
+function incidentRecoveryHTML(i){
+  const r=i.recovery;
+  return `<p><strong>${esc(i.recovery_label||'Recuperação não comprovada')}</strong></p>`+
+    (r?`<p>Condição de recuperação: ${esc(r.criterion)}</p>${r.reason?`<p>${esc(r.reason)}</p>`:''}${incidentTargetHTML(r.target)}`:'<p>Condição de recuperação ainda não delimitada.</p>')+
+    (r?.evidence?`<details data-more="incident-recovery-${esc(i.id)}"><summary>Evidência de recuperação</summary>${incidentEvidenceHTML(r.evidence)}</details>`:'')+
+    `<p>Responsável: ${esc(i.owner||'Não definido')}${i.owner_backup?` · Substituto: ${esc(i.owner_backup)}`:''}</p>`+
+    ((i.history||[]).length||i.history_omitted?`<details data-more="incident-history-${esc(i.id)}"><summary>Histórico do incidente</summary>${i.history_omitted?`<p>Histórico parcial: ${esc(count(i.history_omitted,'transição anterior omitida','transições anteriores omitidas'))} pelo limite de retenção.</p>`:''}<ol>${(i.history||[]).map(h=>`<li><strong>${esc(h.status_label)}</strong> · ${esc(date(h.at))}${h.by?` · ${esc(h.by)}`:''}<p>${esc(h.reason)}</p>${h.target?incidentTargetHTML(h.target):''}${h.evidence?incidentEvidenceHTML(h.evidence):''}</li>`).join('')}</ol></details>`:'')+
+    (i.previous_id?'<p class="px-muted">Nova ocorrência ligada a um incidente anterior encerrado; o histórico anterior permanece preservado.</p>':'');
+}
+function incidentButtons(i){
+  if(!i.active)return '';
+  return (i.can_update&&can('products.manage')?`<button type="button" class="px-btn px-btn--sm" data-update-incident="${esc(i.id)}">Registrar andamento</button>`:'')+
+    (can('coordinator.manage')?`<button type="button" class="px-btn px-btn--sm" data-dismiss-recurring="${esc(i.id)}">Descartar agrupamento</button>`:'');
+}
 function recurringHTML(v,table,demandLink){
   const items=v.recurring||[],proposals=v.proposals||[],reevals=v.reevaluations||[],byID=Object.fromEntries(proposals.map(p=>[p.id,p]));
-  const intro=pxText('A mesma causa de parada (calculada pelo controlador, nunca pelo texto do modelo) em 3 demandas diferentes do mesmo produto em 24 horas é um problema só. O coordenador não diagnostica de novo cada parada por ela, e quem gerencia o coordenador recebe um aviso quando ela abre. Uma causa se encerra quando uma mudança no cadastro a resolve, quando uma pessoa a descarta com um motivo, ou depois de 7 dias sem parada.');
+  const intro=pxText('O controlador reúne a mesma causa observada em 3 demandas do produto em 24 horas, mesmo em etapas diferentes. Cada componente mantém a verificação, o caso, a classe de falha e o ambiente. Uma parada pode ter vários incidentes. Mudança de cadastro é mitigação; inatividade não comprova recuperação. Nenhum estado do incidente aprova ou retoma demandas, nem dispensa os demais bloqueios.');
   const rows=items.map(i=>{const p=i.proposal?byID[i.proposal.id]||i.proposal:null;
-    const end=i.active?(can('coordinator.manage')?`<button type="button" class="px-btn px-btn--sm" data-dismiss-recurring="${esc(i.id)}">Descartar</button>`:''):`<span class="px-table__sub">${esc(i.resolution||(i.reason?`${i.dismissed_by}: ${i.reason}`:''))}</span>`;
-    return `<tr><th scope="row">${esc(i.text)}<span class="px-table__sub">${esc(i.product)} · ${esc(i.situation)} · desde ${esc(date(i.first_at))}</span>${i.diagnosis?`<span class="px-table__sub">Primeiro diagnóstico: ${esc(i.diagnosis)}</span>`:''}${recurringAskLine(i.question,demandLink)}</th>`+
+    const end=i.active?incidentButtons(i):`<span class="px-table__sub">${esc(i.resolution||(i.reason?`${i.dismissed_by}: ${i.reason}`:''))}</span>`;
+    return `<tr><th scope="row">${esc(i.text)}<span class="px-table__sub">${esc(i.product)} · ${esc(i.situation)} · desde ${esc(date(i.first_at))}</span>${incidentComponentHTML(i)}${i.diagnosis?`<span class="px-table__sub">Primeiro diagnóstico: ${esc(i.diagnosis)}</span>`:''}${recurringAskLine(i.question,demandLink)}</th>`+
       `<td>${esc(count(i.demands.length,'demanda','demandas'))} · ${esc(count(i.stops,'parada','paradas'))}<span class="px-table__sub">Última: ${esc(date(i.last_at))}</span>${i.demands.map(d=>`<span class="px-table__sub">${demandLink(d.id,d.title,d.ref)}</span>`).join('')}</td>`+
-      `<td>${p?proposalCell(p)+proposalButtons(p):'<span class="px-muted">Nenhuma ainda</span>'}</td><td><span class="px-tag${i.active?' px-tag--strong':''}">${esc(i.status_label)}</span>${end}</td></tr>`;}).join('');
+      `<td>${p?proposalCell(p)+proposalButtons(p):'<span class="px-muted">Nenhuma ainda</span>'}</td><td><span class="px-tag${i.active?' px-tag--strong':''}">${esc(i.status_label)}</span>${incidentRecoveryHTML(i)}${end}</td></tr>`;}).join('');
   const linked=new Set(items.filter(i=>i.proposal).map(i=>i.proposal.id)),alone=proposals.filter(p=>!linked.has(p.id));
   const props=alone.length?`<h4 class="px-heading">Propostas de ajuste e medição</h4>`+pxText('Propostas do controlador (por regra, com as durações registradas) ou do coordenador. Medição autoriza uma execução limitada. Ajustes de cadastro exigem o clique de quem edita produtos, em qualquer nível de confiança.')+
     table(['Produto','Proposta','Estado','Decidir'],alone.map(p=>`<tr><th scope="row">${esc(p.product)}<span class="px-table__sub">${esc(date(p.updated_at))}</span>${p.demand_id?`<span class="px-table__sub"><a href="${esc(demandHref(p.demand_id))}">Demanda de origem</a></span>`:''}</th><td>${proposalCell(p)}</td><td><span class="px-tag">${esc(p.status_label)}</span></td><td class="nowrap">${proposalButtons(p)}</td></tr>`).join('')):'';
   const re=reevals.length?`<h4 class="px-heading">Reavaliações</h4>`+pxText('Quando uma autorização, o nível de confiança ou o cadastro muda, as paradas que esperam com uma análise de até 24 horas são decididas de novo, com as mesmas conferências de uma resposta nova e sem chamar o modelo.')+
     table(['Quando','Mudança','Paradas'],reevals.map(r=>`<tr><td class="nowrap">${esc(date(r.created_at))}<span class="px-table__sub">${esc(r.status_label)}</span></td><th scope="row">${esc(r.event)}<span class="px-table__sub">${esc(r.text)}</span>${r.error?`<span class="px-table__sub">${esc(r.error)}</span>`:''}</th><td>${r.results.length?r.results.map(x=>`<span class="px-table__sub">${demandLink(x.demand_id,x.title||'Demanda removida',x.ref)}: ${esc(x.text)}</span>`).join(''):'<span class="px-muted">Nenhuma parada a decidir de novo</span>'}</td></tr>`).join('')):'';
-  return intro+(items.length?table(['Causa','Demandas e paradas','Proposta','Estado'],rows):pxNotice('Nenhuma causa recorrente nos últimos 30 dias.'))+props+re;
+  return intro+(items.length?table(['Incidente e componente','Demandas e paradas','Proposta','Estado e recuperação'],rows):pxNotice('Nenhum incidente compartilhado nos últimos 30 dias.'))+props+re;
 }
 // Apply or dismiss a proposal (products.manage) and dismiss a recurring cause (coordinator.manage).
-function bindRegistry(root,proposals){
+function bindRegistry(root,proposals,incidents=[]){
   if(!root)return;
   bindProductHealth(root);
   const find=id=>(proposals||[]).find(p=>p.id===id)||state.proposals?.proposals?.find(p=>p.id===id);
@@ -1231,6 +1265,35 @@ function bindRegistry(root,proposals){
     formDialog('Descartar a proposta',esc(p.product+': '+p.text),area('Por que descartar','reason','','Ex.: a suíte foi dividida; o limite atual basta.'),async fd=>{await send('/registry/proposals/'+encodeURIComponent(p.id)+'/dismiss',{reason:String(fd.get('reason')||'')});toast('Proposta descartada.');},'Descartar');});
   $$('[data-dismiss-recurring]',root).forEach(b=>b.onclick=()=>
     formDialog('Descartar a causa recorrente','O coordenador volta a analisar cada parada por ela como um caso à parte.',area('Por que não é um problema só','reason',''),async fd=>{await send('/registry/recurring/'+encodeURIComponent(b.dataset.dismissRecurring)+'/dismiss',{reason:String(fd.get('reason')||'')});toast('Causa recorrente descartada.');},'Descartar'));
+  $$('[data-update-incident]',root).forEach(b=>b.onclick=()=>updateIncident(incidents.find(i=>i.id===b.dataset.updateIncident)));
+}
+function updateIncident(i){
+  if(!i?.can_update||!can('products.manage'))return;
+  const choices=[['','Escolha o andamento'],['mitigated','Mitigado; falta comprovar recuperação'],['fixing','Em correção'],...(i.can_recover?[['recovering','Recuperação em teste']]:[])];
+  formDialog('Registrar andamento do incidente',esc(i.text),
+    '<div data-incident-current role="status"></div><p>Esta declaração não inicia execução, não retoma demandas e não dispensa casos. Recuperação em teste registra o alvo e o critério; somente uma execução posterior completa e válida pode comprovar a recuperação.</p>'+
+    (!i.can_recover?`<p>${esc(i.recovery_label)}. A recuperação exige uma causa e um ambiente identificados.</p>`:'')+
+    select('Andamento','status',choices,'')+area('Motivo','reason','','Explique o que mudou ou o trabalho iniciado.')+
+    (i.can_recover?`<div data-incident-target hidden>${select('Demanda afetada que fornece o commit','demand_id',[['','Escolha uma demanda'],...(i.demands||[]).map(d=>[d.id,(d.ref?'#'+d.ref+' · ':'')+d.title])],'')}${select('Versão a verificar','role',[['','Escolha a versão'],['candidate','Candidato atual'],['origin','Origem congelada'],['target','Destino registrado']],'')}<p>O controlador confere e registra o commit existente e o contexto atual. O resultado vale somente para esse alvo.</p></div>`:''),async fd=>{
+      if(!i.can_update)throw new Error('Este incidente não aceita outro andamento. Feche o formulário para conferir o estado atual.');
+      const status=String(fd.get('status')||''),reason=String(fd.get('reason')||'').trim();
+      if(!status||!reason)throw new Error('Escolha o andamento e informe o motivo.');
+      const data={revision:i.revision,status,reason};
+      if(status==='recovering'){data.demand_id=String(fd.get('demand_id')||'');data.role=String(fd.get('role')||'');if(!data.demand_id||!data.role)throw new Error('Escolha a demanda afetada e a versão a verificar.');}
+      try{const r=await send('/registry/recurring/'+encodeURIComponent(i.id)+'/state',data);toast(r.message);}
+      catch(err){
+        if(err.status===409&&err.response?.incident){
+          i=err.response.incident;
+          const notice=$('[data-incident-current]',modal),choice=$('[name=status]',modal),latest=i.history?.at(-1);
+          notice.innerHTML=`<p><strong>O incidente mudou: ${esc(i.status_label)}.</strong> ${esc(i.recovery_label)}</p>${latest?`<p>${esc(latest.by||'Controlador')} · ${esc(date(latest.at))}: ${esc(latest.reason)}</p>`:''}<p>Seu motivo foi preservado. Confira o estado atual e escolha novamente o andamento antes de confirmar.</p>`;
+          choice.value='';for(const option of choice.options)if(option.value==='recovering')option.disabled=!i.can_recover;
+          choice.onchange();choice.focus();
+        }
+        throw err;
+      }
+    },'Registrar andamento');
+  const status=$('[name=status]',modal),reason=$('[name=reason]',modal);status.required=true;reason.required=true;reason.maxLength=500;
+  status.onchange=()=>{const target=$('[data-incident-target]',modal);if(target){target.hidden=status.value!=='recovering';$$('select',target).forEach(el=>el.required=!target.hidden);}};
 }
 function measureProposal(p){
   if(!p||!p.can_decide||!p.measurement||p.measurement_requirement)return;
@@ -1261,11 +1324,14 @@ async function applyProposal(p){
 // The recurring cause of the stop of a demand and the deadline of its wait (GET /demands/{id}).
 function registryDemandHTML(v){
   if(!v)return '';
-  const w=v.wait_deadline,i=v.recurring;
+  const w=v.wait_deadline,items=v.recurrings||(v.recurring?[v.recurring]:[]),coverage=v.recurring_coverage;
   return (w?pxNotice(esc(w.text)+'. Uma pessoa que age na demanda ou responde a pergunta dela recomeça a contagem.','clock'):'')+
-    (i?`<section class="px-panel" aria-labelledby="recurring-title"><header class="px-panel__head"><h3 class="px-panel__title" id="recurring-title">Causa recorrente</h3><span class="px-tag">${esc(i.status_label)}</span></header><div class="px-panel__body px-stack">`+
-      pxText(`${i.text}: ${count(i.demands.length,'demanda','demandas')} e ${count(i.stops,'parada','paradas')} deste produto desde ${date(i.first_at)}. É um problema só, contado pelo controlador.`)+
-      (i.proposal?pxText('Proposta: '+i.proposal.text+' ('+i.proposal.status_label.toLowerCase()+').'):pxText('Nenhuma proposta de ajuste do cadastro ainda.'))+
+    (items.length?`<section class="px-panel" aria-labelledby="recurring-title"><header class="px-panel__head"><h3 class="px-panel__title" id="recurring-title">Incidentes desta parada (${items.length})</h3></header><div class="px-panel__body px-stack">`+
+      pxText('Cada incidente trata um componente da parada. Resolver um deles não elimina os bloqueios restantes, não retoma a demanda e não substitui suas verificações.')+
+      (coverage?.unshared_components?pxText(`${count(coverage.unshared_components,'componente desta parada ainda não tem incidente compartilhado','componentes desta parada ainda não têm incidente compartilhado')}. Eles continuam no diagnóstico e nas verificações da demanda.`):'')+
+      (coverage?.components_truncated?pxText(`A lista de componentes é parcial (${coverage.components_total} identificados). Consulte as execuções completas; ausência no resumo não significa ausência de bloqueio.`):'')+
+      items.map(i=>`<article><h4>${esc(i.text)}</h4><span class="px-tag">${esc(i.status_label)}</span>`+pxText(`${count(i.demands.length,'demanda','demandas')} e ${count(i.stops,'parada','paradas')} deste produto desde ${date(i.first_at)}.`)+incidentComponentHTML(i)+incidentRecoveryHTML(i)+
+      (i.proposal?pxText('Proposta: '+i.proposal.text+' ('+i.proposal.status_label.toLowerCase()+').'):'')+incidentButtons(i)+`</article>`).join('')+
       (can('coordinator.manage')?'<p><a href="#/coordenador">Ver na página do Coordenador</a></p>':'')+`</div></section>`:'');
 }
 function coordinatorView(){
@@ -1328,7 +1394,7 @@ function coordinatorView(){
   nav.onkeydown=e=>{const ts=$$('[role=tab]',nav),i=ts.indexOf(document.activeElement),to={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:ts.length-1}[e.key];if(i<0||to==null)return;e.preventDefault();show(ts[(to+ts.length)%ts.length].dataset.tab,true);};
   bindPolicies($('#coord-panel-policies'),state.policies);
   bindRecMenus($('#coord-panel-recent'),v);
-  bindRegistry($('#coord-panel-recurring'),v.proposals);
+  bindRegistry($('#coord-panel-recurring'),v.proposals,v.recurring);
   bindTrust(state.trust);
   bindCoordModel();
   const handled=$('#coord-handled');if(handled)handled.onclick=()=>{coordHandled=!coordHandled;coordinatorView();$('#coord-handled')?.focus({preventScroll:true});};
@@ -1777,6 +1843,7 @@ function detailView(){
   bindTabs();
   if(dec)bindPageDecision(d,dec);
   bindAsk(d);
+  bindRegistry($('#content'),[],state.detail.recurrings||(state.detail.recurring?[state.detail.recurring]:[]));
   // The block of the coordinator: its buttons, and the tag of the recommended option.
   if(adviceDone&&adviceDone.id!==d.id)adviceDone=null;
   const adv=state.detail.coordination;

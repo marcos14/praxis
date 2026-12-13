@@ -2380,3 +2380,34 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Docker completo, baseline real, preservação de binding, race e revisão independente.
     docs/VALIDACAO.md registra cenários e limites. Sem VM Windows real, inspeção visual
     do painel, produção, modelo pago ou PR remoto.
+66. 2026-12-13: fase 2C1, incidentes compartilhados por componente observado. A impressão
+    completa da parada continua na auditoria e nas autorizações antigas; componentes
+    praxis-incident-v1 distinguem produto, gate/comando, caso, assinatura, fonte, adaptador,
+    configuração, recursos e ambiente. Etapa e outras falhas não mudam a identidade.
+    Três demandas em 24 h abrem o incidente; recaída conserva vínculo com o episódio anterior.
+    Ausência de identidade é explícita, infraestrutura genérica não é agrupada, e legado
+    não ganha casos inventados. Até 128 componentes/64 KiB por parada, evidência resumida,
+    histórico de 100 transições/64 KiB e indicação de cortes; Run conserva os fatos completos.
+    - Pessoa com products.manage declara mitigado, em correção ou recuperação em teste,
+      com motivo e revisão concorrente. A última opção escolhe commit existente de demanda
+      afetada e captura configuração/revisão atuais, autor e barreira durável de execuções.
+      Não inicia execução. Candidato com configuração congelada diferente é recusado;
+      baseline autorizado pode provar o contexto atual sem reescrever a demanda antiga.
+    - Só observação posterior, completa e comparável comprova recuperação. Mesmo caso,
+      fonte, adaptador, configuração e comando; não vale omissão, instabilidade, dispensa,
+      reuso, timeout, execução anterior ou artefato sem dono. Caso A pode recuperar enquanto
+      B ainda falha. Timeout sem casos só recupera com gate aprovado; falha genérica que
+      terminou cedo não comprova execução completa da suíte.
+    - Ordem de inserção da execução e início posterior ao alvo impedem resultado antigo
+      de vencer observação nova, inclusive incompleta. Etapa, saúde e prova alimentam a
+      mesma observação, mantendo propriedade documental e sem produzir aprovação. Reinício
+      persiste o Run interrompido antes de observar; recaída não duplica episódio já aberto
+      pela parada. Alteração de cadastro é mitigação; inatividade não é resolução comprovada.
+    - Painel/dossiê mostram todos os incidentes da parada e componentes restantes. Evidência
+      usa as rotas autenticadas existentes. POST registry/recurring/{id}/state confere RBAC
+      e revisão; conflito devolve estado atual e o formulário preserva o motivo. Pergunta
+      antiga só é compartilhada em causa inequívoca, nunca espalhada entre componentes.
+    - Nenhum estado aprova, dispensa ou retoma demanda. Decisão exata e reavaliação durável
+      permanecem nas próximas partes; PreexistingItem.Proven continua sem conceder exceção.
+    Validações e limites desta parte constam em docs/VALIDACAO.md. Não houve implantação,
+    alteração de produto real, chamada paga nem PR remoto.

@@ -1641,6 +1641,34 @@ Não houve inspeção visual em navegador, VM Windows real, execução em produt
 modelo pago ou PR remoto. Baseline independente Windows permanece indisponível; comparação
 de fatos não concede dispensa automática antes da decisão exata da fase 2C.
 
+## Autonomia e fluxo, fase 2C1 (2026-12-13, decisão 66)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, vet e build (`validate-linux.ps1 -Phase phase2c1`) | ok: engine 215,23 s, runner 118,80 s, API 37,66 s |
+| Windows: API/core/web/cmd e build | ok; API 49,587 s, painel 1,057 s |
+| Conjunto Docker completo, filtro `^TestDocker` | ok: engine 159,742 s, runner 24,019 s |
+| `-race`, incidentes e recorrência | ok: engine 11,129 s; store sem casos nesse filtro |
+| Focados, Node, Compose, formatação dos arquivos alterados e revisão independente | ok; sem bloqueantes remanescentes |
+
+As regressões cobrem a mesma falha em etapas/conjuntos diferentes, assinatura distinta,
+identidade ausente, legado, limites de componentes/evidências, propriedade documental,
+revisão concorrente e fechamento por inatividade. Recuperação por caso exige a definição
+original do teste e observação completa no alvo atual; A aprovado não dispensa B falho.
+Alterar comando, fonte, adaptador ou configuração não produz resolução do incidente antigo.
+
+A revisão identificou e corrigiu barreiras contra execuções antigas/fora de ordem,
+observações incompletas que não chegavam ao incidente e a ordem da recuperação após
+reinício. A recaída respeita a nova falha e mantém um único episódio ativo quando a parada
+e o observador da execução processam o mesmo fato. Declarações humanas não iniciam teste,
+não retomam demandas e não produzem aprovação. Cadastro alterado só indica mitigação.
+
+API e testes Node verificam RBAC, conflito com preservação do motivo, todos os incidentes
+da parada, componentes restantes, histórico cortado, escape de texto e links de evidência
+autenticados. A projeção consulta os incidentes pertinentes à parada e evita repetir a
+leitura de execuções grandes. Não houve inspeção visual do painel, VM Windows real,
+implantação, mudança em produto real, chamada de modelo pago ou PR remoto.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

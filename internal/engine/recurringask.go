@@ -122,7 +122,7 @@ func (e *Engine) recurringAnswered(q core.QuestionDoc, by string) {
 		e.mu.Unlock()
 		stop := e.currentStop(id)
 		s, _, ok := e.CauseOf(id, stop)
-		if busy || !ok || s.Print.Hash != it.Print {
+		if busy || !ok || !it.UnambiguousStop(s) {
 			continue
 		}
 		list = append(list, waiting{d, stop, s.At})
@@ -180,7 +180,7 @@ func (e *Engine) recurringWaiting(q core.QuestionDoc) int {
 			if id == q.DemandID || e.Store.Get("demand", id, &d) != nil || !core.Stopped(d) {
 				continue
 			}
-			if s, _, ok := e.CauseOf(id, e.currentStop(id)); ok && s.Print.Hash == it.Print {
+			if s, _, ok := e.CauseOf(id, e.currentStop(id)); ok && it.UnambiguousStop(s) {
 				n++
 			}
 		}

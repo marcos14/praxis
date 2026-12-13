@@ -313,7 +313,14 @@ func (e *Engine) closeHealth(j *core.HealthJob, status, reason string) {
 	if status == "unavailable" || status == "budget_exhausted" {
 		j.Result = "unavailable"
 	}
-	_ = e.Store.Put(core.HealthKind, j.ID, *j)
+	if err := e.Store.Put(core.HealthKind, j.ID, *j); err == nil && (status == "complete" || status == "incomplete") {
+		var d core.Demand
+		var r core.Run
+		if e.Store.Get("demand", j.DemandID, &d) == nil && e.Store.Get("run", j.RunID, &r) == nil {
+			d.Product = j.Product
+			e.observeIncidentRun(d, r)
+		}
+	}
 }
 
 func (e *Engine) recoverHealth() error {
@@ -324,12 +331,12 @@ func (e *Engine) recoverHealth() error {
 	for _, j := range jobs {
 		// A process lost after launch might already have affected an external base.
 		// Never replay it or refund its ceiling merely because no result arrived.
-		e.closeHealth(&j, "incomplete", "controlador reiniciado durante a medição; orçamento preservado, sem repetição automática")
 		var r core.Run
 		if e.Store.Get("run", j.ID, &r) == nil {
 			r.Status, r.FinishedAt, r.Times.Interrupted = "interrupted", core.Now(), true
 			_ = e.Store.Put("run", r.ID, r)
 		}
+		e.closeHealth(&j, "incomplete", "controlador reiniciado durante a medição; orçamento preservado, sem repetição automática")
 		for _, dir := range []string{"gates", "baseline-source"} {
 			_ = os.RemoveAll(filepath.Join(e.Root, "runs", j.ID, dir))
 		}

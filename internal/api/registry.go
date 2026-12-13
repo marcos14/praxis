@@ -19,20 +19,33 @@ import (
 // manages the coordinator.
 
 type recurringView struct {
-	ID          string              `json:"id"`
-	ProductID   string              `json:"product_id"`
-	Product     string              `json:"product"`
-	Text        string              `json:"text"`
-	Situation   string              `json:"situation"`
-	Demands     []coordinatorDemand `json:"demands"`
-	Stops       int                 `json:"stops"`
-	FirstAt     string              `json:"first_at"`
-	LastAt      string              `json:"last_at"`
-	Status      string              `json:"status"`
-	StatusLabel string              `json:"status_label"`
-	Active      bool                `json:"active"`
-	Diagnosis   string              `json:"diagnosis,omitempty"`
-	Proposal    *proposalView       `json:"proposal,omitempty"`
+	ID             string                   `json:"id"`
+	Version        string                   `json:"version,omitempty"`
+	Revision       int                      `json:"revision"`
+	Legacy         bool                     `json:"legacy"`
+	Component      *incidentComponentView   `json:"component,omitempty"`
+	Recovery       *incidentRecoveryView    `json:"recovery,omitempty"`
+	RecoveryLabel  string                   `json:"recovery_label"`
+	Owner          string                   `json:"owner,omitempty"`
+	OwnerBackup    string                   `json:"owner_backup,omitempty"`
+	History        []incidentTransitionView `json:"history,omitempty"`
+	HistoryOmitted int                      `json:"history_omitted,omitempty"`
+	PreviousID     string                   `json:"previous_id,omitempty"`
+	CanUpdate      bool                     `json:"can_update"`
+	CanRecover     bool                     `json:"can_recover"`
+	ProductID      string                   `json:"product_id"`
+	Product        string                   `json:"product"`
+	Text           string                   `json:"text"`
+	Situation      string                   `json:"situation"`
+	Demands        []coordinatorDemand      `json:"demands"`
+	Stops          int                      `json:"stops"`
+	FirstAt        string                   `json:"first_at"`
+	LastAt         string                   `json:"last_at"`
+	Status         string                   `json:"status"`
+	StatusLabel    string                   `json:"status_label"`
+	Active         bool                     `json:"active"`
+	Diagnosis      string                   `json:"diagnosis,omitempty"`
+	Proposal       *proposalView            `json:"proposal,omitempty"`
 	// Question is the question asked to a person about the cause, with its answer (engine/recurringask.go).
 	Question *core.RecurringQuestion `json:"question,omitempty"`
 	// The end: what resolved it, or who dismissed it and why.
@@ -179,31 +192,41 @@ func (s *Server) proposalViews(r *http.Request, productID string) []proposalView
 
 // recurringViews are the recurring causes of a product (empty: every product), the open first, then
 // the ones that ended in the last 30 days.
-func (s *Server) recurringViews(productID string) []recurringView {
-	names := s.productNames()
+func (s *Server) recurringViews(r *http.Request, productID string) []recurringView {
 	since := time.Now().AddDate(0, 0, -issueDays).UTC().Format(time.RFC3339Nano)
+	return s.recurringViewsSince(r, productID, since)
+}
+
+func (s *Server) recurringViewsSince(r *http.Request, productID, since string) []recurringView {
+	r = withIncidentProjection(r)
+	names := s.productNames()
 	out := []recurringView{}
 	for _, it := range s.Engine.RecurringCauses() {
 		if (productID != "" && it.ProductID != productID) || (!it.Active() && it.Ended() < since) {
 			continue
 		}
-		v := recurringView{ID: it.ID, ProductID: it.ProductID, Product: names[it.ProductID], Text: it.Text, Situation: core.SituationNames[it.Situation], Demands: []coordinatorDemand{},
-			Stops: len(it.Stops), FirstAt: it.FirstAt, LastAt: it.LastAt, Status: it.Status, StatusLabel: core.RecurringStateNames[it.Status], Active: it.Active(), Diagnosis: it.Diagnosis,
-			Resolution: it.Resolution, DismissedBy: it.DismissedBy, Reason: it.Reason, EndedAt: it.Ended(), Question: it.Question}
-		for _, id := range it.Demands {
-			var d core.Demand
-			if s.Store.Get("demand", id, &d) == nil {
-				v.Demands = append(v.Demands, coordinatorDemand{ID: d.ID, Title: d.Title, Ref: d.Ref})
-			}
-		}
-		var p core.RegistryProposal
-		if it.ProposalID != "" && s.Store.Get(core.RegistryProposalKind, it.ProposalID, &p) == nil {
-			pv := s.proposalView(p, names, false)
-			v.Proposal = &pv
-		}
-		out = append(out, v)
+		out = append(out, s.recurringViewOf(r, it, names))
 	}
 	return out
+}
+
+func (s *Server) recurringViewOf(r *http.Request, it core.RecurringCause, names map[string]string) recurringView {
+	v := recurringView{ID: it.ID, ProductID: it.ProductID, Product: names[it.ProductID], Text: it.Text, Situation: core.SituationNames[it.Situation], Demands: []coordinatorDemand{},
+		Stops: len(it.Stops), FirstAt: it.FirstAt, LastAt: it.LastAt, Status: it.Status, StatusLabel: core.RecurringStateNames[it.Status], Active: it.Active(), Diagnosis: it.Diagnosis,
+		Resolution: it.Resolution, DismissedBy: it.DismissedBy, Reason: it.Reason, EndedAt: it.Ended(), Question: it.Question}
+	s.incidentFields(r, &v, it)
+	for _, id := range it.Demands {
+		var d core.Demand
+		if s.Store.Get("demand", id, &d) == nil {
+			v.Demands = append(v.Demands, coordinatorDemand{ID: d.ID, Title: d.Title, Ref: d.Ref})
+		}
+	}
+	var p core.RegistryProposal
+	if it.ProposalID != "" && s.Store.Get(core.RegistryProposalKind, it.ProposalID, &p) == nil {
+		pv := s.proposalView(p, names, false)
+		v.Proposal = &pv
+	}
+	return v
 }
 
 // reevaluationViews are the latest derived events, the most recent first.
@@ -243,7 +266,7 @@ func (s *Server) productRegistry(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, errors.New("produto não encontrado"))
 		return
 	}
-	respond(w, 200, map[string]any{"proposals": s.proposalViews(r, p.ID), "recurring": s.recurringViews(p.ID), "wait_deadline_days": p.WaitDeadlineDays,
+	respond(w, 200, map[string]any{"proposals": s.proposalViews(r, p.ID), "recurring": s.recurringViews(r, p.ID), "wait_deadline_days": p.WaitDeadlineDays,
 		"wait_deadline_max": core.MaxWaitDeadlineDays, "wait_deadline_at": p.WaitDeadlineAt})
 }
 
@@ -319,17 +342,33 @@ func (s *Server) dismissRecurring(w http.ResponseWriter, r *http.Request) {
 
 // demandRegistry adds to the view of the page of a demand the recurring cause of its stop and the
 // deadline of its wait, when there are.
-func (s *Server) demandRegistry(view map[string]any, d core.Demand) {
+func (s *Server) demandRegistry(r *http.Request, view map[string]any, d core.Demand) {
 	if !core.Stopped(d) {
 		return
 	}
 	if stop, _ := s.Store.LastEventID(d.ID, core.StopKinds...); stop > 0 {
-		if it, ok := s.Engine.RecurringOf(d, stop); ok {
-			for _, v := range s.recurringViews(d.ProductID) {
-				if v.ID == it.ID {
-					view["recurring"] = v
+		r = withIncidentProjection(r)
+		names := s.productNames()
+		items := []recurringView{}
+		components := map[string]bool{}
+		for _, it := range s.Engine.RecurringsOf(d, stop) {
+			items = append(items, s.recurringViewOf(r, it, names))
+			if it.Component != nil {
+				components[it.Component.ID] = true
+			}
+		}
+		view["recurrings"] = items
+		if len(items) == 1 {
+			view["recurring"] = items[0]
+		}
+		if cause, _, ok := s.Engine.CauseOf(d.ID, stop); ok && cause.ComponentVersion != "" {
+			unshared := 0
+			for _, c := range cause.Components {
+				if !components[c.ID] {
+					unshared++
 				}
 			}
+			view["recurring_coverage"] = map[string]any{"components_total": cause.ComponentsTotal, "components_truncated": cause.ComponentsTruncated, "unshared_components": unshared}
 		}
 	}
 	if w, ok := s.Engine.WaitDeadlineOf(d); ok {

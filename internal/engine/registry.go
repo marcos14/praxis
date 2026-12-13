@@ -184,6 +184,9 @@ func (e *Engine) ruleProposal(it core.RecurringCause) {
 		return
 	}
 	for _, c := range p.Checks {
+		if it.Component != nil && (it.Component.Class != "timeout" || it.Component.Check != c.Name) {
+			continue
+		}
 		name := c.Name
 		c, ok := core.FindCheck(p, name)
 		if !ok {
@@ -258,7 +261,7 @@ func (e *Engine) proposeRegistry(in core.RegistryProposalInput, productID, origi
 		switch {
 		case recurringID != "" && it.ID == recurringID:
 			item = it
-		case recurringID == "" && it.Active() && (core.Contains(it.Demands, demandID) || (r.Kind == core.ProposeCheckLimit && containsFold(it.Checks, r.Check))):
+		case recurringID == "" && it.Active() && (it.Version == "" && core.Contains(it.Demands, demandID) || (r.Kind == core.ProposeCheckLimit || r.Kind == core.ProposeCheckMeasurement) && containsFold(it.Checks, r.Check) && (it.Component == nil || it.Component.Class == "timeout")):
 			item = it
 		}
 	}
@@ -486,7 +489,7 @@ func (e *Engine) RegistryChanged(old, p core.Product, by, proposalID string) {
 		why, ok := resolvedBy[it.ID]
 		if !ok {
 			for _, l := range limits {
-				if (l.Stage && it.Situation == core.SitStageTimeout) || (!l.Stage && containsFold(it.Checks, l.Check)) {
+				if (l.Stage && it.Situation == core.SitStageTimeout) || (!l.Stage && containsFold(it.Checks, l.Check) && (it.Component == nil || it.Component.Class == "timeout")) {
 					why, ok = core.LimitChangeText(l), true
 				}
 			}

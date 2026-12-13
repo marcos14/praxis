@@ -1494,16 +1494,44 @@ o coordenador nem responde por um produto. O produto traz `trust` (`level`, `set
 (`act`, `reason`), `autonomy.trust`, `autonomy.ground` e `autonomy.counters`; o uso (`policy_use`)
 traz `product_id`, `trust` e `counters`. Evento `product_trust` a cada mudança.
 
-### Causas recorrentes e propostas de ajuste do cadastro
+### Incidentes compartilhados e propostas de ajuste do cadastro
 
-A mesma causa de parada (calculada pelo controlador) em 3 demandas diferentes do mesmo produto dentro de
-24 horas vira **uma causa recorrente** (docs/COORDENADOR.md 9.8): quem gerencia o coordenador recebe um
-aviso quando ela abre (um por causa, não por parada), e o coordenador recebe a causa na análise de cada
-nova parada por ela, com a instrução de não repetir o diagnóstico. Em Coordenador, a aba **Causas
-recorrentes** (que substitui "Problemas da plataforma", agrupada pelo texto) lista as abertas primeiro,
-com a causa, quantas demandas e paradas, desde quando, a proposta e as demandas. Uma causa se encerra
-quando o cadastro a resolve, quando uma pessoa a descarta com um motivo ("Descartar", permissão
-"Coordenador") ou depois de 7 dias sem parada.
+O controlador preserva a impressão detalhada de cada parada e registra seus componentes
+observados: produto, verificação, caso/assinatura, classe de falha, recursos e contexto de
+execução. A mesma causa em três demandas do produto dentro de 24 horas abre um incidente,
+mesmo quando aparece em etapas ou conjuntos de falhas diferentes. Os avisos de uma mesma
+parada são resumidos juntos. Uma falha sem identidade suficiente permanece identificada
+como indeterminada ou correlação suspeita; texto do agente não comprova um defeito comum.
+
+Em Coordenador, a aba **Incidentes compartilhados** mostra causas, demandas afetadas,
+responsáveis, evidências, propostas e estado. A demanda mostra todos os incidentes da parada
+e avisa quando há componentes sem incidente compartilhado. Assinaturas diferentes do mesmo
+caso continuam distintas. A ferramenta de consulta e o dossiê também distinguem as causas;
+resumos cortados informam o limite, e as observações completas ficam nas execuções.
+
+**Andamento e recuperação.** Quem tem `products.manage` pode registrar mitigação, correção
+em andamento ou recuperação em teste, sempre com motivo. Para verificar recuperação,
+escolhe uma demanda afetada e um commit existente (candidato, origem ou destino). O
+controlador registra esse alvo e o contexto atual; a ação não inicia teste nem retoma card.
+Uma alteração de cadastro indica mitigação, sem afirmar que o problema foi resolvido.
+Se o candidato usa uma configuração congelada diferente da atual, ele não pode ser
+escolhido como esse alvo: é necessário um baseline autorizado com o contexto atual.
+A comprovação do produto não reescreve as configurações das demandas antigas.
+
+"Resolvido" exige observação completa posterior à escolha do alvo, com identidade
+compatível, definição do teste preservada e evidência real. Caso A pode ser comprovado
+como recuperado enquanto B ainda falha; B continua bloqueante. Omissão, dispensa, reuso,
+instabilidade, timeout e execução antiga não comprovam recuperação. Trocar comando por
+um trivial ou alterar a asserção não resolve o incidente original. Falta de identidade
+ou mudança da definição exige delimitação antes de comprovar.
+
+As transições conservam autor, motivo, alvo e evidências. A revisão do incidente impede
+uma confirmação atrasada de sobrescrever estado mais recente; o formulário apresenta
+o conflito e preserva a justificativa. Nova ocorrência mantém o histórico de recuperação.
+Uma pessoa pode descartar a causa com motivo (`coordinator.manage`); sete dias sem
+ocorrência encerram por inatividade, sem prova de resolução. Registros antigos marcados
+como resolvidos apenas por mudança de cadastro aparecem como histórico não comprovado.
+Nenhum estado de incidente aprova, dispensa ou retoma uma demanda automaticamente.
 
 **Uma pergunta por causa.** Quando o coordenador (ou uma pessoa) pergunta algo a uma pessoa numa demanda
 de uma causa recorrente, a causa guarda a pergunta. Enquanto ela está aberta (sem resposta, feita há até 7
@@ -1513,6 +1541,11 @@ mesma resposta") e nada age por ela; uma pessoa continua podendo perguntar o que
 "Sua vez" e na página da demanda, diz quantas outras demandas da causa esperam a resposta. A resposta fica
 na causa, vai para toda análise seguinte das demandas dela e reabre a análise de até 5 outras demandas que
 esperam (as paradas mais recentes primeiro); as demais leem a resposta na próxima análise.
+
+Esse compartilhamento só vale quando a parada tem uma causa inequívoca. Resposta antiga
+sobre uma parada inteira não é distribuída automaticamente entre componentes diferentes;
+uma parada ambígua ou truncada mantém sua própria necessidade de decisão. O chat de equipe
+e as decisões exatas entre demandas são entregas posteriores do plano de autonomia.
 
 **Propostas de ajuste do cadastro.** Tipos conferidos em código: subir o limite de tempo de
 uma verificação (até 4 vezes o atual e até 7200 s), declarar uma base compartilhada
@@ -1541,8 +1574,12 @@ proposta de responsável), `POST /api/v1/registry/proposals/{id}/measure` (`prod
 `{"reason"}`), `POST /api/v1/registry/recurring/{id}/dismiss` (`coordinator.manage`, `{"reason"}`), `GET
 /api/v1/registry/proposals` e `GET /api/v1/products/{id}/registry` (`products.manage` ou
 `coordinator.manage`). `GET /api/v1/coordinator` traz `recurring`, `proposals` e `reevaluations`; a
-página da demanda (`GET /api/v1/demands/{id}`) traz `recurring` quando a parada é de uma causa
-recorrente. Eventos `recurring_cause`, `registry_proposal` e `reevaluation`. Na resposta do coordenador,
+página da demanda (`GET /api/v1/demands/{id}`) traz `recurrings` e mantém `recurring` somente
+quando há um único incidente. `POST /api/v1/registry/recurring/{id}/state` exige
+`products.manage`, `revision`, `status` (`mitigated`, `fixing` ou `recovering`) e `reason`;
+recuperação também exige `demand_id` e `role` (`candidate`, `origin` ou `target`). Resolução
+não é um estado aceito nesse comando. Eventos `recurring_cause`, `registry_proposal` e
+`reevaluation`. Na resposta do coordenador,
 o campo `registry_proposal` (`kind`, `check`, `seconds`, `resource`, `capacity`, `evidence`, ou `null`);
 para o modelo, a ferramenta `propor_ajuste_cadastro`.
 
