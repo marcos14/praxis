@@ -244,7 +244,7 @@ function toast(text){toasts++;$('#toast').textContent=text;$('#toast').classList
 const can = perm => !!state.user?.permissions?.includes(perm);
 // Pages that need a permission; without it, the hash falls back to "Sua vez", the home page.
 // A triage is a run without a demand: its name stays out of stageNames, which lists the stages of a demand.
-const stageLabel = s => stageNames[s]||(s==='triage'?'Triagem de card':s||'');
+const stageLabel = s => stageNames[s]||({triage:'Triagem de card',proof:'Prova no destino'}[s])||s||'';
 // The owner of a product sees the page Coordenador only for the authorizations of their products; the
 // owner and the backup, for the level of trust of the coordinator in them (mine: GET /products).
 const ownsProduct=()=>state.user?.kind==='user'&&(state.products||[]).some(p=>p.owner===state.user.id||p.owner_backup===state.user.id||p.mine);
@@ -1934,6 +1934,7 @@ function runHTML(d,r,open){
     `<div class="px-row detail-run__actions"><button type="button" class="px-btn px-btn--sm" data-activity="${esc(r.id)}">${icon('terminal')}Linha do tempo da atividade</button><button type="button" class="px-btn px-btn--sm" data-run-files="${esc(r.id)}">${icon('file')}Arquivos e evidências da execução</button></div></div></details>`;
 }
 function bindRunsTab(d,runs){
+  bindCaseEvidence($('#content'));
   for(const r of runs){
     const box=$(`details.detail-run[data-run-id="${CSS.escape(r.id)}"]`);if(!box)continue;
     $('[data-run-files]',box).onclick=async()=>{try{
@@ -3173,14 +3174,15 @@ function preBlock(d,actions){
 const proofTags={queued:'Prova na fila',running:'Provando',proven:'Provado',not_proven:'Não provado',unstable:'Instável',inconclusive:'Inconclusivo',unavailable:'Sem prova possível'};
 function preProof(d,k){
   const p=state.detail?.demand.id===d.id?state.detail.proofs?.[k]:null;if(!p)return '';
-  const head=p.status?`<div class="small pre-proof" data-proof="${esc(p.status)}"><span class="px-tag${p.status==='proven'?' px-tag--strong':''}">${esc(proofTags[p.status]||p.status)}</span> ${esc(p.text)}</div>`+
-    (p.runs?.length?`<details><summary>As execuções da prova</summary><ul class="px-list">${p.runs.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></details>`:''):'';
+  const head=p.status?`<div class="small pre-proof" data-proof="${esc(p.status)}"><span class="px-tag${p.status==='proven'&&!p.needs_validation?' px-tag--strong':''}">${esc(p.needs_validation?'Precisa de nova validação':proofTags[p.status]||p.status)}</span> ${esc(p.text)}</div>`+
+    (p.results?.length?`<details><summary>As execuções da prova</summary>${p.results.map(r=>`<div class="case-results"><p>Execução ${esc(r.attempt)}, ${esc(r.check)}: ${esc(r.detail)}</p>${r.run_id&&r.duration_ms!=null?`<p class="px-muted">Duração da verificação: ${esc(caseDuration(r))}${r.timed_out?' · tempo esgotado':''}</p>`:''}${caseResultsHTML(r.case_results,r.run_id)}${r.evidence_truncated?'<p class="px-muted">Esta lista mostra apenas parte das evidências; os demais arquivos permanecem na execução.</p>':''}${caseEvidenceHTML(r.evidence,r.run_id)}</div>`).join('')}</details>`:p.runs?.length?`<details><summary>As execuções da prova</summary><ul class="px-list">${p.runs.map(r=>`<li>${esc(r)}</li>`).join('')}</ul></details>`:''):'';
   const btn=p.provable&&can('demands.operate')?`<div class="actions pre-prove"><button type="button" class="btn small" data-prove="${k+1}">${icon('shield')}${p.status?'Provar de novo no destino':'Provar no destino'}</button><span class="small muted">Roda a verificação que falhou duas vezes no commit de destino, sem a demanda.</span></div>`:'';
   return head+(p.why&&!p.status?`<div class="small muted">${esc(p.why)}</div>`:'')+btn;
 }
 const prePill=d=>preUndecided(d).length?'AGUARDANDO DECISÃO':'DECIDIDOS';
 function bindPre(root,d,runs){
   if(!root)return;
+  bindCaseEvidence(root);
   $$('[data-pre]',root).forEach(b=>b.onclick=()=>demandAction('decide_preexisting',d,runs,{button:b}));
   $$('[data-prove]',root).forEach(b=>b.onclick=async()=>{
     b.disabled=true;
@@ -4101,11 +4103,69 @@ const stageIcons={analysis:'search',development:'code',testing:'shield',review:'
 Object.assign(eventTitles,{gate_reuse:'Reuso de verificações',scope_accepted:'Escopo da entrega confirmado'});
 Object.assign(eventIcons,{gate_reuse:'shield',scope_accepted:'user'});
 const runFindings=r=>findingsHTML(r.report?.findings,{summary:r.report?.summary||'',key:'r'});
+// Counts describe only the cases the tool recorded; they never approve or waive a check.
+const caseState=s=>({complete:'Resultado completo',incomplete:'Resultado incompleto',indeterminate:'Resultado indeterminado'}[s]||'Resultado indeterminado');
+const caseStatus=s=>({passed:'Passou',failed:'Falhou',not_run:'Não executado'}[s]||'Indeterminado');
+const caseReason=s=>({pending:'Não chegou a executar',skipped:'Não executado por seleção ou condição do teste',interrupted:'Execução interrompida',not_executed:'Não executado',setup_failed:'Preparação do teste falhou',timeout:'Tempo esgotado'}[s]||s);
+const caseDuration=c=>`${(Math.max(0,Number(c.duration_ms)||0)/1000).toFixed(1)} s${c.duration_complete?'':' · medição incompleta'}`;
+const caseTotals=r=>['passed','failed','not_run'].map(s=>`${r.counts&&(r.total>0||!r.cases?.length)?r.counts[s]||0:(r.cases||[]).filter(c=>c.status===s).length} ${s==='passed'?'passaram':s==='failed'?'falharam':'não executados'}`).join(' · ');
+const casePages=new Map();let casePageSerial=0;
+function casePageHTML(items,render,limit=25){
+  const first=items.slice(0,limit).map(render).join('');if(items.length<=limit)return first;
+  const key=String(++casePageSerial);casePages.set(key,{items,render,limit,shown:limit});
+  return `<div class="case-page">${first}<button type="button" class="px-btn px-btn--sm" data-case-page="${key}">Mostrar mais ${Math.min(limit,items.length-limit)} (${items.length-limit} restantes)</button></div>`;
+}
+function caseEvidenceHTML(paths,runID){
+  if(!paths?.length)return '';
+  return `<ul class="case-evidence">${[...new Set(paths)].map(p=>`<li><span${runID?` data-case-run="${esc(runID)}" data-case-file="${esc(p)}"`:''}>${esc(p)}</span></li>`).join('')}</ul>`;
+}
+function caseFullResultsHTML(result,runID){
+  if(result.report_state!=='valid')return '';
+  const file=result.evidence?.find(p=>p.split('/').pop()==='casos-normalizados.json');
+  return file&&runID?`<p><span data-case-run="${esc(runID)}" data-case-file="${esc(file)}" data-case-label="Baixar resultados completos">Resultados completos: ${esc(file)}</span></p>`:'';
+}
+function caseDiagnostic(c){
+  const pairs=[['Identificador do caso',c.case_id],['Assinatura da falha',c.signature],['Tipo da falha',c.failure_type],['Revisão do teste',c.source_digest]].filter(([,v])=>v);
+  return pairs.length?`<details><summary>Identificação para diagnóstico</summary><dl class="case-diagnostic">${pairs.map(([k,v])=>`<dt>${esc(k)}</dt><dd class="mono">${esc(v)}</dd>`).join('')}</dl></details>`:'';
+}
+function caseResultHTML(c,runID){
+  const place=[c.file,...(c.suite||[]),c.project,c.variant].filter(Boolean).join(' › ');
+  return `<details class="case-result"><summary><strong>${esc(caseStatus(c.status))}</strong> · ${esc(c.name||'Caso sem nome')}${c.flaky?' · instável entre tentativas':''}${c.expected_failure?' · falha esperada pelo teste':''} · ${esc(caseDuration(c))}</summary>`+
+    (place?`<p class="px-muted">${esc(place)}</p>`:'')+(c.reason?`<p>${esc(caseReason(c.reason))}</p>`:'')+(c.message?`<pre>${esc(c.message)}</pre>`:'')+caseEvidenceHTML(c.evidence,runID)+
+    (c.attempts?.length?`<details><summary>Tentativas (${c.attempts.length})</summary><div class="case-attempts">${casePageHTML(c.attempts,(a,i)=>`<div><strong>Tentativa ${i+1} · ${esc(caseStatus(a.status))}</strong> · ${esc(caseDuration(a))}${a.reason?`<p>${esc(caseReason(a.reason))}</p>`:''}${a.message?`<pre>${esc(a.message)}</pre>`:''}${caseEvidenceHTML(a.evidence,runID)}${caseDiagnostic(a)}</div>`,10)}</div></details>`:'')+caseDiagnostic(c)+'</details>';
+}
+function caseResultsHTML(result,runID){
+  if(!result)return '';
+  const cs=result.cases||[],total=Math.max(cs.length,result.total||0),groups=[['failed','Casos que falharam'],['not_run','Casos não executados'],['passed','Casos que passaram']],known=new Set(groups.map(([s])=>s));
+  const detail=groups.map(([status,title])=>{const cases=cs.filter(c=>c.status===status);return cases.length?`<details${status!=='passed'?' open':''}><summary>${esc(title)}${result.truncated?' na amostra':''} (${cases.length})</summary>${casePageHTML(cases,c=>caseResultHTML(c,runID))}</details>`:''}).join('');
+  const unknown=cs.filter(c=>!known.has(c.status));
+  const context=[result.adapter?`Ferramenta: ${result.adapter}${result.tool_version?' '+result.tool_version:''}`:'',result.selection?.length?'Seleção: '+result.selection.join(', '):'',result.truncated?'Amostra parcial: consulte os resultados completos para identificação.':result.comparable?'Identificação disponível para comparação; exige conferir o ambiente.':'Identificação insuficiente para comparação automática.'].filter(Boolean);
+  return `<section class="case-results"><p><strong>${esc(caseState(result.state))}</strong>${total?` · Casos registrados: ${caseTotals(result)}`:' · Nenhum caso individual identificado.'}</p>`+
+    (result.reason?`<p>${esc(result.reason)}</p>`:'')+(result.truncated?`<p>Detalhes de ${cs.length} de ${total} casos nesta amostra. Os totais acima abrangem todos os casos registrados.</p>${caseFullResultsHTML(result,runID)}`:'')+detail+(unknown.length?`<details open><summary>Casos indeterminados (${unknown.length})</summary>${casePageHTML(unknown,c=>caseResultHTML(c,runID))}</details>`:'')+
+    `<details><summary>Contexto da execução dos casos</summary>${context.map(s=>`<p class="px-muted">${esc(s)}</p>`).join('')}<p class="px-muted">Estes dados não dispensam falhas nem alteram o aceite.</p>${caseEvidenceHTML(result.evidence,runID)}</details></section>`;
+}
+function bindCaseEvidence(root){
+  if(!root)return;
+  for(const button of $$('[data-case-page]',root)){
+    const key=button.dataset.casePage,page=casePages.get(key);if(!page)continue;casePages.delete(key);
+    button.onclick=()=>{const start=page.shown;page.shown=Math.min(start+page.limit,page.items.length);button.insertAdjacentHTML('beforebegin',page.items.slice(start,page.shown).map((item,i)=>page.render(item,start+i)).join(''));const parent=button.parentElement,left=page.items.length-page.shown;if(left)button.textContent=`Mostrar mais ${Math.min(page.limit,left)} (${left} restantes)`;else button.remove();bindCaseEvidence(parent);};
+  }
+  for(const key of casePages.keys())if(!document.querySelector(`[data-case-page="${key}"]`))casePages.delete(key);
+  const groups=new Map();for(const el of $$('[data-case-file]',root)){const id=el.dataset.caseRun;if(!groups.has(id))groups.set(id,[]);groups.get(id).push(el);}
+  for(const [id,elements] of groups){
+    const run=state.detail?.runs?.find(r=>r.id===id),proof=state.detail?.proofs?.find(p=>p.results?.some(r=>r.run_id===id));
+    const finished=run?.finished_at||(proof&&!['queued','running'].includes(proof.status));
+    runFiles({id,finished_at:finished}).then(files=>{
+    const byName=new Map(files.map(f=>[f.name,f]));
+    for(const el of elements){if(!el.isConnected)continue;const file=byName.get(el.dataset.caseFile);if(file)el.innerHTML=`<a href="${esc(file.url)}" download>${esc(el.dataset.caseLabel||file.name)}</a>`;else el.title='Arquivo não disponível na listagem desta execução';}
+    }).catch(()=>{});
+  }
+}
 function runChecks(r,all){
   const cs=r.checks||[];if(!cs.length)return '';
   const how=c=>c.reused?'passou por reuso da rodada completa':c.skipped?'não se aplica':c.passed?'passou, executada nesta rodada':c.waived?'falhou, dispensada por decisão humana':c.failure?.reason==='timeout'?'tempo esgotado':c.failure?.reason==='infrastructure'?'ambiente indisponível':'falhou';
   return `<div class="px run-checks">${r.gate_reuse?`<p class="px-muted">${esc(r.gate_reuse.reason)}</p>`:''}<ul class="ctl-checks">${cs.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${how(c)}${c.reused?` · origem ${esc(c.reused.run_id)}, commit ${esc(c.reused.candidate_sha)}, ${esc(c.reused.finished_at)} (${(c.reused.duration_ms/1000).toFixed(1)} s na origem)`:c.skipped?'':' · '+(c.duration_ms/1000).toFixed(1)+' s'}${all&&c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</span></li>`).join('')}</ul>`+
-    cs.map((c,i)=>all||!c.passed?pxMore(`Ver a saída de ${c.name}${c.passed?'':', que falhou'} (${lineSize(c.output)})`,(c.command?'$ '+c.command+'\n\n':'')+(c.output||''),'c'+i):'').join('')+'</div>';
+    cs.map((c,i)=>`<div class="check-cases">${c.case_results?`<h4>${esc(c.name)} · resultados por caso</h4>${caseResultsHTML(c.case_results,r.id)}`:''}${all||!c.passed?pxMore(`Ver a saída de ${c.name}${c.passed?'':', que falhou'} (${lineSize(c.output)})`,(c.command?'$ '+c.command+'\n\n':'')+(c.output||''),'c'+i):''}</div>`).join('')+'</div>';
 }
 // One action of a demand, the same from its page and from outside it (the board, the list). On the
 // page a decision of the next step leads to its block in Agora (decideHere); elsewhere it opens the

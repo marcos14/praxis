@@ -39,7 +39,7 @@ func TestDockerBrowserGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	check := core.Check{Name: "navegacao", Kind: "browser", TimeoutSeconds: 600, Command: "navegar executar --lento 300"}
-	demand := core.Demand{ID: "demanda-web", Product: core.Product{RunnerImage: "praxis-runner:test", Checks: []core.Check{check}}}
+	demand := core.Demand{ID: "demanda-web", ProductID: "produto-web", Product: core.Product{RunnerImage: "praxis-runner:test", Checks: []core.Check{check}}}
 
 	// Viewer of the live screen, as the panel route does it (Screen.Frame).
 	var mu sync.Mutex
@@ -90,6 +90,16 @@ func TestDockerBrowserGate(t *testing.T) {
 	t.Logf("%s: %v\n%s", elapsed.Round(time.Second), err, res.Output)
 	output := filepath.Join(root, "runs", "r1", "output")
 	files, summary, cerr := CollectEvidence(gates, output, 1, res.Name)
+	res.Artifacts = files
+	caseErr := NormalizeCases(&res, demand.ProductID, output, nil, false, nil)
+	if caseErr == nil || res.CaseResults.State != "complete" || len(res.CaseResults.Cases) != 6 || len(res.CaseResults.FailedIDs()) != 1 || res.CaseResults.Counts.Passed != 5 || res.CaseResults.Counts.NotRun != 0 {
+		t.Fatalf("normalized browser observations: %+v / %v", res.CaseResults, caseErr)
+	}
+	for _, observed := range res.CaseResults.Cases {
+		if observed.CaseID == "" || len(observed.Evidence) == 0 || observed.Status == "failed" && observed.Signature == "" {
+			t.Fatalf("incomplete case %+v", observed)
+		}
+	}
 	keep := os.Getenv("PRAXIS_DOCKER_TEST_EVIDENCE")
 	if keep != "" {
 		os.RemoveAll(keep)

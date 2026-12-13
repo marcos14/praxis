@@ -54,13 +54,32 @@ def from_output(folder, rc, seconds):
     """Summary from output.xml of the run (Robot API), or an error summary without it."""
     cases = []
     output = os.path.join(folder, 'output.xml')
+    result = None
     if os.path.exists(output):
         from robot.api import ExecutionResult
-        result = ExecutionResult(output)
+        try:
+            result = ExecutionResult(output)
+        except Exception:
+            result = None
+    if result is not None:
         for t in result.suite.all_tests:
-            cases.append({'suite': t.parent.name if t.parent else '', 'caso': t.name,
+            cases.append({'suite': t.parent.full_name if t.parent else '', 'caso': t.name,
                           'situacao': {'PASS': 'aprovado', 'FAIL': 'reprovado', 'SKIP': 'ignorado'}.get(t.status, t.status.lower()),
                           'mensagem': t.message or ''})
+    from . import cases as contract
+    # Keep the listener's observations (including retry history) when available;
+    # invalid XML never turns them into a complete execution.
+    manifest = os.path.join(folder, 'casos.json')
+    if not os.path.exists(manifest):
+        contract.from_output(folder, result, rc)
+    elif result is None or rc >= 250:
+        try:
+            with open(manifest, encoding='utf-8') as stream:
+                observed = json.load(stream)
+            observed.update(complete=False, reason='resultado Robot ausente, interrompido ou inválido')
+            contract.write(folder, observed)
+        except (OSError, ValueError):
+            contract.from_output(folder, None, rc)
     return build(folder, rc, cases, read_prints(folder), seconds)
 
 

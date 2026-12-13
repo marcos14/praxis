@@ -3,11 +3,14 @@ package runner
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/marcos14/praxis/internal/security"
 )
 
 // TestEnv holds the test environment of a product (name -> secret value), registered on
@@ -62,6 +65,22 @@ func TestEnvFrom(ctx context.Context) TestEnv {
 
 const maxRedactedFile = 32 << 20
 
+// Case observations cannot derive identities/signatures from short secrets either.
+func MaskCaseText(text string, secrets []string) string {
+	values := append([]string(nil), secrets...)
+	sort.SliceStable(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
+	pairs := []string{}
+	for _, value := range values {
+		if value != "" {
+			pairs = append(pairs, value, "[REDACTED]")
+		}
+	}
+	if len(pairs) > 0 {
+		text = strings.NewReplacer(pairs...).Replace(text)
+	}
+	return security.Redact(text)
+}
+
 // RedactFiles masks secrets inside the text files under root (rels relative to it; all
 // files when rels is nil): evidence and artifacts may echo a value of the test environment.
 // Binary files (with a NUL byte near the start) are left as they are.
@@ -70,11 +89,13 @@ func RedactFiles(root string, rels []string, secrets []string) error {
 	for _, s := range secrets {
 		if len(s) > 4 {
 			values = append(values, s)
+			encoded, _ := json.Marshal(s)
+			if len(encoded) > 2 {
+				values = append(values, string(encoded[1:len(encoded)-1]))
+			}
 		}
 	}
-	if len(values) == 0 {
-		return nil
-	}
+	sort.SliceStable(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
 	redact := func(p string) error {
 		info, err := os.Lstat(p)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxRedactedFile {
@@ -91,6 +112,7 @@ func RedactFiles(root string, rels []string, secrets []string) error {
 		for _, v := range values {
 			clean = bytes.ReplaceAll(clean, []byte(v), []byte("[REDACTED]"))
 		}
+		clean = []byte(security.Redact(string(clean)))
 		if bytes.Equal(clean, b) {
 			return nil
 		}

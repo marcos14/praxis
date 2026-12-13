@@ -649,9 +649,10 @@ type CheckResult struct {
 	DurationMS int64  `json:"duration_ms"`
 	// Artifacts are the evidence files the gate left in EvidenceDir, relative to the run's
 	// artifact folder (gates/NN-name/...).
-	Artifacts []string      `json:"artifacts,omitempty"`
-	Failure   *CheckFailure `json:"failure,omitempty"`
-	Reused    *ReusedCheck  `json:"reused,omitempty"`
+	Artifacts   []string      `json:"artifacts,omitempty"`
+	Failure     *CheckFailure `json:"failure,omitempty"`
+	Reused      *ReusedCheck  `json:"reused,omitempty"`
+	CaseResults *CaseResults  `json:"case_results,omitempty"`
 }
 
 // EvidenceDir is where a gate leaves evidence files, relative to its workspace. The gate

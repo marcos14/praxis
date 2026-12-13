@@ -12,6 +12,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const resumo = require('./resumo.cjs');
+const caseContract = require('./casos.cjs');
 const PLATFORM_CONFIG = path.join(HERE, 'plataforma.config.cjs');
 const GUIDE = path.join(HERE, 'GUIA.md');
 const CONFIG_NAMES = ['playwright.config.ts', 'playwright.config.js', 'playwright.config.mts', 'playwright.config.mjs', 'playwright.config.cts', 'playwright.config.cjs'];
@@ -50,6 +51,11 @@ function log(line) {
 }
 
 function fail(text) {
+  // Even failure before the reporter is an incomplete structured observation,
+  // never an old non-granular tool eligible for a broad legacy waiver.
+  if (process.env.PRAXIS_EVIDENCE) {
+    try { caseContract.seed(runFolder(path.resolve(process.env.PRAXIS_EVIDENCE))); } catch {}
+  }
   process.stdout.write(text + '\n');
   process.exit(2);
 }
@@ -230,6 +236,7 @@ async function executar(args) {
   if (o.servidor && !o.url) fail('navegar: --servidor precisa de --url (endereço que indica que a aplicação subiu).');
   const folder = runFolder(path.resolve(o.saida || process.env.PRAXIS_EVIDENCE || 'navegar-evidencias'));
   fs.mkdirSync(folder, {recursive: true});
+  caseContract.seed(folder, pw.version);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'navegar-'));
   const fromEnv = Number(process.env.NAVEGAR_PRINTS || 'x');
   const prints = Number.isInteger(o.prints) && o.prints >= 0 ? o.prints : Number.isInteger(fromEnv) && fromEnv >= 0 ? fromEnv : 20;
@@ -242,6 +249,7 @@ async function executar(args) {
   const screen = await startScreen(o);
   const env = {
     ...process.env, NAVEGAR_SAIDA: folder, NAVEGAR_TMP: tmp, NAVEGAR_CONFIG_PRODUTO: config, NAVEGAR_PASTA: folderArg,
+    NAVEGAR_VERSION: pw.version, NAVEGAR_SELECTION: JSON.stringify(o.rest),
     NAVEGAR_SERVIDOR: o.servidor || '', NAVEGAR_URL: o.url || '', NAVEGAR_PRINTS: String(prints),
     NAVEGAR_TELA_ATIVA: screen ? '1' : '', NAVEGAR_LENTO: String(o.lento > 0 ? o.lento : process.env.NAVEGAR_LENTO || ''), NAVEGAR_PLAYWRIGHT: pw.dir, FORCE_COLOR: '0', PLAYWRIGHT_HTML_OPEN: 'never',
   };

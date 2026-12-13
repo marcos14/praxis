@@ -43,6 +43,7 @@ func (e *Engine) recordedDurations(p core.Product, name string) []core.RecordedD
 	since := recurringClock().Add(-recordedWindow).UTC().Format(time.RFC3339Nano)
 	same := func(n string) bool { return strings.EqualFold(strings.TrimSpace(n), strings.TrimSpace(name)) }
 	out := []core.RecordedDuration{}
+	seenProofs := map[string]bool{}
 	for _, d := range demands {
 		runs, _ := e.Store.Runs(d.ID)
 		for _, r := range runs {
@@ -67,8 +68,19 @@ func (e *Engine) recordedDurations(p core.Product, name string) []core.RecordedD
 				if !same(pr.Check) || pr.Seconds <= 0 {
 					continue
 				}
+				proofID := pr.RunID
+				if proofID == "" {
+					proofID = it.Proof.ID
+				}
+				if proofID != "" {
+					key := fmt.Sprintf("%s/%s/%d/%s", d.ID, proofID, pr.Attempt, pr.Check)
+					if seenProofs[key] {
+						continue
+					}
+					seenProofs[key] = true
+				}
 				out = append(out, core.RecordedDuration{DemandID: d.ID, At: it.Proof.At, Seconds: pr.Seconds, Target: true,
-					TimedOut: strings.Contains(strings.ToLower(pr.Detail), "limite de tempo")})
+					TimedOut: pr.TimedOut || pr.RunID == "" && strings.Contains(strings.ToLower(pr.Detail), "limite de tempo")})
 			}
 		}
 	}

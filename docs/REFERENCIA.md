@@ -533,6 +533,40 @@ ou foi reutilizada, com execução, commit, data e duração originais. O tempo 
 é contabilizado como uma nova execução. Pareceres, decisões humanas e carimbos de outro
 candidato nunca são reaproveitados por esse mecanismo.
 
+**Resultados por caso.** `navegar` e `robo` entregam `casos.json` nas evidências, com o
+contrato versionado `praxis-cases-v1`. O controlador valida o relatório após a coleta e
+atribui os identificadores: produto, verificação, adaptador, arquivo, projeto, suíte,
+nome e variante do caso. O identificador não vem do parecer de um agente. Cada caso
+registra passou, falhou ou não executado, suas tentativas, duração, medição completa ou
+interrompida, falha esperada, instabilidade e referências de evidências coletadas.
+
+Uma execução parcial não transforma os casos restantes em reprovados. Falha no preparo
+da suíte também não comprova que seus corpos foram executados. Relatório ausente fica
+indeterminado para comparação automática; ferramentas genéricas continuam usando o
+resultado do comando. Relatório presente e inválido, contraditório ou incompleto não
+aprova um gate. Um caso reprovado impede aprovação mesmo com código de saída zero; JSON
+de aprovação também não supera erro do comando oficial.
+
+Assinaturas derivam do tipo e mensagem mascarada da falha, preservando valores de
+asserções. A configuração, seleção, inventário e versão da ferramenta acompanham a
+observação. Revisão da fonte do teste é conferida contra o blob do commit canônico,
+nunca contra arquivo que o gate possa ter modificado. Fonte indisponível, contexto
+alterado, instabilidade ou dado mascarado relevante impedem comparação automática.
+Compatibilidade do relatório, sozinha, não comprova equivalência do ambiente nem
+autoriza dispensar a falha.
+
+Limites do relatório: 4 MiB, 10.000 casos, 100 tentativas por caso e 64 níveis de JSON.
+Campos desconhecidos, chaves ou identidades duplicadas, caminhos inválidos, links e
+evidências inexistentes são recusados. Para conferir revisões, o controlador lê até
+8 MiB por fonte, 32 MiB e 256 arquivos no total; exceder esse orçamento impede comparação.
+O controlador grava `casos-normalizados.json`, com os identificadores calculados, como
+artefato autenticado. Resumos de problemas e feedback podem conter uma amostra, sempre
+identificada como tal e com totais globais; amostra não serve para comparação automática.
+Painel e PR mostram totais, limitações e acesso às evidências. A prova no destino guarda
+suas observações separadas das rodadas
+que aprovam o candidato. O contrato de reuso de gates foi versionado novamente para
+não aceitar cache produzido antes dessas validações.
+
 **Skills do repositório.** Além das skills de `.praxis/skills`, o prompt manda todo
 agente, em qualquer harness, listar `.claude/skills` (ou `.agents/skills`) do workspace,
 ler o `SKILL.md` da que corresponder à tarefa e seguir o roteiro; passos que pedem
@@ -553,9 +587,10 @@ Conflito Git, credencial ausente ou teste que não pode ser executado ficam expl
 não equivalem a aprovação. Num parecer aprovado de desenvolvimento, testes ou homologação,
 o campo `tests` só lista comandos que passaram: um item failed ou not_run recusa o parecer
 inteiro (a entrega da etapa se perde), e o erro diz qual teste e com que status. A falha de
-um problema preexistente que um humano mandou ignorar fica fora de `tests`: a etapa exclui
-o caso do comando pelo filtro da ferramenta ou registra o resultado nos achados e a
-dispensa nas evidências.
+um problema preexistente que um humano mandou ignorar fica registrada nos achados e a
+decisão nas evidências. A etapa não transforma um comando falho em aprovado. Nos gates
+oficiais, nomes legados de casos não excluem testes antes da execução: observar o resultado
+é necessário para distinguir a falha conhecida de uma regressão nova.
 
 O sorteio padrão acontece **entre harnesses elegíveis, depois entre contas disponíveis**.
 Três contas Claude e uma Codex não tornam o Claude três vezes mais provável.
@@ -938,11 +973,13 @@ demanda fica na família "na fila" e a tela diz o que ela espera e, quando se sa
   etapas podem usá-lo ao mesmo tempo. Vale para Desenvolvimento, Testes e Homologação. Produtos
   que declaram o mesmo nome dividem a mesma capacidade, e vale a menor. A demanda que não cabe
   mostra "Aguardando a base <nome> (N em uso)" e começa sozinha, na ordem da fila.
-- **Verificação dispensada.** Os casos de um problema preexistente que uma pessoa mandou ignorar
-  chegam à verificação em `PRAXIS_WAIVED_CASES` (um por linha; na VM Windows, o arquivo indicado
-  por `PRAXIS_WAIVED_CASES_FILE`). `navegar` e `robo` deixam esses casos fora da execução. Se
-  uma verificação cujas falhas foram todas dispensadas esgotar o tempo, ela conta como
-  dispensada e não devolve a demanda.
+- **Verificação dispensada.** Nomes legados de casos dispensados não são enviados como filtro
+  dos gates oficiais: os testes executam e seu resultado continua visível. Uma decisão ampla
+  antiga não dispensa uma falha observada em relatório estruturado por caso, nem converte
+  nomes em identificadores comprovados. Ferramenta sem granularidade mantém a decisão humana
+  explícita sobre o gate inteiro, quando ela não declara casos particulares. Timeout e falha
+  de infraestrutura nunca são dispensados por esse caminho. Decisões antigas permanecem no
+  histórico; a delimitação por caso e assinatura pertence à fase 2C do plano de autonomia.
 - **Parada antiga.** Demanda falha ou pausada sem atividade há 7 dias ou mais (configurável em
   Recursos, "Parada antiga a partir de") ganha a marca de tempo em destaque e entra no aviso
   "Resumo diário de demandas paradas", enviado uma vez por dia a partir das 08:00.
@@ -1351,13 +1388,20 @@ esperando uma pessoa.
   tentativas"); com confiança baixa ele nunca age.
 
 **Prova de problema preexistente.** No bloco "Problemas preexistentes", "Provar no destino" roda a
-verificação que falhou duas vezes no commit de destino, sem a demanda: falhou nas duas, está
-provado que já existia; passou nas duas, a falha é da demanda; uma de cada, é instável e uma
-pessoa decide. Execução que não termina (tempo, VM, recurso) deixa a prova inconclusiva, com uma
-exceção: quando a verificação parou na demanda pelo limite de tempo dela e estoura o mesmo
-limite no commit de destino, isso é a mesma falha, e duas execuções assim provam o problema
-(decisão 53). Verificação da VM Windows e problema que não cita uma verificação obrigatória não
-têm prova possível. A prova vai para o texto do PR.
+verificação duas vezes no commit de destino, sem as alterações da demanda. O controlador
+conserva resultados por caso e evidências das tentativas. Texto no log, nome declarado pelo
+agente ou código de saída diferente de zero não demonstram que a mesma falha aconteceu.
+Comparação exige observação real no candidato, identidade do caso, assinatura de falha e
+contexto compatíveis. Sem esses dados a prova fica inconclusiva para dispensa automática.
+Timeout demonstra uma execução incompleta, mesmo quando ocorre também no destino; não prova
+falha funcional dos casos. Essa regra substitui a exceção antiga da decisão 53.
+Verificação da VM Windows e problema que não cita uma verificação obrigatória continuam
+sem prova disponível nesta fase. Os resultados e suas limitações aparecem no painel e no PR;
+a comparação não cria autorização para ignorar um problema.
+Provas históricas marcadas como confirmadas sem o contrato atual ficam identificadas como
+legadas, com necessidade de nova validação. Não sustentam dispensa automática. Nesta fase,
+as observações são preservadas; equivalência de ambiente e decisões exatas são completadas
+nas fases 2B e 2C antes de voltar a autorizar esse uso.
 
 Na API: `GET|POST /api/v1/policies`, `PUT /api/v1/policies/{id}`, `POST
 /api/v1/policies/{id}/revoke`, `GET /api/v1/policies/form`, `GET

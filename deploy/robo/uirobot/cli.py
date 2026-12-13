@@ -60,21 +60,26 @@ def run_folder(base):
 
 
 def executar(args):
-    from robot import run_cli
     from . import summary
+    from . import cases
     saida = _option(args, '--saida')
     fontes = _option(args, '--fontes')
+    folder = run_folder(evidence_base(saida))
+    cases.write(folder, cases.report([], '[]', False, 'a ferramenta não concluiu o preparo da suíte'))
     if not args:
         print('robo executar: informe a suíte (.robot) ou a pasta das suítes.\n\n' + USAGE)
         return 2
     if fontes:
         os.environ['ROBO_FONTES'] = os.path.abspath(fontes)
-    folder = run_folder(evidence_base(saida))
     os.makedirs(folder, exist_ok=True)
+    from robot import run_cli
     print(f'[robo] Evidências em {folder}', flush=True)
     print('[robo] Não use mouse e teclado da sessão enquanto os testes rodam.', flush=True)
     argv = ['--outputdir', folder, '--xunit', 'xunit.xml', '--pythonpath', CORE, '--pythonpath', os.getcwd(),
-            '--listener', 'uirobot.progress.Progress', '--console', 'quiet']
+            '--listener', 'uirobot.progress.Progress', '--listener', 'uirobot.cases.Cases', '--console', 'quiet']
+    import json
+    os.environ['ROBO_CASES_DIR'] = folder
+    os.environ['ROBO_CASES_CONFIG'] = json.dumps(args, ensure_ascii=False)
     # Cases a human waived in the demand leave the run (waived.py); a run left without cases is
     # not an error, the gate was waived.
     from .waived import names

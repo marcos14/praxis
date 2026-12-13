@@ -769,7 +769,13 @@ func toolRuns(e *Engine, ctx context.Context, t *toolCall) (string, error) {
 func (e *Engine) demandRun(t *toolCall) (core.Run, error) {
 	id := t.str("execucao")
 	var r core.Run
-	if err := e.Store.Get("run", id, &r); err != nil || r.DemandID != t.demand.ID {
+	readErr := e.Store.Get("run", id, &r)
+	owned := r.DemandID == t.demand.ID
+	if readErr == nil && r.Stage == core.ProofStage {
+		var proof core.ProofDoc
+		owned = e.Store.Get(core.ProofKind, r.DemandID, &proof) == nil && proof.ID == r.ID && proof.DemandID == t.demand.ID
+	}
+	if readErr != nil || !owned {
 		return r, fmt.Errorf("a execução %q não é desta demanda; os ids estão em listar_execucoes", id)
 	}
 	return r, nil
@@ -789,7 +795,7 @@ func toolRun(e *Engine, ctx context.Context, t *toolCall) (string, error) {
 		if len(tail) > 1500 {
 			tail = "[…] " + t.maskEdges(strings.ToValidUTF8(tail[len(tail)-1500:], ""))
 		}
-		checks = append(checks, map[string]any{"nome": c.Name, "tipo": c.Kind, "resultado": checkResult(c), "segundos": c.DurationMS / 1000, "fim_da_saida": tail})
+		checks = append(checks, map[string]any{"nome": c.Name, "tipo": c.Kind, "resultado": checkResult(c), "segundos": c.DurationMS / 1000, "fim_da_saida": tail, "resultados_por_caso": c.CaseResults})
 	}
 	out["verificacoes"] = checks
 	out["parecer"] = r.Report

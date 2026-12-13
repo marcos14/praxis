@@ -10,6 +10,7 @@ import (
 	"github.com/marcos14/praxis/internal/repoconfig"
 	"github.com/marcos14/praxis/internal/runner"
 	"github.com/marcos14/praxis/internal/security"
+	"path/filepath"
 	"strings"
 )
 
@@ -73,11 +74,17 @@ func envInPatch(patch []byte, env runner.TestEnv) error {
 // redactGate masks the test environment in the gate output (including the evidence summary
 // appended by keepEvidence) and in its evidence files.
 func redactGate(cr *core.CheckResult, output string, env runner.TestEnv) error {
-	if len(env) == 0 {
-		return nil
-	}
 	cr.Output = security.Redact(cr.Output, env.Values()...)
-	if err := runner.RedactFiles(output, cr.Artifacts, env.Values()); err != nil {
+	files := make([]string, 0, len(cr.Artifacts))
+	for _, file := range cr.Artifacts {
+		// The case manifest has already been decoded, validated and masked field
+		// by field. Byte replacements would corrupt IDs/durations/JSON structure.
+		if cr.CaseResults != nil && (filepath.Base(file) == runner.CaseManifest || filepath.Base(file) == runner.CaseNormalized) {
+			continue
+		}
+		files = append(files, file)
+	}
+	if err := runner.RedactFiles(output, files, env.Values()); err != nil {
 		cr.Output += "\nEvidências da verificação não mascaradas: " + err.Error()
 		return err
 	}

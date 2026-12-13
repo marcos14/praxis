@@ -73,6 +73,8 @@ func CollectEvidence(workspace, output string, index int, name string) ([]string
 		return nil, "", err
 	}
 	var files, summaries []string
+	var total int64
+	var overflow bool
 	err = filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -83,6 +85,20 @@ func CollectEvidence(workspace, output string, index int, name string) ([]string
 		if d.IsDir() {
 			return nil
 		}
+		// Protocol temporaries and the controller-owned normalized artifact are
+		// never accepted from the guest, even if the process stopped mid-write.
+		if d.Name() == CaseManifest+".tmp" || d.Name() == CaseNormalized {
+			return os.Remove(p)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if len(files) >= maxEvidenceFiles || info.Size() > 256<<20 || total+info.Size() > 512<<20 {
+			overflow = true
+			return os.Remove(p)
+		}
+		total += info.Size()
 		rel, err := filepath.Rel(output, p)
 		if err != nil {
 			return err
@@ -90,12 +106,15 @@ func CollectEvidence(workspace, output string, index int, name string) ([]string
 		if len(files) < maxEvidenceFiles {
 			files = append(files, filepath.ToSlash(rel))
 		}
-		if d.Name() == "resumo.txt" {
+		if d.Name() == "resumo.txt" && info.Size() <= maxEvidenceSummary {
 			if b, err := os.ReadFile(p); err == nil && len(b) <= maxEvidenceSummary {
 				summaries = append(summaries, strings.TrimSpace(string(b)))
 			}
 		}
 		return nil
 	})
+	if err == nil && overflow {
+		err = fmt.Errorf("evidências excedem o limite de arquivos ou tamanho")
+	}
 	return files, strings.Join(summaries, "\n\n"), err
 }

@@ -488,9 +488,9 @@ func (b *blockingRunner) Execute(ctx context.Context, r runner.Request) (runner.
 	return runner.Result{}, errors.New("interrompida")
 }
 
-// The gates receive the cases a human waived; a gate fully waived that runs out of time is waived
-// with a note, and a gate that is not waived still fails by its time as in decision 35.
-func TestWaivedGateTimeoutIsWaived(t *testing.T) {
+// Legacy case names never remove observations, and a timeout is never dispensed
+// merely because all previously declared problems were ignored by a person.
+func TestLegacyWaiverNeverWaivesGateTimeout(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
 	g := &timeoutRunner{fakeRunner: f}
 	e.Runner = g
@@ -502,21 +502,21 @@ func TestWaivedGateTimeoutIsWaived(t *testing.T) {
 	d.Preexisting = &core.PreexistingBlock{Items: []core.PreexistingItem{{Preexisting: problem, Decision: core.PreexistingIgnore, By: "Ana"}}}
 	g.timeout = true
 	step(t, e, d, a)
-	if d.Stage != core.Review || d.Iteration != 1 {
-		t.Fatalf("fully waived gate held the demand: %s %d %v", d.Stage, d.Iteration, d.Feedback)
+	if d.Stage != core.Testing || d.Status != "failed" || d.Iteration != 1 {
+		t.Fatalf("timeout escaped the gate: %s %d %v", d.Stage, d.Iteration, d.Feedback)
 	}
-	if strings.Join(g.cases, "|") != "Cadastro > Salva cliente" {
+	if len(g.cases) != 0 {
 		t.Fatal(g.cases)
 	}
 	runs, _ := e.Store.Runs(d.ID)
 	waived := false
 	for _, r := range runs {
 		for _, c := range r.Checks {
-			waived = waived || (c.Waived && strings.Contains(c.Output, waivedTimeoutNote))
+			waived = waived || c.Waived
 		}
 	}
-	if !waived {
-		t.Fatal("timeout not recorded as waived")
+	if waived {
+		t.Fatal("timeout incorrectly recorded as waived")
 	}
 	// Not waived: the time of the gate fails it.
 	d.Stage, d.TestedSHA, d.Preexisting = core.Testing, "", nil

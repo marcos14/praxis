@@ -28,6 +28,7 @@ telemetria, banco Firebird, config.ini, Painel de Testes e integração com Azur
 | `uirobot/paths.py` | sintaxe dos caminhos (`a/b`, `Window(...)`, `Processo(...)`) |
 | `uirobot/progress.py` | ouvinte que imprime o andamento passo a passo |
 | `uirobot/summary.py` | `resumo.json` e `resumo.txt` |
+| `uirobot/cases.py` | `casos.json`: resultados versionados por caso, tentativas e completude |
 | `uirobot/inspection.py` | `robo inspecionar` |
 | `tests/` | testes sem área de trabalho (`.dfm`, localizador simulado, diálogos, resumo) |
 
@@ -40,17 +41,29 @@ O controlador embute esta pasta (deploy/embed.go) e a copia para `C:\w\robo` a c
 em etapas e verificações, com `robo` no PATH, `PRAXIS_ROBO` e `PRAXIS_EVIDENCE`. Mudar o núcleo não
 exige imagem nova. Python 3.12, Robot Framework e Pillow vêm da imagem (prepare-runner.cmd).
 
+O relatório `casos.json` usa o contrato `praxis-cases-v1`. O controlador valida seu
+conteúdo, confere fontes e evidências e calcula identificadores e assinaturas; a saída do
+produto não concede dispensa de falha. Falha no preparo da suíte, interrupção e casos não
+executados permanecem distintos de uma reprovação funcional observada.
+
 ## Testes
 
 ```
 python -m unittest discover -s deploy/robo/tests -v
 ```
 
-Não precisam de área de trabalho nem do Robot Framework. No host sem Python:
+Os testes do núcleo não precisam de área de trabalho nem do Robot Framework. Os testes
+do contrato por caso executam suítes sintéticas com o Robot Framework instalado; sem ele
+ficam explicitamente marcados como ignorados. Nenhum desses testes precisa de uma VM.
+No host sem Python, para o núcleo:
 
 ```
 docker run --rm -v "%CD%\deploy\robo:/robo:ro" python:3.12-slim python -m unittest discover -s /robo/tests -v
 ```
+
+Para incluir o contrato por caso, instale `robotframework` no ambiente descartável de
+validação. A fase 2A foi conferida com Robot Framework 7.5.1 e Python 3.12; isso não
+substitui o teste de interação com a área de trabalho Windows.
 
 O teste real (programa Delphi compilado e conduzido numa VM) é
 `TestWindowsVMRobo` em internal/runner/winvm_real_test.go.

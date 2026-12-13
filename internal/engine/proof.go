@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/marcos14/praxis/internal/core"
@@ -234,91 +233,99 @@ func (e *Engine) runProof(ctx context.Context, doc core.ProofDoc, d core.Demand)
 	gated := d
 	gated.Product.Checks = checks
 	results := map[proofKey]proofResult{}
-	limited := e.limitedGates(d.ID)
+	observations := func() map[int][]core.ProofRun {
+		out := map[int][]core.ProofRun{}
+		for _, i := range doc.Items {
+			it := d.Preexisting.Items[i]
+			for attempt := 1; attempt <= core.ProofAttempts; attempt++ {
+				for _, name := range it.Checks {
+					if result, ok := results[proofKey{attempt, name}]; ok {
+						observation := proofRun(ctx, attempt, name, it, result)
+						observation.RunID = doc.ID
+						out[i] = append(out[i], observation)
+					}
+				}
+			}
+		}
+		return out
+	}
 	root := filepath.Join(e.Root, "runs", doc.ID)
-	defer os.RemoveAll(root)
+	// A recovered proof uses the same document, but never the previous attempt's
+	// files. Only terminal observations acquire a stable artifact set.
+	if err := os.RemoveAll(filepath.Join(root, "output")); err != nil {
+		return nil, "não foi possível preparar as evidências da prova"
+	}
+	if err := os.MkdirAll(filepath.Join(root, "output"), 0700); err != nil {
+		return nil, "não foi possível preparar as evidências da prova"
+	}
+	// Run ownership is the proof document (as for coordinator/chat documents),
+	// not a testing round of the demand. Generic Store.Runs(d.ID) consumers must
+	// never treat these baseline observations as candidate approval.
+	observed := core.Run{ID: doc.ID, DemandID: doc.ID, Stage: core.ProofStage, InputSHA: doc.TargetSHA, Status: core.ProofRunning, StartedAt: core.Now()}
+	if err := e.Store.Put("run", observed.ID, observed); err != nil {
+		return nil, "não foi possível registrar as evidências da prova"
+	}
+	completed := false
+	defer func() {
+		observed.FinishedAt, observed.Status = core.Now(), "failed"
+		if completed {
+			observed.Status = core.ProofDone
+		}
+		e.Store.Put("run", observed.ID, observed)
+		os.RemoveAll(filepath.Join(root, "gates"))
+	}()
+	caseSources := caseSourceDigest(ctx, d.Workspace, doc.TargetSHA)
+	logFile, err := os.OpenFile(filepath.Join(root, "run.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, "não foi possível registrar a saída da prova"
+	}
+	defer logFile.Close()
 	for attempt := 1; attempt <= core.ProofAttempts; attempt++ {
-		dir := filepath.Join(root, fmt.Sprintf("tentativa-%d", attempt), "gates")
+		dir := filepath.Join(root, "gates")
 		if _, err := gitops.Snapshot(ctx, d.Workspace, doc.TargetSHA, doc.TargetSHA, dir, nil); err != nil {
 			slog.Warn("prova sem o commit de destino", "demanda", d.ID, "erro", security.Redact(err.Error()))
-			return nil, "o commit de destino não pôde ser copiado"
+			return observations(), "o commit de destino não pôde ser copiado"
 		}
-		for _, c := range checks {
+		for index, c := range checks {
 			if ctx.Err() != nil {
-				return nil, "o controlador parou durante a prova"
+				return observations(), "o controlador parou durante a prova"
 			}
 			cr, err := e.Runner.Check(ctx, gated, dir, c, nil)
-			redactGate(&cr, filepath.Join(root, "output"), env)
+			cr.TimedOut = gateTimedOut(ctx, err)
+			collectErr := keepEvidence(&cr, dir, filepath.Join(root, "output"), (attempt-1)*len(checks)+index+1)
+			caseErr := runner.NormalizeCases(&cr, d.ProductID, filepath.Join(root, "output"), env.Values(), err != nil && !waivable(ctx, err), caseSources)
+			maskErr := redactGate(&cr, filepath.Join(root, "output"), env)
+			err = caseCheckError(err, caseErr, collectErr, maskErr)
+			if err != nil {
+				cr.Passed = false
+			}
+			if collectErr != nil || maskErr != nil {
+				cr.Passed = false
+				cr.CaseResults.State, cr.CaseResults.Comparable, cr.CaseResults.Reason = "indeterminate", false, "coleta ou mascaramento de evidências incompleto"
+				cr.CaseResults.ReportState = "invalid"
+			}
+			observed.Checks = append(observed.Checks, cr)
+			fmt.Fprintf(logFile, "Tentativa %d — %s\n%s\n", attempt, c.Name, cr.Output)
 			results[proofKey{attempt, c.Name}] = proofResult{cr, err}
 		}
-		os.RemoveAll(filepath.Dir(dir))
+		os.RemoveAll(dir)
 	}
-	out := map[int][]core.ProofRun{}
-	for _, i := range doc.Items {
-		it := d.Preexisting.Items[i]
-		for attempt := 1; attempt <= core.ProofAttempts; attempt++ {
-			for _, name := range it.Checks {
-				r, ok := results[proofKey{attempt, name}]
-				if !ok {
-					continue
-				}
-				out[i] = append(out[i], proofRun(ctx, attempt, name, it, r, limited[name]))
-			}
-		}
-	}
-	return out, ""
+	completed = true
+	return observations(), ""
 }
 
-// limitedGates are the gates of demand id whose latest run in it ended by their own time limit: for
-// them, running out of the same limit at the target commit is the failure of the demand, not a
-// run that did not finish (decision 53).
-func (e *Engine) limitedGates(id string) map[string]bool {
-	runs, _ := e.Store.Runs(id)
-	sort.SliceStable(runs, func(i, j int) bool { return runs[i].StartedAt < runs[j].StartedAt })
-	out := map[string]bool{}
-	for _, r := range runs {
-		for _, c := range r.Checks {
-			if !c.Skipped {
-				out[c.Name] = c.HitLimit()
-			}
-		}
-	}
-	return out
-}
-
-// proofRun is how one gate of one attempt counts for the problem it: passed; the failure of the
-// problem (it failed by its own command and, when the problem names cases, every one of them is in
-// the output); another failure; or inconclusive (time, VM, resources). limited: the gate ended by
-// its own time limit in the demand; then running out of it here is the same failure, as long as
-// the cases the problem names are in what the gate wrote before the limit.
-func proofRun(ctx context.Context, attempt int, name string, it core.PreexistingItem, r proofResult, limited bool) core.ProofRun {
-	run := core.ProofRun{Attempt: attempt, Check: name, Seconds: int(r.cr.DurationMS / 1000)}
-	shown := true
-	for _, c := range it.Cases {
-		shown = shown && strings.Contains(r.cr.Output, c)
-	}
+// A proof retains the observed cases, but text, a timeout and a legacy name do
+// not establish the same failure or authorize an exception.
+func proofRun(ctx context.Context, attempt int, name string, it core.PreexistingItem, r proofResult) core.ProofRun {
+	evidence, cut := caseEvidenceSummary(r.cr)
+	run := core.ProofRun{Attempt: attempt, Check: name, Seconds: int(r.cr.DurationMS / 1000), DurationMS: r.cr.DurationMS, DurationComplete: r.err == nil || waivable(ctx, r.err), TimedOut: gateTimedOut(ctx, r.err), CaseResults: r.cr.CaseResults.Summary(), Evidence: evidence, EvidenceTruncated: cut}
 	switch {
-	case r.err == nil && r.cr.Passed:
-		run.Result, run.Detail = core.ProofPassed, "passou"
-	case limited && shown && gateTimedOut(ctx, r.err):
-		run.Result, run.Detail = core.ProofSame, "estourou o limite de tempo, como na demanda"
+	case gateTimedOut(ctx, r.err):
+		run.Result, run.Detail = core.ProofNone, "limite de tempo esgotado: medição incompleta, sem reprovação atribuída a todos os casos"
 	case !waivable(ctx, r.err) && r.err != nil:
 		run.Result, run.Detail = core.ProofNone, "não terminou (tempo ou infraestrutura)"
 	default:
-		missing := []string{}
-		for _, c := range it.Cases {
-			if !strings.Contains(r.cr.Output, c) {
-				missing = append(missing, c)
-			}
-		}
-		if len(missing) == 0 {
-			run.Result, run.Detail = core.ProofSame, "falhou como o problema descreve"
-			if len(it.Cases) > 0 {
-				run.Detail = "falhou nos casos do problema"
-			}
-		} else {
-			run.Result, run.Detail = core.ProofOther, "falhou, mas sem os casos do problema"
-		}
+		run.Result, run.Detail = caseProof(it, r.cr.CaseResults, nil)
 	}
 	return run
 }

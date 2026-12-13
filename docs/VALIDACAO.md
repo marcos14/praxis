@@ -1551,6 +1551,51 @@ ou fontes de compilação externas. Evidências reutilizáveis são textos UTF-8
 resultados de outro tipo continuam executando normalmente. Não houve habilitação em
 produto real, benchmark de ganho, VM Windows real, modelo pago ou PR remoto.
 
+## Autonomia e fluxo, fase 2A (2026-12-13, decisão 64)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, vet e build (`validate-linux.ps1 -Phase phase2a`) | ok: engine 185 s, runner 119 s, API 30 s |
+| Windows: API/core/web/cmd e build | ok; API 44 s, painel com Node disponível |
+| Conjunto Docker completo, filtro `^TestDocker` | ok: engine 181 s, runner 26 s; pipeline, checkpoints, navegador e reuso |
+| Navegador real, `TestDockerBrowserGate`, com normalização por caso | ok, 18 s: seis casos, cinco aprovados e uma falha proposital; IDs, assinatura, evidência e 44 quadros da tela |
+| Testes Node dos adaptadores, incluindo contrato/seed/retentativas | ok, 12 testes; seleção descoberta pelo teste Go do navegador |
+| Robot Framework 7.5.1/Python 3.12 em container descartável | ok, 19 testes sem skips, incluindo execução real de passou/falhou/ignorado, falha de setup e XML interrompido |
+| `-race` dos caminhos de prova no motor | ok, 6 s |
+| Sintaxe Node, Compose e revisão independente | ok; sem bloqueantes remanescentes |
+
+As regressões conferem identidades estáveis e distintas por namespace, alteração real de
+asserção sem colapso de números, tentativas/instabilidade, ausência de granularidade,
+schema/versão/duplicatas/aliases inválidos, contagem/completude, revisão das fontes,
+caminhos/evidências não coletados e preservação do erro oficial. Mascaramento semântico
+cobre credenciais curtas e escapadas sem corromper números/versão do protocolo; metadados
+sensíveis, manifesto inválido, temporário abandonado e falso arquivo normalizado do guest
+não são promovidos. Fonte e resultados grandes têm limites explícitos.
+
+Provas mantêm evidência autenticada sem virar rodada de aprovação do candidato; seus
+consumidores resolvem o vínculo à demanda real. Feedback/problemas contêm amostras com
+totais/cortes; a mesma prova não multiplica medições por ser citada em vários problemas.
+Testes de autorização comprovam que prova legada por texto/timeout não autoriza ignorar
+automaticamente. Falha nova não recebe dispensa ampla por nomes; timeout continua
+operacional. Resumo truncado e formato comparável não concedem autorização.
+
+Painel e PR foram validados com totais completos e amostras, 10 mil casos/100 tentativas,
+paginação, escape de conteúdo, evidência existente, prova legada e permissões. O conjunto
+normalizado tem prioridade na listagem limitada de artefatos e acesso autenticado; não
+foram criadas rotas públicas nem permissões implícitas.
+
+O teste real Robot encontrou setup vazio com status FAIL no framework: só setup com nome
+e falha indica interrupção de preparo. A regressão foi corrigida e os 19 testes repetidos
+com sucesso. O primeiro comando Python também revelou dependência da ordem de importação
+dos testes; o bootstrap agora funciona pelo comando documentado. Casos ignorados por falta
+do framework não foram contados como aprovação: a validação final instalou a versão fixada
+somente no container descartável.
+
+Limites: sem interação com desktop/VM Windows real ou inspeção visual do painel. As
+provas novas preservam observações, mas equivalência de ambiente e decisão exata serão
+completadas em 2B/2C antes de autorizar dispensas automáticas. Não houve implantação,
+mudança de produto real, chamada de modelo pago nem PR remoto.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

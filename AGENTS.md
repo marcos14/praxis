@@ -2301,3 +2301,41 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     gates dependentes offline e evidência íntegra comprovado no pipeline. Revisão sem
     bloqueantes; docs/VALIDACAO.md registra correções e limites. Sem ativação em produção,
     modelo pago, VM real, PR remoto ou promessa de ganho já medido nos produtos.
+64. 2026-12-13: fase 2A, resultado observado por caso e evidência preservada.
+    - navegar/Playwright e robo/Robot emitem casos.json, contrato praxis-cases-v1. O
+      controlador valida e atribui IDs por produto/gate/adaptador/arquivo/projeto/suíte/
+      nome/variante. Registra passou, falhou, não executado, tentativas, instabilidade,
+      falha esperada, tipo/assinatura, duração completa ou interrompida e evidência real.
+      Log com nome de teste não é prova; ausência de granularidade fica indeterminada.
+    - Normalização depois da coleta e antes da máscara genérica: campos livres e JSON
+      interno são mascarados semanticamente antes de assinatura; números, versão e
+      estrutura não são reescritos por flag curta. Metadados livres sensíveis são
+      recusados. Fonte é conferida no blob do SHA canônico, nunca na cópia alterável do
+      gate; falta de fonte/contexto/estabilidade impede comparação. Comparabilidade de
+      formato não comprova ambiente nem concede permissão.
+    - Relatório até 4 MiB, 10 mil casos e 100 tentativas; recusa chaves/IDs duplicados,
+      contradições, paths/links e referência não coletada. Conferência de fontes limitada
+      a 8 MiB por blob, 32 MiB e 256 arquivos. Resultado incompleto/contrato inválido/
+      coleta falha são operacionais, preservando casos efetivamente observados; exit
+      diferente de zero nunca é superado por JSON e caso falho não passa com exit zero.
+    - casos-normalizados.json é escrito pelo controlador e servido pelas rotas de
+      artefatos autenticadas; arquivo reservado fornecido pela execução não é aceito.
+      Feedback e itens de prova usam resumos limitados com totais/corte explícitos;
+      resumo truncado nunca serve à comparação. Painel pagina casos/tentativas, PR
+      mostra amostra limitada, e o conjunto completo permanece na run e no artefato.
+    - Prova mantém run documental de etapa proof, propriedade do ProofDoc, ligada à
+      demanda por esse documento: não entra como rodada Testing do candidato. Conserva
+      logs/evidências e remove cópia descartável também no erro/reinício. Ferramentas,
+      citações e atividade resolvem a demanda real. Medições da mesma prova não são
+      multiplicadas pelo número de problemas que a citam.
+    - Revisão das decisões 35/41/53: nomes legados não filtram casos antes da execução;
+      dispensa ampla não cobre resultado granular ou declaração de casos particulares.
+      Decisão humana explícita de gate inteiro continua para ferramenta sem granularidade.
+      Timeout nunca é dispensado por FullyWaived nem prova falha funcional. Histórico
+      proven antigo é preservado, mas não autoriza dispensa automática; a validade
+      depende da equivalência de ambiente e escopo exatos das fases 2B/2C. Nenhuma
+      migração inventa IDs ou autorização. Cache de gates passa ao contrato v2-cases-v1.
+    Validado: suíte completa Linux/vet/build, Windows/API/core/web/build, Node/Compose,
+    conjunto Docker completo, navegador real, Robot Framework real em container e race
+    das provas. Revisão independente sem bloqueantes; docs/VALIDACAO.md registra evidências
+    e limites. Sem VM Windows real, produção, modelo pago ou PR remoto.

@@ -9,6 +9,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const {Cases} = require('./casos.cjs');
 
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 // Steps written by the suite (test.step), assertions and browser actions; hooks and fixtures
@@ -66,6 +67,7 @@ class Relator {
     this.trimmed = 0;
     this.seq = 0;
     this.shots = [];
+    this.caseResults = new Cases(this.saida);
   }
 
   printsToStdio() {
@@ -79,6 +81,7 @@ class Relator {
 
   onBegin(config, suite) {
     this.suite = suite;
+    this.caseResults.begin(config, suite);
     const tests = suite.allTests();
     const files = new Set(tests.map(t => t.location.file)).size;
     out(`${tests.length} caso(s) em ${files} arquivo(s); ${config.workers} navegador(es) em paralelo`);
@@ -101,6 +104,7 @@ class Relator {
     const {suite, caso} = this.names(test);
     const failed = result.status !== test.expectedStatus;
     const lines = [];
+    const evidence = [];
     for (let i = 0; i < result.attachments.length; i++) {
       const a = result.attachments[i];
       if (!/^image\//.test(a.contentType) || (!a.path && !a.body)) continue;
@@ -124,15 +128,18 @@ class Relator {
       }
       if (!failed) this.kept++;
       this.shots.push({suite, caso, arquivo: file});
+      evidence.push(file);
       lines.push(`          print: ${file}`);
     }
     const verdict = failed ? 'REPROVADO' : result.status === 'skipped' ? 'IGNORADO' : 'APROVADO';
     const tail = failed ? ': ' + (message(result.error) || result.status) : '';
     out(`<- ${verdict}: ${caso} (${seconds(result.duration)})${tail}`);
     for (const line of lines) out(line);
+    this.caseResults.endTest(test, result, evidence);
   }
 
   onError(error) {
+    this.caseResults.error();
     out('ERRO: ' + message(error));
   }
 
@@ -154,6 +161,7 @@ class Relator {
   }
 
   onEnd(result) {
+    this.caseResults.end(result);
     const cases = (this.suite ? this.suite.allTests() : []).map(t => {
       const outcome = t.outcome();
       const last = t.results[t.results.length - 1];

@@ -179,6 +179,7 @@ func body(d core.Demand, runs []core.Run, max int) string {
 					result = "PASSOU, executada nesta rodada"
 				}
 				b += "\n  - " + ch.Name + ": " + result + " (" + firstLine(ch.Command) + ")"
+				b += caseResultsSection(ch.CaseResults, r.ID)
 			}
 			// What the tester and the reviewer saw that already existed before the demand
 			// does not hold it; whoever merges decides whether it becomes another demand.

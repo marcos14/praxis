@@ -529,7 +529,7 @@ func TestIgnoreByAuthorizationOnlyWithProof(t *testing.T) {
 			tick(s.e)
 			got := load(t, s.e, d.ID)
 			decided := got.Preexisting.Items[0].Decision == core.PreexistingIgnore
-			if decided != (name == "proven") {
+			if decided {
 				t.Fatalf("%+v", got.Preexisting.Items[0])
 			}
 			if decided && !strings.Contains(got.Preexisting.Items[0].By, "Coordenador, com autorização de Ana") {
@@ -595,8 +595,8 @@ func proofFixture(t *testing.T, results ...error) (coordSetup, *checkSequence) {
 	return s, seq
 }
 
-// The proof: the same failure in both runs proves it; passing in both does not; one of each is
-// unstable; time or infrastructure is inconclusive. A Windows product cannot be proven yet.
+// Text-only observations remain inconclusive even when their logs mention all
+// declared names. A Windows baseline is still unavailable in this phase.
 func TestProofAtTheTargetCommit(t *testing.T) {
 	limit := &runner.LimitError{}
 	for name, c := range map[string]struct {
@@ -604,11 +604,11 @@ func TestProofAtTheTargetCommit(t *testing.T) {
 		output  string
 		want    string
 	}{
-		"proven":       {[]error{errors.New("falhou"), errors.New("falhou")}, "FAIL TestArredonda", core.ProofProven},
-		"not proven":   {[]error{nil, nil}, "", core.ProofNotProven},
-		"unstable":     {[]error{errors.New("falhou"), nil}, "FAIL TestArredonda", core.ProofUnstable},
-		"other":        {[]error{errors.New("falhou"), errors.New("falhou")}, "FAIL TestOutro", core.ProofInconclusive},
-		"inconclusive": {[]error{errors.New("falhou"), limit}, "FAIL TestArredonda", core.ProofInconclusive},
+		"legacy names":    {[]error{errors.New("falhou"), errors.New("falhou")}, "FAIL TestArredonda", core.ProofInconclusive},
+		"no case results": {[]error{nil, nil}, "", core.ProofInconclusive},
+		"text varies":     {[]error{errors.New("falhou"), nil}, "FAIL TestArredonda", core.ProofInconclusive},
+		"other":           {[]error{errors.New("falhou"), errors.New("falhou")}, "FAIL TestOutro", core.ProofInconclusive},
+		"inconclusive":    {[]error{errors.New("falhou"), limit}, "FAIL TestArredonda", core.ProofInconclusive},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, seq := proofFixture(t, c.results...)
@@ -660,9 +660,8 @@ func TestProofAtTheTargetCommit(t *testing.T) {
 	})
 }
 
-// A gate that ran out of its own time limit in the demand and runs out of it in both runs at the
-// target commit proves the problem (decision 53): it is the same failure. Without the limit in the
-// demand, or without the cases the problem names in what the gate wrote, time stays inconclusive.
+// Repeated timeout records an incomplete duration, never proof that all cases
+// failed or authority to ignore a functional failure.
 func TestProofOfATimeLimitProblem(t *testing.T) {
 	limit := &runner.LimitError{}
 	for name, c := range map[string]struct {
@@ -671,10 +670,10 @@ func TestProofOfATimeLimitProblem(t *testing.T) {
 		output   string
 		want     string
 	}{
-		"the limit in the demand":       {core.CheckResult{Name: "unit", TimedOut: true}, nil, "", core.ProofProven},
-		"an older record, by its words": {core.CheckResult{Name: "unit", Output: "…\n" + core.GateLimitWords + " (20 min)"}, nil, "", core.ProofProven},
+		"the limit in the demand":       {core.CheckResult{Name: "unit", TimedOut: true}, nil, "", core.ProofInconclusive},
+		"an older record, by its words": {core.CheckResult{Name: "unit", Output: "…\n" + core.GateLimitWords + " (20 min)"}, nil, "", core.ProofInconclusive},
 		"another failure in the demand": {core.CheckResult{Name: "unit", Output: "FAIL TestArredonda"}, nil, "", core.ProofInconclusive},
-		"cases shown before the limit":  {core.CheckResult{Name: "unit", TimedOut: true}, []string{"TestArredonda"}, "FAIL TestArredonda", core.ProofProven},
+		"cases shown before the limit":  {core.CheckResult{Name: "unit", TimedOut: true}, []string{"TestArredonda"}, "FAIL TestArredonda", core.ProofInconclusive},
 		"cases not shown":               {core.CheckResult{Name: "unit", TimedOut: true}, []string{"TestArredonda"}, "", core.ProofInconclusive},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -697,7 +696,7 @@ func TestProofOfATimeLimitProblem(t *testing.T) {
 			if p == nil || p.Status != c.want || seq.calls != 2 {
 				t.Fatalf("%+v calls %d", p, seq.calls)
 			}
-			if c.want == core.ProofProven && (len(p.Runs) != 2 || p.Runs[0].Detail != "estourou o limite de tempo, como na demanda") {
+			if len(p.Runs) != 2 || !p.Runs[0].TimedOut || p.Runs[0].DurationComplete {
 				t.Fatalf("%+v", p.Runs)
 			}
 		})

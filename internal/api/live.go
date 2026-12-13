@@ -37,7 +37,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	}
 	var agent core.Agent
 	s.Store.Get("agent", run.AgentID, &agent)
-	respond(w, 200, map[string]any{"run_id": run.ID, "demand_id": run.DemandID, "stage": run.Stage, "harness": run.Harness, "agent": agent.Name, "status": run.Status, "started_at": run.StartedAt, "finished_at": run.FinishedAt, "events": events, "next": next, "more": len(events) == activityPage})
+	respond(w, 200, map[string]any{"run_id": run.ID, "demand_id": s.runDemandID(run), "stage": run.Stage, "harness": run.Harness, "agent": agent.Name, "status": run.Status, "started_at": run.StartedAt, "finished_at": run.FinishedAt, "events": events, "next": next, "more": len(events) == activityPage})
 }
 
 type teamDemand struct {

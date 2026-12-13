@@ -20,7 +20,7 @@ import (
 // GateReuseContract must change when execution, collection, masking or snapshot
 // semantics relevant to the hermetic round change. The mounted toolkit is hashed
 // separately because it can change without a new runner image.
-const GateReuseContract = "hermetic-round-v1"
+const GateReuseContract = "hermetic-round-v2-cases-v1"
 
 // GateReuseExecutor proves the execution environment and binds the returned
 // context to that exact image. Unsupported executors execute normally.

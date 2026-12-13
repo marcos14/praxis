@@ -12,6 +12,7 @@ produto com a configuração da plataforma, que produz o contrato de evidência 
 | `plataforma.config.cjs` | configuração Playwright da plataforma; carrega a do produto |
 | `configuracao.cjs` | mescla: mantém a configuração do produto e impõe relatórios, saídas e evidências |
 | `relator.cjs` | reporter: andamento em linhas legíveis, seleção e limite de prints, casos para o resumo |
+| `casos.cjs` | observações versionadas por caso, tentativas, revisão da suíte e completude |
 | `resumo.cjs` | `resumo.json` e `resumo.txt`, no formato do `robo` (deploy/robo/uirobot/summary.py) |
 | `conferir.cjs` | conferência opcional com print para as suítes do produto |
 | `ponte.cjs` | ponte VNC da tela ao vivo, executada pelo controlador com `docker exec` |
@@ -31,7 +32,10 @@ não exige imagem nova. A imagem (deploy/runner.Dockerfile) traz o que é pesado
 
 `$PRAXIS_EVIDENCE` (padrão `./navegar-evidencias`): `xunit.xml`, `relatorio/` (relatório HTML do
 Playwright, com prints, trace e vídeo das falhas em `data/`), `prints/NN-caso-final.png` e
-`prints/NN-caso-FALHA.png`, `resumo.json` e `resumo.txt`. Volume padrão: um print por caso
+`prints/NN-caso-FALHA.png`, `resumo.json`, `resumo.txt` e `casos.json`. Este último usa
+`praxis-cases-v1`: o controlador valida os dados, confere as referências coletadas e atribui
+identificadores e assinaturas depois do mascaramento. Relatório parcial, ausência de caso
+ou nome encontrado no log não comprovam uma falha conhecida. Volume padrão: um print por caso
 aprovado até 20 (`--prints`/`NAVEGAR_PRINTS`; além disso o print sai também do relatório HTML),
 todos os prints de falhas, trace e vídeo só de falhas. Saída temporária do Playwright em
 `/tmp`, apagada no fim. Aviso acima de 200 MB.

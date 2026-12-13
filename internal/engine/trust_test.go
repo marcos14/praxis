@@ -235,7 +235,7 @@ func TestFullTrustIgnoreOnlyWithProof(t *testing.T) {
 			tick(s.e)
 			got := load(t, s.e, d.ID)
 			decided := got.Preexisting.Items[0].Decision == core.PreexistingIgnore
-			if decided != (name == "proven") {
+			if decided {
 				t.Fatalf("%+v", got.Preexisting.Items[0])
 			}
 			if decided && !strings.Contains(got.Preexisting.Items[0].By, "em confiança plena do produto") {

@@ -200,5 +200,7 @@ func checkFailure(r core.CheckResult, err error, runID string) *core.CheckFailur
 	if errors.Is(err, runner.ErrVMHung) {
 		message += ": VM travada"
 	}
-	return &core.CheckFailure{Reason: reason, Check: r.Name, Message: message, RunID: runID, Evidence: append([]string(nil), r.Artifacts...)}
+	summary := r.CaseResults.Summary()
+	evidence, cut := caseEvidenceSummary(r)
+	return &core.CheckFailure{Reason: reason, Check: r.Name, Message: message, RunID: runID, Evidence: evidence, EvidenceTruncated: cut, Cases: summary.FailedIDs(), CaseResults: summary}
 }

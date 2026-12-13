@@ -40,7 +40,11 @@ func TestNavegadorScripts(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := exec.Command(node, "--test", filepath.Join("..", "..", "deploy", "navegador", "tests", "navegador.test.cjs")).CombinedOutput()
+	scripts, err := filepath.Glob(filepath.Join("..", "..", "deploy", "navegador", "tests", "*.test.cjs"))
+	if err != nil || len(scripts) < 2 {
+		t.Fatalf("missing navigation contract tests: %v", err)
+	}
+	out, err := exec.Command(node, append([]string{"--test"}, scripts...)...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

@@ -1481,9 +1481,6 @@ func gateTimedOut(ctx context.Context, err error) bool {
 	return ctx.Err() == nil && errors.As(err, &limit)
 }
 
-// waivedTimeoutNote is what the output of a fully waived gate that ran out of time says.
-const waivedTimeoutNote = "Tempo esgotado numa verificação dispensada: todos os problemas preexistentes que a fazem falhar foram ignorados por decisão humana nesta demanda, então o tempo não devolve a demanda."
-
 // discardCopies removes the repository copies of one run (stage and gates). A failure only
 // leaves disk in use: it is logged and the next start tries again (Recover).
 func discardCopies(run string) {
@@ -2256,10 +2253,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		structured := []core.CheckFailure{}
 		operational := false
 		functional := false
-		waived, fully := core.WaivedChecks(*d), core.FullyWaived(*d)
+		waived := core.WaivedChecks(*d)
 		// The gates receive the cases a human waived (PRAXIS_WAIVED_CASES): the tools of the
 		// platform leave them out of the run.
-		ctx := runner.WithWaivedCases(ctx, core.WaivedCases(*d))
+		// Legacy names cannot select a stable failure signature. Observe every case;
+		// exact selection under incident decisions is a separate contract (phase 2C).
+		ctx := runner.WithWaivedCases(ctx, nil)
+		caseSources := caseSourceDigest(ctx, d.Workspace, d.CandidateSHA)
 		ctx, gateReuse = e.prepareGateReuse(ctx, *d, &r)
 		reused := e.loadGateReuse(*d, &r, gateReuse)
 		if d.Product.GateReuse != nil && d.Product.GateReuse.Hermetic && !reused {
@@ -2328,7 +2328,23 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 				gateReuse.valid = false
 			}
 			collectErr := keepEvidence(&cr, gateDir, filepath.Join(e.Root, "runs", r.ID, "output"), i+1)
+			caseErr := runner.NormalizeCases(&cr, d.ProductID, filepath.Join(e.Root, "runs", r.ID, "output"), env.Values(), checkErr != nil && !waivable(ctx, checkErr), caseSources)
 			maskErr := redactGate(&cr, filepath.Join(e.Root, "runs", r.ID, "output"), env)
+			checkErr = caseCheckError(checkErr, caseErr, collectErr, maskErr)
+			if checkErr != nil {
+				cr.Passed = false
+			}
+			if collectErr != nil || maskErr != nil {
+				cr.Passed = false
+				cr.CaseResults.State, cr.CaseResults.Comparable, cr.CaseResults.Reason = "indeterminate", false, "coleta ou mascaramento de evidências incompleto"
+				cr.CaseResults.ReportState = "invalid"
+			}
+			if gateReuse != nil && (checkErr != nil || !cr.Passed) {
+				gateReuse.valid = false
+			}
+			if gateReuse != nil && cr.CaseResults.ReportState != "absent" && (!cr.CaseResults.Comparable || cr.CaseResults.Counts.NotRun > 0) {
+				gateReuse.valid = false
+			}
 			if gateReuse != nil {
 				cr.Output = security.Redact(cr.Output)
 				_, _, reuseErr := reusableEvidence(e.Root, r.ID, []core.CheckResult{cr}, true)
@@ -2339,20 +2355,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			cr.Failure = checkFailure(cr, checkErr, r.ID)
 			r.Checks = append(r.Checks, cr)
 			e.Store.Event(d.ID, "check", check.Name+": "+fmt.Sprint(cr.Passed))
-			if problems := waived[check.Name]; !cr.Passed && len(problems) > 0 && waivable(ctx, checkErr) {
+			if problems := waived[check.Name]; !cr.Passed && len(problems) > 0 && waivable(ctx, checkErr) && legacyWholeCheckWaiver(*d, cr) {
 				// A human ignored a preexisting problem that makes this check fail (decision 35).
 				cr.Waived = true
 				r.Checks[len(r.Checks)-1] = cr
 				e.Store.Event(d.ID, "check", check.Name+": falhou, dispensada por decisão humana (problema preexistente: "+strings.Join(problems, "; ")+")")
-				continue
-			}
-			if !cr.Passed && fully[check.Name] && gateTimedOut(ctx, checkErr) {
-				// Every problem that makes this check fail was ignored by a human: the time it ran out
-				// of is spent on cases already waived, and proves nothing against the demand.
-				cr.Waived = true
-				cr.Output += "\n" + waivedTimeoutNote
-				r.Checks[len(r.Checks)-1] = cr
-				e.Store.Event(d.ID, "check", check.Name+": tempo esgotado numa verificação dispensada por decisão humana (problema preexistente: "+strings.Join(waived[check.Name], "; ")+"); não devolve a demanda")
 				continue
 			}
 			if checkErr != nil || !cr.Passed {

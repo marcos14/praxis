@@ -91,11 +91,18 @@ type Proof struct {
 
 // ProofRun is one gate in one of the two runs of a proof.
 type ProofRun struct {
-	Attempt int    `json:"attempt"`
-	Check   string `json:"check"`
-	Result  string `json:"result"` // passed, same (the failure of the problem), other (another failure), inconclusive
-	Detail  string `json:"detail,omitempty"`
-	Seconds int    `json:"seconds,omitempty"`
+	Attempt           int          `json:"attempt"`
+	Check             string       `json:"check"`
+	Result            string       `json:"result"` // passed, same (the failure of the problem), other (another failure), inconclusive
+	Detail            string       `json:"detail,omitempty"`
+	Seconds           int          `json:"seconds,omitempty"`
+	RunID             string       `json:"run_id,omitempty"`
+	CaseResults       *CaseResults `json:"case_results,omitempty"`
+	Evidence          []string     `json:"evidence,omitempty"`
+	EvidenceTruncated bool         `json:"evidence_truncated,omitempty"`
+	DurationMS        int64        `json:"duration_ms,omitempty"`
+	DurationComplete  bool         `json:"duration_complete"`
+	TimedOut          bool         `json:"timed_out,omitempty"`
 }
 
 // Statuses of a proof.
@@ -123,6 +130,7 @@ const ProofAttempts = 2
 // ProofKind is the kind of the documents of the proofs that wait or run (engine/proof.go); the
 // result goes to each item (PreexistingItem.Proof).
 const ProofKind = "proof"
+const ProofStage Stage = "proof"
 
 // ProofDoc is one proof of one or more problems of a demand (Items: their indexes in
 // Preexisting.Items), asked at the stop StopEventID.
@@ -142,8 +150,11 @@ type ProofDoc struct {
 // ProofDone marks a ProofDoc that ended (its result is in the items).
 const ProofDone = "done"
 
-// Proven reports whether the item has a proof that it happens without the demand.
-func (it PreexistingItem) Proven() bool { return it.Proof != nil && it.Proof.Status == ProofProven }
+// Proven means authority for an automatic exception, not merely a historical
+// label. Old "proven" records came from text/whole-gate/timeout inference. Phase
+// 2A keeps those records but cannot authorize them: environment equivalence and
+// exact incident/decision scope must be established by phases 2B/2C first.
+func (it PreexistingItem) Proven() bool { return false }
 
 // ProofOpen reports whether a proof of the item waits or runs.
 func (it PreexistingItem) ProofOpen() bool {
@@ -178,7 +189,7 @@ func ClassifyProof(runs []ProofRun) (status, reason string) {
 	}
 	switch {
 	case count[ProofNone] > 0:
-		return ProofInconclusive, "a verificação não terminou no commit de destino (tempo ou infraestrutura)"
+		return ProofInconclusive, "faltam observações completas e comparáveis para provar o problema no commit de destino"
 	case count[ProofSame] == ProofAttempts:
 		return ProofProven, ""
 	case count[ProofPassed] == ProofAttempts:

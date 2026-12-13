@@ -239,22 +239,22 @@ type policyForm struct {
 	Action    string          `json:"action"`
 	Rule      []core.RulePart `json:"rule"`
 	// Rules is the sentence of the rule in each mode, for the dialog to follow the choice.
-	Rules     map[string][]core.RulePart `json:"rules"`
-	Keys      []string                   `json:"keys"` // the conditions of the action, besides the ones of every rule
-	Products  []productOption            `json:"products"`
-	AllowAll  bool                       `json:"allow_all"` // the scope may be every product (coordinator.manage)
-	Accepts   bool                       `json:"accepts"`
-	Why       string                     `json:"why,omitempty"`
-	Origin    string                     `json:"origin"`
-	Effect    string                     `json:"effect"`
+	Rules    map[string][]core.RulePart `json:"rules"`
+	Keys     []string                   `json:"keys"` // the conditions of the action, besides the ones of every rule
+	Products []productOption            `json:"products"`
+	AllowAll bool                       `json:"allow_all"` // the scope may be every product (coordinator.manage)
+	Accepts  bool                       `json:"accepts"`
+	Why      string                     `json:"why,omitempty"`
+	Origin   string                     `json:"origin"`
+	Effect   string                     `json:"effect"`
 	// Covered says, for a form made from a coordination, that an authorization in force already
 	// covers this action on the product of its demand (CoveredID): the panel does not offer another.
-	Covered   string                     `json:"covered,omitempty"`
-	CoveredID string                     `json:"covered_id,omitempty"`
-	ApplyNow  string                     `json:"apply_now,omitempty"` // the coordination whose recommendation "Salvar e aplicar agora" applies
-	ApplyText string                     `json:"apply_text,omitempty"`
-	ChatID    string                     `json:"chat_id,omitempty"`
-	MessageID string                     `json:"message_id,omitempty"`
+	Covered   string `json:"covered,omitempty"`
+	CoveredID string `json:"covered_id,omitempty"`
+	ApplyNow  string `json:"apply_now,omitempty"` // the coordination whose recommendation "Salvar e aplicar agora" applies
+	ApplyText string `json:"apply_text,omitempty"`
+	ChatID    string `json:"chat_id,omitempty"`
+	MessageID string `json:"message_id,omitempty"`
 	// Fixed are the conditions that are not editable, in words.
 	Fixed []string `json:"fixed"`
 }
@@ -553,9 +553,11 @@ func (s *Server) provePreexisting(w http.ResponseWriter, r *http.Request) {
 
 // proofView is the proof of one preexisting problem as its block shows it.
 type proofView struct {
-	Status string   `json:"status,omitempty"`
-	Text   string   `json:"text,omitempty"`
-	Runs   []string `json:"runs,omitempty"`
+	Status          string          `json:"status,omitempty"`
+	Text            string          `json:"text,omitempty"`
+	Runs            []string        `json:"runs,omitempty"`
+	Results         []core.ProofRun `json:"results,omitempty"`
+	NeedsValidation bool            `json:"needs_validation,omitempty"`
 	// Provable: "Provar no destino" may be offered (the problem waits for a decision, cites a gate,
 	// and has no proof waiting or running); Why says why not when it cannot be proven.
 	Provable bool   `json:"provable"`
@@ -572,6 +574,19 @@ func proofsOf(d core.Demand) []proofView {
 		v := proofView{}
 		if p := it.Proof; p != nil {
 			v.Status, v.Text = p.Status, core.ProofDetail(p)
+			v.Results = p.Runs
+			if p.Status == core.ProofProven && !it.Proven() {
+				v.NeedsValidation = true
+				legacy := len(p.Runs) == 0
+				for _, run := range p.Runs {
+					legacy = legacy || run.CaseResults == nil || run.CaseResults.Version != core.CaseContract
+				}
+				if legacy {
+					v.Text = "Prova legada; precisa de nova validação para decisão automática. Resultado histórico: " + v.Text
+				} else {
+					v.Text = "Precisa de validação de escopo e ambiente para decisão automática. Resultado registrado: " + v.Text
+				}
+			}
 			for _, r := range p.Runs {
 				v.Runs = append(v.Runs, fmt.Sprintf("Execução %d, %s: %s.", r.Attempt, r.Check, r.Detail))
 			}

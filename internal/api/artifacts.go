@@ -2,11 +2,14 @@ package api
 
 import (
 	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/runner"
 	"github.com/marcos14/praxis/internal/security"
 	"io/fs"
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -32,6 +35,34 @@ func (s *Server) artifacts(w http.ResponseWriter, r *http.Request) {
 		Image bool   `json:"image,omitempty"` // shown in place with ?inline=1
 	}
 	out := []artifact{}
+	seen := map[string]bool{}
+	appendFile := func(rel string) {
+		if seen[rel] || len(out) >= 500 {
+			return
+		}
+		file, err := security.SafeFile(root, rel)
+		if err != nil {
+			return
+		}
+		info, err := os.Stat(file)
+		if err != nil {
+			return
+		}
+		seen[rel] = true
+		out = append(out, artifact{Name: rel, Size: info.Size(), URL: "/api/v1/runs/" + run.ID + "/artifacts/" + url.PathEscape(rel), Image: imageTypes[strings.ToLower(filepath.Ext(rel))] != ""})
+	}
+	// Keep the controller's complete case results reachable even when screenshots
+	// from earlier checks exhaust the bounded artifact listing.
+	for _, check := range run.Checks {
+		if check.CaseResults == nil || check.CaseResults.ReportState != "valid" {
+			continue
+		}
+		for _, rel := range check.CaseResults.Evidence {
+			if path.Base(rel) == runner.CaseNormalized {
+				appendFile(rel)
+			}
+		}
+	}
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -47,14 +78,7 @@ func (s *Server) artifacts(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		if _, err = security.SafeFile(root, rel); err != nil {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		out = append(out, artifact{Name: rel, Size: info.Size(), URL: "/api/v1/runs/" + run.ID + "/artifacts/" + url.PathEscape(rel), Image: imageTypes[strings.ToLower(filepath.Ext(rel))] != ""})
+		appendFile(rel)
 		return nil
 	})
 	respond(w, 200, out)

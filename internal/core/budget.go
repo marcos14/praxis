@@ -43,10 +43,12 @@ type PhaseTimes struct {
 // CheckFailure describes the controller's result. It never infers failed cases from a log.
 // Cases is empty when the tool did not provide case-level results.
 type CheckFailure struct {
-	Reason   string   `json:"reason"`
-	Check    string   `json:"check"`
-	Message  string   `json:"message"`
-	Cases    []string `json:"cases,omitempty"`
-	Evidence []string `json:"evidence,omitempty"`
-	RunID    string   `json:"run_id"`
+	Reason            string       `json:"reason"`
+	Check             string       `json:"check"`
+	Message           string       `json:"message"`
+	Cases             []string     `json:"cases,omitempty"`
+	Evidence          []string     `json:"evidence,omitempty"`
+	EvidenceTruncated bool         `json:"evidence_truncated,omitempty"`
+	RunID             string       `json:"run_id"`
+	CaseResults       *CaseResults `json:"case_results,omitempty"`
 }

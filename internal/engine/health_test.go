@@ -228,13 +228,8 @@ func TestProvenProofIsAnsweredByRule(t *testing.T) {
 	calls := s.run.calls()
 	d := proveAll(t, s)
 	c, ok := s.e.CurrentCoordination(d)
-	if !ok || c.Rule != core.RuleProof || c.Status != core.CoordDone || c.RunID != "" || c.AgentID != "" || c.Answer == nil {
+	if !ok || c.Rule != "" || c.Status != core.CoordQueued {
 		t.Fatalf("%+v %v", c, ok)
-	}
-	a := c.Answer
-	if a.Confidence != "high" || a.RootCause.Kind != "unknown" || a.Recommendation.Action.Action != core.ActDecidePreexisting ||
-		strings.Join(a.Recommendation.Action.Choices, ",") != core.PreexistingIgnore || len(a.RootCause.Evidence) != 2 || !strings.Contains(a.RootCause.Evidence[0], "execução 1 de 2") {
-		t.Fatalf("%+v", a)
 	}
 	if s.run.calls() != calls {
 		t.Fatal("an agent ran")
@@ -242,19 +237,8 @@ func TestProvenProofIsAnsweredByRule(t *testing.T) {
 	if d.Status != core.PreexistingPending || d.Preexisting.Items[0].Decision != "" {
 		t.Fatalf("shadow decided: %+v", d.Preexisting.Items[0])
 	}
-	got := eventsOf(t, s.e, d.ID, "coordination")
-	if last := got[len(got)-1].Message; !strings.HasPrefix(last, "Respondida por regra, sem modelo: prova confirmada. Coordenador:") || !strings.Contains(last, "Recomendação: ignorar o problema preexistente") || !strings.Contains(last, "A causa fica não identificada") {
-		t.Fatal(last)
-	}
-	// The open coordination of the stop, queued for an agent, is superseded.
-	for _, x := range coordinations(t, s.e, d.ID) {
-		if x.Status == core.CoordQueued || x.Status == core.CoordRunning {
-			t.Fatalf("still open: %+v", x)
-		}
-	}
-	// It counts in no ceiling of the coordinations.
-	if n, _ := s.e.Store.CoordinationsSince(time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano), d.ID); n != 1 {
-		t.Fatalf("ceiling: %d", n)
+	if d.Preexisting.Items[0].Proof.Status != core.ProofInconclusive || d.Preexisting.Items[0].Proven() {
+		t.Fatal("text-only proof received authority")
 	}
 }
 
@@ -271,23 +255,19 @@ func TestProvenProofActsUnderAnAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := s.run.calls()
-	stopID := s.e.currentStop(s.d.ID)
 	d := proveAll(t, s)
-	if d.Preexisting.Items[0].Decision != core.PreexistingIgnore || !strings.Contains(d.Preexisting.Items[0].By, "Coordenador, com autorização de Ana") {
+	if d.Preexisting.Items[0].Decision != "" || d.Preexisting.Items[0].Proven() {
 		t.Fatalf("%+v", d.Preexisting.Items[0])
 	}
 	if s.run.calls() != calls {
 		t.Fatal("an agent ran")
 	}
 	acted := eventsOf(t, s.e, d.ID, "coordinated")
-	if len(acted) != 1 || !strings.Contains(acted[0].Message, "Respondida por regra, sem modelo: prova confirmada.") || acted[0].Via != core.ViaAuthorization {
+	if len(acted) != 0 {
 		t.Fatalf("%+v", acted)
 	}
-	if uses, _ := s.e.Store.PolicyUses(p.ID, d.ID); len(uses) != 1 || uses[0].CoordinationID == "" {
+	if uses, _ := s.e.Store.PolicyUses(p.ID, d.ID); len(uses) != 0 {
 		t.Fatalf("%+v", uses)
-	}
-	if _, attempts, ok := s.e.CauseOf(d.ID, stopID); !ok || len(attempts) == 0 || attempts[len(attempts)-1].Strategy.Action != core.ActDecidePreexisting {
-		t.Fatalf("%+v %v", attempts, ok)
 	}
 }
 
@@ -316,7 +296,7 @@ func TestProofNotProvenInFullGoesToTheAgent(t *testing.T) {
 		s.e.mu.Unlock()
 		s.e.wg.Wait()
 		d = load(t, s.e, d.ID)
-		if !d.Preexisting.Items[0].Proven() || d.Preexisting.Items[1].Proven() {
+		if d.Preexisting.Items[0].Proven() || d.Preexisting.Items[1].Proven() {
 			t.Fatalf("%+v", d.Preexisting.Items)
 		}
 		if c, ok := s.e.CurrentCoordination(d); !ok || c.Rule != "" || c.Status != core.CoordQueued {
