@@ -46,15 +46,15 @@ type teamDemand struct {
 	Product string `json:"product"`
 }
 type teamAgent struct {
-	ID            string       `json:"id"`
-	Name          string       `json:"name"`
-	Harness       string       `json:"harness"`
-	Model         string       `json:"model"`
+	ID            string                `json:"id"`
+	Name          string                `json:"name"`
+	Harness       string                `json:"harness"`
+	Model         string                `json:"model"`
 	RoleModels    map[core.Stage]string `json:"role_models,omitempty"`
-	Roles         []core.Stage `json:"roles"`
-	State         string       `json:"state"` // working, preparing, idle, quarantined, paused, disabled
-	CooldownUntil string       `json:"cooldown_until,omitempty"`
-	Note          string       `json:"note,omitempty"`
+	Roles         []core.Stage          `json:"roles"`
+	State         string                `json:"state"` // working, preparing, idle, quarantined, paused, disabled
+	CooldownUntil string                `json:"cooldown_until,omitempty"`
+	Note          string                `json:"note,omitempty"`
 	// Wait is the pause of an account without use left, in words ("Sem cota até 21:46").
 	Wait string `json:"wait,omitempty"`
 	// QuotaCheck is the check of the franchise of the account a person asked (engine/quota.go):
@@ -79,7 +79,7 @@ type teamGate struct {
 // team summarizes what every registered agent is doing now, plus running gates.
 // It exposes no credential reference.
 func (s *Server) team(w http.ResponseWriter, r *http.Request) {
-	agents, err := store.List[core.Agent](s.Store, "agent")
+	snapshot, err := s.Engine.SnapshotAgents()
 	if err != nil {
 		problem(w, 500, err)
 		return
@@ -124,8 +124,8 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	out := []teamAgent{}
-	checks := s.Engine.QuotaStates()
-	for _, a := range agents {
+	checks := snapshot.Quota
+	for _, a := range snapshot.Agents {
 		t := teamAgent{ID: a.ID, Name: a.Name, Harness: a.Harness, Model: a.Model, RoleModels: a.RoleModels, Roles: a.Roles, State: "idle", Note: a.LastError}
 		if c, ok := checks[a.ID]; ok {
 			t.QuotaCheck = &c

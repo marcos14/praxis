@@ -366,7 +366,10 @@ falha da demanda.
 - **PR/MR:** o texto de uma correção leva as declarações da análise e da homologação do
   commit publicado, a bandeira do desenvolvimento e as decisões humanas.
 
-Reprovação devolve achados ao desenvolvimento e invalida os aceites anteriores.
+Reprovação funcional devolve achados ao desenvolvimento e invalida os aceites anteriores.
+Timeout e falha de infraestrutura das verificações deixam a demanda parada em testes,
+com motivo estruturado e evidências, sem gastar ciclo funcional. Uma falha do comando do
+produto não é classificada como infraestrutura apenas por ter terminado com erro.
 
 **As etapas trabalham como um time.** Desenvolvimento, testes e homologação recebem no
 prompt o HISTÓRICO DA DEMANDA: de cada etapa anterior, em cada ciclo, o parecer, o resumo,
@@ -381,6 +384,36 @@ histórico cabe em 28 KB; passando disso, as entradas mais antigas saem.
 a demanda introduziu ou deixou de cumprir), [PREEXISTENTE] (já existia, fora do pedido) ou
 [OBSERVAÇÃO]. Só [DEFEITO] devolve a demanda. Os [PREEXISTENTE] de um parecer aprovado
 aparecem no texto do PR/MR, para virarem outra demanda.
+
+**Acompanhamento dos achados.** O parecer novo também pede `finding_details`: identificador
+estável, critério, reprodução, classificação, estado, motivo da descoberta e evidência. O
+controlador mantém o histórico consolidado da demanda; omitir um achado não o resolve.
+O desenvolvimento informa a correção, e testes e homologação confirmam com referência a
+um teste aprovado ou artefato do parecer. A confirmação acompanha a execução e o commit
+verificados e não vale para outra etapa ou candidato. Uma entrega recusada não promove o
+estado do achado. Justificativa em texto não dispensa um defeito conhecido, e decisão
+pendente continua bloqueando. Pareceres antigos sem esse campo continuam legíveis; seus
+textos não são convertidos automaticamente em decisões estruturadas.
+
+**Orçamentos separados.** O ciclo funcional continua em `iteration`. A demanda ganha,
+no primeiro uso, limites próprios de 100 execuções, três interrupções operacionais por
+causa e três rodadas de integração com o destino. A causa operacional distingue etapa,
+motivo, verificação e limite de tempo; os contadores e reservas são persistidos para
+resistir a reinícios. Espera por recurso do runner não gasta execução. Retomar ou conceder
+mais ciclos funcionais não repõe esses orçamentos. No esgotamento, uma orientação humana
+explícita concede uma tentativa adicional, preservando o histórico; o coordenador não
+consegue concedê-la por texto. Aplicar limites libera a causa de timeout somente quando
+o limite daquela causa mudou; não repõe o teto total. O painel mostra as contagens.
+
+**Tempo por fase.** Preparação/transferência, agente, verificações e coleta têm medição
+no relógio do controlador. O teto global é quatro vezes o limite de etapa mais duas vezes
+a soma dos limites das verificações (600 s quando um gate não declara limite); a reserva
+dobrada contempla a repetição já permitida por travamento de VM. Cada fase e cada gate
+também mantém seu próprio prazo. A janela rígida do processo na VM ainda inclui o preparo
+interno da guest; marcadores ajudam a medir, mas não podem ampliá-la. A execução mostra
+os tempos, o teto global e se a medição terminou interrompida. Durante o desenvolvimento,
+o agente executa testes focados suficientes para validar suas alterações e integração;
+o controlador continua executando as verificações oficiais sobre a entrega.
 
 **Impasse entre etapas.** Quando o testador ou o homologador vê no histórico que o que vai
 pedir já foi pedido, implementado e depois recusado por outra etapa, ou que contraria
@@ -405,7 +438,8 @@ confirmação humana não se aplicam. O prompt também diz que a base de dados i
 pedido vale para todas as etapas e que critério que depende do banco só é comprovado com
 execução real.
 Limite de ciclos e timeout são configurados por produto. Se a branch destino avançar,
-a publicação integra a atualização e a demanda volta ao desenvolvimento (um ciclo) para
+a publicação integra a atualização e a demanda volta ao desenvolvimento, usando o
+orçamento próprio de integração e sem consumir ciclo funcional, para
 revalidar. Com conflito, o controlador grava o merge com os marcadores de conflito
 (`<<<<<<<`, `=======`, `>>>>>>>`) e o desenvolvimento recebe a lista dos arquivos para
 resolvê-los (evento "Conflito com a branch de destino"). Testes, homologação e publicação

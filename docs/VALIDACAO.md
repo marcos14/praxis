@@ -1396,6 +1396,55 @@ validação; Codex; a validação com o controlador em container (modo Docker).
 Não validado: as paradas reais de 12/12 em produção (a versão não foi implantada nesta
 conferência); o modelo real respondendo às coordenações reabertas.
 
+## Autonomia e fluxo, fase 0 (2026-12-13, decisão 59)
+
+| Verificação | Resultado |
+|---|---|
+| `go test ./... -timeout 15m`, `go vet ./...` e build do controlador em Linux (`golang:1.26-bookworm`, código montado somente leitura) | ok; engine 145 s, runner 111 s |
+| Build do controlador Windows, `node --check web/app.js`, `docker compose config --quiet` | ok |
+| Compilação de testes do motor Windows (`go test ./internal/engine -run '^$'`) | ok; diagnóstico de UID POSIX extraído para helpers por plataforma |
+| `PRAXIS_DOCKER_TEST=1 go test ./internal/engine -run '^TestDockerPipeline' -count=1 -timeout 10m -v` | ok, 83 s: entradas/fontes/evidências/segredos, demandas ligadas, pipeline básico |
+| `go test ./web -count=1` no Windows, com Node disponível | ok |
+| `PRAXIS_DOCKER_TEST=1 go test ./internal/runner -run '^TestDockerBrowserGate$' -count=1 -timeout 10m -v` | ok, 19 s: seis casos sintéticos, falha deliberada detectada, 36 evidências e 41 quadros da tela ao vivo |
+
+Os três testes de integração usaram containers reais, repositórios temporários, publicador
+falso e imagem `praxis-runner:test` reconstruída com o harness falso explícito. Não houve
+modelo pago nem PR remoto. Dados/configuração de produção foram consultados somente para
+inventário; versão da API não demonstra qual commit está implantado.
+
+Não validado: suítes dos produtos reais, estado final e aceitação dos PRs externos,
+isolamento das bases compartilhadas, imagem Windows real e qualidade dos modelos. A fase 0
+operacional continua parcial nesses pontos; a prontidão para desenvolver a plataforma local
+foi demonstrada. Nenhuma configuração de produção foi alterada.
+
+## Autonomia e fluxo, fase 1A (2026-12-13, decisão 60)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, `go test ./... -count=1 -timeout 15m`, seguida de `go vet ./...` e build | ok; rodada final: engine 119 s, runner 110 s, API 33 s |
+| Testes Windows de core/API/web/cmd, build do controlador, Node e Compose | ok; testes de frontend com Node disponível |
+| Pipeline Docker com harness falso e gate de navegação sintético | ok; engine 134 s e runner 40 s na última rodada de integração |
+| `-race` nos temporizadores, marcadores da VM, reserva durável e Tick operacional | ok |
+| `-race` na leitura de contas/franquia e teste da API correspondente | ok |
+| Teste original da recuperação de franquia repetido 30 vezes | ok, sem afrouxar asserções |
+
+Casos novos comprovam: falha operacional sem gasto de ciclo funcional; esgotamento que
+retomada simples e coordenador não apagam; mudança de limite apenas da causa afetada;
+reserva durável antes de execução/integração; espera por recurso sem gasto; falha de
+infraestrutura sem dispensa; entrega recusada sem confirmar achado; confirmação com
+evidência da rodada; cada prazo isolado; marcador da guest incapaz de ampliar execução;
+diagnóstico preservado e feedback estruturado sem segredo literal.
+
+A revisão e a suíte completa encontraram e corrigiram expectativas antigas de feedback e
+prompt, perda do diagnóstico enriquecido por timeout e uma leitura inconsistente da conta
+com o resultado da franquia. A rodada completa final passou após essas correções. Os logs
+sintéticos detalhados ficam em `data/planos/`, fora do versionamento.
+
+Limites da comprovação: VM simulada nos testes do runner, sem imagem Windows real; a
+janela rígida da VM ainda inclui seu preparo interno. Não houve modelo pago nem implantação
+em produção. Resultado por caso ainda depende da fase 2A; o feedback atual não infere casos
+pelo texto do log. Checkpoints, preparo atômico e cache pertencem às próximas partes.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

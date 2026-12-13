@@ -104,6 +104,11 @@ func (e *Engine) CheckQuota(id, by string) error {
 func (e *Engine) QuotaStates() map[string]QuotaState {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.quotaStates()
+}
+
+// quotaStates is read under mu, including with account configuration (SnapshotAgents).
+func (e *Engine) quotaStates() map[string]QuotaState {
 	out := map[string]QuotaState{}
 	for id, s := range e.quotaLast {
 		out[id] = s

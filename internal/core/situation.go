@@ -195,7 +195,9 @@ func Classify(d Demand, lastErr string, lastRun *Run) Situation {
 	switch {
 	case strings.Contains(lower, "limite de tempo da verificação"):
 		return SitCheckTimeout
-	case strings.Contains(lower, "limite de tempo da etapa"):
+	case strings.Contains(lower, "limite de tempo de verificações"):
+		return SitCheckTimeout
+	case strings.Contains(lower, "limite de tempo da etapa"), strings.Contains(lower, "limite de tempo de execução"), strings.Contains(lower, "limite de tempo de preparação"), strings.Contains(lower, "limite de tempo de coleta"):
 		return SitStageTimeout
 	case strings.Contains(lower, "não conseguiu comprovar a entrega"):
 		return SitNotProven
@@ -209,6 +211,8 @@ func Classify(d Demand, lastErr string, lastRun *Run) Situation {
 		return SitCredential
 	case strings.Contains(lower, "terminou com erro"):
 		// The harness died: phase 0 tries once more by itself, so a person sees it the second time.
+		return SitInfra
+	case strings.Contains(lower, "ambiente de execução indisponível"), strings.Contains(lower, "vm travada"):
 		return SitInfra
 	}
 	return SitOther

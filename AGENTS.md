@@ -2167,3 +2167,49 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       execução); manter a janela de 24 h do reconciliador, contada da parada, então as paradas
       de 12/12 só são reabertas se a versão for implantada antes de completarem 24 h.
     Validado: teste da consulta (store) e do motor com harness falso. Não validado: produção.
+59. 2026-12-13: autonomia e fluidez das demandas, plano em
+    docs/PLANO-AUTONOMIA-E-FLUXO.md. O dono autorizou implementar as fases que não dependam
+    dele, uma por vez, com agentes dedicados e contexto restrito, validando tudo antes da
+    próxima. A meta é 80% das demandas com PR pronto para revisão humana; entregas com
+    ressalva são medidas separadamente. Apoio humano começa pelo chat interno compartilhado,
+    seguido de Google Chat. Cada parte só é registrada como implementada depois de integrada
+    e validada; autorizar código não habilita ações autônomas em produção nem decide regras
+    de negócio dos produtos.
+    - Fase 0, prontidão local: suíte completa, vet e build em Linux; build Windows; sintaxe do
+      painel e configuração Compose; pipeline real em Docker com harness falso (entradas,
+      isolamento, fontes, demandas ligadas e pareceres sobre o mesmo commit). O teste de
+      entradas deixou de usar syscall.Stat_t em arquivo comum: diagnóstico de dono Unix e
+      ausência de UID POSIX nos demais sistemas ficam em helpers por plataforma. As
+      verificações de conteúdo e imutabilidade são as mesmas.
+    - Inventário de produção somente leitura: versão pela API não identifica o commit;
+      cadastro ainda sem recursos compartilhados e responsáveis. Medição de suítes reais,
+      decisão de responsáveis, isolamento dos produtos e revisão dos cancelamentos/PRs
+      permanecem trabalhos operacionais externos, não condições para corrigir o motor local.
+    Validado: docs/VALIDACAO.md. Nenhuma configuração, credencial ou demanda de produção foi
+    alterada; nenhuma chamada paga ou PR remoto foi usado nos testes.
+60. 2026-12-13: fase 1A do plano de autonomia, implementada e validada antes de iniciar 1B.
+    - Orçamentos separados: iteration continua funcional; ExecutionBudget persiste 100
+      execuções, três interrupções por etapa/motivo/verificação/limite e três integrações.
+      Reservas precedem execução e merge; esperar recurso não gasta tentativa. Retomar e
+      mais ciclos não repõem os limites. Orientação humana no esgotamento concede uma
+      tentativa, sem apagar histórico; coordenador não concede por texto. Aplicar limites
+      libera só a causa de timeout cujo próprio limite mudou, preservando o teto total.
+    - Timeout/infraestrutura de gate não provoca retrabalho funcional nem dispensa uma
+      execução que nem ocorreu. Feedback estruturado aponta a execução e suas evidências;
+      não repete erro bruto nem inventa casos individuais (contrato por caso fica em 2A).
+    - Tempo medido no host: preparação, agente, gates e coleta. Teto global conservador
+      4 x limite da etapa + 2 x soma dos gates (600 s quando ausente). Na VM o prazo rígido
+      do processo ainda inclui preparo interno; marcadores graváveis só medem, não ampliam
+      a janela. Diagnóstico de falha permanece no erro e no log mascarado.
+    - finding_details complementa findings sem invalidar documentos antigos: IDs estáveis,
+      critério, reprodução, estado, classificação e evidência. Só entrega validada promove
+      o registro; testes/homologação reconfirmam por rodada, execução e commit. Omissão não
+      resolve, texto não dispensa defeito e decisão pendente impede aprovação. O
+      desenvolvimento valida alterações e integração com testes focados; gates oficiais
+      continuam com o controlador, sobre o candidato que será publicado.
+    - A bateria completa revelou leitura inconsistente entre cadastro, reserva e resultado
+      de franquia. SnapshotAgents lê os três sob a trava do motor para /agents e /team.
+    Validado: suíte completa Linux, vet/build, build Windows, API/frontend/núcleo Windows,
+    Node, Compose, pipeline e navegação Docker com harness falso, testes de corrida dos
+    temporizadores/reservas/franquia. Detalhes e limitações em docs/VALIDACAO.md. Sem VM
+    real, chamada paga, PR remoto ou mudança de produção.

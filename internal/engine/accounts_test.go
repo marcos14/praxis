@@ -522,7 +522,7 @@ func TestWaivedGateTimeoutIsWaived(t *testing.T) {
 	d.Stage, d.TestedSHA, d.Preexisting = core.Testing, "", nil
 	g.cases = nil
 	step(t, e, d, a)
-	if d.Stage != core.Development || d.Iteration != 2 || g.cases != nil {
+	if d.Stage != core.Testing || d.Status != "failed" || d.Iteration != 1 || g.cases != nil {
 		t.Fatalf("%s %d %v", d.Stage, d.Iteration, g.cases)
 	}
 	// Waived only in part (another problem to resolve cites the same check): the time still fails it.
@@ -531,7 +531,7 @@ func TestWaivedGateTimeoutIsWaived(t *testing.T) {
 	d.Preexisting = &core.PreexistingBlock{Items: []core.PreexistingItem{{Preexisting: problem, Decision: core.PreexistingIgnore}, {Preexisting: resolve, Decision: core.PreexistingResolve}}}
 	d.Stage, d.TestedSHA = core.Testing, ""
 	step(t, e, d, a)
-	if d.Stage != core.Development || d.Iteration != 3 {
+	if d.Stage != core.Testing || d.Status != "failed" || d.Iteration != 1 {
 		t.Fatalf("partly waived: %s %d", d.Stage, d.Iteration)
 	}
 }

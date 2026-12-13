@@ -79,6 +79,53 @@ func checkNow(t *testing.T, e *Engine, id string) QuotaState {
 	return e.QuotaStates()[id]
 }
 
+func TestAgentSnapshotKeepsQuotaCompletionAndAvailabilityTogether(t *testing.T) {
+	e, _, a, _, _ := fixture(t)
+	team(t, e, a)
+	a = pausedAccount(t, e, "conta-1", time.Hour)
+	if err := e.CheckQuota(a.ID, "Ana"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := e.SnapshotAgents()
+	if err != nil || !before.Busy[a.ID] || !before.Quota[a.ID].Running {
+		t.Fatal(before, err)
+	}
+	// Model the transition inside finishQuota: a concurrent list must not observe
+	// the old registration and then the new quota result after the lock is released.
+	e.mu.Lock()
+	started := make(chan struct{})
+	read := make(chan AgentsSnapshot, 1)
+	readErr := make(chan error, 1)
+	go func() { close(started); snapshot, err := e.SnapshotAgents(); read <- snapshot; readErr <- err }()
+	<-started
+	select {
+	case <-read:
+		e.mu.Unlock()
+		t.Fatal("snapshot did not share the transition lock")
+	case <-time.After(20 * time.Millisecond):
+	}
+	a.CooldownUntil, a.LastError = "", ""
+	err = e.Store.Put("agent", a.ID, a)
+	e.quotaEnd(a, "Ana", QuotaBack, "Franquia validada")
+	delete(e.active, quotaKey(a.ID))
+	e.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := <-read
+	if err = <-readErr; err != nil {
+		t.Fatal(err)
+	}
+	if after.Busy[a.ID] || after.Quota[a.ID].Running || after.Quota[a.ID].Outcome != QuotaBack {
+		t.Fatal(after)
+	}
+	for _, got := range after.Agents {
+		if got.ID == a.ID && got.CooldownUntil != "" {
+			t.Fatal("completed check paired with old cooldown", got)
+		}
+	}
+}
+
 // A person asks the controller to check the franchise of an account paused for its limit of use: one
 // small run of the harness with the account and, accepted by the provider, the pause ends at once and
 // the account is back in the draw. Nothing of the run is kept.

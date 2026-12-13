@@ -49,7 +49,9 @@ func TestStageOutOfTimeSaysSoAndRunsKeepNoCopies(t *testing.T) {
 	stageMinute = 400 * time.Millisecond // 5 "minutes" of the fixture: 2 s
 	defer func() { stageMinute = time.Minute }()
 	err := e.Step(context.Background(), d, stageAgent(a, d.Stage))
-	if err == nil || err.Error() != "limite de tempo da etapa esgotado (5 min)" || !errors.Is(err, context.DeadlineExceeded) {
+	// On a loaded host the deliberately short allowance can expire during the Git
+	// snapshot, before the slow gate starts. Both must name the actual phase and clean up.
+	if err == nil || (!strings.HasPrefix(err.Error(), "limite de tempo de verificações esgotado") && !strings.HasPrefix(err.Error(), "limite de tempo de preparação e transferência esgotado")) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("stage limit not named:", err)
 	}
 	runs, _ := e.Store.Runs(d.ID)

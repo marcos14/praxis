@@ -545,7 +545,7 @@ func TestHungVMGateIsRetriedOnce(t *testing.T) {
 	if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {
 		t.Fatal(err)
 	}
-	if d.Stage != core.Development || d.Iteration != 2 || h.checkHangs != 0 || !strings.Contains(strings.Join(d.Feedback, ";"), "VM travada") {
+	if d.Stage != core.Testing || d.Status != "failed" || d.Iteration != 1 || h.checkHangs != 0 || !strings.Contains(strings.Join(d.Feedback, ";"), "VM travada") {
 		t.Fatal(d.Stage, d.Iteration, h.checkHangs, d.Feedback)
 	}
 }

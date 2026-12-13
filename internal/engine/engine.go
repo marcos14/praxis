@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"io"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -13,6 +12,7 @@ import (
 	"github.com/marcos14/praxis/internal/runner"
 	"github.com/marcos14/praxis/internal/security"
 	"github.com/marcos14/praxis/internal/store"
+	"io"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -60,18 +60,18 @@ type Engine struct {
 	mu            sync.Mutex
 	active        map[string]active
 	held          map[string]string // demands that wait for resources of the server, with the reason
-	gates         map[string]*gate // product check in progress, by demand
-	following     map[string]bool  // demands whose source moves to the commit of their linked demand (link.go)
+	gates         map[string]*gate  // product check in progress, by demand
+	following     map[string]bool   // demands whose source moves to the commit of their linked demand (link.go)
 	// Demands that wait for a shared resource of their products (resource.go): the wait in words, of
 	// the latest round, and the resource each one was recorded waiting for (one event per wait).
-	waits         map[string]string
-	waitingFor    map[string]string
+	waits      map[string]string
+	waitingFor map[string]string
 	// The checks of the franchise of the accounts (quota.go): the ones asked and not started yet (the
 	// account, and who asked), and how the latest of each account ended.
-	quotaAsked    map[string]string
-	quotaLast     map[string]QuotaState
-	staleLooked   time.Time // latest look at the old stops (stale.go)
-	wg            sync.WaitGroup
+	quotaAsked  map[string]string
+	quotaLast   map[string]QuotaState
+	staleLooked time.Time // latest look at the old stops (stale.go)
+	wg          sync.WaitGroup
 	// drain: the controller starts nothing new and waits for what runs (drain.go); nil: as usual.
 	drain *drainState
 
@@ -156,9 +156,9 @@ type Engine struct {
 	// and their messages; it is taken after mu, never before it. CanRead is the rule of reading of
 	// the panel for the owner of a conversation (nil: every demand, decision 13): the chat includes
 	// only what the person can already read.
-	chatMu     sync.Mutex
-	chatSwept  time.Time
-	CanRead    func(owner string, d core.Demand) bool
+	chatMu    sync.Mutex
+	chatSwept time.Time
+	CanRead   func(owner string, d core.Demand) bool
 	// The turns of the chat answered by the model (chatmodel.go): the ones running, by the id of the
 	// turn, apart from active (no account, no place of MaxConcurrent; under mu); and what each one
 	// shows while it runs, with who watches (the stream of the conversation; under chatLiveMu, which
@@ -520,6 +520,7 @@ func (e *Engine) shutdown() {
 	// Stages that ended may have sent notices: wait for them, briefly.
 	e.stopNotices()
 }
+
 // stageRank orders the board from right to left: work closer to delivery first,
 // demands nobody has taken yet last.
 func stageRank(d core.Demand) int {
@@ -859,6 +860,7 @@ func (e *Engine) Tick(ctx context.Context) {
 		e.deadlineTick(ctx)
 	}
 }
+
 // warm tells the executor which VM images the enabled products use: it may keep machines of
 // them booted, waiting for the next demand.
 func (e *Engine) warm() {
@@ -884,7 +886,7 @@ func (e *Engine) warm() {
 // again from the same commit on a new VM without counting a rework cycle. The failed runs
 // are the record: a second freeze in the same stage and cycle fails the demand as any error.
 func (e *Engine) retryHungVM(d *core.Demand, err error) bool {
-	if !errors.Is(err, runner.ErrVMHung) {
+	if d.ExecutionBudget.Exhausted() || !errors.Is(err, runner.ErrVMHung) {
 		return false
 	}
 	runs, _ := e.Store.Runs(d.ID)
@@ -965,6 +967,9 @@ func (e *Engine) Control(id, action, by string) error {
 		d.Error = "Pausada por " + by + "."
 		message = d.Error
 	case "retry":
+		if err := budgetGuard(d); err != nil {
+			return err
+		}
 		if running {
 			return errors.New("aguarde o encerramento da execução atual")
 		}
@@ -1155,12 +1160,16 @@ func (e *Engine) ApplyLimits(id, by string) (core.Demand, error) {
 	if err := e.Store.Get("product", d.ProductID, &p); err != nil {
 		return d, errors.New("produto não encontrado no cadastro")
 	}
+	beforeLimits := d
 	changes := core.ApplyLimits(&d.Product, p)
 	if len(changes) == 0 {
 		return d, errors.New("os limites de tempo desta demanda já são os do cadastro")
 	}
+	if budgetConditionChanged(beforeLimits, d) {
+		d.ExecutionBudget.Blocked = ""
+	}
 	message := by + " aplicou os limites de tempo do cadastro: " + strings.Join(changes, "; ") + "."
-	if d.Status == "failed" && !core.CycleLimitReached(d) {
+	if d.Status == "failed" && !core.CycleLimitReached(d) && !d.ExecutionBudget.Exhausted() {
 		d.Status = "queued"
 		d.Error = ""
 		message += " Demanda retomada."
@@ -1439,7 +1448,7 @@ func waivable(ctx context.Context, err error) bool {
 		return false
 	}
 	var limit *runner.LimitError
-	return !errors.As(err, &limit) && !errors.Is(err, runner.ErrVMHung) && !errors.Is(err, runner.ErrGateSessionLost) && !errors.Is(err, runner.ErrNoResources)
+	return !errors.As(err, &limit) && operationalError(err) == "" && !errors.Is(err, runner.ErrNoResources)
 }
 
 // gateTimedOut reports whether a gate ended by its own time limit, with the stage still running.
@@ -1486,6 +1495,7 @@ func (e *Engine) snapshot(ctx context.Context, d *core.Demand, dest string) (str
 	}
 	return sha, err
 }
+
 // keepEvidence moves the files a gate left in PRAXIS_EVIDENCE to the run's artifacts and puts
 // the evidence summary in the gate output when the tool did not print it already.
 func keepEvidence(cr *core.CheckResult, gateDir, output string, index int) {
@@ -1558,6 +1568,7 @@ func (e *Engine) restartDevelopment(d *core.Demand) {
 	d.Error = ""
 	e.Store.Event(d.ID, "rework", fmt.Sprintf("Ciclo %d: %s", d.Iteration, strings.Join(feedback, "; ")))
 }
+
 // earlier compares two core.Now() instants as times: RFC3339Nano drops trailing zeros, so the
 // strings do not always sort.
 func earlier(a, b string) bool {
@@ -1573,15 +1584,37 @@ func earlier(a, b string) bool {
 var stageMinute = time.Minute
 
 func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (stepErr error) {
-	ctx, cancel := context.WithTimeout(parent, time.Duration(d.Product.StageTimeoutMinutes)*stageMinute)
+	if err := e.reserveAttempt(d); err != nil {
+		return err
+	}
+	originStage := d.Stage
+	defer func() {
+		if errors.Is(stepErr, runner.ErrNoResources) {
+			d.ExecutionBudget.Attempts--
+		}
+		if stepErr != nil && parent.Err() == nil && !errors.Is(stepErr, runner.ErrNoResources) {
+			if reason := operationalError(stepErr); reason != "" {
+				recordOperational(d, reason, "")
+			}
+		}
+	}()
+	ctx, budget, cancel := runner.WithPhaseBudget(parent, d.Product, stageMinute)
 	defer cancel()
 	// A stage that outlived its limit says so, whatever was running when the time ended
 	// (a gate, a copy, a git command). A cancelled or paused run is not a time limit.
 	timedOut := func(err error) error {
-		if err != nil && parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return runner.StageLimit(d.Product.StageTimeoutMinutes)
+		if parent.Err() != nil {
+			return err
 		}
-		return err
+		if ctx.Err() != nil {
+			d.Stage = originStage
+			d.TestedSHA, d.ReviewedSHA = "", ""
+			if err == nil {
+				err = ctx.Err()
+			}
+			return runner.BudgetError(ctx, err)
+		}
+		return runner.BudgetError(ctx, err)
 	}
 	defer func() { stepErr = timedOut(stepErr) }()
 	if d.Stage != core.Publish {
@@ -1663,7 +1696,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		if len(files) > 0 {
 			e.Store.Event(d.ID, "target_conflict", fmt.Sprintf("A entrega ainda tem marcadores de conflito com a branch de destino em %s; a etapa de %s não roda.", strings.Join(files, ", "), stageLabels[d.Stage]))
-			e.rework(d, []string{conflictFeedback(d.Product.TargetBranch, files, false)})
+			e.integrate(d, []string{conflictFeedback(d.Product.TargetBranch, files, false)})
 			return nil
 		}
 	}
@@ -1673,16 +1706,19 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return err
 		}
 		if target != d.TargetSHA {
+			if err = e.reserveTargetIntegration(d); err != nil {
+				return err
+			}
 			conflicts, err := e.Git.MergeTarget(ctx, d, target)
 			if err != nil {
 				return err
 			}
 			if len(conflicts) > 0 {
 				e.Store.Event(d.ID, "target_conflict", fmt.Sprintf("A branch de destino avançou para %.12s e o merge teve conflito em %s; gravado com os marcadores, a demanda volta ao desenvolvimento.", target, strings.Join(conflicts, ", ")))
-				e.rework(d, []string{conflictFeedback(d.Product.TargetBranch, conflicts, true)})
+				e.integrate(d, []string{conflictFeedback(d.Product.TargetBranch, conflicts, true)}, true)
 				return nil
 			}
-			e.rework(d, []string{"A branch de destino avançou; revise a integração e valide novamente."})
+			e.integrate(d, []string{"A branch de destino avançou; revise a integração e valide novamente."}, true)
 			return nil
 		}
 		if err = e.Git.Push(ctx, *d, token); err != nil {
@@ -1719,6 +1755,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	defer func() {
 		r.FinishedAt = core.Now()
+		incomplete := stepErr != nil
+		for _, c := range r.Checks {
+			incomplete = incomplete || c.TimedOut || (c.Failure != nil && c.Failure.Reason == "infrastructure")
+		}
+		r.Times = budget.Times(incomplete)
 		if stepErr = timedOut(stepErr); stepErr != nil {
 			r.Status = "failed"
 			r.Error = security.Redact(stepErr.Error())
@@ -1802,7 +1843,15 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if len(d.ProposalReturns) > 0 {
 		req.Returns = core.ReturnImagesDir(e.Root, d.ID)
 	}
+	if _, managed := e.Runner.(interface{ ManagesPhases() }); !managed {
+		runner.SetPhase(ctx, "agent")
+	}
 	res, err := e.Runner.Execute(ctx, req)
+	runner.EndAgent(ctx)
+	runner.SetPhase(ctx, "collection")
+	if err == nil && ctx.Err() != nil {
+		err = runner.BudgetError(ctx, ctx.Err())
+	}
 	if res.RefreshedCredential != "" {
 		if _, saveErr := e.Vault.Put(a.CredentialID, res.RefreshedCredential); saveErr != nil {
 			return saveErr
@@ -1828,6 +1877,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 	}
 	if err = core.ValidateReport(d.Kind, d.Stage, res.Report); err != nil {
+		return err
+	}
+	ledger, err := core.ConsolidateFindings(d.FindingsLedger, res.Report, d.Stage)
+	if err != nil {
 		return err
 	}
 	// Preexisting problems are declared by an approved analysis, or by a later stage that stops
@@ -1947,6 +2000,15 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 	}
 	r.OutputSHA = d.CandidateSHA
+	d.FindingsLedger = ledger
+	for i := range d.FindingsLedger {
+		for _, current := range res.Report.FindingDetails {
+			if current.ID == d.FindingsLedger[i].ID {
+				d.FindingsLedger[i].RunID = r.ID
+				d.FindingsLedger[i].CandidateSHA = d.CandidateSHA
+			}
+		}
+	}
 	improvement := d.Stage == core.Analysis && d.Kind == core.Improvement
 	if d.Stage == core.Analysis && res.Report.Verdict == "passed" {
 		// Each approved analysis replaces the declaration: its decisions are taken again.
@@ -2030,6 +2092,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		d.Stage = core.Testing
 	case core.Testing:
+		runner.SetPhase(ctx, "gates")
 		gateDir := filepath.Join(e.Root, "runs", r.ID, "gates")
 		gateBase, err := e.snapshot(ctx, d, gateDir)
 		if err != nil {
@@ -2053,6 +2116,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		applicable := []core.Check{}
 		for _, check := range d.Product.Checks {
+			if check.TimeoutSeconds <= 0 {
+				check.TimeoutSeconds = 600
+			}
 			if check.Applies(touched) {
 				applicable = append(applicable, check)
 			}
@@ -2061,6 +2127,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		gated := *d
 		gated.Product.Checks = applicable
 		failures := []string{}
+		structured := []core.CheckFailure{}
+		operational := false
+		functional := false
 		waived, fully := core.WaivedChecks(*d), core.FullyWaived(*d)
 		// The gates receive the cases a human waived (PRAXIS_WAIVED_CASES): the tools of the
 		// platform leave them out of the run.
@@ -2092,6 +2161,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return e.Runner.Check(ctx, gated, gateDir, check, live)
 		}
 		for i, check := range d.Product.Checks {
+			if check.TimeoutSeconds <= 0 {
+				check.TimeoutSeconds = 600
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -2115,6 +2187,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			cr.TimedOut = gateTimedOut(ctx, checkErr)
 			keepEvidence(&cr, gateDir, filepath.Join(e.Root, "runs", r.ID, "output"), i+1)
 			redactGate(&cr, filepath.Join(e.Root, "runs", r.ID, "output"), env)
+			cr.Failure = checkFailure(cr, checkErr, r.ID)
 			r.Checks = append(r.Checks, cr)
 			e.Store.Event(d.ID, "check", check.Name+": "+fmt.Sprint(cr.Passed))
 			if problems := waived[check.Name]; !cr.Passed && len(problems) > 0 && waivable(ctx, checkErr) {
@@ -2134,7 +2207,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 				continue
 			}
 			if checkErr != nil || !cr.Passed {
-				failures = append(failures, check.Name+": "+cr.Output)
+				if cr.Failure != nil {
+					structured = append(structured, *cr.Failure)
+					operational = operational || cr.Failure.Reason == "timeout" || cr.Failure.Reason == "infrastructure"
+					functional = functional || cr.Failure.Reason == "functional"
+					failures = append(failures, check.Name+": "+cr.Failure.Message+". Consulte os resultados e as evidências da execução.")
+				}
 			}
 		}
 		_, changed, err := gitops.Changes(ctx, gateDir, gateBase)
@@ -2147,16 +2225,25 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return err
 		}
 		if len(changed) > 0 {
+			functional = true
 			failures = append(failures, "Verificações alteraram arquivos versionáveis: "+strings.Join(changed, ", "))
 		}
 		if len(failures) > 0 {
+			d.GateFeedback = structured
 			r.Status = "changes_requested"
 			// The stop the rework may record (the cycle limit, a test of a card reproved) reads the
 			// checks that failed from this run (attempts.go); the deferred save writes it again at the end.
 			e.Store.Put("run", r.ID, r)
-			e.rework(d, failures)
+			if operational && !functional {
+				r.Status = "failed"
+				e.Store.Put("run", r.ID, r)
+				e.stopOperational(d, structured)
+			} else {
+				e.rework(d, failures)
+			}
 			return nil
 		}
+		d.GateFeedback = nil
 		d.TestedSHA = d.CandidateSHA
 		d.Stage = core.Review
 		if core.TestOnly(*d) {

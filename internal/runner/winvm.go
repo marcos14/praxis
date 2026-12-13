@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"log/slog"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +8,7 @@ import (
 	"github.com/marcos14/praxis/internal/core"
 	"golang.org/x/crypto/ssh"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -183,8 +183,10 @@ var executeScript = guestScript(`C:\w\out\robo`, strings.Join([]string{
 	`set PRAXIS_WORKSPACE=C:\w\workspace`,
 	// Always in the root of the share, also for a job of a kept VM: the prompt names the path.
 	`if exist ` + guestShare + `\progress set PRAXIS_PROGRESS=` + guestShare + `\progress`,
+	`copy /y nul %S%\agent.started >nul`,
 	`node %S%\adapter.mjs`,
 	"set ARC=%ERRORLEVEL%",
+	`copy /y nul %S%\agent.done >nul`,
 	`robocopy C:\w\out %S%\output /E` + guestCopy,
 	`if exist C:\w\auth\codex\auth.json copy /y C:\w\auth\codex\auth.json %S%\auth\codex\auth.json >nul`,
 	// The credential does not stay in a VM that goes on to the next job.
@@ -668,6 +670,9 @@ func (g *sshGuest) Run(ctx context.Context, command string, out io.Writer) error
 // run boots a VM for one command. The boot is bounded by Boot; limit bounds only the command.
 // The guest's output reaches out as it is produced.
 func (w *WinVM) run(ctx context.Context, name, image string, share Share, limit time.Duration, out io.Writer) error {
+	if limit == 0 {
+		defer watchAgent(ctx, share.Root)()
+	}
 	launch := w.Launch
 	if launch == nil {
 		launch = w.launch
@@ -684,13 +689,13 @@ func (w *WinVM) run(ctx context.Context, name, image string, share Share, limit 
 	started := time.Now()
 	guest, cleanup, err := launch(ctx, name, image, share)
 	if err != nil {
-		return err
+		return infrastructure(err)
 	}
 	defer cleanup()
 	parent := ctx
 	if s, ok := guest.(sessionChannel); ok {
 		if err := s.Ready(ctx); err != nil {
-			return diagnosed(parent, s, out, err)
+			return infrastructure(diagnosed(parent, s, out, err))
 		}
 	}
 	// Where the time of a VM job goes: boot, workspace in, the job itself and workspace out.
@@ -730,7 +735,13 @@ func (w *WinVM) run(ctx context.Context, name, image string, share Share, limit 
 		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
+	if limit == 0 {
+		StartAgentDeadline(ctx)
+	}
 	err = guest.Run(ctx, guestShare+`\run.cmd`, out)
+	if limit == 0 {
+		EndAgent(ctx)
+	}
 	if ctx.Err() != nil {
 		err = limitError(parent, ctx, limit, ctx.Err())
 	} else if err == nil {
@@ -777,6 +788,7 @@ func diagnosed(parent context.Context, s sessionChannel, out io.Writer, err erro
 }
 
 func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
+	SetPhase(ctx, "preparation")
 	r.testEnv = TestEnvFrom(ctx)
 	r.Prompt += windowsSessionNote(w.Channel == ChannelSession)
 	root := filepath.Join(w.Root, "runs", r.Run.ID)
@@ -813,7 +825,9 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 		return Result{}, err
 	}
 	if w.kept() {
-		return collect(root, out, auth, stream, w.executeKept(ctx, r, in, out, auth, stream), r)
+		err = w.executeKept(ctx, r, in, out, auth, stream)
+		SetPhase(ctx, "collection")
+		return collect(root, out, auth, stream, BudgetError(ctx, err), r)
 	}
 	name := "praxis-" + w.Instance + "-vm-" + r.Run.ID
 	defer w.watchScreen(name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
@@ -830,10 +844,11 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 	}
 	reportSources(stream, name, sent)
 	err = sourceFailure(control, sources, w.run(ctx, name, r.Demand.Product.VMImage, share, 0, stream))
+	SetPhase(ctx, "collection")
 	if back := returnWorkspace(control, r.Workspace); back != nil && err == nil {
 		err = back
 	}
-	return collect(root, out, auth, stream, err, r)
+	return collect(root, out, auth, stream, BudgetError(ctx, err), r)
 }
 
 func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
@@ -888,11 +903,14 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 			reportSources(stream, "praxis-"+w.Instance+"-vm-check-"+id, sent)
 		}
 	}
+	if err != nil {
+		err = infrastructure(err)
+	}
 	if err == nil {
 		defer w.watchScreen("praxis-"+w.Instance+"-vm-check-"+id, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
 		err = sourceFailure(control, build, w.run(ctx, "praxis-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}, Labels: UseLabels(demand.ID, "gate", c.Name, demand.Product.VMImage)}, time.Duration(c.TimeoutSeconds)*time.Second, stream))
 		if back := returnWorkspace(control, workspace); back != nil && err == nil {
-			err = back
+			err = infrastructure(back)
 		}
 	}
 	stream.Close()

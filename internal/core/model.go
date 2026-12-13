@@ -206,32 +206,35 @@ type AgentQuarantine struct {
 	DemandID string `json:"demand_id,omitempty"` // the demand whose stage met the refusal; empty in a triage
 }
 type Demand struct {
-	ID           string           `json:"id"`
-	ProductID    string           `json:"product_id"`
-	Product      Product          `json:"product"`
-	Title        string           `json:"title"`
-	Description  string           `json:"description"`
-	Acceptance   string           `json:"acceptance"`
-	StageHarness map[Stage]string `json:"stage_harness"`
-	Status       string           `json:"status"`
-	Stage        Stage            `json:"stage"`
-	Iteration    int              `json:"iteration"`
-	Branch       string           `json:"branch"`
-	BaseSHA      string           `json:"base_sha,omitempty"`
-	TargetSHA    string           `json:"target_sha,omitempty"`
-	CandidateSHA string           `json:"candidate_sha,omitempty"`
-	TestedSHA    string           `json:"tested_sha,omitempty"`
-	ReviewedSHA  string           `json:"reviewed_sha,omitempty"`
-	Workspace    string           `json:"workspace,omitempty"`
-	PRURL        string           `json:"pr_url,omitempty"`
-	Error        string           `json:"error,omitempty"`
-	Feedback     []string         `json:"feedback"`
-	Authors      []string         `json:"authors"`
-	Testers      []string         `json:"testers"`
-	Reviewers    []string         `json:"reviewers"`
-	CreatedAt    string           `json:"created_at"`
-	UpdatedAt    string           `json:"updated_at"`
-	RequestedBy  string           `json:"requested_by"`
+	ID              string           `json:"id"`
+	ProductID       string           `json:"product_id"`
+	Product         Product          `json:"product"`
+	Title           string           `json:"title"`
+	Description     string           `json:"description"`
+	Acceptance      string           `json:"acceptance"`
+	StageHarness    map[Stage]string `json:"stage_harness"`
+	Status          string           `json:"status"`
+	Stage           Stage            `json:"stage"`
+	Iteration       int              `json:"iteration"`
+	ExecutionBudget ExecutionBudget  `json:"execution_budget,omitempty"`
+	GateFeedback    []CheckFailure   `json:"gate_feedback,omitempty"`
+	FindingsLedger  []Finding        `json:"findings_ledger,omitempty"`
+	Branch          string           `json:"branch"`
+	BaseSHA         string           `json:"base_sha,omitempty"`
+	TargetSHA       string           `json:"target_sha,omitempty"`
+	CandidateSHA    string           `json:"candidate_sha,omitempty"`
+	TestedSHA       string           `json:"tested_sha,omitempty"`
+	ReviewedSHA     string           `json:"reviewed_sha,omitempty"`
+	Workspace       string           `json:"workspace,omitempty"`
+	PRURL           string           `json:"pr_url,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	Feedback        []string         `json:"feedback"`
+	Authors         []string         `json:"authors"`
+	Testers         []string         `json:"testers"`
+	Reviewers       []string         `json:"reviewers"`
+	CreatedAt       string           `json:"created_at"`
+	UpdatedAt       string           `json:"updated_at"`
+	RequestedBy     string           `json:"requested_by"`
 	// Priority demands are scheduled before any other, in every column.
 	Priority bool `json:"priority"`
 	// Score is the score of the triage of the card the demand came from (triage.go), from 0 to
@@ -585,13 +588,14 @@ type TestEvidence struct {
 	Status  string `json:"status"`
 }
 type Report struct {
-	Verdict     string         `json:"verdict"`
-	Summary     string         `json:"summary"`
-	Plan        []string       `json:"plan"`
-	Assumptions []string       `json:"assumptions"`
-	Findings    []string       `json:"findings"`
-	Evidence    []Evidence     `json:"evidence"`
-	Tests       []TestEvidence `json:"tests"`
+	Verdict        string         `json:"verdict"`
+	Summary        string         `json:"summary"`
+	Plan           []string       `json:"plan"`
+	Assumptions    []string       `json:"assumptions"`
+	Findings       []string       `json:"findings"`
+	FindingDetails []Finding      `json:"finding_details,omitempty"`
+	Evidence       []Evidence     `json:"evidence"`
+	Tests          []TestEvidence `json:"tests"`
 	// Proposal is required in the approved analysis of an improvement; null elsewhere.
 	Proposal *Proposal `json:"proposal,omitempty"`
 	// BusinessRule is required in the approved analysis and review of a bug and optional in its
@@ -636,7 +640,8 @@ type CheckResult struct {
 	DurationMS int64  `json:"duration_ms"`
 	// Artifacts are the evidence files the gate left in EvidenceDir, relative to the run's
 	// artifact folder (gates/NN-name/...).
-	Artifacts []string `json:"artifacts,omitempty"`
+	Artifacts []string      `json:"artifacts,omitempty"`
+	Failure   *CheckFailure `json:"failure,omitempty"`
 }
 
 // EvidenceDir is where a gate leaves evidence files, relative to its workspace. The gate
@@ -670,6 +675,7 @@ type Run struct {
 	Error      string        `json:"error,omitempty"`
 	StartedAt  string        `json:"started_at"`
 	FinishedAt string        `json:"finished_at,omitempty"`
+	Times      PhaseTimes    `json:"times,omitempty"`
 	// Guidance is the commit the repository guidance (ConfigDir) of this run came from.
 	Guidance *Guidance `json:"guidance,omitempty"`
 	// Screens are the validated screens of the visual proposal of this analysis (visual.go): each
@@ -921,6 +927,9 @@ func ValidateAgent(a Agent) error {
 
 // ValidateReport checks the report of a stage of a demand of the given kind.
 func ValidateReport(kind string, s Stage, r Report) error {
+	if err := ValidateFindings(r.FindingDetails); err != nil {
+		return err
+	}
 	if !Contains([]string{"passed", "changes_requested", "blocked"}, r.Verdict) || strings.TrimSpace(r.Summary) == "" {
 		return errors.New("parecer ausente ou inválido")
 	}

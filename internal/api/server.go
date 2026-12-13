@@ -50,9 +50,9 @@ type Server struct {
 	Forge    *forge.Client
 	importMu sync.Mutex
 	// modelMu makes one test of the model at a time (model.go).
-	modelMu   sync.Mutex
-	loginMu   sync.Mutex
-	attempts  map[string][]time.Time
+	modelMu  sync.Mutex
+	loginMu  sync.Mutex
+	attempts map[string][]time.Time
 	// mcpLimit counts the calls of each access key to the endpoint MCP (mcp.go).
 	mcpLimit mcpLimiter
 	// closing ends the open streams of demand pages (stream.go) when the server stops.
@@ -514,17 +514,17 @@ func (s *Server) testNotice(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
-	as, err := store.List[core.Agent](s.Store, "agent")
+	snapshot, err := s.Engine.SnapshotAgents()
 	if err != nil {
 		problem(w, 500, err)
 		return
 	}
 	out := []map[string]any{}
-	checks := s.Engine.QuotaStates()
-	for _, a := range as {
+	checks := snapshot.Quota
+	for _, a := range snapshot.Agents {
 		var m map[string]any
 		json.Unmarshal([]byte(core.JSON(a)), &m)
-		m["busy"] = s.Engine.Busy(a.ID)
+		m["busy"] = snapshot.Busy[a.ID]
 		// The pause of an account without use left, in the words of every screen.
 		if until, err := time.Parse(time.RFC3339Nano, a.CooldownUntil); err == nil && until.After(time.Now()) {
 			m["wait"] = core.NoQuota(until, time.Now())
@@ -1227,6 +1227,7 @@ func (s *Server) applyLimits(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, d)
 }
+
 // refreshSources resolves again the commits of the sources of consultation of one demand from
 // the current registration (engine.RefreshSources). Without a new commit it answers 409 saying
 // that nothing changed.

@@ -491,7 +491,13 @@ func (w *WinVM) start(ctx context.Context, v *poolVM, dir string, limit time.Dur
 		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
+	if limit == 0 {
+		StartAgentDeadline(ctx)
+	}
 	err := guest.Run(ctx, "", out)
+	if limit == 0 {
+		EndAgent(ctx)
+	}
 	if ctx.Err() != nil {
 		err = limitError(parent, ctx, limit, ctx.Err())
 	} else if err == nil {
@@ -712,6 +718,7 @@ func syncFailed(ctx context.Context, reused bool, err error) string {
 }
 
 func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string, stream io.Writer) (reused bool, err error) {
+	SetPhase(ctx, "preparation")
 	started := time.Now()
 	v, err := w.acquire(ctx, r.Demand.ID, r.Demand.Product.VMImage)
 	if err != nil {
@@ -776,7 +783,10 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 		}
 	}()
 	began := time.Now()
+	stopWatch := watchAgent(ctx, job)
 	err = sourceFailure(job, sources, w.start(ctx, v, job, 0, stream))
+	stopWatch()
+	SetPhase(ctx, "collection")
 	w.holdSources(v, job, sources)
 	close(notes)
 	<-saved
@@ -815,7 +825,7 @@ func (w *WinVM) checkOnce(ctx context.Context, d core.Demand, workspace string, 
 	started := time.Now()
 	v, err := w.acquire(ctx, d.ID, d.Product.VMImage)
 	if err != nil {
-		return false, err
+		return false, infrastructure(err)
 	}
 	reused = v.jobs > 0
 	keep := false
@@ -845,7 +855,7 @@ func (w *WinVM) checkOnce(ctx context.Context, d core.Demand, workspace string, 
 		sent, err = writeSources(ctx, job, sources, had, true)
 	}
 	if err != nil {
-		return reused, err
+		return reused, infrastructure(err)
 	}
 	if len(build) > 0 {
 		reportSources(stream, v.name, sent)
@@ -857,7 +867,7 @@ func (w *WinVM) checkOnce(ctx context.Context, d core.Demand, workspace string, 
 	phases(v, job, started, began)
 	reusable, back := w.syncOut(v, job, workspace)
 	if back != nil && err == nil {
-		err = back
+		err = infrastructure(back)
 	}
 	keep = reusable && back == nil
 	return reused, err

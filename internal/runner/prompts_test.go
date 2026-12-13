@@ -350,10 +350,13 @@ func TestAnalysisPromptAsksForPhasedPlan(t *testing.T) {
 func TestDevelopmentPromptOrchestratesPhases(t *testing.T) {
 	phases := &core.Report{Plan: []string{"Fase 1 - Dados: tabela nova", "Fase 2 - Tela: formulário; depende da fase 1"}}
 	linux := Prompt(core.Demand{Title: "t"}, core.Development, phases)
-	for _, want := range []string{"EXECUÇÃO EM FASES", "O plano da análise tem 2 fases", "cada fase em um agente dedicado (subagente)", "apenas o contexto necessário daquela fase", "único responsável pelo resultado", "Fases independentes podem rodar em paralelo", "fases dependentes rodam em ordem", "rode você mesmo as verificações obrigatórias", "íntegro e funcional", "Se o seu ambiente não oferecer subagentes, execute fase a fase você mesmo", "sem cópia isolada nem execução remota", "Fase 2 - Interface", "servidores e portas de teste são compartilhados", "inclusive navegar"} {
+	for _, want := range []string{"EXECUÇÃO EM FASES", "O plano da análise tem 2 fases", "cada fase em um agente dedicado (subagente)", "apenas o contexto necessário daquela fase", "único responsável pelo resultado", "Fases independentes podem rodar em paralelo", "fases dependentes rodam em ordem", "valide você mesmo a integração com os testes focados suficientes", "O controlador executará as verificações oficiais", "não duplique a suíte completa por rotina", "íntegro e funcional", "Se o seu ambiente não oferecer subagentes, execute fase a fase você mesmo", "sem cópia isolada nem execução remota", "Fase 2 - Interface", "servidores e portas de teste são compartilhados", "inclusive navegar"} {
 		if !strings.Contains(linux, want) {
 			t.Fatal("missing", want, linux)
 		}
+	}
+	if strings.Contains(linux, "rode você mesmo as verificações obrigatórias") {
+		t.Fatal("development duplicates the full official gates", linux)
 	}
 	if strings.Contains(linux, "robo") || strings.Contains(linux, "retrabalho") {
 		t.Fatal("windows or rework guidance in a first linux development:", linux)

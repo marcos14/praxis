@@ -33,11 +33,11 @@ func Movable(d core.Demand) bool {
 // Guide records a human guidance and puts the stopped demand back in the queue, at the stage
 // it was in. To direct a demand that is running, a human pauses it first.
 func (e *Engine) Guide(id, text, by string) (core.Demand, error) {
-	return e.guide(id, text, "", by)
+	return e.guide(id, text, "", by, true)
 }
 
 // guide is Guide with the strategy of the guidance (core.Strategies; empty: none), named in the event.
-func (e *Engine) guide(id, text, strategy, by string) (core.Demand, error) {
+func (e *Engine) guide(id, text, strategy, by string, humanBudget ...bool) (core.Demand, error) {
 	text, err := core.CleanDecisionText(text, true)
 	if err != nil {
 		return core.Demand{}, err
@@ -59,6 +59,12 @@ func (e *Engine) guide(id, text, strategy, by string) (core.Demand, error) {
 	}
 	if !Guidable(d) {
 		return d, errors.New("só uma demanda parada (falha, bloqueio, pausada ou aguardando conta) pode ser orientada e retomada")
+	}
+	if d.ExecutionBudget.Exhausted() && (len(humanBudget) == 0 || !humanBudget[0]) {
+		return d, ErrExecutionBudget
+	}
+	if grantAttempt(&d) {
+		e.Store.Event(id, "attempts_granted", by+" autorizou uma tentativa adicional com orientação: "+text)
 	}
 	d.HumanNotes = append(d.HumanNotes, core.HumanNote{By: by, At: core.Now(), Text: text})
 	d.Status, d.Error = "queued", ""

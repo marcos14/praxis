@@ -198,7 +198,7 @@ func (e *Engine) run(ctx context.Context, a Action, actor Actor, d *core.Demand)
 		case core.ActMoreCycles:
 			*d, err = e.moreCycles(a.Demand, a.N, a.Text, a.Strategy, by)
 		case core.ActGuide:
-			*d, err = e.guide(a.Demand, a.Text, a.Strategy, by)
+			*d, err = e.guide(a.Demand, a.Text, a.Strategy, by, actor.Kind != ActorCoordinator)
 		case core.ActNextRoute:
 			*d, err = e.NextRoute(a.Demand, a.Text, a.Strategy, actor)
 		case core.ActDecidePreexisting:

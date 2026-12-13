@@ -104,6 +104,7 @@ func accessible(dir string) error {
 		return nil
 	})
 }
+
 // Labels that say what a container of this instance is running; the resources view reads them.
 const (
 	LabelInstance = "praxis.instance"
@@ -125,6 +126,7 @@ func UseLabels(demandID, use, what, image string) []string {
 	}
 	return []string{"--label", LabelDemand + "=" + demandID, "--label", LabelUse + "=" + use, "--label", LabelWhat + "=" + clean(what), "--label", LabelImage + "=" + clean(image)}
 }
+
 // mountArgs turns mounts (container path, with ":ro" for read-only, to a path under the data
 // directory) into docker --mount arguments, with each source as the Docker host sees it.
 func (d *Docker) mountArgs(mounts map[string]string) ([]string, error) {
@@ -174,26 +176,41 @@ func (d *Docker) container(ctx context.Context, name, image string, labels []str
 	}
 	created, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("criação do container: %s", strings.TrimSpace(string(created)))
+		return &InfrastructureError{fmt.Errorf("criação do container: %s", strings.TrimSpace(string(created)))}
 	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		exec.CommandContext(cleanup, "docker", "rm", "-f", name).Run()
 	}()
+	if len(args) > 1 && args[0] == "node" && args[1] == "/opt/praxis/adapter.mjs" {
+		SetPhase(ctx, "agent")
+	}
 	cmd = exec.CommandContext(ctx, "docker", "start", "-a", "-i", name)
 	cmd.Stdin = strings.NewReader(input)
 	cmd.Stdout, cmd.Stderr = splitOutput(out)
 	err = cmd.Run()
+	if len(args) > 1 && args[0] == "node" && args[1] == "/opt/praxis/adapter.mjs" {
+		EndAgent(ctx)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err != nil {
+		// A container that never started did not run the product's command. Inspect only
+		// its state; logs and command exit status cannot establish infrastructure failure.
+		inspectCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		state, inspectErr := exec.CommandContext(inspectCtx, "docker", "inspect", "--format", "{{.State.StartedAt}}", name).Output()
+		cancel()
+		if inspectErr == nil && (strings.TrimSpace(string(state)) == "" || strings.HasPrefix(strings.TrimSpace(string(state)), "0001-")) {
+			return infrastructure(fmt.Errorf("container não iniciou: %w", err))
+		}
 		return fmt.Errorf("container terminou com erro: %w", err)
 	}
 	return nil
 }
 func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
+	SetPhase(ctx, "preparation")
 	r.testEnv = TestEnvFrom(ctx)
 	if r.Run.Stage != core.Triage && r.Run.Stage != core.Coordination && r.Run.Stage != core.Chat && !r.Probe {
 		// A triage, a coordination and a turn of the chat only read: they test no screen. Nor does
@@ -231,7 +248,8 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 		return Result{}, err
 	}
 	err = d.container(ctx, name, r.Demand.Product.RunnerImage, UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.RunnerImage), stageMounts(r, in, out, auth, kit), stageEnv(r, env), r.testEnv, []string{"node", "/opt/praxis/adapter.mjs"}, "", stream)
-	return collect(root, out, auth, stream, err, r)
+	SetPhase(ctx, "collection")
+	return collect(root, out, auth, stream, BudgetError(ctx, err), r)
 }
 
 // stageMounts are the mounts of the container of a stage: the workspace, the run's folders,

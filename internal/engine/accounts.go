@@ -390,6 +390,9 @@ func (e *Engine) agentNotice(p core.Product, ids []string, name, reason string) 
 // The failed runs are the record, as in retryHungVM: a second such failure in the same stage and cycle
 // fails the demand as any error.
 func (e *Engine) retryInfra(d *core.Demand, err error) bool {
+	if d.ExecutionBudget.Exhausted() {
+		return false
+	}
 	if !fromAgent(err) {
 		return false
 	}

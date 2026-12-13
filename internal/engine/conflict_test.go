@@ -33,7 +33,7 @@ func TestTargetConflictGoesBackToDevelopment(t *testing.T) {
 	}
 	target, _ := gitops.Run(ctx, source, "", "", nil, "rev-parse", "HEAD")
 	step(t, e, d, a)
-	if d.Stage != core.Development || d.Status != "queued" || d.Iteration != 2 || pub.calls != 0 {
+	if d.Stage != core.Development || d.Status != "queued" || d.Iteration != 1 || pub.calls != 0 {
 		t.Fatalf("%+v", d)
 	}
 	if d.TargetSHA != strings.TrimSpace(string(target)) || len(d.Feedback) != 1 || !strings.Contains(d.Feedback[0], "feature.txt") || !strings.Contains(d.Feedback[0], "<<<<<<<") {
@@ -53,7 +53,7 @@ func TestTargetConflictGoesBackToDevelopment(t *testing.T) {
 	unresolved := *d
 	unresolved.Stage, unresolved.Iteration = core.Testing, 1
 	step(t, e, &unresolved, a)
-	if unresolved.Stage != core.Development || unresolved.Iteration != 2 || !strings.Contains(unresolved.Feedback[0], "ainda tem marcadores") {
+	if unresolved.Stage != core.Development || unresolved.Iteration != 1 || !strings.Contains(unresolved.Feedback[0], "ainda tem marcadores") {
 		t.Fatalf("%+v", unresolved)
 	}
 	runs, _ := e.Store.Runs(d.ID)

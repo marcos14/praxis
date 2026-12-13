@@ -277,8 +277,15 @@ func TestMoreCyclesResumesReworkWithPendingFindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Stage != core.Development || got.Status != "queued" || got.Iteration != 2 || got.Product.MaxIterations != 5 || got.CycleLimit || !strings.Contains(strings.Join(got.Feedback, " "), "regression") || core.Column(got) != "awaiting_development" {
+	if got.Stage != core.Development || got.Status != "queued" || got.Iteration != 2 || got.Product.MaxIterations != 5 || got.CycleLimit || !strings.Contains(strings.Join(got.Feedback, " "), "unit") || core.Column(got) != "awaiting_development" {
 		t.Fatalf("%+v", got)
+	}
+	if len(got.GateFeedback) != 1 || got.GateFeedback[0].Reason != "functional" || got.GateFeedback[0].Check != "unit" || got.GateFeedback[0].RunID == "" {
+		t.Fatalf("pending structured failure lost: %+v", got.GateFeedback)
+	}
+	var failedRun core.Run
+	if err = e.Store.Get("run", got.GateFeedback[0].RunID, &failedRun); err != nil || len(failedRun.Checks) != 1 || !strings.Contains(failedRun.Checks[0].Output, "regression") {
+		t.Fatalf("raw diagnostic is missing from the referenced execution: %+v %v", failedRun, err)
 	}
 	if _, err := e.MoreCycles(d.ID, 1, "", "admin"); err == nil {
 		t.Fatal("more cycles granted twice")

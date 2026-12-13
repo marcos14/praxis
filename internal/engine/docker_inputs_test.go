@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -34,9 +33,9 @@ func TestDockerPipelineInputs(t *testing.T) {
 	// Repository guidance in the product: instructions and one skill, on the base branch.
 	source := filepath.Join(filepath.Dir(d.Product.RepoURL), "source")
 	files := map[string]string{
-		".praxis/instrucoes.md":                "Rode node --test antes de concluir.\n",
+		".praxis/instrucoes.md":                 "Rode node --test antes de concluir.\n",
 		".praxis/skills/conferir-soma/SKILL.md": "---\nname: conferir-soma\ndescription: Como conferir a soma\n---\n# Conferir a soma\n",
-		".praxis/ambiente-teste.env":           "# Senha do ambiente de teste.\nFIXTURE_SENHA=\n",
+		".praxis/ambiente-teste.env":            "# Senha do ambiente de teste.\nFIXTURE_SENHA=\n",
 	}
 	for name, body := range files {
 		os.MkdirAll(filepath.Join(source, filepath.Dir(name)), 0700)
@@ -219,6 +218,6 @@ func checkSourceCopy(t *testing.T, e *Engine, d *core.Demand) {
 		t.Fatal("a stage wrote in the source copy")
 	}
 	if info, err := os.Stat(file); err == nil {
-		t.Logf("cópia da fonte: dono uid %d, modo %v; controlador uid %d", info.Sys().(*syscall.Stat_t).Uid, info.Mode(), os.Geteuid())
+		logSourceCopyOwner(t, info)
 	}
 }
