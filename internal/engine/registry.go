@@ -44,6 +44,22 @@ func (e *Engine) recordedDurations(p core.Product, name string) []core.RecordedD
 	same := func(n string) bool { return strings.EqualFold(strings.TrimSpace(n), strings.TrimSpace(name)) }
 	out := []core.RecordedDuration{}
 	seenProofs := map[string]bool{}
+	proofs, _ := e.Store.ProofDurations(p.ID, name, since)
+	for _, pr := range proofs {
+		key := fmt.Sprintf("%s/%d/%s", pr.RunID, pr.Attempt, pr.Name)
+		if seenProofs[key] {
+			continue
+		}
+		seenProofs[key] = true
+		if current, ok := core.FindCheck(p, pr.Name); ok && pr.Command != "" && pr.Command != current.Command {
+			continue
+		}
+		if pr.DurationMS <= 0 {
+			continue
+		}
+		complete := pr.DurationComplete != nil && *pr.DurationComplete && !pr.TimedOut
+		out = append(out, core.RecordedDuration{DemandID: pr.DemandID, RunID: pr.RunID, At: pr.At, Seconds: int((pr.DurationMS + 999) / 1000), TimedOut: pr.TimedOut, DurationComplete: complete, Target: true})
+	}
 	for _, d := range demands {
 		runs, _ := e.Store.Runs(d.ID)
 		for _, r := range runs {
@@ -54,7 +70,18 @@ func (e *Engine) recordedDurations(p core.Product, name string) []core.RecordedD
 				if !same(c.Name) || c.Skipped || c.DurationMS <= 0 {
 					continue
 				}
-				out = append(out, core.RecordedDuration{DemandID: d.ID, RunID: r.ID, At: r.StartedAt, Seconds: int((c.DurationMS + 999) / 1000), TimedOut: c.HitLimit()})
+				if c.Reused != nil {
+					continue
+				}
+				if current, ok := core.FindCheck(p, c.Name); ok && c.Command != "" && c.Command != current.Command {
+					continue
+				}
+				complete := c.Passed && !c.HitLimit()
+				if c.DurationComplete != nil {
+					complete = *c.DurationComplete && !c.HitLimit()
+				}
+				timed := c.HitLimit() || c.Failure != nil && c.Failure.Reason == "timeout"
+				out = append(out, core.RecordedDuration{DemandID: d.ID, RunID: r.ID, At: r.StartedAt, Seconds: int((c.DurationMS + 999) / 1000), TimedOut: timed, DurationComplete: complete && !timed})
 			}
 		}
 		if d.Preexisting == nil {
@@ -65,6 +92,9 @@ func (e *Engine) recordedDurations(p core.Product, name string) []core.RecordedD
 				continue
 			}
 			for _, pr := range it.Proof.Runs {
+				if it.Proof.At < since {
+					continue
+				}
 				if !same(pr.Check) || pr.Seconds <= 0 {
 					continue
 				}
@@ -73,15 +103,44 @@ func (e *Engine) recordedDurations(p core.Product, name string) []core.RecordedD
 					proofID = it.Proof.ID
 				}
 				if proofID != "" {
-					key := fmt.Sprintf("%s/%s/%d/%s", d.ID, proofID, pr.Attempt, pr.Check)
+					if e.Store.HasRun(proofID) {
+						continue
+					}
+					key := fmt.Sprintf("%s/%d/%s", proofID, pr.Attempt, pr.Check)
 					if seenProofs[key] {
 						continue
 					}
 					seenProofs[key] = true
 				}
-				out = append(out, core.RecordedDuration{DemandID: d.ID, At: it.Proof.At, Seconds: pr.Seconds, Target: true,
+				out = append(out, core.RecordedDuration{DemandID: d.ID, RunID: pr.RunID, At: it.Proof.At, Seconds: pr.Seconds, Target: true, DurationComplete: pr.DurationComplete && !pr.TimedOut,
 					TimedOut: pr.TimedOut || pr.RunID == "" && strings.Contains(strings.ToLower(pr.Detail), "limite de tempo")})
 			}
+		}
+	}
+	jobs, _ := e.Store.HealthJobs(p.ID, "", 1000)
+	for _, j := range jobs {
+		if j.StartedAt < since || j.RunID == "" {
+			continue
+		}
+		var r core.Run
+		if e.Store.Get("run", j.RunID, &r) != nil {
+			continue
+		}
+		for _, c := range r.Checks {
+			if !same(c.Name) || c.DurationMS <= 0 {
+				continue
+			}
+			if current, ok := core.FindCheck(p, c.Name); ok && c.Command != current.Command {
+				continue
+			}
+			complete := c.DurationComplete != nil && *c.DurationComplete && !c.HitLimit()
+			timed := c.HitLimit() || c.Failure != nil && c.Failure.Reason == "timeout"
+			out = append(out, core.RecordedDuration{DemandID: j.DemandID, RunID: r.ID, At: r.StartedAt, Seconds: int((c.DurationMS + 999) / 1000), TimedOut: timed, DurationComplete: complete && !timed, Target: j.Role == "target"})
+		}
+	}
+	for i := range out {
+		if !out[i].DurationComplete {
+			out[i].IncompleteReason = "execução cortada ou conclusão não comprovada; duração total desconhecida"
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At > out[j].At })
@@ -117,14 +176,15 @@ func (e *Engine) proofOf(it core.RecurringCause, name string) bool {
 // three that reach the limit, one at the target commit when a proof exists. Under no lock of the
 // registration.
 func (e *Engine) ruleProposal(it core.RecurringCause) {
-	if it.Situation != core.SitCheckTimeout || !it.Active() {
+	if !it.Active() {
 		return
 	}
 	var p core.Product
 	if e.Store.Get("product", it.ProductID, &p) != nil {
 		return
 	}
-	for _, name := range it.Checks {
+	for _, c := range p.Checks {
+		name := c.Name
 		c, ok := core.FindCheck(p, name)
 		if !ok {
 			continue
@@ -132,13 +192,28 @@ func (e *Engine) ruleProposal(it core.RecurringCause) {
 		recorded := e.recordedDurations(p, c.Name)
 		value, ok := core.RuleCheckLimit(core.CurrentLimit(c), recorded, e.proofOf(it, c.Name))
 		if !ok {
+			timed, longest, cut := 0, 0, 0
+			for _, sample := range recorded {
+				if sample.TimedOut {
+					timed++
+					cut = max(cut, sample.Seconds)
+				}
+				if sample.DurationComplete {
+					longest = max(longest, sample.Seconds)
+				}
+			}
+			if timed >= core.RecurringMinDemands && (longest == 0 || cut >= longest) {
+				_, _ = e.proposeRegistry(core.RegistryProposalInput{Kind: core.ProposeCheckMeasurement, Check: c.Name, Evidence: "Todas as medições disponíveis foram interrompidas. O teto não é a duração completa: uma pessoa deve escolher e autorizar o orçamento de uma única medição no baseline."}, p.ID, core.ProposedByRule, "", "", it.ID)
+			}
 			continue
 		}
 		longest := 0
 		for _, d := range recorded {
-			longest = max(longest, d.Seconds)
+			if d.DurationComplete && !d.TimedOut {
+				longest = max(longest, d.Seconds)
+			}
 		}
-		evidence := fmt.Sprintf("A verificação %s parou %d demandas por tempo; a mais longa registrada levou %d s, e o limite é %d s. Proposta: a mais longa mais 20%%, arredondada para o minuto.", c.Name, len(it.Demands), longest, core.CurrentLimit(c))
+		evidence := fmt.Sprintf("A verificação %s tem observações acima do limite; a mais longa completa levou %d s, e o limite é %d s. Proposta: a mais longa completa mais 20%%, arredondada para o minuto; medições cortadas não estimam a duração total.", c.Name, longest, core.CurrentLimit(c))
 		if _, err := e.proposeRegistry(core.RegistryProposalInput{Kind: core.ProposeCheckLimit, Check: c.Name, Seconds: value, Evidence: evidence}, it.ProductID, core.ProposedByRule, "", "", it.ID); err != nil && !errors.Is(err, errProposalDismissed) {
 			slog.Info("proposta de cadastro por regra não aberta", "produto", it.ProductID, "erro", err)
 		}
@@ -149,6 +224,9 @@ func (e *Engine) ruleProposal(it core.RecurringCause) {
 // the analysis coordID of the demand demandID (origin model or agent): checked against the closed list
 // and the registration of now. It never changes the registration.
 func (e *Engine) ProposeRegistry(in core.RegistryProposalInput, demandID, coordID, origin string) (core.RegistryProposal, error) {
+	if in.Kind == core.ProposeCheckMeasurement {
+		return core.RegistryProposal{}, core.ErrProposalKind
+	}
 	var d core.Demand
 	if err := e.Store.Get("demand", demandID, &d); err != nil {
 		return core.RegistryProposal{}, err
@@ -170,7 +248,7 @@ func (e *Engine) proposeRegistry(in core.RegistryProposalInput, productID, origi
 	if err != nil {
 		return r, err
 	}
-	if r.Kind == core.ProposeCheckLimit {
+	if r.Kind == core.ProposeCheckLimit || r.Kind == core.ProposeCheckMeasurement {
 		r.Recorded = e.recordedDurations(p, r.Check)
 	}
 	items, _ := e.Store.RecurringCauses(productID)
@@ -205,6 +283,8 @@ func (e *Engine) proposeRegistry(in core.RegistryProposalInput, productID, origi
 				r.RecurringID = old.RecurringID
 			}
 		case old.Status == core.ProposalDismissed && origin == core.ProposedByRule && r.RecurringID != "" && old.RecurringID == r.RecurringID:
+			return r, errProposalDismissed
+		case old.Status == core.ProposalDismissed && origin == core.ProposedByRule && r.Kind == core.ProposeCheckMeasurement && old.Current == r.Current:
 			return r, errProposalDismissed
 		}
 	}
@@ -270,6 +350,8 @@ func (e *Engine) RegistryProposals(productID string) []core.RegistryProposal {
 // lock of the saves of the products), and the change becomes a derived event (RegistryChanged). The
 // coordinator never calls it.
 func (e *Engine) ApplyRegistryProposal(id, owner, by, byID string, validate func(*core.Product) error) (core.RegistryProposal, core.Product, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.registryMu.Lock()
 	var r core.RegistryProposal
 	if e.Store.Get(core.RegistryProposalKind, id, &r) != nil || r.Status != core.ProposalPending {

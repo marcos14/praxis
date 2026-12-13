@@ -27,6 +27,78 @@ func stageResources(p core.Product, s core.Stage) []string {
 	return keys
 }
 
+// Reservations use both the frozen execution contract and the current registry.
+// Removing or renaming a resource never releases a job already using it.
+func reservedResources(frozen, current core.Product, stage core.Stage) []core.SharedResource {
+	if !core.UsesResources(stage) {
+		return nil
+	}
+	all := core.ResourceCapacities([]core.Product{frozen, current})
+	keys := make([]string, 0, len(all))
+	for k := range all {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]core.SharedResource, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, all[k])
+	}
+	return out
+}
+
+func resourceKeys(limits []core.SharedResource) []string {
+	var out []string
+	for _, r := range limits {
+		out = append(out, core.ResourceKey(r.Name))
+	}
+	return out
+}
+
+func (e *Engine) resourceCapacities(products []core.Product) map[string]core.SharedResource {
+	for _, a := range e.active {
+		products = append(products, core.Product{SharedResources: a.resourceLimits})
+	}
+	return core.ResourceCapacities(products)
+}
+
+// productRoom is shared by ordinary stages and independent baseline jobs. Under mu.
+func (e *Engine) productRoom(frozen, current core.Product, stage core.Stage) ([]core.SharedResource, bool) {
+	if e.drain != nil || !current.Enabled || len(e.active) >= e.MaxConcurrent {
+		return nil, false
+	}
+	count, vms := 0, 0
+	for _, a := range e.active {
+		if a.product == current.ID {
+			count++
+		}
+		if a.windows {
+			vms++
+		}
+	}
+	if count >= current.MaxConcurrent || frozen.Windows() && vms >= e.MaxVMs {
+		return nil, false
+	}
+	limits := reservedResources(frozen, current, stage)
+	products, err := store.List[core.Product](e.Store, "product")
+	if err != nil {
+		return nil, false
+	}
+	products = append(products, core.Product{SharedResources: limits})
+	capacities := e.resourceCapacities(products)
+	for _, key := range resourceKeys(limits) {
+		inUse := 0
+		for _, a := range e.active {
+			if core.Contains(a.resources, key) {
+				inUse++
+			}
+		}
+		if inUse >= capacities[key].Capacity {
+			return nil, false
+		}
+	}
+	return limits, true
+}
+
 // resourceRound starts a round of the queue with the capacities of the registration of now, and
 // records which queued demands wait for a shared resource before any of them starts: a demand the
 // round never reaches (the installation is at its limit) still shows its wait. A demand that left the
@@ -38,7 +110,10 @@ func (e *Engine) resourceRound(queue []core.Demand) map[string]core.SharedResour
 	if err != nil {
 		return nil
 	}
-	capacities := core.ResourceCapacities(products)
+	for _, d := range queue {
+		products = append(products, core.Product{SharedResources: d.Product.SharedResources})
+	}
+	capacities := e.resourceCapacities(products)
 	registered := map[string]core.Product{}
 	for _, p := range products {
 		registered[p.ID] = p
@@ -50,7 +125,7 @@ func (e *Engine) resourceRound(queue []core.Demand) map[string]core.SharedResour
 		}
 		queued[d.ID] = true
 		if p, ok := registered[d.ProductID]; ok && p.Enabled {
-			e.resourceFull(d, stageResources(p, d.Stage), capacities)
+			e.resourceFull(d, resourceKeys(reservedResources(d.Product, p, d.Stage)), capacities)
 		}
 	}
 	for id := range e.waitingFor {
@@ -104,9 +179,9 @@ type ResourceUse struct {
 // Resources lists the shared resources of the registered products, by name.
 func (e *Engine) Resources() []ResourceUse {
 	products, _ := store.List[core.Product](e.Store, "product")
-	capacities := core.ResourceCapacities(products)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	capacities := e.resourceCapacities(products)
 	out := []ResourceUse{}
 	for key, r := range capacities {
 		u := ResourceUse{Name: r.Name, Capacity: r.Capacity, Products: []string{}}

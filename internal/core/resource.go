@@ -35,7 +35,9 @@ const (
 func ResourceKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
 
 // UsesResources reports whether a stage holds the shared resources of its product.
-func UsesResources(s Stage) bool { return s == Development || s == Testing || s == Review }
+func UsesResources(s Stage) bool {
+	return s == Analysis || s == Development || s == Testing || s == Review || s == ProofStage || s == HealthStage
+}
 
 func validateResources(p *Product) error {
 	if len(p.SharedResources) > MaxSharedResources {

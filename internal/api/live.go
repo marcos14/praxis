@@ -37,7 +37,13 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	}
 	var agent core.Agent
 	s.Store.Get("agent", run.AgentID, &agent)
-	respond(w, 200, map[string]any{"run_id": run.ID, "demand_id": s.runDemandID(run), "stage": run.Stage, "harness": run.Harness, "agent": agent.Name, "status": run.Status, "started_at": run.StartedAt, "finished_at": run.FinishedAt, "events": events, "next": next, "more": len(events) == activityPage})
+	out := map[string]any{"run_id": run.ID, "demand_id": s.runDemandID(run), "stage": run.Stage, "harness": run.Harness, "agent": agent.Name, "status": run.Status, "started_at": run.StartedAt, "finished_at": run.FinishedAt, "events": events, "next": next, "more": len(events) == activityPage}
+	if job, ok := s.healthRunJob(run); ok {
+		var p core.Product
+		s.Store.Get("product", job.ProductID, &p)
+		out["product_id"], out["product"], out["context_kind"] = p.ID, p.Name, "health"
+	}
+	respond(w, 200, out)
 }
 
 type teamDemand struct {
@@ -72,8 +78,11 @@ type teamAgent struct {
 }
 type teamGate struct {
 	engine.LiveGate
-	Demand *teamDemand        `json:"demand"`
-	Screen *runner.ScreenInfo `json:"screen,omitempty"`
+	Demand      *teamDemand        `json:"demand"`
+	Screen      *runner.ScreenInfo `json:"screen,omitempty"`
+	ProductID   string             `json:"product_id,omitempty"`
+	Product     string             `json:"product,omitempty"`
+	ContextKind string             `json:"context_kind,omitempty"`
 }
 
 // team summarizes what every registered agent is doing now, plus running gates.
@@ -173,7 +182,27 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 	})
 	liveGates := []teamGate{}
 	for _, g := range gates {
-		liveGates = append(liveGates, teamGate{LiveGate: g, Demand: summary(demand(g.DemandID)), Screen: gateScreen(s.Screens.ForDemand(g.DemandID))})
+		owner := g.DemandID
+		v := teamGate{LiveGate: g}
+		var run core.Run
+		if s.Store.Get("run", g.RunID, &run) == nil && (run.Stage == core.HealthStage || run.Stage == core.ProofStage) {
+			if !s.runReadable(r, run) {
+				continue
+			}
+			v.DemandID = s.runDemandID(run)
+			if job, ok := s.healthRunJob(run); ok {
+				var p core.Product
+				s.Store.Get("product", job.ProductID, &p)
+				v.ProductID, v.Product, v.ContextKind = p.ID, p.Name, "health"
+			} else {
+				v.ContextKind = "proof"
+			}
+		}
+		if v.DemandID != "" {
+			v.Demand = summary(demand(v.DemandID))
+		}
+		v.Screen = gateScreen(s.Screens.ForDemand(owner))
+		liveGates = append(liveGates, v)
 	}
 	sort.Slice(liveGates, func(i, j int) bool { return liveGates[i].StartedAt < liveGates[j].StartedAt })
 	respond(w, 200, map[string]any{"now": now.UTC().Format(time.RFC3339Nano), "agents": out, "gates": liveGates, "resources": s.Engine.Resources()})

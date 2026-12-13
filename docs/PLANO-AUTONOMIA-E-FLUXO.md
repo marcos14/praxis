@@ -23,7 +23,9 @@ O andamento abaixo distingue código implementado, validação e pendências ope
 | Fase 1C — preparo e proveniência | Implementada e validada | Recuperação, identidade Git, escopo e decisão tipada; suíte completa, Windows, Docker e concorrência; decisão 62 |
 | Fase 1D — reuso de verificações | Implementada e validada | Rodada Linux hermética opt-in, identidade/evidências/barreira duráveis; suíte completa e hit real Docker; decisão 63 |
 | Fase 2A — resultados por caso | Implementada e validada | Contrato/artefatos, revisão de dispensas legadas, suíte completa Linux/Windows, Docker e Robot reais; decisão 64 |
-| Fases 2B a 4 — plataforma | Aguardando parte anterior | Implementar e validar cada parte antes da seguinte |
+| Fase 2B — saúde e recursos | Implementada e validada | Saúde durável, reservas e cadastro atômico; suíte Linux/Windows, Docker real e race; decisão 65 |
+| Fase 2C1 — incidentes compartilhados | Aguardando início | Agrupamento por componentes e recuperação comprovada, antes das decisões reutilizáveis |
+| Fases 2C2 a 4 — plataforma | Aguardando parte anterior | Decisões exatas, fatos duráveis, chat e autonomia; validar cada parte antes da seguinte |
 | Frente P — produtos | Dependências externas em levantamento | Nenhum repositório de produto alterado |
 | Fase 5 — Google Chat | Depende do chat interno e configuração externa | Nenhuma integração externa criada |
 

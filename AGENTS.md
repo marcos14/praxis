@@ -2339,3 +2339,44 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     conjunto Docker completo, navegador real, Robot Framework real em container e race
     das provas. Revisão independente sem bloqueantes; docs/VALIDACAO.md registra evidências
     e limites. Sem VM Windows real, produção, modelo pago ou PR remoto.
+65. 2026-12-13: fase 2B, saúde por produto e execução consistente de diagnósticos.
+    - Health é opt-in administrativo, desligado por padrão. Fila product_health durável,
+      deduplicada por configuração/commit/papel, com evento de falha, cadastro e ronda
+      limitada; varredura em lotes com cursor. Origem/destino são commits autorizados já
+      disponíveis, sem fetch implícito. Falha conserva gates congelados da demanda;
+      observação de cadastro usa os atuais. Uma saúde por vez, orçamento global de
+      32 execuções e oito horas reservadas nas últimas 24 h, com tetos próprios do produto.
+      Provas entram no orçamento; espera não cobra e reinício não devolve nem repete.
+    - Análise, desenvolvimento, teste/gates, homologação, prova e saúde compartilham as
+      reservas, considerando cadastro atual, contrato congelado e limites ainda em uso.
+      Remover/rebatizar recurso não libera quem o usa. Consulta de código continua sem
+      TestEnv/setup/gates e fora dessas reservas. Saúde conta no dreno e na concorrência;
+      parar a demanda cancela sua prova documental sem perder orçamento/evidência.
+    - Reserva captura valores de TestEnv privadamente sob a trava do motor, inclusive
+      ambiente vazio. Rotação vale para próximas execuções; a atual usa e mascara com
+      o snapshot em memória. API prepara cadastro/segredos sem escrita intermediária e
+      Vault.PutDocumentSecrets publica tudo numa transação SQLite, preservando IDs.
+      Falha mantém cadastro e segredos anteriores. Revisão pública aleatória invalida
+      observações sem derivar hash de segredo. Job enfileirado com revisão velha não roda.
+    - Prova e saúde usam runBaseline: clone Git privado, snapshot limpo por tentativa,
+      logs/evidências preservados e cópias descartadas. Prova executa rodada completa
+      para manter pré-requisitos; compara só o que foi pedido. Imagem real fixada e
+      configuração/fixtures conferidas no Git; equivalência só hermética, sem entradas
+      externas mutáveis. Enabled governa automação, não a declaração de ambiente de uma
+      prova manual. Observação não relaxa rede nem troca imagem fixada pelo cache; contrato
+      de reuso agora hermetic-round-v3-observation-v1. Windows independente indisponível.
+    - Duração completa é conferida após normalização/coleta, não só pelo exit. Provas
+      anteriores e pré-requisitos vêm de ProofDoc/Run, com consulta limitada, dedup e
+      fallback legado sem run. Só medições completas justificam maior duração +20%.
+      Todas cortadas geram proposta check_measurement: pessoa products.manage escolhe
+      teto para um job, com prefixo de gates até o medido e só seu timeout alterado.
+      Autorização e job são atômicos/idempotentes; cadastro/demanda ficam iguais. Não
+      precisa habilitar automação, mas os orçamentos devem estar configurados.
+    - Painel/GET products/{id}/health mostram observações, limites, espera, comparação,
+      autor/teto e evidências autenticadas; consulta por job conserva histórico antigo.
+      DTO não expõe Product congelado nem referências do cofre. Prova factual não concede
+      dispensa: Proven legado continua sem autorizar, até decisões exatas da fase 2C.
+    Validado: suíte completa Linux/vet/build, Windows/API/core/web/build, Node/Compose,
+    Docker completo, baseline real, preservação de binding, race e revisão independente.
+    docs/VALIDACAO.md registra cenários e limites. Sem VM Windows real, inspeção visual
+    do painel, produção, modelo pago ou PR remoto.

@@ -221,9 +221,10 @@ const RegistryProposalKind = "registry_proposal"
 
 // Kinds of a proposal of a change of the registration (the closed list).
 const (
-	ProposeCheckLimit     = "check_time_limit"
-	ProposeSharedResource = "shared_resource"
-	ProposeOwner          = "product_owner"
+	ProposeCheckLimit       = "check_time_limit"
+	ProposeCheckMeasurement = "check_measurement"
+	ProposeSharedResource   = "shared_resource"
+	ProposeOwner            = "product_owner"
 )
 
 // ProposalKinds is the closed list, in the order the screens show it.
@@ -231,7 +232,8 @@ var ProposalKinds = []string{ProposeCheckLimit, ProposeSharedResource, ProposeOw
 
 // ProposalKindNames say each kind for a person.
 var ProposalKindNames = map[string]string{ProposeCheckLimit: "Aumentar o limite de tempo de uma verificação",
-	ProposeSharedResource: "Declarar um recurso compartilhado", ProposeOwner: "Definir o responsável pelo produto"}
+	ProposeCheckMeasurement: "Autorizar uma medição controlada",
+	ProposeSharedResource:   "Declarar um recurso compartilhado", ProposeOwner: "Definir o responsável pelo produto"}
 
 // States of a proposal.
 const (
@@ -267,10 +269,12 @@ type RegistryProposalInput struct {
 // RecordedDuration is one duration of a check the controller has on record: of a run of a stage of a
 // demand of the product, or of a run of a proof at the target commit (Target).
 type RecordedDuration struct {
-	DemandID string `json:"demand_id,omitempty"`
-	RunID    string `json:"run_id,omitempty"`
-	At       string `json:"at,omitempty"`
-	Seconds  int    `json:"seconds"`
+	DemandID         string `json:"demand_id,omitempty"`
+	RunID            string `json:"run_id,omitempty"`
+	At               string `json:"at,omitempty"`
+	Seconds          int    `json:"seconds"`
+	DurationComplete bool   `json:"duration_complete"`
+	IncompleteReason string `json:"incomplete_reason,omitempty"`
 	// TimedOut: the check ran out of its limit, so the duration is at least this (the check was cut).
 	TimedOut bool `json:"timed_out,omitempty"`
 	// Target: a run of a proof at the target commit, without the demand.
@@ -279,9 +283,10 @@ type RecordedDuration struct {
 
 // RegistryProposal is one proposal of a change of the registration of a product.
 type RegistryProposal struct {
-	ID        string `json:"id"`
-	ProductID string `json:"product_id"`
-	Kind      string `json:"kind"`
+	MeasurementJobID string `json:"measurement_job_id,omitempty"`
+	ID               string `json:"id"`
+	ProductID        string `json:"product_id"`
+	Kind             string `json:"kind"`
 	// Target is what the proposal changes, normalized: the check (lower case), the resource
 	// (ResourceKey) or "owner". One pending proposal per product, kind and target.
 	Target string `json:"target"`
@@ -365,6 +370,12 @@ func CitedSeconds(text string) []int {
 func ValidateProposal(in RegistryProposalInput, p Product) (RegistryProposal, error) {
 	out := RegistryProposal{ProductID: p.ID, Kind: strings.TrimSpace(in.Kind), Evidence: clipRunes(strings.TrimSpace(in.Evidence), 1000)}
 	switch out.Kind {
+	case ProposeCheckMeasurement:
+		c, ok := FindCheck(p, in.Check)
+		if !ok {
+			return out, errors.New("verificação de medição não encontrada")
+		}
+		out.Check, out.Current, out.Target = c.Name, CurrentLimit(c), strings.ToLower(c.Name)
 	case ProposeCheckLimit:
 		c, ok := FindCheck(p, in.Check)
 		if !ok {
@@ -460,6 +471,8 @@ func ApplyProposal(p *Product, r RegistryProposal, owner string) (string, error)
 // ProposalText is the proposal in one sentence, for a person and for the input of a coordination.
 func ProposalText(r RegistryProposal) string {
 	switch r.Kind {
+	case ProposeCheckMeasurement:
+		return fmt.Sprintf("medir uma vez a verificação %s no baseline, com teto escolhido e autorizado por uma pessoa; o limite atual de %d s não revela sua duração completa", r.Check, r.Current)
 	case ProposeCheckLimit:
 		return fmt.Sprintf("aumentar o limite de tempo da verificação %s de %d para %d s", r.Check, r.Current, r.Seconds)
 	case ProposeSharedResource:
@@ -493,6 +506,8 @@ func RecordedText(list []RecordedDuration) string {
 		}
 		if d.TimedOut {
 			s += " (esgotou o limite)"
+		} else if !d.DurationComplete {
+			s += " (medição incompleta)"
 		}
 		parts = append(parts, s)
 	}
@@ -508,21 +523,26 @@ func RuleCheckLimit(current int, recorded []RecordedDuration, proof bool) (int, 
 	if current <= 0 {
 		current = 600
 	}
-	over, target, longest := 0, false, 0
+	over, target, longest, cutFloor := 0, false, 0, 0
 	for _, d := range recorded {
 		if d.Seconds < current {
 			continue
 		}
 		over++
 		target = target || d.Target
-		longest = max(longest, d.Seconds)
+		if d.DurationComplete && !d.TimedOut {
+			longest = max(longest, d.Seconds)
+		}
+		if !d.DurationComplete || d.TimedOut {
+			cutFloor = max(cutFloor, d.Seconds)
+		}
 	}
-	if over < RecurringMinDemands || (proof && !target) {
+	if over < RecurringMinDemands || (proof && !target) || longest == 0 {
 		return 0, false
 	}
 	value := ((longest*12+9)/10 + 59) / 60 * 60
 	value = min(value, MaxProposalLimitFactor*current, MaxCheckTimeout)
-	if value <= current {
+	if value <= current || value <= cutFloor || value < longest {
 		return 0, false
 	}
 	return value, true

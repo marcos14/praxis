@@ -970,9 +970,13 @@ demanda fica na família "na fila" e a tela diz o que ela espera e, quando se sa
   segunda falha igual na mesma etapa e ciclo para a demanda.
 - **Base compartilhada.** No cadastro do produto, "Bases compartilhadas" lista os recursos que as
   etapas usam fora da plataforma (por exemplo o banco do ambiente de testes), cada um com quantas
-  etapas podem usá-lo ao mesmo tempo. Vale para Desenvolvimento, Testes e Homologação. Produtos
-  que declaram o mesmo nome dividem a mesma capacidade, e vale a menor. A demanda que não cabe
-  mostra "Aguardando a base <nome> (N em uso)" e começa sozinha, na ordem da fila.
+  etapas podem usá-lo ao mesmo tempo. Vale para Análise de produto, Desenvolvimento, Testes,
+  Homologação, provas e verificações de saúde. Produtos que declaram o mesmo nome dividem a
+  mesma capacidade, e vale a menor. A reserva considera o cadastro atual, o contrato congelado
+  da execução e os recursos ainda usados por execuções em curso; editar ou remover uma base
+  não libera uma execução que ainda a utiliza. A demanda que não cabe mostra "Aguardando a
+  base <nome> (N em uso)" e começa sozinha, na ordem da fila, sem gastar tentativa enquanto
+  espera. Publicação e consulta de código sem ambiente de teste não reservam essas bases.
 - **Verificação dispensada.** Nomes legados de casos dispensados não são enviados como filtro
   dos gates oficiais: os testes executam e seu resultado continua visível. Uma decisão ampla
   antiga não dispensa uma falha observada em relatório estruturado por caso, nem converte
@@ -1399,15 +1403,54 @@ Verificação da VM Windows e problema que não cita uma verificação obrigató
 sem prova disponível nesta fase. Os resultados e suas limitações aparecem no painel e no PR;
 a comparação não cria autorização para ignorar um problema.
 Provas históricas marcadas como confirmadas sem o contrato atual ficam identificadas como
-legadas, com necessidade de nova validação. Não sustentam dispensa automática. Nesta fase,
-as observações são preservadas; equivalência de ambiente e decisões exatas são completadas
-nas fases 2B e 2C antes de voltar a autorizar esse uso.
+legadas, com necessidade de nova validação. Não sustentam dispensa automática. A observação
+de ambiente compara apenas execuções cuja equivalência foi comprovada; uma decisão exata
+continua necessária antes de autorizar dispensa. A solicitação humana de prova não exige
+habilitar as verificações automáticas de saúde, mas respeita orçamento e capacidade.
 
 Na API: `GET|POST /api/v1/policies`, `PUT /api/v1/policies/{id}`, `POST
 /api/v1/policies/{id}/revoke`, `GET /api/v1/policies/form`, `GET
 /api/v1/chat/{id}/policy/{msg}`, `POST /api/v1/demands/{id}/preexisting/prove`. Configurações:
 `coordinator_mode` (`off`, `shadow`, `auto`), `coordinator_actions_per_demand`,
 `coordinator_actions_per_day`.
+
+### Saúde do produto e medições independentes
+
+"Saúde do produto", no cadastro e na demanda, mostra as observações de origem e destino,
+com commit, resultado, duração, evidências e condição de comparação. Essas execuções não
+produzem código nem parecer de aprovação do candidato. A API de leitura autenticada é
+`GET /api/v1/products/{id}/health`; os artefatos continuam nas rotas autenticadas de execução.
+
+Baselines automáticos ficam desligados até uma pessoa com `products.manage` habilitar a
+política `health` do produto, com versão pública de ambiente e orçamentos explícitos.
+Falhas de gate e mudanças relevantes de cadastro podem enfileirar observações; uma ronda
+opcional procura deriva. A fila deduplica produto, configuração, commit e papel do baseline.
+Usa commits já autorizados e disponíveis no clone, sem escolher uma branch nova por conta
+própria. O evento de falha conserva os comandos da demanda; a observação de cadastro usa
+os comandos atuais. Um diagnóstico não substitui o outro quando os contratos diferem.
+
+Há uma verificação automática de saúde por vez, além dos limites globais, por produto,
+de VM e de recursos compartilhados. O orçamento é reservado antes da execução e não é
+devolvido por interrupção ou reinício; o tempo efetivo é registrado separadamente. Esperar
+recurso ou orçamento não gasta tentativa. Uma medição interrompida por reinício termina
+incompleta, sem repetição invisível da execução. O dreno impede novos trabalhos.
+
+A janela de orçamento é móvel, de 24 horas: no máximo 32 baselines/provas e oito horas
+reservadas na instalação. Por produto, `health` aceita de 1 a 24 execuções na janela,
+de 60 a 7200 segundos por job e até 86400 segundos no orçamento diário (o teto global
+continua prevalecendo). A ronda fica desligada com `drift_hours: 0`; habilitada, aceita
+de 24 a 720 horas. O prazo do job inclui preparo, execução e coleta. A prova manual reserva
+duas rodadas completas mais 120 segundos, limitada a quatro horas e aos orçamentos globais
+e do produto quando configurados. Habilitar saúde não amplia os limites das demandas.
+
+Comparação exige imagem real fixada no ID, ferramentas e configuração identificadas,
+arquivos de configuração/fixtures conferidos no Git e resultados completos por caso.
+A declaração hermética exige dependências no Git/imagem e execução sem rede. Ambiente
+do cofre, recurso externo mutável e fontes externas de compilação impedem afirmar
+equivalência. Rótulo da imagem, nome do ambiente ou timeout repetido não bastam. Rotação
+e mudança de cadastro tornam observações antigas inadequadas ao estado novo; não há
+identidade calculada a partir do valor de um segredo. Prova independente Windows continua
+indisponível enquanto seu executor isolado não tiver sido validado.
 
 ### Nível de confiança por produto
 
@@ -1471,18 +1514,30 @@ mesma resposta") e nada age por ela; uma pessoa continua podendo perguntar o que
 na causa, vai para toda análise seguinte das demandas dela e reabre a análise de até 5 outras demandas que
 esperam (as paradas mais recentes primeiro); as demais leem a resposta na próxima análise.
 
-**Propostas de ajuste do cadastro.** Só três tipos, conferidos em código: subir o limite de tempo de uma
-verificação (até 4 vezes o atual e até 7200 s), declarar uma base compartilhada (capacidade de 1 a 64, até
-10 bases) e escolher o responsável de um produto que não tem. O controlador propõe sozinho, sem modelo, o
-limite de uma verificação que estourou o tempo em 3 demandas (a duração mais longa registrada mais 20%,
-arredondada para o minuto); o coordenador também pode propor. A proposta mostra, separados, os números que
-quem propôs citou e as durações que o controlador registrou. **Só uma pessoa com a permissão de editar
-produtos aplica**, em qualquer nível de confiança: "Aplicar no cadastro" na aba Causas recorrentes ou no
-card do produto em Produtos, com as validações do formulário do produto; "Descartar" pede o motivo. Uma
-edição à mão que já faz o que a proposta pede a marca como aplicada.
+**Propostas de ajuste do cadastro.** Tipos conferidos em código: subir o limite de tempo de
+uma verificação (até 4 vezes o atual e até 7200 s), declarar uma base compartilhada
+(capacidade de 1 a 64, até 10 bases) e escolher o responsável de um produto que não tem.
+A regra de aumento após paradas recorrentes usa somente durações completas para calcular
+a maior mais 20%, arredondada para o minuto. Timeout, contrato parcial e coleta interrompida
+não demonstram duração completa. A proposta separa os números citados pelo proponente das
+medições registradas pelo controlador, identificando as incompletas.
+
+Quando todas as observações foram interrompidas, a proposta é **Autorizar uma medição
+controlada** (`check_measurement`). Quem tem `products.manage` escolhe explicitamente um
+teto para uma única medição de baseline. Os orçamentos e a versão pública em Saúde do produto
+precisam estar configurados; não é necessário ligar os baselines automáticos. O teto escolhido
+é orçamento, não estimativa de duração. A autorização congela o trabalho, grava autor e
+execução e é idempotente: duas confirmações não criam duas medições. Ela não muda os limites
+permanentes do cadastro ou da demanda. Resultado interrompido continua incompleto.
+
+**Só uma pessoa com permissão de editar produtos aplica**, em qualquer nível de confiança.
+As mudanças permanentes usam "Aplicar no cadastro"; a execução avulsa usa "Autorizar medição".
+"Descartar" pede motivo. Uma edição manual que já atende uma mudança permanente marca a
+proposta correspondente como aplicada, mas não substitui a execução de uma medição.
 
 Na API: `POST /api/v1/registry/proposals/{id}/apply` (`products.manage`; `{"owner": "<id>"}` só para a
-proposta de responsável), `POST /api/v1/registry/proposals/{id}/dismiss` (`products.manage`,
+proposta de responsável), `POST /api/v1/registry/proposals/{id}/measure` (`products.manage`,
+`{"seconds": <teto escolhido>}`), `POST /api/v1/registry/proposals/{id}/dismiss` (`products.manage`,
 `{"reason"}`), `POST /api/v1/registry/recurring/{id}/dismiss` (`coordinator.manage`, `{"reason"}`), `GET
 /api/v1/registry/proposals` e `GET /api/v1/products/{id}/registry` (`products.manage` ou
 `coordinator.manage`). `GET /api/v1/coordinator` traz `recurring`, `proposals` e `reevaluations`; a
@@ -1934,7 +1989,12 @@ de texto dos gates, arquivos de texto da pasta de saída e parecer; uma entrega 
 um valor (de 8 caracteres ou mais) é recusada. O prompt lista só os nomes, com a descrição
 do `ambiente-teste.env`, e aponta os descritos no repositório que não estão cadastrados.
 As variáveis valem do **cadastro atual** do produto, não do snapshot da demanda: trocar
-uma senha ou incluir uma variável vale para a próxima etapa, sem recriar demandas. Nomes
+uma senha ou incluir uma variável vale para a próxima etapa, sem recriar demandas. O
+controlador captura os valores privadamente ao reservar a execução, sob a mesma trava
+usada para salvar o cadastro. A execução conserva esses valores até terminar, inclusive
+para mascaramento; uma configuração vazia também fica congelada. Cadastro e alterações
+de segredos são gravados juntos em uma transação: falha no salvamento mantém ambos
+anteriores. A revisão pública do ambiente muda sem derivar informação do valor secreto. Nomes
 de sistema e da plataforma são recusados (PATH, HOME, TEMP, `PRAXIS_*`, `CLAUDE*`, `GIT_*`
 etc.). Limites: valores com até 4 caracteres não são mascarados; prints e outros arquivos
 binários não são inspecionados; o robô não deve registrar senhas no log (use as variáveis

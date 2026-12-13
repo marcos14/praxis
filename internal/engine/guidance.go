@@ -41,11 +41,16 @@ func (e *Engine) guidance(ctx context.Context, d *core.Demand) (*repoconfig.Conf
 // registration, not from the demand's snapshot: like the Git credential, a secret can be
 // rotated (or a variable added) without recreating demands.
 func (e *Engine) testEnv(d *core.Demand) (runner.TestEnv, error) {
-	id := d.Product.TestEnvID
+	p := d.Product
 	var current core.Product
 	if e.Store.Get("product", d.ProductID, &current) == nil {
-		id = current.TestEnvID
+		p = current
 	}
+	return e.envFromProduct(p)
+}
+
+func (e *Engine) envFromProduct(p core.Product) (runner.TestEnv, error) {
+	id := p.TestEnvID
 	if id == "" {
 		return nil, nil
 	}
@@ -58,6 +63,33 @@ func (e *Engine) testEnv(d *core.Demand) (runner.TestEnv, error) {
 		return nil, errors.New("ambiente de teste do produto corrompido no cofre")
 	}
 	return env, nil
+}
+
+type reservedEnvironmentKey struct{}
+type reservedEnvironment struct {
+	env      runner.TestEnv
+	err      error
+	revision string
+}
+
+// Called under the scheduler lock shared with registration and vault updates.
+// Values remain private in memory until this execution finishes.
+func (e *Engine) captureEnvironment(ctx context.Context, p core.Product) context.Context {
+	env, err := e.envFromProduct(p)
+	return context.WithValue(ctx, reservedEnvironmentKey{}, reservedEnvironment{env: env, err: err, revision: p.TestEnvironmentRevision})
+}
+
+func (e *Engine) executionEnvironment(ctx context.Context, d *core.Demand) (runner.TestEnv, error) {
+	if frozen, ok := ctx.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
+		return frozen.env, frozen.err
+	}
+	return e.testEnv(d)
+}
+
+func (e *Engine) WithProductRegistration(fn func() error) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return fn()
 }
 
 // envInPatch refuses a delivery that carries a value of the test environment. Values

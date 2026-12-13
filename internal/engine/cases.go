@@ -11,6 +11,7 @@ import (
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/gitops"
 	"github.com/marcos14/praxis/internal/runner"
+	"github.com/marcos14/praxis/internal/security"
 )
 
 // The canonical repository is never mounted in a gate. Read its immutable blob,
@@ -37,6 +38,9 @@ func caseSourceDigest(ctx context.Context, workspace, sha string) func(string) s
 		total += n
 		data, err := gitops.Run(ctx, workspace, "", "", nil, "show", sha+":"+file)
 		if err != nil {
+			return ""
+		}
+		if security.Redact(string(data)) != string(data) {
 			return ""
 		}
 		cache[file] = fmt.Sprintf("%x", sha256.Sum256(data))

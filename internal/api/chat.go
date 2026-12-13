@@ -43,6 +43,10 @@ func (s *Server) chatFor(r *http.Request) bool {
 // runReadable keeps the runs of the chat to the owner of their conversation and to the audit: the
 // activity of a turn shows what the person asked.
 func (s *Server) runReadable(r *http.Request, run core.Run) bool {
+	if run.Stage == core.HealthStage {
+		job, ok := s.healthRunJob(run)
+		return ok && s.readableHealth(r, job)
+	}
 	if run.Stage == core.ProofStage {
 		id := s.runDemandID(run)
 		var d core.Demand
@@ -61,6 +65,12 @@ func (s *Server) runReadable(r *http.Request, run core.Run) bool {
 // Proof runs belong to a proof document, so they do not enter the demand's
 // execution history. Resolve their real demand before presenting a link or ACL.
 func (s *Server) runDemandID(run core.Run) string {
+	if run.Stage == core.HealthStage {
+		if job, ok := s.healthRunJob(run); ok {
+			return job.DemandID
+		}
+		return ""
+	}
 	if run.Stage != core.ProofStage {
 		return run.DemandID
 	}
@@ -385,7 +395,7 @@ func (s *Server) chatCites(cites []core.ChatCite, owner string) []chatCite {
 		case "run", "gate", "evidence", "file":
 			if r, ok := run(c.Ref); ok && r.Stage != core.Chat && r.Stage != core.Coordination && r.Stage != core.Triage {
 				if d, ok := readable(s.runDemandID(r)); ok {
-					if r.Stage == core.ProofStage {
+					if r.Stage == core.ProofStage || r.Stage == core.HealthStage {
 						v.Href = "#/demands/" + d.ID + "/pedido"
 					} else {
 						v.Href, v.Run = "#/demands/"+d.ID+"/execucoes", r.ID

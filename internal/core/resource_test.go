@@ -39,7 +39,7 @@ func TestSharedResourcesOfTheRegistration(t *testing.T) {
 	if len(caps) != 2 || caps["base-homologacao"] != (SharedResource{Name: "base-homologacao", Capacity: 2}) || caps["servidor-fiscal"].Capacity != 1 {
 		t.Fatal(caps)
 	}
-	for s, want := range map[Stage]bool{Analysis: false, Development: true, Testing: true, Review: true, Publish: false, Triage: false} {
+	for s, want := range map[Stage]bool{Analysis: true, Development: true, Testing: true, Review: true, Publish: false, Triage: false} {
 		if UsesResources(s) != want {
 			t.Fatal(s)
 		}

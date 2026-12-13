@@ -1596,6 +1596,51 @@ provas novas preservam observações, mas equivalência de ambiente e decisão e
 completadas em 2B/2C antes de autorizar dispensas automáticas. Não houve implantação,
 mudança de produto real, chamada de modelo pago nem PR remoto.
 
+## Autonomia e fluxo, fase 2B (2026-12-13, decisão 65)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, vet e build (`validate-linux.ps1 -Phase phase2b`) | ok: engine 192,16 s, runner 118,51 s, API 34,90 s |
+| Windows: API/core/web/cmd e build | ok; API 51,664 s, núcleo 0,445 s, painel 1,050 s |
+| Conjunto Docker completo, filtro `^TestDocker` | ok: engine 201,520 s, runner 21,856 s |
+| Baseline real, `TestDockerProductHealthAndManualBaseline` | ok, 12,182 s; saúde hermética e prova manual sem política automática |
+| Preservação do binding imagem/rede, POSIX em container Linux | ok, 0,032 s |
+| `-race` dos novos cenários de saúde e gravação atômica | ok: engine 4,123 s, security 1,161 s; store não tinha casos nesse filtro |
+| Testes focados, Node, Compose, formatação e revisão independente | ok; revisão sem bloqueantes |
+
+O baseline real usa Router/Docker e a imagem de harness falso, sem pedir parecer ao agente.
+Build produz um arquivo que o teste exige; o teste modifica README na cópia descartável,
+e a segunda tentativa exige o README original e ausência da saída anterior. As verificações
+conferem imagem SHA-256 estável, rede somente loopback no modo hermético, evidência preservada,
+remoção das cópias e integridade da worktree canônica. Nenhum carimbo de teste/homologação,
+avanço de demanda ou chamada do publicador é produzido. Prova sem Health continua executando,
+com comparação indeterminada quando falta declaração verificável de ambiente.
+
+As regressões cobrem deduplicação de evento/deriva, cursor entre lotes, espera de orçamento
+sem cobrança, reserva durável antes de executar, reinício/cancelamento sem repetição, dreno
+com apenas saúde ativa e reservas de análise/prova/saúde preservadas após mudança de cadastro.
+Captura privada diferencia ambiente vazio de ambiente não capturado e mantém valores antigos
+até o fim da execução. A API prepara alterações em memória; a transação do cadastro e cofre
+foi testada com falha no documento e no segundo segredo: cadastro, valores e contador de
+mudanças ficam anteriores. Valores novos continuam cifrados em repouso.
+
+A revisão encontrou e corrigiu a possibilidade de uma observação de saúde relaxar a rede
+do cache hermético ou inspecionar outra imagem após mudança da tag. O teste POSIX verifica
+as duas ordens de preparação, a chamada real do executor e a imutabilidade do contexto pai.
+O contrato de reuso passou a `hermetic-round-v3-observation-v1`.
+
+Relatório parcial, timeout e coleta incompleta não se tornam medição completa por o comando
+ter terminado. A fonte canônica de duração inclui provas anteriores e gates pré-requisitos,
+mesmo quando a referência de prova do problema é substituída; resumos legados são fallback,
+sem duplicar execuções. Medição autorizada conserva o prefixo build → teste, muda somente
+o limite do gate escolhido no job e é idempotente, com autor e teto mostrados no histórico.
+
+API/painel foram conferidos para orçamento, comparabilidade, espera, casos resumidos,
+evidências autenticadas, histórico além dos 100 recentes, RBAC e confirmação repetida.
+Não houve inspeção visual em navegador, VM Windows real, execução em produto de produção,
+modelo pago ou PR remoto. Baseline independente Windows permanece indisponível; comparação
+de fatos não concede dispensa automática antes da decisão exata da fase 2C.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

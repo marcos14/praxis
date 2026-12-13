@@ -20,7 +20,7 @@ import (
 // GateReuseContract must change when execution, collection, masking or snapshot
 // semantics relevant to the hermetic round change. The mounted toolkit is hashed
 // separately because it can change without a new runner image.
-const GateReuseContract = "hermetic-round-v2-cases-v1"
+const GateReuseContract = "hermetic-round-v3-observation-v1"
 
 // GateReuseExecutor proves the execution environment and binds the returned
 // context to that exact image. Unsupported executors execute normally.
@@ -29,7 +29,11 @@ type GateReuseExecutor interface {
 }
 
 type hermeticGateKey struct{}
-type hermeticGate struct{ image string }
+type hermeticGate struct {
+	image   string
+	offline bool
+	runtime string
+}
 
 func (x *Router) PrepareGateReuse(ctx context.Context, d core.Demand) (context.Context, string, error) {
 	if r, ok := x.pick(d.Product).(GateReuseExecutor); ok {
@@ -46,6 +50,36 @@ func (d *Docker) PrepareGateReuse(parent context.Context, demand core.Demand) (c
 	}
 	if len(TestEnvFrom(parent)) != 0 || len(BuildSourcesFrom(parent)) != 0 {
 		return parent, "", errors.New("entradas externas ao snapshot e à imagem impedem reuso")
+	}
+	return d.prepareObservation(parent, demand, true)
+}
+
+// ObservationExecutor pins the actual image before execution, including for a
+// candidate later compared to a baseline. Identity never inspects secret values.
+type ObservationExecutor interface {
+	PrepareObservation(context.Context, core.Demand, bool) (context.Context, string, string, error)
+}
+
+func (x *Router) PrepareObservation(ctx context.Context, d core.Demand, offline bool) (context.Context, string, string, error) {
+	if r, ok := x.pick(d.Product).(ObservationExecutor); ok {
+		return r.PrepareObservation(ctx, d, offline)
+	}
+	return ctx, "", "", errors.New("executor sem identidade observável de ambiente")
+}
+
+func (d *Docker) PrepareObservation(parent context.Context, demand core.Demand, offline bool) (context.Context, string, string, error) {
+	ctx, runtime, err := d.prepareObservation(parent, demand, offline)
+	image := ""
+	if h, ok := ctx.Value(hermeticGateKey{}).(hermeticGate); ok {
+		image = h.image
+	}
+	return ctx, runtime, image, err
+}
+
+func (d *Docker) prepareObservation(parent context.Context, demand core.Demand, offline bool) (context.Context, string, error) {
+	if h, ok := parent.Value(hermeticGateKey{}).(hermeticGate); ok && h.image != "" && h.runtime != "" {
+		h.offline = h.offline || offline
+		return context.WithValue(parent, hermeticGateKey{}, h), h.runtime, nil
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
@@ -84,12 +118,16 @@ func (d *Docker) PrepareGateReuse(parent context.Context, demand core.Demand) (c
 	if err != nil {
 		return parent, "", errors.New("identidade das ferramentas da plataforma indisponível")
 	}
-	return context.WithValue(parent, hermeticGateKey{}, hermeticGate{image: parts[0]}), hex.EncodeToString(h.Sum(nil)), nil
+	runtime := hex.EncodeToString(h.Sum(nil))
+	return context.WithValue(parent, hermeticGateKey{}, hermeticGate{image: parts[0], offline: offline, runtime: runtime}), runtime, nil
 }
 
 func gateImage(ctx context.Context, image string, labels []string) (string, []string) {
 	if h, ok := ctx.Value(hermeticGateKey{}).(hermeticGate); ok {
-		return h.image, append(labels, "--network=none")
+		if h.offline {
+			labels = append(labels, "--network=none")
+		}
+		return h.image, labels
 	}
 	return image, labels
 }

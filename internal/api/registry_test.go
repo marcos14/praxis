@@ -98,7 +98,7 @@ func TestRegistryProposalsByAPerson(t *testing.T) {
 		Proposals []proposalView `json:"proposals"`
 	}
 	if json.Unmarshal([]byte(body), &page); code != 200 || len(page.Proposals) != 1 || !page.Proposals[0].CanDecide || page.Proposals[0].Cited[0] != 9999 ||
-		page.Proposals[0].Recorded != "1637 s, 1200 s (esgotou o limite)" || !strings.Contains(page.Proposals[0].Text, "de 1200 para 2100 s") {
+		page.Proposals[0].Recorded != "1637 s (medição incompleta), 1200 s (esgotou o limite)" || !strings.Contains(page.Proposals[0].Text, "de 1200 para 2100 s") {
 		t.Fatal(code, body)
 	}
 	if code, body = req(t, ts, "GET", "/products/"+p.ID+"/registry", "admin", "", nil); code != 200 || !strings.Contains(body, `"wait_deadline_days":0`) || !strings.Contains(body, limit.ID) {

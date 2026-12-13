@@ -135,16 +135,20 @@ const ProofStage Stage = "proof"
 // ProofDoc is one proof of one or more problems of a demand (Items: their indexes in
 // Preexisting.Items), asked at the stop StopEventID.
 type ProofDoc struct {
-	ID          string `json:"id"`
-	DemandID    string `json:"demand_id"`
-	Items       []int  `json:"items"`
-	Status      string `json:"status"` // queued, running, done
-	By          string `json:"by"`
-	TargetSHA   string `json:"target_sha"`
-	StopEventID int64  `json:"stop_event_id"`
-	RequestedAt string `json:"requested_at"`
-	StartedAt   string `json:"started_at,omitempty"`
-	FinishedAt  string `json:"finished_at,omitempty"`
+	ProductID     string   `json:"product_id,omitempty"`
+	Product       *Product `json:"product,omitempty"`
+	ChargeSeconds int      `json:"charge_seconds,omitempty"`
+	ActualMS      int64    `json:"actual_ms,omitempty"`
+	ID            string   `json:"id"`
+	DemandID      string   `json:"demand_id"`
+	Items         []int    `json:"items"`
+	Status        string   `json:"status"` // queued, running, done
+	By            string   `json:"by"`
+	TargetSHA     string   `json:"target_sha"`
+	StopEventID   int64    `json:"stop_event_id"`
+	RequestedAt   string   `json:"requested_at"`
+	StartedAt     string   `json:"started_at,omitempty"`
+	FinishedAt    string   `json:"finished_at,omitempty"`
 }
 
 // ProofDone marks a ProofDoc that ended (its result is in the items).

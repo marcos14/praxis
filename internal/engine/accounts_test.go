@@ -434,7 +434,7 @@ func TestSharedResourceHoldsTheStageOverItsCapacity(t *testing.T) {
 		e.wg.Wait()
 	}()
 	e.Tick(context.Background())
-	if waits := e.Waits(); len(waits) != 1 || waits[held] != "Aguardando a base base-homologacao (2 em uso)" {
+	if waits := e.Waits(); len(waits) != 2 || waits[held] != "Aguardando a base base-homologacao (2 em uso)" || waits[analysis] == "" {
 		t.Fatal(waits)
 	}
 	running := func(id string) bool {
@@ -443,10 +443,10 @@ func TestSharedResourceHoldsTheStageOverItsCapacity(t *testing.T) {
 		_, ok := e.active[id]
 		return ok
 	}
-	if running(held) || !running(analysis) || !running(elsewhere) {
+	if running(held) || running(analysis) || !running(elsewhere) {
 		t.Fatal(running(held), running(analysis), running(elsewhere))
 	}
-	if use := e.Resources(); len(use) != 1 || use[0].Name != "base-homologacao" || use[0].Capacity != 2 || use[0].InUse != 2 || use[0].Waiting != 1 || len(use[0].Products) != 2 {
+	if use := e.Resources(); len(use) != 1 || use[0].Name != "base-homologacao" || use[0].Capacity != 2 || use[0].InUse != 2 || use[0].Waiting != 2 || len(use[0].Products) != 2 {
 		t.Fatalf("%+v", use)
 	}
 	// The next rounds record no second event for the same wait, and the demand keeps its state.
@@ -465,12 +465,12 @@ func TestSharedResourceHoldsTheStageOverItsCapacity(t *testing.T) {
 	e.mu.Lock()
 	got := e.active[held].resources
 	e.mu.Unlock()
-	if strings.Join(got, ",") != "base-homologacao" || len(e.Waits()) != 0 {
+	if strings.Join(got, ",") != "base-homologacao" || len(e.Waits()) != 1 || e.Waits()[analysis] == "" {
 		t.Fatal(got, e.Waits())
 	}
 	// Without a resource registered nothing waits.
-	if stageResources(free, core.Development) != nil || stageResources(p, core.Analysis) != nil || stageResources(p, core.Publish) != nil {
-		t.Fatal("resources outside development, testing and review")
+	if stageResources(free, core.Development) != nil || len(stageResources(p, core.Analysis)) != 1 || stageResources(p, core.Publish) != nil {
+		t.Fatal("product resource contract")
 	}
 }
 

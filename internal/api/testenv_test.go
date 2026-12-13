@@ -23,6 +23,41 @@ func productWith(t *testing.T, fields map[string]any) string {
 	return core.JSON(p)
 }
 
+func TestTestEnvironmentAtomicRevisionAndIgnoresClientRevision(t *testing.T) {
+	ts, s, v := envFixture(t)
+	body := productWith(t, map[string]any{"test_env": []string{"TEST_PASSWORD"}, "test_env_values": map[string]string{"TEST_PASSWORD": "first-private-value"}, "test_environment_revision": "client-revision"})
+	code, out := req(t, ts, "POST", "/products", "admin", body, nil)
+	var p core.Product
+	if code != 200 || json.Unmarshal([]byte(out), &p) != nil || p.TestEnvironmentRevision == "" || p.TestEnvironmentRevision == "client-revision" {
+		t.Fatal("revision not controller owned", code, out)
+	}
+	first := p.TestEnvironmentRevision
+	path := "/products/" + p.ID
+	keep := productWith(t, map[string]any{"credential": "", "test_environment_revision": "forged-revision"})
+	if code, out = req(t, ts, "PUT", path, "admin", keep, nil); code != 200 {
+		t.Fatal(code, out)
+	}
+	s.Get("product", p.ID, &p)
+	if p.TestEnvironmentRevision != first {
+		t.Fatal("no-change rotated revision")
+	}
+	// A failed product write also rolls back the encrypted values and revision.
+	if _, err := s.DB.Exec(`CREATE TRIGGER reject_final_product_update BEFORE UPDATE ON documents WHEN NEW.kind='product' AND json_extract(NEW.body,'$.description')='reject-final' BEGIN SELECT RAISE(ABORT,'synthetic final product write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	edit := productWith(t, map[string]any{"credential": "", "description": "reject-final", "test_env_values": map[string]string{"TEST_PASSWORD": "second-private-value"}})
+	if code, out = req(t, ts, "PUT", path, "admin", edit, nil); code != 500 {
+		t.Fatal(code, out)
+	}
+	s.Get("product", p.ID, &p)
+	if p.TestEnvironmentRevision != first || vaultEnv(t, v, p.TestEnvID)["TEST_PASSWORD"] != "first-private-value" {
+		t.Fatal("partial save changed the environment or revision")
+	}
+	if strings.Contains(out, "private-value") {
+		t.Fatal("secret in error", out)
+	}
+}
+
 func TestTestEnvironmentIsWriteOnlyAndAdminOnly(t *testing.T) {
 	ts, s, v := envFixture(t)
 	values := map[string]string{"ERP_SENHA": "valor-secreto-1", "ERP_USUARIO": "usuario-teste"}
@@ -80,7 +115,7 @@ func TestTestEnvironmentIsWriteOnlyAndAdminOnly(t *testing.T) {
 	}
 	for _, bad := range []map[string]any{
 		{"test_env": []string{"NOVA"}}, // new variable without value
-		{"test_env": []string{"PATH"}, "test_env_values": map[string]string{"PATH": "x"}},     // reserved
+		{"test_env": []string{"PATH"}, "test_env_values": map[string]string{"PATH": "x"}},         // reserved
 		{"test_env": []string{"PRAXIS_X"}, "test_env_values": map[string]string{"PRAXIS_X": "x"}}, // platform prefix
 		{"test_env": []string{"minuscula"}, "test_env_values": map[string]string{"minuscula": "x"}},
 		{"test_env": []string{"A"}, "test_env_values": map[string]string{"A": "linha\nquebrada"}},

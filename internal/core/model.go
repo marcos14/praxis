@@ -91,6 +91,7 @@ type Product struct {
 	StageHarness        map[Stage]string `json:"stage_harness"`
 	Checks              []Check          `json:"checks"`
 	GateReuse           *GateReusePolicy `json:"gate_reuse,omitempty"`
+	Health              *HealthPolicy    `json:"health,omitempty"`
 	TestPatterns        []string         `json:"test_patterns"`
 	MaxConcurrent       int              `json:"max_concurrent"`
 	MaxIterations       int              `json:"max_iterations"`
@@ -99,8 +100,9 @@ type Product struct {
 	CreatedAt           string           `json:"created_at"`
 	// TestEnv lists the names of the test environment variables; the values are one secret
 	// (a JSON object) in the vault under TestEnvID and are never returned.
-	TestEnv   []string `json:"test_env"`
-	TestEnvID string   `json:"test_env_id,omitempty"`
+	TestEnv                 []string `json:"test_env"`
+	TestEnvID               string   `json:"test_env_id,omitempty"`
+	TestEnvironmentRevision string   `json:"test_environment_revision,omitempty"`
 	// NotifyWebhookID is the vault ID of the product's webhook for notices (the URL holds the
 	// key of the space and is never returned); empty: the installation default, if any.
 	NotifyWebhookID string `json:"notify_webhook_id,omitempty"`
@@ -634,6 +636,7 @@ type Report struct {
 	Chat *ChatAnswer `json:"chat,omitempty"`
 }
 type CheckResult struct {
+	Attempt int    `json:"attempt,omitempty"`
 	Name    string `json:"name"`
 	Kind    string `json:"kind"`
 	Command string `json:"command"`
@@ -647,12 +650,15 @@ type CheckResult struct {
 	TimedOut   bool   `json:"timed_out,omitempty"`
 	Output     string `json:"output"`
 	DurationMS int64  `json:"duration_ms"`
+	// nil is a legacy observation without a reliable completion measurement.
+	DurationComplete *bool `json:"duration_complete,omitempty"`
 	// Artifacts are the evidence files the gate left in EvidenceDir, relative to the run's
 	// artifact folder (gates/NN-name/...).
-	Artifacts   []string      `json:"artifacts,omitempty"`
-	Failure     *CheckFailure `json:"failure,omitempty"`
-	Reused      *ReusedCheck  `json:"reused,omitempty"`
-	CaseResults *CaseResults  `json:"case_results,omitempty"`
+	Artifacts   []string                `json:"artifacts,omitempty"`
+	Failure     *CheckFailure           `json:"failure,omitempty"`
+	Reused      *ReusedCheck            `json:"reused,omitempty"`
+	CaseResults *CaseResults            `json:"case_results,omitempty"`
+	Environment *ObservationEnvironment `json:"environment,omitempty"`
 }
 
 // EvidenceDir is where a gate leaves evidence files, relative to its workspace. The gate
@@ -815,6 +821,9 @@ func ValidateProduct(p *Product) error {
 		return errors.New("cadastre pelo menos um comando de verificação obrigatório")
 	}
 	if err := ValidateGateReuse(p.GateReuse); err != nil {
+		return err
+	}
+	if err := ValidateHealth(p.Health); err != nil {
 		return err
 	}
 	names := map[string]bool{}

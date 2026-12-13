@@ -464,6 +464,7 @@ func (e *Engine) runCode(ctx context.Context, ask *codeAsk, d core.Demand, a cor
 	// Always a Linux container, as a coordination: no test environment, no gate, no attachment.
 	reader := d
 	reader.Product.Platform, reader.Product.VMImage, reader.Product.SetupCommand, reader.Product.Checks = "linux", "", "", nil
+	reader.Product.TestEnv, reader.Product.TestEnvID, reader.Product.SharedResources, reader.Product.Health = nil, "", nil, nil
 	reader.Attachment, reader.Workspace = nil, ""
 	prompt := runner.CodeQuestionPrompt(d, ask.question, copies)
 	if ask.turnID != "" {
@@ -472,7 +473,7 @@ func (e *Engine) runCode(ctx context.Context, ask *codeAsk, d core.Demand, a cor
 	// The account answers with its model of the coordination, also for the chat.
 	req := runner.Request{Demand: reader, Run: r, Agent: a.ForRole(core.Coordination), Credential: credential, Workspace: workspace, Prompt: prompt, Sources: copies,
 		Patch: dossier.Patch, Dossier: dossier.Files, Screens: e.proposalScreens(d), CodeQuestion: true}
-	res, err := e.Runner.Execute(ctx, req)
+	res, err := e.Runner.Execute(runner.WithTestEnv(ctx, nil), req)
 	if res.RefreshedCredential != "" {
 		if _, saveErr := e.Vault.Put(a.CredentialID, res.RefreshedCredential); saveErr != nil {
 			return nil, saveErr

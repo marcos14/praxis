@@ -104,6 +104,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/products", s.auth("", http.HandlerFunc(s.products)))
 	m.Handle("POST /api/v1/products", s.auth(core.PermProducts, http.HandlerFunc(s.saveProduct)))
 	m.Handle("PUT /api/v1/products/{id}", s.auth(core.PermProducts, http.HandlerFunc(s.saveProduct)))
+	m.Handle("GET /api/v1/products/{id}/health", s.auth("", http.HandlerFunc(s.productHealth)))
+	m.Handle("POST /api/v1/registry/proposals/{id}/measure", s.auth(core.PermProducts, http.HandlerFunc(s.measureProposal)))
 	m.Handle("POST /api/v1/products/{id}/notify/test", s.auth(core.PermProducts, http.HandlerFunc(s.testNotice)))
 	m.Handle("GET /api/v1/products/{id}/cards", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.listCards)))
 	m.Handle("POST /api/v1/products/{id}/cards/import", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.importCards)))
@@ -324,7 +326,7 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		core.Product
 		Credential    string            `json:"credential"`
-		TestEnvValues map[string]string `json:"test_env_values"` // write-only; see saveTestEnv
+		TestEnvValues map[string]string `json:"test_env_values"` // write-only; see prepareTestEnv
 		// The webhook for notices is write-only too: empty keeps the current one, remove clears it.
 		NotifyWebhook       string `json:"notify_webhook"`
 		NotifyWebhookRemove bool   `json:"notify_webhook_remove"`
@@ -362,97 +364,117 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	s.productMu.Lock()
 	defer s.productMu.Unlock()
 	var old core.Product
-	if p.ID != "" {
-		if err := s.Store.Get("product", p.ID, &old); err != nil {
-			problem(w, 404, errors.New("produto não encontrado"))
-			return
-		}
-		p.CreatedAt = old.CreatedAt
-		p.CredentialID = old.CredentialID
-		p.NotifyWebhookID = old.NotifyWebhookID
-		if p.RepoURL != old.RepoURL {
-			problem(w, 400, errors.New("repositório é imutável; cadastre outro produto para trocar a origem"))
-			return
-		}
-	} else {
-		p.ID = core.ID()
-	}
-	products, err := store.List[core.Product](s.Store, "product")
-	if err != nil {
-		problem(w, 500, err)
-		return
-	}
-	// Empty slug: the current one when editing (it is stable), one generated from the name otherwise.
-	if p.Slug = strings.TrimSpace(p.Slug); p.Slug == "" {
-		p.Slug = old.Slug
-	}
-	if p.Slug == "" {
-		taken := map[string]bool{}
-		for _, other := range products {
-			if other.ID != p.ID {
-				taken[other.Slug] = true
+	failureStatus := 500
+	persist := func() error {
+		if p.ID != "" {
+			if err := s.Store.Get("product", p.ID, &old); err != nil {
+				failureStatus = 404
+				return errors.New("produto não encontrado")
 			}
+			p.CreatedAt = old.CreatedAt
+			p.CredentialID = old.CredentialID
+			p.NotifyWebhookID = old.NotifyWebhookID
+			if p.RepoURL != old.RepoURL {
+				failureStatus = 400
+				return errors.New("repositório é imutável; cadastre outro produto para trocar a origem")
+			}
+		} else {
+			p.ID = core.ID()
 		}
-		p.Slug = core.UniqueSlug(p.Name, taken)
-	}
-	// Who answers is kept from the registration when the form does not know it (a client of before);
-	// the owner that left is only cleared by choosing another.
-	if !in.Answerers {
-		p.Owner, p.OwnerBackup, p.Ladder = old.Owner, old.OwnerBackup, old.Ladder
-	}
-	if !in.Escalation {
-		p.AttemptsPerCause, p.Routes = old.AttemptsPerCause, old.Routes
-	}
-	// The level of trust of the coordinator and its ceilings change only through PUT
-	// /products/{id}/trust (trust.go): a save of the product keeps them; a new product has none (the
-	// level with authorization).
-	p.Trust, p.TrustCeilings = old.Trust, old.TrustCeilings
-	p.OwnerGone = old.OwnerGone
-	if p.Owner != "" {
-		p.OwnerGone = nil
-	}
-	// The deadline of a wait for a person (engine/waitdeadline.go): kept unless the form sends it; the
-	// moment it was turned on is the controller's, so turning it on never ends a demand that waited
-	// before; another number of days keeps it.
-	if !in.WaitDeadline {
-		p.WaitDeadlineDays = old.WaitDeadlineDays
-	}
-	p.WaitDeadlineAt = old.WaitDeadlineAt
-	if p.WaitDeadlineDays > 0 && old.WaitDeadlineDays <= 0 {
-		p.WaitDeadlineAt = core.Now()
-	}
-	if err := s.validateProduct(&p, products); err != nil {
-		problem(w, 400, err)
-		return
-	}
-	if status, err := s.saveTestEnv(&p, old, in.TestEnvValues); err != nil {
-		problem(w, status, err)
-		return
-	}
-	if in.Credential != "" {
-		id, err := s.Vault.Put(p.CredentialID, in.Credential)
+		products, err := store.List[core.Product](s.Store, "product")
 		if err != nil {
-			problem(w, 500, err)
-			return
+			failureStatus = 500
+			return err
 		}
-		p.CredentialID = id
-	}
-	if in.NotifyWebhook != "" {
-		id, err := s.Vault.Put(p.NotifyWebhookID, in.NotifyWebhook)
+		// Empty slug: the current one when editing (it is stable), one generated from the name otherwise.
+		if p.Slug = strings.TrimSpace(p.Slug); p.Slug == "" {
+			p.Slug = old.Slug
+		}
+		if p.Slug == "" {
+			taken := map[string]bool{}
+			for _, other := range products {
+				if other.ID != p.ID {
+					taken[other.Slug] = true
+				}
+			}
+			p.Slug = core.UniqueSlug(p.Name, taken)
+		}
+		// Who answers is kept from the registration when the form does not know it (a client of before);
+		// the owner that left is only cleared by choosing another.
+		if !in.Answerers {
+			p.Owner, p.OwnerBackup, p.Ladder = old.Owner, old.OwnerBackup, old.Ladder
+		}
+		if !in.Escalation {
+			p.AttemptsPerCause, p.Routes = old.AttemptsPerCause, old.Routes
+		}
+		// The level of trust of the coordinator and its ceilings change only through PUT
+		// /products/{id}/trust (trust.go): a save of the product keeps them; a new product has none (the
+		// level with authorization).
+		p.Trust, p.TrustCeilings = old.Trust, old.TrustCeilings
+		// An older client does not revoke a health policy accidentally. Disabling is
+		// explicit: health: {enabled:false}; a new product stays off.
+		if p.Health == nil {
+			p.Health = old.Health
+		}
+		p.OwnerGone = old.OwnerGone
+		if p.Owner != "" {
+			p.OwnerGone = nil
+		}
+		// The deadline of a wait for a person (engine/waitdeadline.go): kept unless the form sends it; the
+		// moment it was turned on is the controller's, so turning it on never ends a demand that waited
+		// before; another number of days keeps it.
+		if !in.WaitDeadline {
+			p.WaitDeadlineDays = old.WaitDeadlineDays
+		}
+		p.WaitDeadlineAt = old.WaitDeadlineAt
+		if p.WaitDeadlineDays > 0 && old.WaitDeadlineDays <= 0 {
+			p.WaitDeadlineAt = core.Now()
+		}
+		if err := s.validateProduct(&p, products); err != nil {
+			failureStatus = 400
+			return err
+		}
+		secretWrites, status, err := s.prepareTestEnv(&p, old, in.TestEnvValues)
 		if err != nil {
-			problem(w, 500, err)
-			return
+			failureStatus = status
+			return err
 		}
-		p.NotifyWebhookID = id
-	} else if in.NotifyWebhookRemove {
-		p.NotifyWebhookID = ""
+		if secretWrites == nil {
+			secretWrites = map[string]string{}
+		}
+		if in.Credential != "" {
+			if p.CredentialID == "" {
+				p.CredentialID = core.ID()
+			}
+			secretWrites[p.CredentialID] = in.Credential
+		}
+		if in.NotifyWebhook != "" {
+			if p.NotifyWebhookID == "" {
+				p.NotifyWebhookID = core.ID()
+			}
+			secretWrites[p.NotifyWebhookID] = in.NotifyWebhook
+		} else if in.NotifyWebhookRemove {
+			p.NotifyWebhookID = ""
+		}
+		if err := s.Vault.PutDocumentSecrets("product", p.ID, p, secretWrites); err != nil {
+			failureStatus = 500
+			return err
+		}
+		if old.NotifyWebhookID != "" && p.NotifyWebhookID == "" {
+			s.Vault.Delete(old.NotifyWebhookID)
+		}
+		return nil
+
 	}
-	if err := s.Store.Put("product", p.ID, p); err != nil {
-		problem(w, 500, err)
+	var saveErr error
+	if s.Engine != nil {
+		saveErr = s.Engine.WithProductRegistration(persist)
+	} else {
+		saveErr = persist()
+	}
+	if saveErr != nil {
+		problem(w, failureStatus, saveErr)
 		return
-	}
-	if old.NotifyWebhookID != "" && p.NotifyWebhookID == "" {
-		s.Vault.Delete(old.NotifyWebhookID)
 	}
 	// New weights or scales give a new score to the cards still waiting for a decision, without
 	// running the agent again (decision 39). The product is saved either way.

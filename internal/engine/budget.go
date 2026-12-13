@@ -192,6 +192,8 @@ func checkFailure(r core.CheckResult, err error, runID string) *core.CheckFailur
 	reason, message := "functional", "O comando oficial reprovou"
 	if r.TimedOut {
 		reason, message = "timeout", "Limite de tempo da verificação esgotado"
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		reason, message = "timeout", "Execução interrompida pelo limite de tempo; duração completa desconhecida"
 	} else if operationalError(err) == "infrastructure" {
 		reason, message = "infrastructure", "Ambiente de execução indisponível"
 	}

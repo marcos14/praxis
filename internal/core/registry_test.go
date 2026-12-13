@@ -149,7 +149,7 @@ func TestPrintChecks(t *testing.T) {
 // The rule proposal of a time limit: 3 durations at or over the limit, one at the target commit when a
 // proof exists; the longest plus 20%, rounded up to a minute, within the bounds.
 func TestRuleCheckLimit(t *testing.T) {
-	runs := []RecordedDuration{{Seconds: 1637}, {Seconds: 1740}, {Seconds: 1200, TimedOut: true}, {Seconds: 900}}
+	runs := []RecordedDuration{{Seconds: 1637, DurationComplete: true}, {Seconds: 1740, DurationComplete: true}, {Seconds: 1200, TimedOut: true}, {Seconds: 900, DurationComplete: true}}
 	if v, ok := RuleCheckLimit(1200, runs, false); !ok || v != 2100 {
 		t.Fatal(v, ok) // 1740 * 1.2 = 2088 -> 2100
 	}
@@ -163,13 +163,13 @@ func TestRuleCheckLimit(t *testing.T) {
 	if _, ok := RuleCheckLimit(1200, runs[:2], false); ok {
 		t.Fatal("two durations are not enough")
 	}
-	if v, ok := RuleCheckLimit(600, []RecordedDuration{{Seconds: 3000}, {Seconds: 3000}, {Seconds: 3000}}, false); !ok || v != 2400 {
+	if v, ok := RuleCheckLimit(600, []RecordedDuration{{Seconds: 3000, DurationComplete: true}, {Seconds: 3000, DurationComplete: true}, {Seconds: 3000, DurationComplete: true}}, false); ok {
 		t.Fatal("bounded by 4x:", v, ok)
 	}
-	if v, ok := RuleCheckLimit(3600, []RecordedDuration{{Seconds: 7000}, {Seconds: 7000}, {Seconds: 7000}}, false); !ok || v != MaxCheckTimeout {
+	if v, ok := RuleCheckLimit(3600, []RecordedDuration{{Seconds: 7000, DurationComplete: true}, {Seconds: 7000, DurationComplete: true}, {Seconds: 7000, DurationComplete: true}}, false); !ok || v != MaxCheckTimeout {
 		t.Fatal("bounded by the installation:", v, ok)
 	}
-	if _, ok := RuleCheckLimit(MaxCheckTimeout, []RecordedDuration{{Seconds: 7200}, {Seconds: 7200}, {Seconds: 7200}}, false); ok {
+	if _, ok := RuleCheckLimit(MaxCheckTimeout, []RecordedDuration{{Seconds: 7200, DurationComplete: true}, {Seconds: 7200, DurationComplete: true}, {Seconds: 7200, DurationComplete: true}}, false); ok {
 		t.Fatal("nothing above the maximum")
 	}
 	if got := RecordedText(runs); !strings.HasPrefix(got, "1740 s, 1637 s no commit de destino, 1200 s (esgotou o limite)") {

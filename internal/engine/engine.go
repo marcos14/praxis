@@ -40,13 +40,15 @@ type active struct {
 	chat bool
 	// proof: the work is the proof of a preexisting problem at the target commit (proof.go), keyed by
 	// the id of its document; no agent.
-	proof bool
+	proof  bool
+	health bool
 	// quota: the work is the check of the franchise of an account a person asked (quota.go), keyed by
 	// quotaKey of the account; no demand.
 	quota bool
 	// resources are the shared resources the stage holds while it runs (core.ResourceKey).
-	resources []string
-	cancel    context.CancelFunc
+	resources      []string
+	resourceLimits []core.SharedResource
+	cancel         context.CancelFunc
 }
 type Engine struct {
 	Store         *store.Store
@@ -251,7 +253,7 @@ func (e *Engine) Live() (map[string]string, []LiveGate) {
 	defer e.mu.Unlock()
 	demands := map[string]string{}
 	for id, a := range e.active {
-		if !a.triage && !a.coordination && !a.chat && !a.proof && !a.quota {
+		if !a.triage && !a.coordination && !a.chat && !a.proof && !a.health && !a.quota {
 			demands[id] = a.agent
 		}
 	}
@@ -484,6 +486,9 @@ func (e *Engine) Recover(ctx context.Context) error {
 	if err = e.recoverProofs(); err != nil {
 		return err
 	}
+	if err = e.recoverHealth(); err != nil {
+		return err
+	}
 	// No turn of the chat stays running either (chat.go).
 	if err = e.recoverChats(); err != nil {
 		return err
@@ -706,7 +711,8 @@ func (e *Engine) Tick(ctx context.Context) {
 		}
 		// A stage over the capacity of a shared resource of its product waits here, before an agent
 		// is drawn, and goes on by itself when a stage that holds the resource ends.
-		uses := stageResources(p, d.Stage)
+		limits := reservedResources(d.Product, p, d.Stage)
+		uses := resourceKeys(limits)
 		if e.resourceFull(d, uses, capacities) {
 			continue
 		}
@@ -739,8 +745,8 @@ func (e *Engine) Tick(ctx context.Context) {
 				continue
 			}
 		}
-		runCtx, cancel := context.WithCancel(ctx)
-		e.active[d.ID] = active{agent: agent.ID, product: d.ProductID, windows: d.Product.Windows(), resources: uses, cancel: cancel}
+		runCtx, cancel := context.WithCancel(e.captureEnvironment(ctx, p))
+		e.active[d.ID] = active{agent: agent.ID, product: d.ProductID, windows: d.Product.Windows(), resources: uses, resourceLimits: limits, cancel: cancel}
 		delete(e.held, d.ID)
 		delete(e.waits, d.ID)
 		delete(e.waitingFor, d.ID)
@@ -858,6 +864,7 @@ func (e *Engine) Tick(ctx context.Context) {
 	// The proofs of preexisting problems at the target commit, in a place left (proof.go).
 	if !draining {
 		e.proofTick(ctx)
+		e.healthTick(ctx)
 	}
 	// The turns of the chat, in a place left (chat.go).
 	e.chatTick(ctx, agents)
@@ -1024,6 +1031,16 @@ func (e *Engine) Control(id, action, by string) error {
 	}
 	if a, ok := e.active[id]; ok && (action == "cancel" || action == "pause") {
 		a.cancel()
+	}
+	if action == "cancel" || action == "pause" {
+		for key, a := range e.active {
+			if a.proof {
+				var proof core.ProofDoc
+				if e.Store.Get(core.ProofKind, key, &proof) == nil && proof.DemandID == id {
+					a.cancel()
+				}
+			}
+		}
 	}
 	// A demand that stops does not hold a machine while it waits.
 	if k, ok := e.Runner.(runner.Keeper); ok && (action == "cancel" || action == "pause") {
@@ -1836,6 +1853,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if err := e.Store.Put("run", r.ID, r); err != nil && stepErr == nil {
 			stepErr = err
 		}
+		e.healthFailure(*d, r)
 		if stepErr == nil && ctx.Err() == nil {
 			if why := e.saveGateReuse(*d, r, gateReuse); why != "" && r.GateReuse != nil {
 				r.GateReuse.Reason = why
@@ -1887,7 +1905,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	r.Guidance = guidance.Guidance()
 	e.Store.Put("run", r.ID, r)
-	env, err := e.testEnv(d)
+	env, err := e.executionEnvironment(ctx, d)
 	if err != nil {
 		return err
 	}
@@ -2261,6 +2279,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		ctx := runner.WithWaivedCases(ctx, nil)
 		caseSources := caseSourceDigest(ctx, d.Workspace, d.CandidateSHA)
 		ctx, gateReuse = e.prepareGateReuse(ctx, *d, &r)
+		var observation *core.ObservationEnvironment
+		if d.Product.Health != nil {
+			ctx, observation = e.observeEnvironment(ctx, *d, d.CandidateSHA, d.Workspace)
+		}
 		reused := e.loadGateReuse(*d, &r, gateReuse)
 		if d.Product.GateReuse != nil && d.Product.GateReuse.Hermetic && !reused {
 			// Once this round must run again, an older success cannot hide its failure.
@@ -2324,6 +2346,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			}
 			e.setGate(d.ID, nil)
 			cr.TimedOut = gateTimedOut(ctx, checkErr)
+			complete := checkErr == nil || waivable(ctx, checkErr)
+			cr.DurationComplete, cr.Environment = &complete, observation
 			if gateReuse != nil && (checkErr != nil || !cr.Passed || checkReuseEvidence(filepath.Join(gateDir, core.EvidenceDir)) != nil) {
 				gateReuse.valid = false
 			}
@@ -2331,6 +2355,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			caseErr := runner.NormalizeCases(&cr, d.ProductID, filepath.Join(e.Root, "runs", r.ID, "output"), env.Values(), checkErr != nil && !waivable(ctx, checkErr), caseSources)
 			maskErr := redactGate(&cr, filepath.Join(e.Root, "runs", r.ID, "output"), env)
 			checkErr = caseCheckError(checkErr, caseErr, collectErr, maskErr)
+			complete = complete && (checkErr == nil || waivable(ctx, checkErr))
+			e.validateObservation(d.Product, observation)
 			if checkErr != nil {
 				cr.Passed = false
 			}

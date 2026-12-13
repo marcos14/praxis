@@ -244,7 +244,7 @@ function toast(text){toasts++;$('#toast').textContent=text;$('#toast').classList
 const can = perm => !!state.user?.permissions?.includes(perm);
 // Pages that need a permission; without it, the hash falls back to "Sua vez", the home page.
 // A triage is a run without a demand: its name stays out of stageNames, which lists the stages of a demand.
-const stageLabel = s => stageNames[s]||({triage:'Triagem de card',proof:'Prova no destino'}[s])||s||'';
+const stageLabel = s => stageNames[s]||({triage:'Triagem de card',proof:'Prova no destino',health:'Saúde do produto'}[s])||s||'';
 // The owner of a product sees the page Coordenador only for the authorizations of their products; the
 // owner and the backup, for the level of trust of the coordinator in them (mine: GET /products).
 const ownsProduct=()=>state.user?.kind==='user'&&(state.products||[]).some(p=>p.owner===state.user.id||p.owner_backup===state.user.id||p.mine);
@@ -768,13 +768,76 @@ const deadlineFact=p=>`<div><span>Prazo de espera por uma pessoa</span><strong>$
 function productProposals(p){
   const list=(state.proposals?.proposals||[]).filter(x=>x.product_id===p.id&&x.status==='pending');
   if(!list.length)return '';
-  return `<div class="px product-proposals">${list.map(x=>pxNotice(`<strong>Proposta de ajuste do cadastro:</strong> ${esc(x.text)}. ${esc(x.origin_label)}.${registryEvidence(x).map(t=>' '+esc(t)+'.').join('')}`,'info','',proposalButtons(x))).join('')}</div>`;
+  return `<div class="px product-proposals">${list.map(x=>pxNotice(`<strong>${x.measurement?'Proposta de medição':'Proposta de ajuste do cadastro'}:</strong> ${esc(x.text)}. ${esc(x.origin_label)}.${registryEvidence(x).map(t=>' '+esc(t)+'.').join('')}`,'info','',proposalButtons(x))).join('')}</div>`;
 }
+const productHealthButton=(id,job='')=>`<button type="button" class="btn small" data-product-health="${esc(id)}"${job?` data-health-job="${esc(job)}"`:''}>${job?'Ver medição autorizada':'Saúde do produto'}</button>`;
+function bindProductHealth(root){$$('[data-product-health]',root).forEach(b=>b.onclick=()=>openProductHealth(b.dataset.productHealth,b.dataset.healthJob));}
+const healthStatus={queued:'Na fila',running:'Em execução',complete:'Execução completa',incomplete:'Execução incompleta',unavailable:'Indisponível',budget_exhausted:'Orçamento esgotado'};
+const healthResult={positive:'Verificações passaram',negative:'Falha observada',incomplete:'Observação incompleta',unavailable:'Sem observação'};
+function productHealthJobHTML(j){
+  const env=j.environment,complete=j.status==='complete',observed=!!j.started_at||j.actual_ms>0;
+  const checks=(j.checks||[]).map(c=>`<section class="check-cases"><h4>${esc(c.name)} · ${c.skipped?'não executada':c.timed_out?'tempo esgotado':c.passed?'passou':'não passou'}</h4><p class="px-muted">${esc(caseDuration(c))}</p>${caseResultsHTML(c.case_results,j.run_id)}</section>`).join('');
+  return `<details class="px-panel detail-run" data-health-job-id="${esc(j.id)}"><summary class="px-panel__head"><span class="detail-run__title"><strong>${j.measurement?'Medição controlada · ':''}${esc(j.role==='origin'?'Baseline de origem':'Baseline de destino')} · ${esc(healthStatus[j.status]||j.status)}</strong><span class="px-muted">${esc(date(j.created_at))}${j.result?' · '+esc(healthResult[j.result]||j.result):''}</span>${j.status==='queued'&&j.reason?`<span class="px-muted">${esc(j.reason)}</span>`:''}</span></summary><div class="px-panel__body">`+
+    (j.reason?`<p>${esc(j.reason)}</p>`:'')+(j.not_before?`<p>Próxima tentativa não antes de ${esc(date(j.not_before))}, sujeita ao orçamento e à capacidade disponíveis.</p>`:'')+
+    (j.measurement_seconds?`<p>Teto autorizado para esta verificação: ${esc(j.measurement_seconds)} s${j.authorized_by?' · por '+esc(j.authorized_by):''}. É um orçamento, não uma estimativa da duração completa.</p>`:'')+
+    `<p>${observed?`Duração observada: ${(Number(j.actual_ms||0)/1000).toFixed(1)} s · ${complete?'execução completa':'medição incompleta'}.`:'Execução ainda não iniciada; nenhuma duração observada.'} Orçamento reservado: ${esc(j.charge_seconds||0)} s.</p>`+
+    (!complete?'<p class="px-muted">Interrupção ou tempo esgotado não significa que todos os casos falharam.</p>':'')+
+    `<p>${env?.comparable?'Ambiente identificado como comparável; cada caso ainda exige contexto equivalente.':'Ambiente não comparável ou identidade ainda não comprovada.'}${env?.reason?' '+esc(env.reason):''}</p>`+
+    (j.demand_id?`<p><a href="${esc(demandHref(j.demand_id))}" data-health-demand>Demanda de contexto</a> · esta observação não valida o candidato.</p>`:'')+checks+
+    (j.run_id?`<button type="button" class="btn small" data-health-files="${esc(j.run_id)}">Arquivos e evidências da execução</button><div data-health-file-list="${esc(j.run_id)}"></div>`:'')+
+    `<details><summary>Identificação técnica</summary><dl class="px-facts"><dt>Commit observado</dt><dd class="mono">${esc(j.commit_sha||'Não identificado')}</dd><dt>Execução</dt><dd class="mono">${esc(j.run_id||'Não iniciada')}</dd><dt>Versão pública do ambiente</dt><dd>${esc(env?.environment_version||'Não informada')}</dd><dt>Identidade do ambiente</dt><dd class="mono">${esc(env?.identity||'Não comprovada')}</dd></dl></details></div></details>`;
+}
+function productHealthHTML(v){
+  const p=v.policy||{},u=v.usage||{},jobs=v.jobs||[];
+  return `<div class="px px-stack"><p>Observações operacionais dos commits de origem e destino. Nenhum resultado aprova demandas ou dispensa verificações.</p>`+
+    `<dl class="px-facts"><dt>Saúde automática</dt><dd>${p.enabled?'Habilitada explicitamente':'Desligada'}</dd><dt>Capacidade</dt><dd>${esc(v.capability||'Execução independente disponível, sujeita a orçamento e recursos compartilhados.')}</dd><dt>Ambiente</dt><dd>${p.hermetic?'Declarado hermético; comparabilidade depende da identidade observada.':'Mutável ou não declarado: comparação inconclusiva.'}</dd><dt>Ronda de deriva</dt><dd>${p.enabled&&p.drift_hours?'A cada '+esc(p.drift_hours)+' horas':'Desligada'}</dd><dt>Orçamento do produto (últimas 24 h)</dt><dd>${esc(u.runs||0)} execuções · ${esc(u.seconds||0)} s reservados${p.max_runs_per_day?' · tetos: '+esc(p.max_runs_per_day)+' execuções e '+esc(p.max_seconds_per_day)+' s':''}</dd><dt>Limite por execução automática</dt><dd>${p.max_run_seconds?esc(p.max_run_seconds)+' s':'Não configurado'}</dd><dt>Orçamento da instalação (últimas 24 h)</dt><dd>${esc(u.global_runs||0)} de ${esc(u.global_max_runs)} execuções · ${esc(u.global_seconds||0)} de ${esc(u.global_max_seconds)} s reservados</dd></dl>`+
+    '<p class="px-muted">Os orçamentos incluem saúde e provas. A reserva cobra o teto autorizado antes de executar; interrupção não devolve esse orçamento. Provas pedidas explicitamente por uma pessoa não exigem ligar a saúde automática. Há no máximo uma execução de saúde por vez na instalação.</p>'+
+    (jobs.length?`<h3>Observações recentes</h3>${jobs.map(productHealthJobHTML).join('')}${jobs.length>=v.limit?`<p class="px-muted">Mostrando até ${esc(v.limit)} observações recentes.</p>`:''}`:'<p>Nenhuma observação de saúde registrada.</p>')+'</div>';
+}
+async function openProductHealth(id,jobID=''){
+  try{
+    const endpoint='/products/'+encodeURIComponent(id)+'/health'+(jobID?'?job='+encodeURIComponent(jobID):''),v=await request(endpoint);
+    if(modal.open)return; // A form opened while loading keeps its draft.
+    formDialog('Saúde do produto',esc(v.product),`<button type="button" class="btn small" data-health-refresh>Atualizar observações</button><div id="product-health-body">${productHealthHTML(v)}</div>`,async()=>{},'Fechar');
+    const form=$('#modal-form',modal),body=$('#product-health-body',modal),refreshButton=$('[data-health-refresh]',modal);
+    form.onsubmit=e=>{e.preventDefault();modal.close();};
+    $('.modal-foot [data-dismiss]',modal).hidden=true;
+    const bind=()=>{
+      bindCaseEvidence(body);
+      $$('[data-health-demand]',body).forEach(a=>a.onclick=()=>modal.close());
+      $$('[data-health-files]',body).forEach(b=>b.onclick=async()=>{
+        b.disabled=true;
+        try{const job=v.jobs.find(j=>j.run_id===b.dataset.healthFiles),files=await runFiles({id:b.dataset.healthFiles,finished_at:job?.finished_at});
+          if(!body.isConnected)return;
+          const out=$(`[data-health-file-list="${CSS.escape(b.dataset.healthFiles)}"]`,body);
+          if(out)out.innerHTML=files.length?files.map(f=>`<p><a href="${esc(f.url)}" download>${esc(f.name)}</a> <span class="muted small">${Math.ceil(f.size/1024)} KB</span></p>`).join(''):'<p>Nenhum arquivo disponível.</p>';
+        }catch(err){toast(err.message);}finally{b.disabled=false;}
+      });
+    };
+    refreshButton.onclick=async()=>{refreshButton.disabled=true;try{const next=await request(endpoint);if(body.isConnected){Object.assign(v,next);body.innerHTML=productHealthHTML(v);bind();}}catch(err){toast(err.message);}finally{refreshButton.disabled=false;}};
+    bind();
+    if(jobID){const selected=$(`[data-health-job-id="${CSS.escape(jobID)}"]`,body);if(selected){selected.open=true;selected.scrollIntoView({block:'nearest'});}}
+  }catch(err){toast(err.message);}
+}
+function productHealthFields(p){
+  const h=p.health||{};
+  return '<div class="form-section"><h3>Saúde do produto</h3></div>'+
+    `<label class="checkbox-label"><input type="checkbox" name="health_enabled" ${h.enabled?'checked':''}>Autorizar baselines automáticos com custo adicional de execução</label>`+
+    '<p class="form-hint">Desligado por padrão. Executa verificações administradas sem agente, por eventos relevantes e, se configurada, uma ronda de deriva. Compartilha capacidade e orçamento com provas. Não aprova demandas nem dispensa falhas. Prova pedida por uma pessoa pode existir sem ligar esta opção.</p>'+
+    field('Versão pública do ambiente de saúde','health_version',h.environment_version||'','Informe uma versão real do seu ambiente, sem segredos')+
+    `<label class="checkbox-label"><input type="checkbox" name="health_hermetic" ${h.hermetic?'checked':''}>Declaro dependências e fixtures somente no Git ou na imagem e autorizo a execução sem rede</label>`+
+    '<p class="form-hint">Sem essa declaração, ambiente mutável permanece incomparável. A declaração sozinha não prova equivalência: o controlador confere a imagem e a configuração efetivas.</p>'+
+    area('Arquivos de configuração e fixtures administrados (um caminho Git exato por linha)','health_context_files',(h.context_files||[]).join('\n'),'Caminhos relativos versionados, sem curingas ou segredos')+
+    '<div class="form-grid">'+field('Máximo de execuções em 24 h (1–24)','health_max_runs',h.max_runs_per_day||'','','number')+field('Orçamento em 24 h, em segundos (até 86400)','health_max_seconds',h.max_seconds_per_day||'','','number')+'</div>'+
+    '<div class="form-grid">'+field('Teto de cada execução, em segundos (60–7200)','health_run_seconds',h.max_run_seconds||'','','number')+field('Intervalo da ronda, em horas (0 desliga; 24–720)','health_drift_hours',h.drift_hours||0,'','number')+'</div>'+
+    '<p class="form-hint">Os tetos são obrigatórios ao habilitar; o diário deve cobrir pelo menos uma execução. A reserva cobra o teto inteiro, inclusive se houver interrupção. A instalação também limita o total. Prova independente em VM Windows ainda indisponível; a VM da demanda não é reutilizada.</p>';
+}
+function productHealthData(fd){return {enabled:fd.has('health_enabled'),environment_version:String(fd.get('health_version')||'').trim(),hermetic:fd.has('health_hermetic'),context_files:String(fd.get('health_context_files')||'').split('\n').map(x=>x.trim()).filter(Boolean),max_runs_per_day:Number(fd.get('health_max_runs')),max_seconds_per_day:Number(fd.get('health_max_seconds')),max_run_seconds:Number(fd.get('health_run_seconds')),drift_hours:Number(fd.get('health_drift_hours'))};}
 function productsView(){
   $('#content').innerHTML=head('Produtos','O contexto e as regras de trabalho de cada produto.',`<button class="btn primary" id="new-product">${icon('plus')}Cadastrar produto</button>`)+
-  (state.products.length?`<div class="cards">${state.products.map(p=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('box')}</span><div><h3>${esc(p.name)}</h3><span class="small muted">${p.enabled?'Ativo':'Inativo'} · ${esc(p.provider)} · <span class="mono">${esc(p.slug||'')}</span>${p.reference_only?' · Só referência':''}</span></div>${cardSupport(p)&&can('demands.create')?`<button class="btn small" data-import-cards="${p.id}">Importar cards</button>`:''}${bellHTML(p.id)}<button class="btn small" data-edit-product="${p.id}">Editar</button></div>${ownerGone(p)}${productProposals(p)}<p>${esc(p.description||'Nenhuma descrição adicionada.')}</p><div class="resource-data">${answerersFact(p)}${p.reference_only?'':deadlineFact(p)}<div><span>Branch de origem</span><strong class="mono">${esc(p.base_branch)}</strong></div><div><span>Destino do PR / MR</span><strong class="mono">${esc(p.target_branch)}</strong></div>${p.reference_only?'<div><span>Demandas</span><strong>Não recebe: serve de fonte de consulta</strong></div>':`<div><span>Demandas simultâneas</span><strong>${p.max_concurrent}</strong></div><div><span>Verificações obrigatórias</span><strong>${(p.checks||[]).length}</strong></div>`}<div><span>Fontes de consulta</span><strong>${p.sources?.length?esc(p.sources.map(s=>(state.products.find(x=>x.id===s.product_id)?.slug||'produto removido')+(s.use==='build'?` (compilação em ${s.path})`:s.mode==='on_demand'?' (quando pedida)':'')).join(', ')):'Nenhuma'}</strong></div><div><span>Avisos no Google Chat</span><strong>${p.notify_webhook_id?'Webhook do produto':'Webhook da instalação, se houver'}</strong></div>${p.reference_only?'':`<div><span>Tentativas por causa</span><strong>${p.attempts_per_cause||3}</strong></div>${routesFact(p)}`}</div></article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('box')}</div><h3>Qual produto vamos evoluir?</h3><p>Cadastre o repositório, as branches e os comandos que confirmam a qualidade de uma entrega.</p></div></section>`);
+  (state.products.length?`<div class="cards">${state.products.map(p=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('box')}</span><div><h3>${esc(p.name)}</h3><span class="small muted">${p.enabled?'Ativo':'Inativo'} · ${esc(p.provider)} · <span class="mono">${esc(p.slug||'')}</span>${p.reference_only?' · Só referência':''}</span></div>${cardSupport(p)&&can('demands.create')?`<button class="btn small" data-import-cards="${p.id}">Importar cards</button>`:''}${bellHTML(p.id)}${productHealthButton(p.id)}<button class="btn small" data-edit-product="${p.id}">Editar</button></div>${ownerGone(p)}${productProposals(p)}<p>${esc(p.description||'Nenhuma descrição adicionada.')}</p><div class="resource-data">${answerersFact(p)}${p.reference_only?'':deadlineFact(p)}<div><span>Branch de origem</span><strong class="mono">${esc(p.base_branch)}</strong></div><div><span>Destino do PR / MR</span><strong class="mono">${esc(p.target_branch)}</strong></div>${p.reference_only?'<div><span>Demandas</span><strong>Não recebe: serve de fonte de consulta</strong></div>':`<div><span>Demandas simultâneas</span><strong>${p.max_concurrent}</strong></div><div><span>Verificações obrigatórias</span><strong>${(p.checks||[]).length}</strong></div>`}<div><span>Fontes de consulta</span><strong>${p.sources?.length?esc(p.sources.map(s=>(state.products.find(x=>x.id===s.product_id)?.slug||'produto removido')+(s.use==='build'?` (compilação em ${s.path})`:s.mode==='on_demand'?' (quando pedida)':'')).join(', ')):'Nenhuma'}</strong></div><div><span>Avisos no Google Chat</span><strong>${p.notify_webhook_id?'Webhook do produto':'Webhook da instalação, se houver'}</strong></div>${p.reference_only?'':`<div><span>Tentativas por causa</span><strong>${p.attempts_per_cause||3}</strong></div>${routesFact(p)}`}</div></article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('box')}</div><h3>Qual produto vamos evoluir?</h3><p>Cadastre o repositório, as branches e os comandos que confirmam a qualidade de uma entrega.</p></div></section>`);
   $('#new-product').onclick=()=>productForm();bindNew();bindBells($('#content'));$$('[data-edit-product]').forEach(b=>b.onclick=()=>productForm(state.products.find(p=>p.id===b.dataset.editProduct)));
-  bindRegistry($('#content'),state.proposals?.proposals);
+  bindRegistry($('#content'),state.proposals?.proposals);bindProductHealth($('#content'));
 }
 function agentsView(){
   $('#content').innerHTML=head('Agentes','Contas independentes, escolhidas conforme a função e a disponibilidade.',`<button class="btn primary" id="new-agent">${icon('plus')}Cadastrar agente</button>`)+
@@ -1130,10 +1193,10 @@ function coordHealthHTML(h){
 const registryCount=v=>(v.recurring||[]).filter(i=>i.active).length+(v.proposals||[]).filter(p=>p.status==='pending'&&!(v.recurring||[]).some(i=>i.active&&i.proposal?.id===p.id)).length;
 // The evidence of a proposal: what the proposer wrote and, apart, the durations the controller recorded.
 const registryEvidence=p=>[p.evidence?`Quem propôs: ${p.evidence}`:'',p.recorded?`Registrado pelo controlador: ${p.recorded}`:p.kind==='check_time_limit'?'Registrado pelo controlador: nenhuma duração nos últimos 30 dias':''].filter(Boolean);
-const proposalButtons=p=>p.can_decide?`<span class="px-row coord-proposal__acts"><button type="button" class="px-btn px-btn--sm px-btn--primary" data-apply-proposal="${esc(p.id)}">Aplicar no cadastro</button><button type="button" class="px-btn px-btn--sm" data-dismiss-proposal="${esc(p.id)}">Descartar</button></span>`:'';
+const proposalButtons=p=>p.can_decide?`<span class="px-row coord-proposal__acts"><button type="button" class="px-btn px-btn--sm px-btn--primary" ${p.measurement?'data-measure-proposal':'data-apply-proposal'}="${esc(p.id)}"${p.measurement&&p.measurement_requirement?' disabled':''}>${p.measurement?'Autorizar medição':'Aplicar no cadastro'}</button><button type="button" class="px-btn px-btn--sm" data-dismiss-proposal="${esc(p.id)}">Descartar</button></span>${p.measurement_requirement?`<p class="px-muted">${esc(p.measurement_requirement)} <a href="#/products">Configurar produto</a></p>`:''}`:p.measurement_job_id?productHealthButton(p.product_id,p.measurement_job_id):'';
 function proposalCell(p){
   return `${esc(p.text)}<span class="px-table__sub">${esc(p.kind_label)} · ${esc(p.origin_label)}</span>${registryEvidence(p).map(t=>`<span class="px-table__sub">${esc(t)}</span>`).join('')}`+
-    (p.status==='applied'?`<span class="px-table__sub">Aplicada por ${esc(p.applied_by)} em ${esc(date(p.applied_at))}: ${esc(p.change)}</span>`:p.status==='dismissed'?`<span class="px-table__sub">Descartada por ${esc(p.dismissed_by)} em ${esc(date(p.dismissed_at))}: ${esc(p.reason)}</span>`:'');
+    (p.status==='applied'?`<span class="px-table__sub">${p.measurement?'Medição autorizada':'Aplicada'} por ${esc(p.applied_by)} em ${esc(date(p.applied_at))}: ${esc(p.change)}</span>`:p.status==='dismissed'?`<span class="px-table__sub">Descartada por ${esc(p.dismissed_by)} em ${esc(date(p.dismissed_at))}: ${esc(p.reason)}</span>`:'');
 }
 // The question asked to a person about a recurring cause (one per cause), and its answer.
 function recurringAskLine(q,demandLink){
@@ -1151,7 +1214,7 @@ function recurringHTML(v,table,demandLink){
       `<td>${esc(count(i.demands.length,'demanda','demandas'))} · ${esc(count(i.stops,'parada','paradas'))}<span class="px-table__sub">Última: ${esc(date(i.last_at))}</span>${i.demands.map(d=>`<span class="px-table__sub">${demandLink(d.id,d.title,d.ref)}</span>`).join('')}</td>`+
       `<td>${p?proposalCell(p)+proposalButtons(p):'<span class="px-muted">Nenhuma ainda</span>'}</td><td><span class="px-tag${i.active?' px-tag--strong':''}">${esc(i.status_label)}</span>${end}</td></tr>`;}).join('');
   const linked=new Set(items.filter(i=>i.proposal).map(i=>i.proposal.id)),alone=proposals.filter(p=>!linked.has(p.id));
-  const props=alone.length?`<h4 class="px-heading">Propostas de ajuste do cadastro</h4>`+pxText('Propostas do controlador (por regra, com as durações registradas) ou do coordenador. Nada muda no cadastro sem o clique de quem edita produtos, em qualquer nível de confiança.')+
+  const props=alone.length?`<h4 class="px-heading">Propostas de ajuste e medição</h4>`+pxText('Propostas do controlador (por regra, com as durações registradas) ou do coordenador. Medição autoriza uma execução limitada. Ajustes de cadastro exigem o clique de quem edita produtos, em qualquer nível de confiança.')+
     table(['Produto','Proposta','Estado','Decidir'],alone.map(p=>`<tr><th scope="row">${esc(p.product)}<span class="px-table__sub">${esc(date(p.updated_at))}</span>${p.demand_id?`<span class="px-table__sub"><a href="${esc(demandHref(p.demand_id))}">Demanda de origem</a></span>`:''}</th><td>${proposalCell(p)}</td><td><span class="px-tag">${esc(p.status_label)}</span></td><td class="nowrap">${proposalButtons(p)}</td></tr>`).join('')):'';
   const re=reevals.length?`<h4 class="px-heading">Reavaliações</h4>`+pxText('Quando uma autorização, o nível de confiança ou o cadastro muda, as paradas que esperam com uma análise de até 24 horas são decididas de novo, com as mesmas conferências de uma resposta nova e sem chamar o modelo.')+
     table(['Quando','Mudança','Paradas'],reevals.map(r=>`<tr><td class="nowrap">${esc(date(r.created_at))}<span class="px-table__sub">${esc(r.status_label)}</span></td><th scope="row">${esc(r.event)}<span class="px-table__sub">${esc(r.text)}</span>${r.error?`<span class="px-table__sub">${esc(r.error)}</span>`:''}</th><td>${r.results.length?r.results.map(x=>`<span class="px-table__sub">${demandLink(x.demand_id,x.title||'Demanda removida',x.ref)}: ${esc(x.text)}</span>`).join(''):'<span class="px-muted">Nenhuma parada a decidir de novo</span>'}</td></tr>`).join('')):'';
@@ -1160,15 +1223,29 @@ function recurringHTML(v,table,demandLink){
 // Apply or dismiss a proposal (products.manage) and dismiss a recurring cause (coordinator.manage).
 function bindRegistry(root,proposals){
   if(!root)return;
+  bindProductHealth(root);
   const find=id=>(proposals||[]).find(p=>p.id===id)||state.proposals?.proposals?.find(p=>p.id===id);
   $$('[data-apply-proposal]',root).forEach(b=>b.onclick=()=>applyProposal(find(b.dataset.applyProposal)));
+  $$('[data-measure-proposal]',root).forEach(b=>b.onclick=()=>measureProposal(find(b.dataset.measureProposal)));
   $$('[data-dismiss-proposal]',root).forEach(b=>b.onclick=()=>{const p=find(b.dataset.dismissProposal);if(!p)return;
     formDialog('Descartar a proposta',esc(p.product+': '+p.text),area('Por que descartar','reason','','Ex.: a suíte foi dividida; o limite atual basta.'),async fd=>{await send('/registry/proposals/'+encodeURIComponent(p.id)+'/dismiss',{reason:String(fd.get('reason')||'')});toast('Proposta descartada.');},'Descartar');});
   $$('[data-dismiss-recurring]',root).forEach(b=>b.onclick=()=>
     formDialog('Descartar a causa recorrente','O coordenador volta a analisar cada parada por ela como um caso à parte.',area('Por que não é um problema só','reason',''),async fd=>{await send('/registry/recurring/'+encodeURIComponent(b.dataset.dismissRecurring)+'/dismiss',{reason:String(fd.get('reason')||'')});toast('Causa recorrente descartada.');},'Descartar'));
 }
+function measureProposal(p){
+  if(!p||!p.can_decide||!p.measurement||p.measurement_requirement)return;
+  formDialog('Autorizar uma medição controlada',esc(p.product+': '+p.text),
+    '<p>As observações disponíveis foram interrompidas. Elas mostram um limite insuficiente naquele contexto, sem comprovar a duração completa ou a falha de todos os casos.</p>'+
+    `<p>Autoriza uma única execução no baseline, com o teto informado somente no snapshot dessa execução. Não altera o cadastro ou a demanda, não dispensa falhas e não aprova entregas. A repetição desta confirmação não cria outra execução.</p><p>Faixa autorizável: ${esc(p.measurement_min_seconds)} a ${esc(p.measurement_max_seconds)} segundos, sujeita ao orçamento disponível e aos recursos compartilhados.</p>`+
+    field('Teto desta medição, em segundos','measurement_seconds','','Informe explicitamente um teto','number'),async fd=>{
+      const seconds=Number(fd.get('measurement_seconds'));if(!Number.isInteger(seconds)||seconds<p.measurement_min_seconds||seconds>p.measurement_max_seconds)throw new Error('Informe um teto dentro da faixa autorizável.');
+      const r=await send('/registry/proposals/'+encodeURIComponent(p.id)+'/measure',{seconds});toast(r.message);
+    },'Autorizar medição');
+  const input=$('[name=measurement_seconds]',modal);input.required=true;input.min=p.measurement_min_seconds;input.max=p.measurement_max_seconds;
+}
 async function applyProposal(p){
   if(!p)return;
+  if(p.measurement){measureProposal(p);return;}
   const run=async owner=>{const r=await send('/registry/proposals/'+encodeURIComponent(p.id)+'/apply',owner?{owner}:{});toast(r.message);};
   if(p.needs_owner){
     let people;try{people=(await request('/people')).people.filter(x=>x.can_own);}catch(err){toast(err.message);return;}
@@ -1696,7 +1773,7 @@ function detailView(){
     },'Confirmar este escopo');
   }catch(err){toast(err.message);}};
   bindMore($('.detail-head'),act=>act==='owner'?ownerForm(d):demandAction(act,d,runs));
-  bindBells($('#content'));
+  bindBells($('#content'));bindProductHealth($('#content'));
   bindTabs();
   if(dec)bindPageDecision(d,dec);
   bindAsk(d);
@@ -1854,7 +1931,7 @@ function factsHTML(d,c){
   const x=d.external,url=x&&/^https?:\/\//.test(x.url||'')?x.url:'',col=boardPlace(c);
   const mono=(v,full)=>`<span class="px-mono"${full?` title="${esc(full)}"`:''}>${esc(v)}</span>`;
   const facts=[
-    ['Produto',esc(d.product.name)],
+    ['Produto',esc(d.product.name)+' '+productHealthButton(d.product_id)],
     ['Tipo',esc(demandKinds[d.kind]||'Não informado')+(d.kind==='improvement'?` · proposta visual ${d.visual_proposal?'pedida':'não pedida'}`:'')],
     d.kind==='test'?['Rodada',esc(d.iteration)]:['Ciclo',`${esc(d.iteration)} de ${esc(d.product.max_iterations)}`],
     d.execution_budget?.attempts&&['Execuções',esc(d.execution_budget.attempts)+' de '+esc(d.execution_budget.attempt_limit)],
@@ -3579,6 +3656,7 @@ function productForm(p={}){
     `<label class="checkbox-label"><input type="checkbox" name="gate_reuse_hermetic" ${p.gate_reuse?.hermetic?'checked':''}>Declaro que a rodada completa é determinística, com dependências e fixtures somente no Git ou na imagem, e autorizo executá-la sem rede</label>`+
     field('Versão pública do ambiente de verificação','gate_reuse_version',p.gate_reuse?.environment_version||'','Ex.: testes-v1 (nunca um segredo)')+
     '<div class="form-hint">Desligado por padrão. Somente Linux, com todos os comandos de compilação ou testes unitários, sem verificações condicionais, fontes externas de compilação, segredos de teste, dispensas ou recursos compartilhados. Dependências externas e relógio/dados mutáveis impedem declarar determinismo. A imagem é identificada e fixada pelo conteúdo real. Reutiliza a rodada inteira da mesma demanda e commit por até 7 dias, após conferir evidências; não reutiliza pareceres dos agentes nem arquivos de build. As limitações ou falta de prova fazem os comandos executar normalmente, com o motivo no resultado. A opção fica congelada na demanda; desligar ou mudar a versão no cadastro revoga novos reusos das antigas.</div>'+
+    productHealthFields(p)+
     '<div class="form-section"><h3>Ambiente de teste (segredos)</h3></div><div class="form-hint">Variáveis entregues às etapas e às verificações deste produto, como senhas de bancos e sistemas de teste. Os valores ficam no cofre e nunca são exibidos; os agentes recebem só os nomes e a descrição do arquivo <code>.praxis/ambiente-teste.env</code> do repositório. Valores com até 4 caracteres não são mascarados nos registros.</div>'+
     `<div id="env-rows">${(p.test_env||[]).map(n=>envRow(n)).join('')}</div><button type="button" id="add-env" class="btn small">${icon('plus')}Adicionar variável</button>`+
     triageFields(p)+
@@ -3593,7 +3671,7 @@ function productForm(p={}){
     '<div class="form-section"><h3>Independência e capacidade</h3></div>'+area('Padrões de arquivos que o testador pode alterar (um por linha)','test_patterns',(p.test_patterns||['tests/**','test/**','**/*_test.go','**/*.test.*','**/*.spec.*']).join('\n'))+
     '<div class="form-grid">'+field('Demandas simultâneas','max_concurrent',p.max_concurrent||2,'','number')+field('Limite de ciclos de correção','max_iterations',p.max_iterations||3,'','number')+'</div>'+
     field('Tempo limite por etapa (minutos)','stage_timeout_minutes',p.stage_timeout_minutes||45,'','number')+
-    '<label class="field"><span>Bases compartilhadas</span></label><div class="form-hint">Uma base de teste (banco, servidor, sistema) que não aguenta mais que um número de etapas ao mesmo tempo. Vale para a etapa inteira de desenvolvimento, testes e homologação, com as verificações; análise e pull request não contam. Uma etapa que encontra a base cheia espera na fila, sem conta sorteada, e começa sozinha quando outra etapa a liberar. Produtos que declaram o mesmo nome dividem a mesma capacidade; se as capacidades forem diferentes, vale a menor. Sem base cadastrada, nada muda.</div>'+
+    '<label class="field"><span>Bases compartilhadas</span></label><div class="form-hint">Uma base de teste (banco, servidor, sistema) que não aguenta mais que um número de etapas ao mesmo tempo. Vale para análise, desenvolvimento, testes e homologação, com suas verificações, e também para provas e saúde do produto. Uma etapa que encontra a base cheia espera na fila, sem conta sorteada, e começa sozinha quando outra etapa a liberar. Produtos que declaram o mesmo nome dividem a mesma capacidade; se as capacidades forem diferentes, vale a menor. Sem base cadastrada, nada muda.</div>'+
     `<div id="resources">${(p.shared_resources||[]).map(r=>resourceRow(r,p.id)).join('')}</div><button type="button" id="add-resource" class="btn small">${icon('plus')}Adicionar base</button>`+
     routingFields(p.stage_harness)+escalationFields(p)+`<label class="checkbox-label"><input type="checkbox" name="enabled" ${p.enabled!==false?'checked':''}>Produto ativo</label>`;
   formDialog(p.id?'Configurar produto':'Cadastrar produto','Defina uma vez o contexto que guiará todas as demandas.',body,async(fd,form)=>{
@@ -3603,6 +3681,7 @@ function productForm(p={}){
     data.wait_deadline_days=Number(data.wait_deadline_days)||0;data.wait_deadline=true;
     data.checks=$$('#checks .check-row',form).map(row=>({name:$('[name=check_name]',row).value,kind:$('[name=check_kind]',row).value,command:$('[name=check_command]',row).value,paths:$('[name=check_paths]',row).value.split(',').map(x=>x.trim()).filter(Boolean),timeout_seconds:Number($('[name=check_timeout]',row).value)}));
     data.gate_reuse=fd.has('gate_reuse_hermetic')?{hermetic:true,environment_version:String(fd.get('gate_reuse_version')||'').trim()}:null;delete data.gate_reuse_hermetic;delete data.gate_reuse_version;
+    data.health=productHealthData(fd);for(const k of Object.keys(data))if(k.startsWith('health_'))delete data[k];
     data.reference_only=fd.has('reference_only');
     // A reference-only product needs no checks: the empty suggested row is not sent.
     if(data.reference_only)data.checks=data.checks.filter(c=>c.command.trim());
@@ -4164,7 +4243,7 @@ function bindCaseEvidence(root){
 function runChecks(r,all){
   const cs=r.checks||[];if(!cs.length)return '';
   const how=c=>c.reused?'passou por reuso da rodada completa':c.skipped?'não se aplica':c.passed?'passou, executada nesta rodada':c.waived?'falhou, dispensada por decisão humana':c.failure?.reason==='timeout'?'tempo esgotado':c.failure?.reason==='infrastructure'?'ambiente indisponível':'falhou';
-  return `<div class="px run-checks">${r.gate_reuse?`<p class="px-muted">${esc(r.gate_reuse.reason)}</p>`:''}<ul class="ctl-checks">${cs.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${how(c)}${c.reused?` · origem ${esc(c.reused.run_id)}, commit ${esc(c.reused.candidate_sha)}, ${esc(c.reused.finished_at)} (${(c.reused.duration_ms/1000).toFixed(1)} s na origem)`:c.skipped?'':' · '+(c.duration_ms/1000).toFixed(1)+' s'}${all&&c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</span></li>`).join('')}</ul>`+
+  return `<div class="px run-checks">${r.gate_reuse?`<p class="px-muted">${esc(r.gate_reuse.reason)}</p>`:''}<ul class="ctl-checks">${cs.map(c=>`<li class="${c.passed?'ok':'failed'}">${icon(c.passed?'check':'alert')}<span>${esc(c.name)} · ${how(c)}${c.reused?` · origem ${esc(c.reused.run_id)}, commit ${esc(c.reused.candidate_sha)}, ${esc(c.reused.finished_at)} (${(c.reused.duration_ms/1000).toFixed(1)} s na origem)`:c.skipped?'':' · '+esc(caseDuration(c))}${all&&c.artifacts?.length?` · ${c.artifacts.length} arquivo(s) de evidência em Arquivos e evidências da execução`:''}</span></li>`).join('')}</ul>`+
     cs.map((c,i)=>`<div class="check-cases">${c.case_results?`<h4>${esc(c.name)} · resultados por caso</h4>${caseResultsHTML(c.case_results,r.id)}`:''}${all||!c.passed?pxMore(`Ver a saída de ${c.name}${c.passed?'':', que falhou'} (${lineSize(c.output)})`,(c.command?'$ '+c.command+'\n\n':'')+(c.output||''),'c'+i):''}</div>`).join('')+'</div>';
 }
 // One action of a demand, the same from its page and from outside it (the board, the list). On the
@@ -4578,7 +4657,7 @@ async function editAgentCredential(id){
   const a=state.agents.find(x=>x.id===id);if(a)agentForm(a);
 }
 function gateCard(g){
-  return `<article class="team-card gate"><div class="team-top"><span class="team-avatar gate">${icon('shield')}</span><div class="team-who"><strong>${esc(g.name)}</strong><span>${esc(kindNames[g.kind]||g.kind)} · ${esc(g.demand?.title||'')}</span></div><span class="team-state"><i class="live-dot"></i>há <span data-since="${esc(g.started_at)}"></span></span></div><pre class="gate-lines">${esc((g.lines||[]).join('\n')||'Aguardando a saída do comando…')}</pre>${screenButton(g.screen,`Verificação “${g.name}” · ${g.demand?.title||''}`)}</article>`;
+  return `<article class="team-card gate"><div class="team-top"><span class="team-avatar gate">${icon('shield')}</span><div class="team-who"><strong>${esc(g.name)}</strong><span>${esc(kindNames[g.kind]||g.kind)} · ${esc(g.context_kind==='health'?'Saúde do produto · '+g.product:g.context_kind==='proof'?'Prova · '+(g.demand?.title||g.product||''):g.demand?.title||'')}</span></div><span class="team-state"><i class="live-dot"></i>há <span data-since="${esc(g.started_at)}"></span></span></div><pre class="gate-lines">${esc((g.lines||[]).join('\n')||'Aguardando a saída do comando…')}</pre>${screenButton(g.screen,`Verificação “${g.name}” · ${g.demand?.title||''}`)}</article>`;
 }
 function liveGateFor(demandID){const g=live.team?.gates.find(x=>x.demand_id===demandID);return g?`<div class="detail-label">Verificação automática em andamento</div><div class="live-gate">${gateCard(g)}</div>`:'';}
 // Triage of the cards of the boards (decision 36): what the controller captured from the board of

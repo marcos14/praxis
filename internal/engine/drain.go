@@ -46,8 +46,9 @@ type DrainStatus struct {
 	Triages       int    `json:"triages"`
 	Coordinations int    `json:"coordinations"`
 	Proofs        int    `json:"proofs"`
+	Health        int    `json:"health"`
 	Chats         int    `json:"chats"`
-	Boards        int    `json:"boards"` // captures of the boards and writes in the cards
+	Boards        int    `json:"boards"`       // captures of the boards and writes in the cards
 	QuotaChecks   int    `json:"quota_checks"` // checks of the franchise of accounts (quota.go)
 }
 
@@ -106,6 +107,8 @@ func (e *Engine) drainStatus() DrainStatus {
 			s.Coordinations++
 		case a.proof:
 			s.Proofs++
+		case a.health:
+			s.Health++
 		case a.chat:
 			s.Chats++
 		case a.quota:
@@ -124,7 +127,7 @@ func (e *Engine) drainStatus() DrainStatus {
 	if e.writing {
 		s.Boards++
 	}
-	s.Running = s.Stages + s.Triages + s.Coordinations + s.Proofs + s.Chats + s.Boards + s.QuotaChecks
+	s.Running = s.Stages + s.Triages + s.Coordinations + s.Proofs + s.Health + s.Chats + s.Boards + s.QuotaChecks
 	if d := e.drain; d != nil {
 		s.Active, s.By, s.Exit, s.Done, s.Expired = true, d.by, d.exit, d.done && s.Running == 0, d.expired
 		s.Since, s.Deadline = d.since.UTC().Format(time.RFC3339), d.deadline.UTC().Format(time.RFC3339)

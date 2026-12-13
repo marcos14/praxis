@@ -174,6 +174,14 @@ func TestRegistryProposalByRuleAndItsApplication(t *testing.T) {
 			// The analyses recommend the limits with low confidence: nothing acts before the change.
 			s.run.answer = bySituation(core.CoordAction{Action: core.ActApplyLimits}, "low")
 			demands := []core.Demand{checkStop(t, s, 61), checkStop(t, s, 65)}
+			// One separately completed observation supports the proposed duration;
+			// the interrupted samples alone cannot estimate a new limit.
+			runs, _ := s.e.Store.Runs(demands[1].ID)
+			complete := true
+			runs[0].Checks[0].TimedOut = false
+			runs[0].Checks[0].Passed = true
+			runs[0].Checks[0].DurationComplete = &complete
+			_ = s.e.Store.Put("run", runs[0].ID, runs[0])
 			if list := s.e.RegistryProposals(s.d.ProductID); len(list) != 0 {
 				t.Fatalf("%+v", list)
 			}

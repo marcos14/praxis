@@ -8,12 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/marcos14/praxis/internal/core"
-	"github.com/marcos14/praxis/internal/gitops"
 	"github.com/marcos14/praxis/internal/runner"
-	"github.com/marcos14/praxis/internal/security"
-	"github.com/marcos14/praxis/internal/store"
 )
 
 // Proof of a preexisting problem (decision 41, phase 2; docs/COORDENADOR.md 9.5). Before a problem
@@ -47,7 +45,8 @@ func (e *Engine) RequestProof(id string, n int, by string) (core.Demand, error) 
 	if target == "" {
 		target = d.BaseSHA
 	}
-	doc := core.ProofDoc{ID: core.ID(), DemandID: d.ID, Status: core.ProofQueued, By: by, TargetSHA: target, StopEventID: e.currentStop(d.ID), RequestedAt: core.Now()}
+	frozen := d.Product
+	doc := core.ProofDoc{ID: core.ID(), DemandID: d.ID, ProductID: d.ProductID, Product: &frozen, Status: core.ProofQueued, By: by, TargetSHA: target, StopEventID: e.currentStop(d.ID), RequestedAt: core.Now()}
 	parts := []string{}
 	for i := range d.Preexisting.Items {
 		it := &d.Preexisting.Items[i]
@@ -58,8 +57,8 @@ func (e *Engine) RequestProof(id string, n int, by string) (core.Demand, error) 
 		switch {
 		case len(it.Checks) == 0:
 			p.Status, p.Reason = core.ProofUnavailable, "o problema não cita uma verificação obrigatória do produto, e só uma verificação pode ser repetida no commit de destino"
-		case d.Product.Windows():
-			p.Status, p.Reason = core.ProofUnavailable, "não é possível provar este tipo de verificação: as verificações em VM Windows ainda não são repetidas no commit de destino"
+		case core.BaselineCapability(d.Product) != "":
+			p.Status, p.Reason = core.ProofUnavailable, core.BaselineCapability(d.Product)
 		case d.Workspace == "" || target == "":
 			p.Status, p.Reason = core.ProofUnavailable, "a cópia de trabalho da demanda não tem o commit de destino"
 		default:
@@ -104,12 +103,20 @@ func firstWords(s string) string {
 // ones while there is a place: the limit of the installation and of the product, the VMs, and the
 // shared resources the testing stage of the product holds.
 func (e *Engine) proofTick(ctx context.Context) {
+	for id, a := range e.active {
+		if !a.proof {
+			continue
+		}
+		var doc core.ProofDoc
+		var d core.Demand
+		if e.Store.Get(core.ProofKind, id, &doc) != nil || e.Store.Get("demand", doc.DemandID, &d) != nil || !core.Stopped(d) || e.currentStop(d.ID) != doc.StopEventID {
+			a.cancel()
+		}
+	}
 	queued, err := e.Store.Proofs("", core.ProofQueued)
 	if err != nil || len(queued) == 0 {
 		return
 	}
-	products, _ := store.List[core.Product](e.Store, "product")
-	capacities := core.ResourceCapacities(products)
 	for _, doc := range queued {
 		var d core.Demand
 		if e.Store.Get("demand", doc.DemandID, &d) != nil || !core.Stopped(d) || e.currentStop(d.ID) != doc.StopEventID {
@@ -123,52 +130,53 @@ func (e *Engine) proofTick(ctx context.Context) {
 		if e.Store.Get("product", d.ProductID, &p) != nil {
 			continue
 		}
-		count := 0
-		for _, a := range e.active {
-			if a.product == d.ProductID {
-				count++
-			}
+		if doc.Product != nil {
+			d.Product = *doc.Product
 		}
-		if count >= p.MaxConcurrent {
+		limits, room := e.productRoom(d.Product, p, core.ProofStage)
+		if !room {
 			continue
 		}
-		uses := stageResources(p, core.Testing)
-		full := false
-		for _, key := range uses {
-			r, ok := capacities[key]
-			if !ok {
-				continue
-			}
-			inUse := 0
-			for _, a := range e.active {
-				if core.Contains(a.resources, key) {
-					inUse++
+		if why := e.HealthCapability(d.Product); why != "" {
+			e.endProof(doc, nil, why)
+			continue
+		}
+		charge := 120
+		for _, c := range d.Product.Checks {
+			charge += core.ProofAttempts * core.CurrentLimit(c)
+		}
+		charge = min(charge, 4*60*60)
+		runs, cost := e.HealthUsage("")
+		if runs >= healthMaxDailyRuns || cost+charge > healthMaxDailySeconds {
+			continue
+		}
+		if p.Health != nil {
+			policy := *p.Health
+			policy.Enabled = true
+			if core.ValidateHealth(&policy) == nil {
+				pr, pc := e.HealthUsage(p.ID)
+				if pr >= policy.MaxRunsPerDay || pc+charge > policy.MaxSecondsPerDay {
+					continue
 				}
 			}
-			full = full || inUse >= r.Capacity
 		}
-		if full {
-			continue
-		}
+		doc.ProductID, doc.ChargeSeconds = d.ProductID, charge
 		doc.Status, doc.StartedAt = core.ProofRunning, core.Now()
 		if err := e.Store.Put(core.ProofKind, doc.ID, doc); err != nil {
 			continue
 		}
 		e.markProof(d, doc, core.ProofRunning)
-		runCtx, cancel := context.WithCancel(ctx)
-		e.active[doc.ID] = active{product: d.ProductID, resources: uses, proof: true, cancel: cancel}
+		runCtx, cancel := context.WithTimeout(e.captureEnvironment(ctx, p), time.Duration(charge)*time.Second)
+		e.active[doc.ID] = active{product: d.ProductID, resources: resourceKeys(limits), resourceLimits: limits, proof: true, cancel: cancel}
 		e.wg.Add(1)
 		go func(doc core.ProofDoc, d core.Demand) {
 			defer e.wg.Done()
 			defer cancel()
+			started := time.Now()
 			runs, reason := e.runProof(runCtx, doc, d)
+			doc.ActualMS = time.Since(started).Milliseconds()
 			e.mu.Lock()
 			delete(e.active, doc.ID)
-			if ctx.Err() != nil {
-				// The controller is stopping: recoverProofs queues it again.
-				e.mu.Unlock()
-				return
-			}
 			act := e.endProof(doc, runs, reason)
 			e.mu.Unlock()
 			if act != "" {
@@ -209,109 +217,80 @@ type proofResult struct {
 // of its own. It returns what each gate did in each attempt, by problem (ProofRun), or why the proof
 // could not run.
 func (e *Engine) runProof(ctx context.Context, doc core.ProofDoc, d core.Demand) (map[int][]core.ProofRun, string) {
-	env, err := e.testEnv(&d)
-	if err != nil {
-		return nil, "o ambiente de teste do produto não está disponível"
+	if doc.Product != nil {
+		d.Product = *doc.Product
 	}
-	sources, err := e.sourceCopies(ctx, &d)
-	if err != nil {
-		return nil, "as fontes de compilação não puderam ser copiadas"
-	}
-	ctx = runner.WithBuildSources(runner.WithTestEnv(ctx, env), sources)
-	names := []string{}
+	observed, reason := e.runBaseline(ctx, d, doc.ID, doc.TargetSHA, core.ProofStage, core.ProofAttempts)
+	out := map[int][]core.ProofRun{}
+	candidates, _ := e.Store.Runs(d.ID)
 	for _, i := range doc.Items {
-		for _, c := range d.Preexisting.Items[i].Checks {
-			names = core.Add(names, c)
+		if d.Preexisting == nil || i >= len(d.Preexisting.Items) {
+			continue
 		}
-	}
-	checks := []core.Check{}
-	for _, c := range d.Product.Checks {
-		if core.Contains(names, c.Name) {
-			checks = append(checks, c)
-		}
-	}
-	gated := d
-	gated.Product.Checks = checks
-	results := map[proofKey]proofResult{}
-	observations := func() map[int][]core.ProofRun {
-		out := map[int][]core.ProofRun{}
-		for _, i := range doc.Items {
-			it := d.Preexisting.Items[i]
-			for attempt := 1; attempt <= core.ProofAttempts; attempt++ {
-				for _, name := range it.Checks {
-					if result, ok := results[proofKey{attempt, name}]; ok {
-						observation := proofRun(ctx, attempt, name, it, result)
-						observation.RunID = doc.ID
-						out[i] = append(out[i], observation)
+		item := d.Preexisting.Items[i]
+		for _, cr := range observed.Checks {
+			if !core.Contains(item.Checks, cr.Name) {
+				continue
+			}
+			var checkErr error
+			if cr.HitLimit() {
+				checkErr = runner.GateLimit(1)
+			} else if cr.DurationComplete == nil || !*cr.DurationComplete || cr.Failure != nil && cr.Failure.Reason == "infrastructure" {
+				checkErr = &runner.InfrastructureError{Err: errors.New("observação incompleta")}
+			}
+			pr := proofRun(ctx, cr.Attempt, cr.Name, item, proofResult{cr, checkErr})
+			pr.RunID = doc.ID
+			if checkErr == nil {
+				for _, candidate := range candidates {
+					if candidate.InputSHA != d.CandidateSHA {
+						continue
+					}
+					found := false
+					for _, cc := range candidate.Checks {
+						if cc.Name != cr.Name || cc.Skipped || cc.Reused != nil {
+							continue
+						}
+						pr.Result, pr.Detail = compareProofCases(item, cr, cc)
+						found = true
+						break
+					}
+					if found || candidate.Stage == core.Testing {
+						break
 					}
 				}
 			}
+			out[i] = append(out[i], pr)
 		}
-		return out
 	}
-	root := filepath.Join(e.Root, "runs", doc.ID)
-	// A recovered proof uses the same document, but never the previous attempt's
-	// files. Only terminal observations acquire a stable artifact set.
-	if err := os.RemoveAll(filepath.Join(root, "output")); err != nil {
-		return nil, "não foi possível preparar as evidências da prova"
+	return out, reason
+}
+
+func compareProofCases(item core.PreexistingItem, baseline, candidate core.CheckResult) (string, string) {
+	if len(item.Cases) == 0 {
+		return core.ProofNone, "declaração sem identificadores de casos observados"
 	}
-	if err := os.MkdirAll(filepath.Join(root, "output"), 0700); err != nil {
-		return nil, "não foi possível preparar as evidências da prova"
-	}
-	// Run ownership is the proof document (as for coordinator/chat documents),
-	// not a testing round of the demand. Generic Store.Runs(d.ID) consumers must
-	// never treat these baseline observations as candidate approval.
-	observed := core.Run{ID: doc.ID, DemandID: doc.ID, Stage: core.ProofStage, InputSHA: doc.TargetSHA, Status: core.ProofRunning, StartedAt: core.Now()}
-	if err := e.Store.Put("run", observed.ID, observed); err != nil {
-		return nil, "não foi possível registrar as evidências da prova"
-	}
-	completed := false
-	defer func() {
-		observed.FinishedAt, observed.Status = core.Now(), "failed"
-		if completed {
-			observed.Status = core.ProofDone
+	result, detail := "", ""
+	for _, id := range item.Cases {
+		r, why := core.CompareCaseFailure(id, baseline.CaseResults, candidate.CaseResults, baseline.Environment, candidate.Environment)
+		if r == core.ProofNone || r == core.ProofOther {
+			return r, why
 		}
-		e.Store.Put("run", observed.ID, observed)
-		os.RemoveAll(filepath.Join(root, "gates"))
-	}()
-	caseSources := caseSourceDigest(ctx, d.Workspace, doc.TargetSHA)
-	logFile, err := os.OpenFile(filepath.Join(root, "run.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
-	if err != nil {
-		return nil, "não foi possível registrar a saída da prova"
-	}
-	defer logFile.Close()
-	for attempt := 1; attempt <= core.ProofAttempts; attempt++ {
-		dir := filepath.Join(root, "gates")
-		if _, err := gitops.Snapshot(ctx, d.Workspace, doc.TargetSHA, doc.TargetSHA, dir, nil); err != nil {
-			slog.Warn("prova sem o commit de destino", "demanda", d.ID, "erro", security.Redact(err.Error()))
-			return observations(), "o commit de destino não pôde ser copiado"
+		if result != "" && result != r {
+			return core.ProofNone, "resultados mistos: parte das falhas reproduziu e parte não; consulte cada caso"
 		}
-		for index, c := range checks {
-			if ctx.Err() != nil {
-				return observations(), "o controlador parou durante a prova"
-			}
-			cr, err := e.Runner.Check(ctx, gated, dir, c, nil)
-			cr.TimedOut = gateTimedOut(ctx, err)
-			collectErr := keepEvidence(&cr, dir, filepath.Join(root, "output"), (attempt-1)*len(checks)+index+1)
-			caseErr := runner.NormalizeCases(&cr, d.ProductID, filepath.Join(root, "output"), env.Values(), err != nil && !waivable(ctx, err), caseSources)
-			maskErr := redactGate(&cr, filepath.Join(root, "output"), env)
-			err = caseCheckError(err, caseErr, collectErr, maskErr)
-			if err != nil {
-				cr.Passed = false
-			}
-			if collectErr != nil || maskErr != nil {
-				cr.Passed = false
-				cr.CaseResults.State, cr.CaseResults.Comparable, cr.CaseResults.Reason = "indeterminate", false, "coleta ou mascaramento de evidências incompleto"
-				cr.CaseResults.ReportState = "invalid"
-			}
-			observed.Checks = append(observed.Checks, cr)
-			fmt.Fprintf(logFile, "Tentativa %d — %s\n%s\n", attempt, c.Name, cr.Output)
-			results[proofKey{attempt, c.Name}] = proofResult{cr, err}
-		}
-		os.RemoveAll(dir)
+		result, detail = r, why
 	}
-	completed = true
-	return observations(), ""
+	return result, detail
+}
+
+func baselinePrefix(checks []core.Check, names []string) []core.Check {
+	last := -1
+	for i, c := range checks {
+		if core.Contains(names, c.Name) {
+			last = i
+		}
+	}
+	return append([]core.Check(nil), checks[:last+1]...)
 }
 
 // A proof retains the observed cases, but text, a timeout and a legacy name do
@@ -319,8 +298,13 @@ func (e *Engine) runProof(ctx context.Context, doc core.ProofDoc, d core.Demand)
 func proofRun(ctx context.Context, attempt int, name string, it core.PreexistingItem, r proofResult) core.ProofRun {
 	evidence, cut := caseEvidenceSummary(r.cr)
 	run := core.ProofRun{Attempt: attempt, Check: name, Seconds: int(r.cr.DurationMS / 1000), DurationMS: r.cr.DurationMS, DurationComplete: r.err == nil || waivable(ctx, r.err), TimedOut: gateTimedOut(ctx, r.err), CaseResults: r.cr.CaseResults.Summary(), Evidence: evidence, EvidenceTruncated: cut}
+	run.TimedOut = run.TimedOut || errors.Is(r.err, context.DeadlineExceeded) || r.cr.Failure != nil && r.cr.Failure.Reason == "timeout"
+	if r.cr.DurationComplete != nil {
+		run.DurationComplete = run.DurationComplete && *r.cr.DurationComplete
+	}
+	run.DurationComplete = run.DurationComplete && !run.TimedOut
 	switch {
-	case gateTimedOut(ctx, r.err):
+	case run.TimedOut:
 		run.Result, run.Detail = core.ProofNone, "limite de tempo esgotado: medição incompleta, sem reprovação atribuída a todos os casos"
 	case !waivable(ctx, r.err) && r.err != nil:
 		run.Result, run.Detail = core.ProofNone, "não terminou (tempo ou infraestrutura)"
@@ -371,7 +355,7 @@ func (e *Engine) endProof(doc core.ProofDoc, runs map[int][]core.ProofRun, reaso
 		return ""
 	}
 	e.Store.Event(d.ID, "proof", "Prova no commit de destino. "+strings.Join(parts, " "))
-	if reason == "" && core.Stopped(d) && e.currentStop(d.ID) == doc.StopEventID && LoadSettings(e.Store, core.DefaultSettings).Shadow() {
+	if (reason == "" || len(runs) > 0) && core.Stopped(d) && e.currentStop(d.ID) == doc.StopEventID && LoadSettings(e.Store, core.DefaultSettings).Shadow() {
 		kind := d.Status
 		if list, err := e.Store.Coordinations(d.ID); err == nil {
 			for _, c := range list {
@@ -444,9 +428,32 @@ func (e *Engine) recoverProofs() error {
 		return err
 	}
 	for _, doc := range list {
-		doc.Status, doc.StartedAt = core.ProofQueued, ""
-		if err = e.Store.Put(core.ProofKind, doc.ID, doc); err != nil {
-			return err
+		partial := map[int][]core.ProofRun{}
+		var r core.Run
+		var d core.Demand
+		if e.Store.Get("run", doc.ID, &r) == nil && e.Store.Get("demand", doc.DemandID, &d) == nil && d.Preexisting != nil {
+			for _, i := range doc.Items {
+				if i >= len(d.Preexisting.Items) {
+					continue
+				}
+				for _, c := range r.Checks {
+					if core.Contains(d.Preexisting.Items[i].Checks, c.Name) {
+						var interrupted error
+						if c.DurationComplete == nil || !*c.DurationComplete {
+							interrupted = &runner.InfrastructureError{Err: errors.New("reinício durante a prova")}
+						}
+						pr := proofRun(context.Background(), c.Attempt, c.Name, d.Preexisting.Items[i], proofResult{c, interrupted})
+						pr.RunID = doc.ID
+						partial[i] = append(partial[i], pr)
+					}
+				}
+			}
+			r.Status, r.FinishedAt, r.Times.Interrupted = "interrupted", core.Now(), true
+			_ = e.Store.Put("run", r.ID, r)
+		}
+		e.endProof(doc, partial, "controlador reiniciado durante a prova; observações e orçamento preservados, sem repetição automática")
+		for _, dir := range []string{"gates", "baseline-source"} {
+			_ = os.RemoveAll(filepath.Join(e.Root, "runs", doc.ID, dir))
 		}
 	}
 	return nil

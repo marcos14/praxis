@@ -69,8 +69,13 @@ type proposalView struct {
 	Reason      string `json:"reason,omitempty"`
 	// CanDecide: the person may apply or dismiss it (products.manage, and it waits); NeedsOwner: applying
 	// it asks who will be the responsible person.
-	CanDecide  bool `json:"can_decide"`
-	NeedsOwner bool `json:"needs_owner,omitempty"`
+	CanDecide              bool   `json:"can_decide"`
+	NeedsOwner             bool   `json:"needs_owner,omitempty"`
+	Measurement            bool   `json:"measurement,omitempty"`
+	MeasurementMinSeconds  int    `json:"measurement_min_seconds,omitempty"`
+	MeasurementMaxSeconds  int    `json:"measurement_max_seconds,omitempty"`
+	MeasurementRequirement string `json:"measurement_requirement,omitempty"`
+	MeasurementJobID       string `json:"measurement_job_id,omitempty"`
 }
 
 type reevalResultView struct {
@@ -104,11 +109,56 @@ var reevalStatusNames = map[string]string{core.ReevalQueued: "Na fila", core.Ree
 const reevalViewMax = 20
 
 func (s *Server) proposalView(p core.RegistryProposal, names map[string]string, canDecide bool) proposalView {
-	return proposalView{ID: p.ID, ProductID: p.ProductID, Product: names[p.ProductID], Kind: p.Kind, KindLabel: core.ProposalKindNames[p.Kind], Text: core.Capitalize(core.ProposalText(p)),
+	v := proposalView{ID: p.ID, ProductID: p.ProductID, Product: names[p.ProductID], Kind: p.Kind, KindLabel: core.ProposalKindNames[p.Kind], Text: core.Capitalize(core.ProposalText(p)),
 		Evidence: p.Evidence, Cited: p.Cited, Recorded: core.RecordedText(p.Recorded), RecordedN: len(p.Recorded), Origin: p.Origin, OriginLabel: originNames[p.Origin],
 		DemandID: p.DemandID, RecurringID: p.RecurringID, Status: p.Status, StatusLabel: proposalStatusNames[p.Status], CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 		AppliedBy: p.AppliedBy, AppliedAt: p.AppliedAt, Change: p.Change, DismissedBy: p.DismissedBy, DismissedAt: p.DismissedAt, Reason: p.Reason,
 		CanDecide: canDecide && p.Status == core.ProposalPending, NeedsOwner: p.Kind == core.ProposeOwner}
+	if p.Kind == core.ProposeCheckMeasurement {
+		v.Measurement = true
+		v.MeasurementMinSeconds, v.MeasurementMaxSeconds = p.Current+1, core.MaxCheckTimeout
+		v.MeasurementJobID = p.MeasurementJobID
+		var product core.Product
+		if s.Store.Get("product", p.ProductID, &product) != nil {
+			v.MeasurementRequirement = "Produto não encontrado."
+		} else if product.Health == nil {
+			v.MeasurementRequirement = "Configure a versão do ambiente e os orçamentos de Saúde do produto; não é preciso habilitar baselines automáticos."
+		} else {
+			h := *product.Health
+			h.Enabled = true
+			v.MeasurementMaxSeconds = min(core.MaxCheckTimeout, h.MaxRunSeconds)
+			if err := core.ValidateHealth(&h); err != nil {
+				v.MeasurementRequirement = err.Error()
+			} else if why := s.Engine.HealthCapability(product); why != "" {
+				v.MeasurementRequirement = why
+			} else if v.MeasurementMinSeconds > v.MeasurementMaxSeconds {
+				v.MeasurementRequirement = "O orçamento por execução precisa ser maior que o limite observado. Configure Saúde do produto."
+			}
+		}
+		if p.Status == core.ProposalApplied {
+			v.StatusLabel = "Medição autorizada"
+		}
+	}
+	return v
+}
+
+// A human authorizes one bounded observation. This never edits a product limit.
+func (s *Server) measureProposal(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Seconds int `json:"seconds"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	job, err := s.Engine.AuthorizeMeasurement(r.PathValue("id"), in.Seconds, who(r).Name, ownerOf(r))
+	switch {
+	case errors.Is(err, engine.ErrNoProposalDoc):
+		problem(w, 404, err)
+	case err != nil:
+		problem(w, 400, err)
+	default:
+		respond(w, 200, map[string]any{"job_id": job.ID, "product_id": job.ProductID, "message": "Medição autorizada para uma execução. Os limites do cadastro e da demanda permanecem iguais."})
+	}
 }
 
 // proposalViews are the proposals of a product (empty: every product): the pending ones and the ones

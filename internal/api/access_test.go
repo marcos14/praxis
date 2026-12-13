@@ -299,6 +299,7 @@ var accessProbes = []accessProbe{
 	// The proposals of a change of the registration (registry.go): only who edits products applies or
 	// dismisses one; a recurring cause is dismissed by who manages the coordinator.
 	{core.PermProducts, "POST", "/registry/proposals/nao-existe/apply", "{}"},
+	{core.PermProducts, "POST", "/registry/proposals/nao-existe/measure", `{"seconds":600}`},
 	{core.PermProducts, "POST", "/registry/proposals/nao-existe/dismiss", `{"reason":"não é o cadastro"}`},
 	{core.PermCoordinator, "POST", "/registry/recurring/nao-existe/dismiss", `{"reason":"não é um problema só"}`},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/pause", ""},
@@ -319,10 +320,13 @@ var accessProbes = []accessProbe{
 }
 
 // Reading is open to anyone authenticated.
-var readRoutes = []string{"/me", "/demands", "/board", "/team", "/limits", "/system", "/products", "/settings", "/intakes"}
+var readRoutes = []string{"/me", "/demands", "/board", "/team", "/limits", "/system", "/products", "/settings", "/intakes", "/products/health-access-product/health"}
 
 func TestEachPermissionOpensOnlyItsRoutes(t *testing.T) {
 	ts, s := apiFixture(t)
+	if err := s.Put("product", "health-access-product", core.Product{ID: "health-access-product", Name: "Saúde", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
 	for _, p := range core.Permissions {
 		key := addKey(t, s, "k-"+p.ID, addRole(t, s, "r-"+p.ID, p.ID))
 		for _, probe := range accessProbes {

@@ -59,13 +59,38 @@ func (v *Vault) Put(id, value string) (string, error) {
 	if id == "" {
 		id = core.ID()
 	}
-	nonce := make([]byte, v.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
+	sealed, err := v.seal(id, value)
+	if err != nil {
 		return "", err
 	}
-	sealed := v.aead.Seal(nonce, nonce, []byte(value), []byte(id))
-	_, err := v.s.DB.Exec("INSERT INTO secrets(id,cipher) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET cipher=excluded.cipher", id, sealed)
+	_, err = v.s.DB.Exec("INSERT INTO secrets(id,cipher) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET cipher=excluded.cipher", id, sealed)
 	return id, err
+}
+
+func (v *Vault) seal(id, value string) ([]byte, error) {
+	nonce := make([]byte, v.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return v.aead.Seal(nonce, nonce, []byte(value), []byte(id)), nil
+}
+
+// PutDocumentSecrets publishes a registration and its secret changes together.
+// The caller assigns references before building doc; a failed commit leaves both
+// the old registration and old secret values intact. Plaintext stays in memory.
+func (v *Vault) PutDocumentSecrets(kind, id string, doc any, values map[string]string) error {
+	sealed := make(map[string][]byte, len(values))
+	for key, value := range values {
+		if key == "" {
+			return errors.New("referência de segredo ausente")
+		}
+		b, err := v.seal(key, value)
+		if err != nil {
+			return err
+		}
+		sealed[key] = b
+	}
+	return v.s.PutWithSecrets(kind, id, doc, sealed)
 }
 func (v *Vault) Get(id string) (string, error) {
 	if id == "" {
@@ -82,6 +107,7 @@ func (v *Vault) Get(id string) (string, error) {
 	b, err := v.aead.Open(nil, sealed[:n], sealed[n:], []byte(id))
 	return string(b), err
 }
+
 // Delete removes a secret; an empty or unknown ID is not an error.
 func (v *Vault) Delete(id string) error {
 	_, err := v.s.DB.Exec("DELETE FROM secrets WHERE id=?", id)
