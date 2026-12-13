@@ -24,6 +24,13 @@ const (
 	CoordSuperseded = "superseded" // a new stop (or its end) came first
 )
 
+// CoordNoAccount is in the error of a coordination that failed without a run because no account with
+// the role coordination became free before the deadline of the queue. Only the versions before the
+// durable queue (decision 55) wrote it: a queued coordination now waits for an account as long as
+// its stop lasts. Such a failure is no analysis of the stop: the reconciler (engine/health.go) opens
+// another (store.StopsWithoutCoordination).
+const CoordNoAccount = "nenhuma conta com o papel de coordenação ficou livre"
+
 // CoordAction is an action of the catalog as the coordinator recommends it and as Execute runs it.
 type CoordAction struct {
 	Action   string   `json:"action"`

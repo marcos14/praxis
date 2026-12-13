@@ -169,6 +169,43 @@ func TestReconcilerDoesNotLoopNorRunDuringADrain(t *testing.T) {
 	}
 }
 
+// A stop whose coordination failed without a run because no account with the role became free (the
+// queue before decision 55 gave up by time) had no analysis: the reconciler opens another for the
+// same stop, once, and the health counts the stop as one without analysis until then.
+func TestReconcilerReopensTheAnalysisThatFailedForLackOfAccount(t *testing.T) {
+	s := coordFixture(t)
+	tick(s.e)
+	o := otherDemand(s)
+	setMode(t, s.e, core.CoordinatorOff)
+	stop(t, s.e, o, "limite de tempo da etapa esgotado (5 min)")
+	setMode(t, s.e, core.CoordinatorShadow)
+	old := core.CoordinationDoc{ID: core.ID(), DemandID: o.ID, StopEventID: s.e.currentStop(o.ID), StopKind: "error", Situation: core.Classify(*o, "", nil), Status: core.CoordFailed,
+		Error: "não começou dentro do prazo de 10 min (" + core.CoordNoAccount + ")", CreatedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano), FinishedAt: core.Now()}
+	if err := s.e.Store.Put(core.CoordinationKind, old.ID, old); err != nil {
+		t.Fatal(err)
+	}
+	if h := s.e.CoordinatorHealth(); h.Unopened != 1 || h.Waiting != 1 {
+		t.Fatalf("%+v", h)
+	}
+	reconcile(s.e)
+	list := coordinations(t, s.e, o.ID)
+	if len(list) != 2 || list[0].ID == old.ID || list[0].StopEventID != old.StopEventID || list[1].Status != core.CoordFailed {
+		t.Fatalf("%+v", list)
+	}
+	tick(s.e)
+	if c, ok := s.e.CurrentCoordination(load(t, s.e, o.ID)); !ok || c.ID == old.ID || c.Status != core.CoordDone || s.run.calls() != 2 {
+		t.Fatalf("%+v %v %d", c, ok, s.run.calls())
+	}
+	if got := systemEvents(t, s.e, "coordinator_reconciled"); len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	// The stop has its analysis now: the old failure does not bring another.
+	reconcile(s.e)
+	if list := coordinations(t, s.e, o.ID); len(list) != 2 || s.e.CoordinatorHealth().Unopened != 0 {
+		t.Fatalf("reopened twice: %+v", list)
+	}
+}
+
 // proveAll asks the proof of every pending problem of the demand of s and runs it to the end.
 func proveAll(t *testing.T, s coordSetup) core.Demand {
 	t.Helper()

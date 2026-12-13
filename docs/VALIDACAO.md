@@ -1385,6 +1385,17 @@ Não validado: uma conta real que recuperou a franquia (o caminho "aceita" só r
 falso, porque exigiria uma chamada paga); a mensagem real de limite de uso lida de uma
 validação; Codex; a validação com o controlador em container (modo Docker).
 
+## Reabertura da análise que falhou por falta de conta (2026-12-13, decisão 58)
+
+| Verificação | Resultado |
+|---|---|
+| `go vet` e `go test` de `core`, `store` e `engine` em Linux (container `golang:1.26-bookworm`) | ok |
+| Consulta das paradas sem análise: a falha sem execução por falta de conta não segura a parada; a falha depois das tentativas, a do teto da demanda e a que tem outra coordenação da mesma parada seguram | ok, por teste do store |
+| Reconciliador: abre outra coordenação para a mesma parada, a análise roda, a saúde conta a parada como sem análise até a abertura, e a rodada seguinte não abre uma terceira | ok, por teste do motor com harness falso |
+
+Não validado: as paradas reais de 12/12 em produção (a versão não foi implantada nesta
+conferência); o modelo real respondendo às coordenações reabertas.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

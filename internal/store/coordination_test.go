@@ -159,4 +159,26 @@ func TestStopsWithoutCoordination(t *testing.T) {
 	if list, _ = s.StopsWithoutCoordination(core.StoppedStatuses, core.StopKinds, held, time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)); len(list) != 0 {
 		t.Fatalf("too old: %+v", list)
 	}
+	// A failure holds the stop, except the one without a run for the lack of an account: nobody looked
+	// at that stop. With another coordination of the same stop, that one holds it.
+	noAccount := "não começou dentro do prazo de 10 min (" + core.CoordNoAccount + ")"
+	failed := func(id, demand, run, reason string) int64 {
+		s.Put("demand", demand, core.Demand{ID: demand, Status: "failed"})
+		ev, _ := s.EventID(demand, "error", "parou")
+		s.Put(core.CoordinationKind, id, core.CoordinationDoc{ID: id, DemandID: demand, StopEventID: ev, Status: core.CoordFailed, RunID: run, Error: reason})
+		return ev
+	}
+	failed("f1", "sem conta", "", noAccount)
+	failed("f2", "tentativas", "run-1", "o harness caiu (3 tentativas)")
+	failed("f3", "teto", "", "a demanda já teve 10 análises do coordenador hoje, o teto da instalação")
+	failed("f4", "rodou", "run-2", noAccount)
+	again := failed("f5", "reaberta", "", noAccount)
+	s.Put(core.CoordinationKind, "f6", core.CoordinationDoc{ID: "f6", DemandID: "reaberta", StopEventID: again, Status: core.CoordQueued})
+	list, err = s.StopsWithoutCoordination(core.StoppedStatuses, core.StopKinds, held, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 3 || list[2].DemandID != "sem conta" {
+		t.Fatalf("%+v", list)
+	}
 }

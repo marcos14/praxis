@@ -873,7 +873,9 @@ limite de uso, por exemplo); nunca desiste por falta de conta. Análise que falh
 24 horas que deveriam ter uma análise e não têm (paradas com o coordenador desligado, ou recusadas
 pelo teto da hora) e abre a análise delas, com os mesmos tetos. Parada que já passou do teto do dia
 da demanda, ou cuja análise falhou nas 3 tentativas, não é reaberta: o botão "Analisar as N
-paradas" continua servindo para ela.
+paradas" continua servindo para ela. A análise que uma versão anterior encerrou sem rodar, por
+"nenhuma conta com o papel de coordenação ficou livre", não conta: a parada é reaberta como as
+outras.
 
 **Prova confirmada, sem modelo.** Quando a prova no commit de destino confirma todos os problemas
 preexistentes pendentes, a parada é respondida por regra, sem modelo e sem conta: "Respondida por

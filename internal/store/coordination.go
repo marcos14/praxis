@@ -144,7 +144,9 @@ type UnanalysedStop struct {
 
 // StopsWithoutCoordination are, in one query, the demands in one of the statuses stopped whose latest
 // event of the kinds stops, recorded at or after since, has no coordination in one of held, the
-// oldest stop first (engine/reconcile.go). The current stop of a demand is its latest stop event.
+// oldest stop first (engine/health.go). The current stop of a demand is its latest stop event. A
+// coordination that failed without a run for the lack of an account (core.CoordNoAccount) is not one
+// of held, whatever held says: nobody looked at the stop.
 func (s *Store) StopsWithoutCoordination(stopped, stops, held []string, since string) ([]UnanalysedStop, error) {
 	marks := func(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
 	args := []any{}
@@ -159,9 +161,11 @@ func (s *Store) StopsWithoutCoordination(stopped, stops, held []string, since st
 	for _, st := range held {
 		args = append(args, st)
 	}
+	args = append(args, core.CoordFailed, core.CoordNoAccount)
 	q := "SELECT d.id, e.id, e.kind, e.created FROM documents d JOIN events e ON e.id=(SELECT MAX(id) FROM events WHERE demand_id=d.id AND kind IN (" + marks(len(stops)) + "))" +
 		" WHERE d.kind=? AND json_extract(d.body,'$.status') IN (" + marks(len(stopped)) + ") AND e.created>=?" +
-		" AND NOT EXISTS (SELECT 1 FROM documents c WHERE c.kind=? AND json_extract(c.body,'$.demand_id')=d.id AND json_extract(c.body,'$.stop_event_id')=e.id AND json_extract(c.body,'$.status') IN (" + marks(len(held)) + "))" +
+		" AND NOT EXISTS (SELECT 1 FROM documents c WHERE c.kind=? AND json_extract(c.body,'$.demand_id')=d.id AND json_extract(c.body,'$.stop_event_id')=e.id AND json_extract(c.body,'$.status') IN (" + marks(len(held)) + ")" +
+		" AND NOT (json_extract(c.body,'$.status')=? AND COALESCE(json_extract(c.body,'$.run_id'),'')='' AND instr(COALESCE(json_extract(c.body,'$.error'),''),?)>0))" +
 		" ORDER BY e.id"
 	rows, err := s.DB.Query(q, args...)
 	if err != nil {

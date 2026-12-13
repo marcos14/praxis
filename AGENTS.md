@@ -2147,3 +2147,23 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Validado (docs/VALIDACAO.md): testes do motor, do runner e da API, e o clique numa instância
     de teste, até o provedor recusar uma credencial falsa. Não validado: uma conta real que
     recuperou a franquia, Codex e o controlador em container.
+58. 2026-12-13: o reconciliador reabre a análise que falhou por falta de conta, pedido pelo dono
+    depois da conferência da produção com a decisão 55 implantada. As 15 coordenações de 12/12
+    que terminaram em "não começou dentro do prazo de 10 min (nenhuma conta com o papel de
+    coordenação ficou livre)" contavam como análise da parada: o reconciliador não as reabria,
+    e as paradas ficavam só com o botão, mesmo com o modelo já respondendo sem conta.
+    - Uma coordenação `failed` sem execução (sem run_id) cujo motivo traz core.CoordNoAccount não
+      conta como análise da parada em store.StopsWithoutCoordination. O reconciliador abre outra
+      coordenação para a mesma parada, pelo caminho de sempre (modo, tetos, janela de 24 h), e a
+      saúde conta a parada como sem análise até lá. A coordenação antiga fica no histórico.
+    - Só as versões anteriores à fila durável gravavam esse motivo: desde a decisão 55 uma
+      coordenação na fila espera a conta e não falha por isso. A regra existe para o que ficou
+      gravado antes.
+    - Não muda: falha depois das 3 tentativas e falha pelo teto do dia da demanda continuam sem
+      reabertura, com o botão "Analisar as N paradas". A coordenação reaberta que falhar nas
+      tentativas também não volta.
+    - Decidido pelo agente: reconhecer a falha pelo texto do motivo, porque o documento antigo
+      não tem outro campo que a distinga da falha pelo teto da demanda (as duas não têm
+      execução); manter a janela de 24 h do reconciliador, contada da parada, então as paradas
+      de 12/12 só são reabertas se a versão for implantada antes de completarem 24 h.
+    Validado: teste da consulta (store) e do motor com harness falso. Não validado: produção.

@@ -825,9 +825,12 @@ coordenador tinha parado. O que mudou (`internal/engine/coordinator.go`, `intern
   Teto da hora: tenta de novo numa rodada seguinte. Teto da demanda: grava para a parada uma
   coordenação `failed` sem execução ("a demanda já teve 10 análises do coordenador hoje, o teto da
   instalação"), que não conta nos tetos e não é reaberta; uma pessoa ainda pode pedir a análise
-  pelo botão. Parada que terminou `failed` depois das tentativas também não é reaberta. Sem nada a
-  abrir, custa uma consulta; só grava evento (`coordinator_reconciled`, da instalação) quando abre
-  alguma. Paradas mais antigas que 24 h ficam para o botão.
+  pelo botão. Parada que terminou `failed` depois das tentativas também não é reaberta. Uma falha
+  não conta como análise e é reaberta: a coordenação `failed` sem execução por "nenhuma conta com
+  o papel de coordenação ficou livre" (`core.CoordNoAccount`), que só as versões anteriores à fila
+  durável gravavam (decisão 58). Sem nada a abrir, custa uma consulta; só grava evento
+  (`coordinator_reconciled`, da instalação) quando abre alguma. Paradas mais antigas que 24 h ficam
+  para o botão.
 - **Saúde** (`GET /coordinator`, campo `health`; topo da tela Coordenador): quem responde ("Contas
   de agente"; o campo `provider` fica para o provedor de modelo de uma fase seguinte), quando
   terminou a última análise (e a última resposta por regra), quantas estão na fila, em análise,

@@ -19,7 +19,9 @@ import (
 //     the stops the coordinator is called for whose current stop has no coordination queued,
 //     running, answered or failed, and opens one through openCoordination, so every rule and
 //     ceiling still applies. A stop refused by the ceiling of the demand is marked failed and is not
-//     looked at again; one refused by the ceiling of the hour is, in a later round;
+//     looked at again; one refused by the ceiling of the hour is, in a later round. One failure is
+//     no analysis and is opened again: the coordination that never ran because no account with the
+//     role became free (core.CoordNoAccount, written before the durable queue);
 //   - the health (CoordinatorHealth): who answers, how many stops wait and since when, and why,
 //     with the state of each account with the role coordination, for the page Coordenador;
 //   - the alert (alertTick): when a stop waits for analysis longer than coordAlertAfter, one notice
@@ -66,7 +68,8 @@ type alertState struct {
 
 // held are the statuses of a coordination that count as an analysis for the stop: one to wait for,
 // one done, or one that ended failed (by its tries or by the ceiling of the demand), which a person
-// may still ask again.
+// may still ask again. The one that failed without a run for the lack of an account does not count:
+// store.StopsWithoutCoordination leaves it out.
 var held = []string{core.CoordQueued, core.CoordRunning, core.CoordDone, core.CoordFailed}
 
 // reconcileTick opens the coordination of the stops that should have one and do not. When nothing is
