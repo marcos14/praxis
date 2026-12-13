@@ -632,10 +632,10 @@ func ignored(ctx context.Context, dir string, names []string) (map[string]bool, 
 // syncOut applies what the job delivered to dir and records it as the state of the VM. It
 // reports whether the VM can serve another job: only a complete partial delivery says what
 // its workspace holds now.
-func (w *WinVM) syncOut(v *poolVM, job, dir string) (bool, error) {
-	raw, listErr := os.ReadFile(filepath.Join(job, workspaceChange))
+func (w *WinVM) syncOut(ctx context.Context, v *poolVM, job, dir string) (bool, error) {
+	raw, listErr := gitops.ReadCheckpointFile(job, workspaceChange, 32<<20)
 	_, zipErr := os.Stat(filepath.Join(job, workspaceDelta))
-	if err := returnWorkspace(job, dir); err != nil {
+	if err := returnWorkspaceContext(ctx, job, dir); err != nil {
 		return false, err
 	}
 	if listErr != nil || zipErr != nil {
@@ -747,7 +747,7 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 	os.RemoveAll(notesDir)
 	defer os.RemoveAll(notesDir)
 	if err == nil && r.Progress != "" {
-		err = copyTree(r.Progress, notesDir)
+		err = copyProgress(ctx, r.Progress, notesDir)
 	}
 	if err == nil {
 		err = os.MkdirAll(filepath.Join(job, "output"), 0700)
@@ -777,7 +777,7 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 				return
 			case <-time.After(20 * time.Second):
 				if r.Progress != "" {
-					copyTree(notesDir, r.Progress)
+					copyProgress(context.Background(), notesDir, r.Progress)
 				}
 			}
 		}
@@ -787,22 +787,41 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 	err = sourceFailure(job, sources, w.start(ctx, v, job, 0, stream))
 	stopWatch()
 	SetPhase(ctx, "collection")
+	if syncFailed(ctx, reused, err) != "" {
+		// The agent never started. A replacement VM uses the normal preparation
+		// budget and must not inherit a recovery deadline from this attempt.
+		close(notes)
+		<-saved
+		return reused, err
+	}
+	collection := ctx
+	if err != nil {
+		err = BeginRecovery(ctx, err)
+		var finishCollection context.CancelFunc
+		collection, finishCollection = RecoveryContext(ctx)
+		defer finishCollection()
+	}
 	w.holdSources(v, job, sources)
 	close(notes)
 	<-saved
 	if r.Progress != "" {
-		copyTree(notesDir, r.Progress)
+		copyProgress(collection, notesDir, r.Progress)
 	}
-	if e := copyTree(filepath.Join(job, "output"), out); e != nil && err == nil {
+	if e := copyTreeContext(collection, filepath.Join(job, "output"), out); e != nil && err == nil {
 		err = e
 	}
-	if b, e := os.ReadFile(filepath.Join(job, "auth", "codex", "auth.json")); e == nil && len(b) <= 1<<20 {
+	if b, e := gitops.ReadCheckpointFile(filepath.Join(job, "auth"), "codex/auth.json", 1<<20); e == nil {
 		if e = os.MkdirAll(filepath.Join(auth, "codex"), 0700); e == nil {
 			os.WriteFile(filepath.Join(auth, "codex", "auth.json"), b, 0600)
 		}
 	}
 	phases(v, job, started, began)
-	reusable, back := w.syncOut(v, job, r.Workspace)
+	_, deltaErr := os.Lstat(filepath.Join(job, workspaceDelta))
+	_, fullErr := os.Lstat(filepath.Join(job, workspaceOut))
+	reusable, back := w.syncOut(collection, v, job, r.Workspace)
+	if r.workspaceReturned != nil {
+		*r.workspaceReturned = back == nil && (deltaErr == nil || fullErr == nil)
+	}
 	if back != nil && err == nil {
 		err = back
 	}
@@ -865,7 +884,7 @@ func (w *WinVM) checkOnce(ctx context.Context, d core.Demand, workspace string, 
 	err = sourceFailure(job, sources, w.start(ctx, v, job, time.Duration(c.TimeoutSeconds)*time.Second, stream))
 	w.holdSources(v, job, sources)
 	phases(v, job, started, began)
-	reusable, back := w.syncOut(v, job, workspace)
+	reusable, back := w.syncOut(ctx, v, job, workspace)
 	if back != nil && err == nil {
 		err = infrastructure(back)
 	}
@@ -876,10 +895,19 @@ func (w *WinVM) checkOnce(ctx context.Context, d core.Demand, workspace string, 
 // copyTree copies the regular files of src into dst, creating its folders. Links and
 // anything else are left out: one side of every copy is a folder a VM writes to.
 func copyTree(src, dst string) error {
+	return copyTreeContext(context.Background(), src, dst)
+}
+
+func copyTreeContext(ctx context.Context, src, dst string) error {
 	if _, err := os.Lstat(src); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	var total int64
+	entries := 0
 	return filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
 		if err != nil {
 			return err
 		}
@@ -894,6 +922,11 @@ func copyTree(src, dst string) error {
 		case !info.Mode().IsRegular():
 			return nil
 		}
+		total += info.Size()
+		entries++
+		if info.Size() > maxDeliveryFile || total > maxDeliveryBytes || entries > maxDeliveryEntries {
+			return errors.New("cópia da VM excede limite")
+		}
 		from, err := os.Open(p)
 		if err != nil {
 			return err
@@ -903,7 +936,7 @@ func copyTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(f, from)
+		_, err = io.Copy(f, contextReader{ctx, from})
 		if e := f.Close(); err == nil {
 			err = e
 		}

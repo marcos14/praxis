@@ -2213,3 +2213,33 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Node, Compose, pipeline e navegação Docker com harness falso, testes de corrida dos
     temporizadores/reservas/franquia. Detalhes e limitações em docs/VALIDACAO.md. Sem VM
     real, chamada paga, PR remoto ou mudança de produção.
+61. 2026-12-13: fase 1B, checkpoint de desenvolvimento sem aprovação. Captura no bloqueio
+    comum, parecer inválido ou interrupção recuperável; mantém o último válido se a nova
+    coleta falhar. O artefato privado em checkpoints/<demanda>/<id> tem manifesto, hash do
+    patch, demanda/etapa/ciclo, CandidateSHA real e árvore base. Só uma sessão nova de
+    desenvolvimento na mesma base o restaura, no workspace descartável, sem alterar a
+    worktree canônica ou os carimbos de teste/homologação. Os fluxos existentes de problema
+    preexistente e critério não verificável preservam a entrega canônica como antes.
+    - Base Git privada copiada antes do harness, sem hardlinks: a captura não confia no .git
+      da etapa. Limites de 20 MiB de patch/conteúdo final/literais expandidos e 1.000 arquivos;
+      links, caminhos, segredos em nomes e blobs, inclusive binários, são conferidos. Delta
+      binário é recusado apenas no checkpoint. O Git privado também habilita longpaths.
+    - /progress é gravável por UID 1000 sem seguir links no chown. Desenvolvimento inclui o
+      candidato no nome da pasta; notas são dados não confiáveis, limitadas a 1 MiB e
+      mascaradas. Só parcial.patch da execução atual pode servir à recuperação, sempre
+      validado pelo controlador; o agente nunca reaplica um patch. Arquivos brutos são
+      removidos após a coleta e antes de remontar a pasta.
+    - Recuperação tem uma janela lazy compartilhada de até 45 s, sem renovar prazo por
+      camada e sem gastá-la no preparo descartado por retry. Entrega normal mantém o prazo
+      normal. Erro/medição originais são congelados antes do salvage; wrappers, diagnósticos
+      e classificação da conta permanecem. RecoveryMS é mostrado separadamente. A devolução
+      VM valida paths/links e limita 1 GiB por arquivo, 4 GiB total, 200.000 entradas e lista
+      de 32 MiB; VM reutilizável e entrega válida são estados diferentes.
+    - Reinício limpa checkpoint-base e nunca promove patch bruto depois de perder a máquina
+      e as credenciais da execução: conserva só último artefato validado. Tick persiste o
+      checkpoint sem sobrescrever pausa/cancelamento humano. UI informa resultado e base
+      obsoleta. Copiar o Git privado acrescenta custo ao preparo.
+    Validado: suíte completa Linux/vet/build, Windows/API/core/frontend/build, Node/Compose,
+    pipeline/navegação/checkpoint/progress Docker com harness falso, escrita POSIX UID 1000,
+    caminho Windows acima de 300 caracteres e testes de corrida. Sem VM real, modelos pagos,
+    PR remoto ou mudança de produção. Evidência e limites em docs/VALIDACAO.md.

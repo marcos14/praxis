@@ -50,6 +50,9 @@ async function subagent(title,work){
 }
 let prompt='';
 for await (const chunk of process.stdin) prompt+=chunk;
+const checkpointMode=/\[checkpoint-mode:(blocked|json|restore)\]/.exec(prompt)?.[1];
+if(process.env.PRAXIS_PROGRESS)fs.writeFileSync(process.env.PRAXIS_PROGRESS+'/andamento.md','Fixture executou a etapa '+req.stage+'; registro sem aprovação.\n');
+if(req.stage==='development'&&checkpointMode==='restore'&&fs.readFileSync('/workspace/checkpoint-work.txt','utf8')!=='unfinished fixture work\n')throw new Error('controller did not restore development checkpoint');
 // Inputs of the later phases, when the stage has them: listed in the activity, where the
 // Docker tests look for them (attachment, repository guidance, Claude skills, test environment).
 const inputs=['/input/anexos','/input/configuracao',(process.env.CLAUDE_CONFIG_DIR||'/nonexistent')+'/skills','/fontes'].filter(p=>fs.existsSync(p));
@@ -133,6 +136,12 @@ if(req.stage==='review'){
   report.evidence=[{criterion:'Soma implementada e testada',action:'Inspeção do código e diff',result:'Implementação presente com testes independentes',artifact:''}];
 }
 if(req.harness==='codex'){
-  fs.writeFileSync('/out/report.json',JSON.stringify(report));
+  if(req.stage==='development'&&checkpointMode){
+    fs.writeFileSync('/workspace/checkpoint-work.txt','unfinished fixture work\n');
+    execFileSync('git',['add','-N','.'],{cwd:'/workspace'});
+    fs.writeFileSync(process.env.PRAXIS_PROGRESS+'/parcial.patch',execFileSync('git',['diff','--binary'],{cwd:'/workspace'}));
+    if(checkpointMode==='blocked')report.verdict='blocked';
+  }
+  fs.writeFileSync('/out/report.json',req.stage==='development'&&checkpointMode==='json'?'{invalid report':JSON.stringify(report));
   emit({type:'turn.completed',usage:{input_tokens:0,output_tokens:0}});
 }else emit({type:'result',subtype:'success',is_error:false,num_turns:step+1,structured_output:report});

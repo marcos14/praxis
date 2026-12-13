@@ -15,6 +15,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/marcos14/praxis/internal/gitops"
+	"github.com/marcos14/praxis/internal/security"
 )
 
 // The workspace goes into a Windows VM and comes back as archives in the share: a large
@@ -28,19 +31,22 @@ import (
 // three files delivers three files, not the repository. When that fails, the VM delivers
 // everything as one tar and the controller mirrors it.
 const (
-	workspaceParts   = 4
-	workspacePart    = "workspace.%d.tar"     // files of the workspace, extracted in the VM
-	workspaceList    = "workspace.list"       // size, time and path of every file sent
-	workspaceScript  = "workspace.ps1"        // extracts the parts and builds the delivery
-	workspaceDelta   = "workspace.out.zip"    // delivery: new and changed files
-	workspaceChange  = "workspace.out.list"   // delivery: what changed (C) and what was removed (D)
-	workspaceDeltaN  = "workspace.out.%d.zip" // the same, of gate N of a round (gates.go)
-	workspaceChangeN = "workspace.out.%d.list"
-	workspaceOut     = "workspace.out.tar" // delivery of everything, when the partial one failed
-	workspaceGone    = "workspace.delete"  // files a VM that kept the workspace must remove (pool.go)
-	workspaceMark    = "workspace.ready"   // written by the VM once the workspace is in place
-	workspaceDone    = "workspace.done"    // written by the VM when the job itself ended
-	fileWeight       = 64 << 10            // cost of creating one file, as if it were bytes
+	workspaceParts     = 4
+	workspacePart      = "workspace.%d.tar"     // files of the workspace, extracted in the VM
+	workspaceList      = "workspace.list"       // size, time and path of every file sent
+	workspaceScript    = "workspace.ps1"        // extracts the parts and builds the delivery
+	workspaceDelta     = "workspace.out.zip"    // delivery: new and changed files
+	workspaceChange    = "workspace.out.list"   // delivery: what changed (C) and what was removed (D)
+	workspaceDeltaN    = "workspace.out.%d.zip" // the same, of gate N of a round (gates.go)
+	workspaceChangeN   = "workspace.out.%d.list"
+	workspaceOut       = "workspace.out.tar" // delivery of everything, when the partial one failed
+	workspaceGone      = "workspace.delete"  // files a VM that kept the workspace must remove (pool.go)
+	workspaceMark      = "workspace.ready"   // written by the VM once the workspace is in place
+	workspaceDone      = "workspace.done"    // written by the VM when the job itself ended
+	fileWeight         = 64 << 10            // cost of creating one file, as if it were bytes
+	maxDeliveryBytes   = int64(4 << 30)
+	maxDeliveryFile    = int64(1 << 30)
+	maxDeliveryEntries = 200000
 )
 
 //go:embed workspace.ps1
@@ -223,9 +229,18 @@ func newDelivery(dir string) *delivery {
 
 // name returns the slash path of an entry inside the workspace ("" for the workspace itself).
 func (d *delivery) name(raw string) (string, error) {
-	name := path.Clean("/" + strings.ReplaceAll(raw, `\`, "/"))[1:]
-	if strings.ContainsAny(name, ":\x00") {
+	raw = strings.ReplaceAll(raw, `\`, "/")
+	if strings.HasPrefix(raw, "/") || strings.ContainsAny(raw, ":\x00") {
 		return "", fmt.Errorf("nome inválido no workspace devolvido pela VM: %q", raw)
+	}
+	for _, part := range strings.Split(raw, "/") {
+		if part == ".." {
+			return "", errors.New("caminho fora do workspace devolvido pela VM")
+		}
+	}
+	name := strings.TrimPrefix(path.Clean(raw), "./")
+	if name == "." {
+		name = ""
 	}
 	return name, nil
 }
@@ -255,6 +270,9 @@ func (d *delivery) folder(rel string) bool {
 
 // file writes one delivered file, unless the workspace already has it with this size and time.
 func (d *delivery) file(name string, size int64, when time.Time, content io.Reader) error {
+	if size < 0 || size > maxDeliveryFile {
+		return errors.New("arquivo devolvido pela VM excede limite de 1 GB")
+	}
 	if !d.folder(strings.TrimSuffix(path.Dir(name), ".")) {
 		return fmt.Errorf("pasta do workspace não pôde ser criada para %s", name)
 	}
@@ -270,6 +288,10 @@ func (d *delivery) file(name string, size int64, when time.Time, content io.Read
 		}
 	}
 	tmp := full + ".praxis-tmp"
+	// A guest cannot redirect the temporary write through a link it returned.
+	if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0644)
 	if err != nil {
 		return err
@@ -333,6 +355,8 @@ func unpackWorkspace(ctx context.Context, archive, dir string) error {
 	}
 	d := newDelivery(dir)
 	r := tar.NewReader(bufio.NewReaderSize(f, 1<<20))
+	var total int64
+	entries := 0
 	for {
 		h, err := r.Next()
 		if err == io.EOF {
@@ -343,6 +367,11 @@ func unpackWorkspace(ctx context.Context, archive, dir string) error {
 		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		entries++
+		total += h.Size
+		if h.Size < 0 || h.Size > maxDeliveryFile || total > maxDeliveryBytes || entries > maxDeliveryEntries {
+			return errors.New("workspace devolvido pela VM excede limite")
 		}
 		name, err := d.name(h.Name)
 		if err != nil {
@@ -357,9 +386,11 @@ func unpackWorkspace(ctx context.Context, archive, dir string) error {
 				return fmt.Errorf("pasta do workspace não pôde ser criada: %s", name)
 			}
 		case tar.TypeReg:
-			if err = d.file(name, h.Size, h.ModTime, r); err != nil {
+			if err = d.file(name, h.Size, h.ModTime, contextReader{ctx, r}); err != nil {
 				return err
 			}
+		default:
+			return errors.New("link ou tipo de arquivo não permitido no workspace devolvido pela VM")
 		}
 	}
 	// What the job deleted or never had: whole folders at once.
@@ -394,10 +425,21 @@ func applyDelta(ctx context.Context, archive, list, dir string) error {
 	}
 	defer z.Close()
 	entries := map[string]*zip.File{}
+	var total int64
 	for _, f := range z.File {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !f.Mode().IsRegular() || f.UncompressedSize64 > uint64(maxDeliveryFile) || entries[f.Name] != nil {
+			return errors.New("arquivo inválido no workspace devolvido pela VM")
+		}
+		total += int64(f.UncompressedSize64)
+		if total > maxDeliveryBytes || len(entries) >= maxDeliveryEntries {
+			return errors.New("workspace devolvido pela VM excede limite")
+		}
 		entries[f.Name] = f
 	}
-	raw, err := os.ReadFile(list)
+	raw, err := gitops.ReadCheckpointFile(filepath.Dir(list), filepath.Base(list), 32<<20)
 	if err != nil {
 		return err
 	}
@@ -453,7 +495,7 @@ func applyDelta(ctx context.Context, archive, list, dir string) error {
 		if err != nil {
 			return err
 		}
-		err = d.file(c.name, c.size, c.when, content)
+		err = d.file(c.name, c.size, c.when, contextReader{ctx, content})
 		content.Close()
 		if err != nil {
 			return err
@@ -470,6 +512,24 @@ func sendWorkspace(ctx context.Context, control, workspace string) error {
 // returnWorkspace applies what the VM delivered, when the job got to deliver, and frees the
 // space of the archives. A job that ended before that leaves the workspace as it was.
 func returnWorkspace(control, workspace string) error {
+	ctx, cancel := RecoveryContext(context.Background())
+	defer cancel()
+	return returnWorkspaceContext(ctx, control, workspace)
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+func returnWorkspaceContext(ctx context.Context, control, workspace string) error {
 	in := func(name string) string { return filepath.Join(control, name) }
 	defer func() {
 		names := []string{workspaceList, workspaceGone, workspaceScript, workspaceDelta, workspaceDelta + ".tmp", workspaceChange, workspaceOut, workspaceOut + ".tmp", workspaceMark, workspaceDone}
@@ -481,11 +541,19 @@ func returnWorkspace(control, workspace string) error {
 		}
 	}()
 	// The stage may have been cancelled; what the VM delivered is still applied whole.
-	if _, err := os.Stat(in(workspaceDelta)); err == nil {
-		return applyDelta(context.Background(), in(workspaceDelta), in(workspaceChange), workspace)
+	if _, err := os.Lstat(in(workspaceDelta)); err == nil {
+		archive, e := security.SafeFile(control, workspaceDelta)
+		if e != nil {
+			return e
+		}
+		return applyDelta(ctx, archive, in(workspaceChange), workspace)
 	}
-	if _, err := os.Stat(in(workspaceOut)); err == nil {
-		return unpackWorkspace(context.Background(), in(workspaceOut), workspace)
+	if _, err := os.Lstat(in(workspaceOut)); err == nil {
+		archive, e := security.SafeFile(control, workspaceOut)
+		if e != nil {
+			return e
+		}
+		return unpackWorkspace(ctx, archive, workspace)
 	}
 	return nil
 }

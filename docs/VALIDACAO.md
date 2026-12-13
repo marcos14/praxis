@@ -1445,6 +1445,35 @@ janela rígida da VM ainda inclui seu preparo interno. Não houve modelo pago ne
 em produção. Resultado por caso ainda depende da fase 2A; o feedback atual não infere casos
 pelo texto do log. Checkpoints, preparo atômico e cache pertencem às próximas partes.
 
+## Autonomia e fluxo, fase 1B (2026-12-13, decisão 61)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, seguida de vet e build (`data/planos/validate-linux.ps1 -Phase phase1b`, rotina local de teste) | ok: engine 149 s, runner 119 s, API 41 s |
+| Windows: API/core/web/cmd, build, `node --check web/app.js` e Compose | ok |
+| Pipeline, navegação, checkpoints e progress em Docker com harness falso reconstruído | ok: engine 107 s, runner 34 s |
+| Escrita POSIX por UID 1000 e recusa de chown através de symlink | ok em Linux, sem Docker aninhado |
+| Checkpoint Windows em caminho com mais de 300 caracteres | ok; captura e restauração do conteúdo |
+| `-race`: persistência pelo Tick, janela de recuperação, causa/mascaramento e devolução TAR | ok |
+
+Regressões cobrem bloqueio comum, JSON inválido, timeout, manutenção do último checkpoint,
+retomada sem aprovação, demanda/base/ciclo/etapa incorretos, mudança de candidato sem novo
+ciclo, captura independente do Git do harness, links/traversal, limites de tamanho e
+expansão, segredos em conteúdo binário e nome Unicode, pausa/desligamento pelo Tick e
+limpeza após reinício. O Docker comprova blocked/JSON inválido seguidos de retomada, além
+da escrita em `/progress`; o teste POSIX comprova o acesso com diretório inicialmente 0700.
+
+A revisão corrigiu retorno pelo Git não confiável em blocked comum, expansão agregada,
+prazo compartilhado, preservação de erro/diagnóstico/identidade da falha de conta,
+mascaramento do erro VM, diferença entre VM reutilizável e entrega válida, e isolamento
+da recuperação em relação ao retry de preparo e ao prazo das entregas normais.
+
+Limites: sem VM Windows real; as transferências e falhas dela foram simuladas. Não há
+promessa de recuperação integral: crash só usa artefato previamente validado, e checkpoint
+recusa delta binário comprimido, mais de 20 MiB ou mais de 1.000 arquivos. A cópia privada
+do Git precisa de medição nos produtos grandes. Não houve implantação, modelo pago nem
+PR remoto. Preparo atômico/proveniência e cache ainda são partes seguintes.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

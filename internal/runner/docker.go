@@ -54,7 +54,8 @@ type Request struct {
 	// schema ProbeSchema, and a report nobody validates.
 	Probe bool
 	// testEnv is the product's test environment, taken from the context by Execute.
-	testEnv TestEnv
+	testEnv           TestEnv
+	workspaceReturned *bool // VM host observation, never a guest declaration
 }
 type Result struct {
 	Report              core.Report
@@ -62,6 +63,9 @@ type Result struct {
 	// Screens are the validated screens of a visual proposal (analysis of an improvement that
 	// asked for one), with paths relative to the run's output.
 	Screens []core.Screen
+	// CheckpointPatchOnly: the VM did not return a complete valid workspace.
+	// Only its separately validated progress patch can supply recovery work.
+	CheckpointPatchOnly bool
 }
 type Executor interface {
 	Execute(context.Context, Request) (Result, error)
@@ -98,8 +102,11 @@ func accessible(dir string) error {
 		if e != nil {
 			return e
 		}
+		if i.Mode()&os.ModeSymlink != 0 {
+			return errors.New("link não permitido na preparação de pasta gravável")
+		}
 		if runtime.GOOS != "windows" {
-			return os.Chown(p, 1000, 1000)
+			return os.Lchown(p, 1000, 1000)
 		}
 		return nil
 	})
@@ -235,7 +242,11 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 		env = append(env, "PRAXIS_TELA=1")
 		defer d.browserScreen(name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
 	}
-	for _, p := range []string{in, out, auth} {
+	writable := []string{in, out, auth}
+	if r.Progress != "" {
+		writable = append(writable, r.Progress)
+	}
+	for _, p := range writable {
 		if err := accessible(p); err != nil {
 			return Result{}, err
 		}

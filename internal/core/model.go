@@ -219,22 +219,26 @@ type Demand struct {
 	ExecutionBudget ExecutionBudget  `json:"execution_budget,omitempty"`
 	GateFeedback    []CheckFailure   `json:"gate_feedback,omitempty"`
 	FindingsLedger  []Finding        `json:"findings_ledger,omitempty"`
-	Branch          string           `json:"branch"`
-	BaseSHA         string           `json:"base_sha,omitempty"`
-	TargetSHA       string           `json:"target_sha,omitempty"`
-	CandidateSHA    string           `json:"candidate_sha,omitempty"`
-	TestedSHA       string           `json:"tested_sha,omitempty"`
-	ReviewedSHA     string           `json:"reviewed_sha,omitempty"`
-	Workspace       string           `json:"workspace,omitempty"`
-	PRURL           string           `json:"pr_url,omitempty"`
-	Error           string           `json:"error,omitempty"`
-	Feedback        []string         `json:"feedback"`
-	Authors         []string         `json:"authors"`
-	Testers         []string         `json:"testers"`
-	Reviewers       []string         `json:"reviewers"`
-	CreatedAt       string           `json:"created_at"`
-	UpdatedAt       string           `json:"updated_at"`
-	RequestedBy     string           `json:"requested_by"`
+
+	Checkpoint       *Checkpoint       `json:"checkpoint,omitempty"`
+	CheckpointResult *CheckpointResult `json:"checkpoint_result,omitempty"`
+
+	Branch       string   `json:"branch"`
+	BaseSHA      string   `json:"base_sha,omitempty"`
+	TargetSHA    string   `json:"target_sha,omitempty"`
+	CandidateSHA string   `json:"candidate_sha,omitempty"`
+	TestedSHA    string   `json:"tested_sha,omitempty"`
+	ReviewedSHA  string   `json:"reviewed_sha,omitempty"`
+	Workspace    string   `json:"workspace,omitempty"`
+	PRURL        string   `json:"pr_url,omitempty"`
+	Error        string   `json:"error,omitempty"`
+	Feedback     []string `json:"feedback"`
+	Authors      []string `json:"authors"`
+	Testers      []string `json:"testers"`
+	Reviewers    []string `json:"reviewers"`
+	CreatedAt    string   `json:"created_at"`
+	UpdatedAt    string   `json:"updated_at"`
+	RequestedBy  string   `json:"requested_by"`
 	// Priority demands are scheduled before any other, in every column.
 	Priority bool `json:"priority"`
 	// Score is the score of the triage of the card the demand came from (triage.go), from 0 to
@@ -676,6 +680,9 @@ type Run struct {
 	StartedAt  string        `json:"started_at"`
 	FinishedAt string        `json:"finished_at,omitempty"`
 	Times      PhaseTimes    `json:"times,omitempty"`
+
+	CheckpointResult *CheckpointResult `json:"checkpoint_result,omitempty"`
+
 	// Guidance is the commit the repository guidance (ConfigDir) of this run came from.
 	Guidance *Guidance `json:"guidance,omitempty"`
 	// Screens are the validated screens of the visual proposal of this analysis (visual.go): each

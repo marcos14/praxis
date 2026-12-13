@@ -149,7 +149,6 @@ func TestUnpackWorkspaceMirrorsTheDelivery(t *testing.T) {
 		{"./vira-pasta/a.txt", "a", tar.TypeReg, when},
 		{"./vira-arquivo", "agora arquivo", tar.TypeReg, when},
 		{"./vazia/", "", tar.TypeDir, when},
-		{"./atalho", "/etc/passwd", tar.TypeSymlink, when},
 	})
 	if err := unpackWorkspace(context.Background(), file, ws); err != nil {
 		t.Fatal(err)
@@ -189,16 +188,16 @@ func TestUnpackWorkspaceDistrustsTheArchive(t *testing.T) {
 	ws := filepath.Join(t.TempDir(), "ws")
 	put(t, ws, "fica.txt", "fica")
 	file := filepath.Join(t.TempDir(), workspaceOut)
-	// "../" is confined to the workspace instead of climbing out of it.
+	// Traversal and absolute names are refused, not normalized into another file.
 	archive(t, file, []entry{{"../../fora.txt", "x", tar.TypeReg, when}, {"/abs/y.txt", "y", tar.TypeReg, when}, {"fica.txt", "fica", tar.TypeReg, when}})
-	if err := unpackWorkspace(context.Background(), file, ws); err != nil {
-		t.Fatal(err)
+	if err := unpackWorkspace(context.Background(), file, ws); err == nil {
+		t.Fatal("traversal accepted")
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(ws), "fora.txt")); err == nil {
 		t.Fatal("file written outside the workspace")
 	}
-	if _, err := os.Stat(filepath.Join(ws, "fora.txt")); err != nil {
-		t.Fatal("confined file missing:", err)
+	if _, err := os.Stat(filepath.Join(ws, "fora.txt")); !os.IsNotExist(err) {
+		t.Fatal("traversal was normalized into a file")
 	}
 	if os.Symlink(outside, filepath.Join(ws, "link")) == nil {
 		archive(t, file, []entry{{"link/alvo.txt", "trocado", tar.TypeReg, when}})
@@ -213,6 +212,10 @@ func TestUnpackWorkspaceDistrustsTheArchive(t *testing.T) {
 	archive(t, file, []entry{{"C:/x.txt", "x", tar.TypeReg, when}})
 	if err := unpackWorkspace(context.Background(), file, ws); err == nil || !strings.Contains(err.Error(), "nome inválido") {
 		t.Fatal("drive name accepted:", err)
+	}
+	archive(t, file, []entry{{"atalho", "outside", tar.TypeSymlink, when}})
+	if err := unpackWorkspace(context.Background(), file, ws); err == nil {
+		t.Fatal("link entry accepted")
 	}
 	// A cut archive is an error and deletes nothing.
 	put(t, ws, "fica.txt", "fica")
@@ -328,15 +331,15 @@ func TestPartialDeliveryDistrustsTheVM(t *testing.T) {
 		delta(t, control, files, list)
 		return returnWorkspace(control, ws)
 	}
-	if err := apply(map[string]string{"../../fora.txt": "x"}, "C\t1\t1\t../../fora.txt\n"); err != nil {
-		t.Fatal(err)
+	if err := apply(map[string]string{"../../fora.txt": "x"}, "C\t1\t1\t../../fora.txt\n"); err == nil {
+		t.Fatal("traversal accepted")
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(ws), "fora.txt")); err == nil {
 		t.Fatal("file written outside the workspace")
 	}
-	// Removal that would climb out is confined too: it only misses.
-	if err := apply(nil, "D\t../../"+filepath.Base(outside)+"/alvo.txt\n"); err != nil {
-		t.Fatal(err)
+	// Removal that would climb out is refused too.
+	if err := apply(nil, "D\t../../"+filepath.Base(outside)+"/alvo.txt\n"); err == nil {
+		t.Fatal("removal traversal accepted")
 	}
 	if os.Symlink(outside, filepath.Join(ws, "link")) == nil {
 		if err := apply(map[string]string{"link/alvo.txt": "trocado"}, "C\t7\t1\tlink/alvo.txt\n"); err == nil {

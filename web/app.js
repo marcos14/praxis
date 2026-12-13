@@ -1839,6 +1839,8 @@ function factsHTML(d,c){
     d.execution_budget?.integrations&&['Integrações com o destino',esc(d.execution_budget.integrations)+' de '+esc(d.execution_budget.integration_limit)],
     Object.keys(d.execution_budget?.operational||{}).length>0&&['Interrupções operacionais',esc(Object.values(d.execution_budget.operational).reduce((a,n)=>a+n,0))+' · sem gastar ciclo funcional'],
     d.execution_budget?.blocked&&['Tentativas esgotadas','Uma orientação humana com condição nova autoriza uma tentativa adicional.'],
+    d.checkpoint&&['Rascunho guardado',`${esc(d.checkpoint.files)} arquivo(s) · ${esc(date(d.checkpoint.created_at))} · base ${mono(d.checkpoint.candidate_sha.slice(0,12))}. ${d.stage==='development'&&d.checkpoint.stage==='development'&&d.checkpoint.demand_id===d.id&&d.checkpoint.candidate_sha===d.candidate_sha&&d.checkpoint.iteration===d.iteration?'Pode ser retomado apenas em nova sessão de desenvolvimento.':'Fora da etapa, base ou ciclo atual; não será reaplicado.'} Sem aprovação; recuperação pode ser parcial.`],
+    d.checkpoint_result&&['Recuperação de trabalho',esc(d.checkpoint_result.detail)],
     ['Solicitante',esc(d.requested_by||'Não informado')],
     ['Recebida em',esc(date(d.created_at))],
     d.priority&&['Prioridade','Atende antes das demandas sem prioridade'],
@@ -1903,7 +1905,7 @@ function runHTML(d,r,open){
   const took=r.finished_at?`duração ${esc(span(Date.parse(r.finished_at)-Date.parse(r.started_at)))}`:`em andamento há <span data-since="${esc(r.started_at)}"></span>`,s=state.detail.screen;
   return `<details class="px-panel detail-run" data-run-id="${esc(r.id)}" data-more="run"${open?' open':''}><summary class="px-panel__head">${icon('chev')}<span class="detail-run__title"><strong>${esc(stageLabel(r.stage))} · ciclo ${esc(r.iteration)}</strong><span class="px-muted">${esc(runWho(r))} · ${esc(date(r.started_at))} · ${took}</span></span>${runPill(r.status)}</summary><div class="px-panel__body">`+
     (r.status==='running'?`<p class="px-muted">Em execução agora: a atividade ao vivo e a verificação em curso estão na aba Agora.</p>${s?.kind==='stage'?screenButton(s,`${stageNames[r.stage]} · ${d.title}`):''}`:'')+
-    runTimes(r)+structuredFindings(r)+runFindings(r)+(r.error?`<p class="form-error">${esc(r.error)}</p>`:'')+
+    runTimes(r)+(r.checkpoint_result?`<p class="px-muted">${esc(r.checkpoint_result.detail)}</p>`:'')+structuredFindings(r)+runFindings(r)+(r.error?`<p class="form-error">${esc(r.error)}</p>`:'')+
     (r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:'')+
     (r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:'')+
     ruleDetails(r)+runChecks(r,true)+(r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:'')+guidanceLine(r.guidance)+
@@ -4946,5 +4948,5 @@ if(window.isSecureContext&&'serviceWorker' in navigator){
   navigator.serviceWorker.addEventListener('message',e=>{const u=e.data?.type==='praxis-open'&&String(e.data.url||'');if(u&&u.startsWith('/#/')){if(modal.open)modal.close();location.hash=u.slice(1);}});
 }
 
-function runTimes(r){const t=r.times;if(!t?.global_limit_ms)return '';return '<p class="px-muted">'+[['Preparação e transferência',t.preparation_ms],['Agente',t.agent_ms],['Verificações',t.gates_ms],['Coleta',t.collection_ms],['Teto total',t.global_limit_ms]].map(([n,v])=>esc(n)+': '+esc(span(v||0))).join(' · ')+(t.interrupted?' · medição interrompida':'')+'</p>';}
+function runTimes(r){const t=r.times;if(!t?.global_limit_ms)return '';return '<p class="px-muted">'+[['Preparação e transferência',t.preparation_ms],['Agente',t.agent_ms],['Verificações',t.gates_ms],['Coleta',t.collection_ms],['Recuperação do rascunho (janela própria de até 45 s)',t.recovery_ms],['Teto da execução',t.global_limit_ms]].map(([n,v])=>esc(n)+': '+esc(span(v||0))).join(' · ')+(t.interrupted?' · medição interrompida':'')+'</p>';}
 function structuredFindings(r){const fs=r.report?.finding_details||[];if(!fs.length)return '';const states={open:'Aberto',corrected:'Correção informada',confirmed:'Resolução confirmada',pending_decision:'Decisão pendente'};return '<details><summary>Achados acompanhados</summary>'+fs.map(f=>'<div class="form-hint"><strong>'+esc(f.title)+' · '+esc(states[f.state]||f.state)+'</strong><br>Critério: '+esc(f.criterion)+'<br>Reprodução: '+esc(f.reproduce)+(f.evidence?'<br>Evidência: '+esc(f.evidence):'')+'</div>').join('')+'</details>';}

@@ -825,9 +825,16 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 		return Result{}, err
 	}
 	if w.kept() {
+		returned := false
+		r.workspaceReturned = &returned
 		err = w.executeKept(ctx, r, in, out, auth, stream)
 		SetPhase(ctx, "collection")
-		return collect(root, out, auth, stream, BudgetError(ctx, err), r)
+		if !returned && err == nil && (r.Run.Stage == core.Development || r.Run.Stage == core.Testing) {
+			err = errors.New("VM não entregou workspace completo; parecer não pode aprovar a etapa")
+		}
+		result, collectErr := collect(root, out, auth, stream, BudgetError(ctx, err), r)
+		result.CheckpointPatchOnly = !returned
+		return result, collectErr
 	}
 	name := "praxis-" + w.Instance + "-vm-" + r.Run.ID
 	defer w.watchScreen(name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
@@ -845,10 +852,25 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 	reportSources(stream, name, sent)
 	err = sourceFailure(control, sources, w.run(ctx, name, r.Demand.Product.VMImage, share, 0, stream))
 	SetPhase(ctx, "collection")
-	if back := returnWorkspace(control, r.Workspace); back != nil && err == nil {
+	collection := ctx
+	if err != nil {
+		err = BeginRecovery(ctx, err)
+		var finish context.CancelFunc
+		collection, finish = RecoveryContext(ctx)
+		defer finish()
+	}
+	_, deltaErr := os.Lstat(filepath.Join(control, workspaceDelta))
+	_, fullErr := os.Lstat(filepath.Join(control, workspaceOut))
+	back := returnWorkspaceContext(collection, control, r.Workspace)
+	if back != nil && err == nil {
 		err = back
 	}
-	return collect(root, out, auth, stream, BudgetError(ctx, err), r)
+	if deltaErr != nil && fullErr != nil && err == nil && (r.Run.Stage == core.Development || r.Run.Stage == core.Testing) {
+		err = errors.New("VM não entregou workspace completo; parecer não pode aprovar a etapa")
+	}
+	result, collectErr := collect(root, out, auth, stream, BudgetError(ctx, err), r)
+	result.CheckpointPatchOnly = back != nil || (deltaErr != nil && fullErr != nil)
+	return result, collectErr
 }
 
 func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
@@ -909,7 +931,7 @@ func (w *WinVM) Check(ctx context.Context, demand core.Demand, workspace string,
 	if err == nil {
 		defer w.watchScreen("praxis-"+w.Instance+"-vm-check-"+id, ScreenInfo{DemandID: demand.ID, Kind: "gate", Gate: c.Name})()
 		err = sourceFailure(control, build, w.run(ctx, "praxis-"+w.Instance+"-vm-check-"+id, demand.Product.VMImage, Share{Root: control, Mounts: map[string]string{"workspace": workspace}, Labels: UseLabels(demand.ID, "gate", c.Name, demand.Product.VMImage)}, time.Duration(c.TimeoutSeconds)*time.Second, stream))
-		if back := returnWorkspace(control, workspace); back != nil && err == nil {
+		if back := returnWorkspaceContext(ctx, control, workspace); back != nil && err == nil {
 			err = infrastructure(back)
 		}
 	}

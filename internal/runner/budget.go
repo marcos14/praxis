@@ -36,6 +36,10 @@ type PhaseBudget struct {
 	used         map[string]time.Duration
 	limits       map[string]time.Duration
 	global       time.Duration
+	finished     bool
+	finalError   error
+	recoveryAt   time.Time
+	stopOuter    context.CancelFunc
 }
 
 func WithPhaseBudget(parent context.Context, p core.Product, minute time.Duration) (context.Context, *PhaseBudget, func()) {
@@ -55,7 +59,7 @@ func WithPhaseBudget(parent context.Context, p core.Product, minute time.Duratio
 	global := 3*stage + gates
 	outer, outerCancel := context.WithTimeoutCause(parent, global, phaseTimeout{"execução completa"})
 	ctx, cancel := context.WithCancelCause(outer)
-	b := &PhaseBudget{cancel: cancel, used: map[string]time.Duration{}, limits: limits, global: global}
+	b := &PhaseBudget{cancel: cancel, used: map[string]time.Duration{}, limits: limits, global: global, stopOuter: outerCancel}
 	ctx = context.WithValue(ctx, phaseKey{}, b)
 	b.set("preparation")
 	return ctx, b, func() {
@@ -75,6 +79,9 @@ func WithPhaseBudget(parent context.Context, p core.Product, minute time.Duratio
 func (b *PhaseBudget) set(phase string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.finished {
+		return
+	}
 	if b.phase == phase {
 		return
 	}
@@ -95,7 +102,7 @@ func (b *PhaseBudget) set(phase string) {
 	b.timer = time.AfterFunc(left, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if b.phase == phase && b.started == started {
+		if !b.finished && b.phase == phase && b.started == started {
 			b.cancel(phaseTimeout{names[phase]})
 		}
 	})
@@ -143,7 +150,41 @@ func (b *PhaseBudget) Times(interrupted bool) core.PhaseTimes {
 		}
 		return d.Milliseconds()
 	}
-	return core.PhaseTimes{PreparationMS: used("preparation"), AgentMS: used("agent"), GatesMS: used("gates"), CollectionMS: used("collection"), GlobalLimitMS: b.global.Milliseconds(), Interrupted: interrupted}
+	recovery := int64(0)
+	if !b.recoveryAt.IsZero() {
+		recovery = time.Since(b.recoveryAt).Milliseconds()
+	}
+	return core.PhaseTimes{PreparationMS: used("preparation"), AgentMS: used("agent"), GatesMS: used("gates"), CollectionMS: used("collection"), RecoveryMS: recovery, GlobalLimitMS: b.global.Milliseconds(), Interrupted: interrupted}
+}
+
+// BeginRecovery freezes an already observed failure before a VM salvage copy.
+// Normal successful delivery still obeys the execution budget. Once frozen,
+// later cleanup deadlines cannot rename the original failure or approve it.
+func BeginRecovery(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	err = BudgetError(ctx, err)
+	if b, ok := ctx.Value(phaseKey{}).(*PhaseBudget); ok {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.finished {
+			return b.finalError
+		}
+		b.finished, b.finalError, b.recoveryAt = true, err, time.Now()
+		if b.phase != "" {
+			b.used[b.phase] += time.Since(b.started)
+			b.phase = ""
+		}
+		if b.timer != nil {
+			b.timer.Stop()
+		}
+		if b.agentTimer != nil {
+			b.agentTimer.Stop()
+		}
+		b.stopOuter()
+	}
+	return err
 }
 
 // watchAgent marks the boundaries written by the stage script. It never runs for gates,
@@ -178,6 +219,17 @@ func watchAgent(ctx context.Context, dir string) func() {
 }
 
 func BudgetError(ctx context.Context, err error) error {
+	if b, ok := ctx.Value(phaseKey{}).(*PhaseBudget); ok {
+		b.mu.Lock()
+		finished, final := b.finished, b.finalError
+		b.mu.Unlock()
+		if finished {
+			if errors.Is(err, final) {
+				return err
+			}
+			return final
+		}
+	}
 	if err != nil && ctx.Err() != nil {
 		cause := context.Cause(ctx)
 		var phase phaseTimeout

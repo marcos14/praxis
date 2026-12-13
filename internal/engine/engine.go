@@ -418,6 +418,12 @@ func (e *Engine) Recover(ctx context.Context) error {
 		if d.Status != "running" {
 			continue
 		}
+		if d.Stage == core.Development {
+			// The machine is gone and original secrets may no longer be available:
+			// never promote its raw patch after a crash. Keep only validated work.
+			os.RemoveAll(runner.ProgressDir(e.Root, d))
+			d.CheckpointResult = &core.CheckpointResult{Status: "unavailable", At: core.Now(), Detail: "Execução interrompida pelo reinício. Somente o último rascunho já validado, se houver, pode ser recuperado; o trabalho posterior pode ter sido perdido."}
+		}
 		if d.Workspace != "" {
 			sha, err := gitops.Head(ctx, d.Workspace)
 			if err != nil {
@@ -1463,7 +1469,7 @@ const waivedTimeoutNote = "Tempo esgotado numa verificação dispensada: todos o
 // discardCopies removes the repository copies of one run (stage and gates). A failure only
 // leaves disk in use: it is logged and the next start tries again (Recover).
 func discardCopies(run string) {
-	for _, name := range []string{"workspace", "gates"} {
+	for _, name := range []string{"workspace", "gates", "checkpoint-base"} {
 		if err := os.RemoveAll(filepath.Join(run, name)); err != nil {
 			slog.Warn("cópia de trabalho não removida", "caminho", filepath.Join(run, name), "erro", err)
 		}
@@ -1600,9 +1606,16 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}()
 	ctx, budget, cancel := runner.WithPhaseBudget(parent, d.Product, stageMinute)
 	defer cancel()
+	ctx, closeRecovery := runner.WithRecoveryWindow(ctx)
+	defer closeRecovery()
+	recovering := false
+	var beforeRecovery core.PhaseTimes
 	// A stage that outlived its limit says so, whatever was running when the time ended
 	// (a gate, a copy, a git command). A cancelled or paused run is not a time limit.
 	timedOut := func(err error) error {
+		if recovering {
+			return err
+		}
 		if parent.Err() != nil {
 			return err
 		}
@@ -1759,7 +1772,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		for _, c := range r.Checks {
 			incomplete = incomplete || c.TimedOut || (c.Failure != nil && c.Failure.Reason == "infrastructure")
 		}
-		r.Times = budget.Times(incomplete)
+		if recovering {
+			r.Times = beforeRecovery
+			r.Times.Interrupted = incomplete
+		} else {
+			r.Times = budget.Times(incomplete)
+		}
 		if stepErr = timedOut(stepErr); stepErr != nil {
 			r.Status = "failed"
 			r.Error = security.Redact(stepErr.Error())
@@ -1826,14 +1844,27 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	ctx = runner.WithBuildSources(runner.WithTestEnv(ctx, env), sources)
 	// The working notes of this stage outlive the run: an interrupted stage continues from them.
 	progress := runner.ProgressDir(e.Root, *d)
-	if err = os.MkdirAll(progress, 0700); err != nil {
+	if err = runner.PrepareProgress(progress, append(security.CredentialValues(credential), env.Values()...)); err != nil {
 		return err
+	}
+	var checkpointBase *gitops.CheckpointBase
+	if d.Stage == core.Development {
+		private := filepath.Join(e.Root, "runs", r.ID, "checkpoint-base")
+		defer os.RemoveAll(private)
+		checkpointBase, err = gitops.NewCheckpointBase(ctx, workspace, private)
+		if err != nil {
+			return err
+		}
+		e.restoreCheckpoint(ctx, d, &r, checkpointBase, workspace, append(security.CredentialValues(credential), env.Values()...))
 	}
 	if d.Stage == core.Analysis && d.Triage == nil {
 		// A demand approved in the triage before the context was frozen in it gets it from its card.
 		d.Triage = e.triageOrigin(*d)
 	}
 	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.PreexistingSection(*d, d.Stage) + runner.UnverifiableSection(*d, d.Stage) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
+	if checkpointBase != nil && r.CheckpointResult != nil {
+		prompt += "\n\nRECUPERAÇÃO DE TRABALHO\n" + r.CheckpointResult.Detail + "\n"
+	}
 	runAgent := a.ForRole(r.Stage)
 	if r.Model != "" {
 		runAgent.Model = r.Model
@@ -1846,7 +1877,39 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if _, managed := e.Runner.(interface{ ManagesPhases() }); !managed {
 		runner.SetPhase(ctx, "agent")
 	}
+	checkpointNeeded := checkpointBase != nil
+	checkpointPatchOnly := false
+	var refreshed string
+	defer func() {
+		// Do not leave the harness's raw patch (possibly containing a secret) in
+		// durable notes. Only the controller's validated artifact survives.
+		if _, e := os.Lstat(progress); e == nil {
+			secrets := append(append(security.CredentialValues(credential), security.CredentialValues(refreshed)...), env.Values()...)
+			if e := runner.PrepareProgress(progress, secrets); e != nil {
+				os.RemoveAll(progress)
+			}
+		}
+	}()
+	if checkpointNeeded {
+		original := *d
+		defer func() {
+			if checkpointNeeded && d.CandidateSHA == original.CandidateSHA {
+				// Freeze the result and the host measurements before the separate
+				// recovery window. Its time cannot turn blocked/invalid into timeout.
+				stepErr = timedOut(stepErr)
+				beforeRecovery = budget.Times(stepErr != nil)
+				recovering = true
+				cancel()
+				started := time.Now()
+				secrets := append(append(security.CredentialValues(credential), security.CredentialValues(refreshed)...), env.Values()...)
+				e.captureCheckpoint(ctx, d, &r, original, checkpointBase, workspace, progress, secrets, checkpointPatchOnly)
+				beforeRecovery.RecoveryMS += time.Since(started).Milliseconds()
+			}
+		}()
+	}
 	res, err := e.Runner.Execute(ctx, req)
+	checkpointPatchOnly = res.CheckpointPatchOnly
+	refreshed = res.RefreshedCredential
 	runner.EndAgent(ctx)
 	runner.SetPhase(ctx, "collection")
 	if err == nil && ctx.Err() != nil {
@@ -1856,11 +1919,6 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if _, saveErr := e.Vault.Put(a.CredentialID, res.RefreshedCredential); saveErr != nil {
 			return saveErr
 		}
-	}
-	// The notes may echo a secret the agent saw; they are masked whatever the outcome.
-	if redactErr := runner.RedactFiles(progress, nil, append(append(security.CredentialValues(credential), security.CredentialValues(res.RefreshedCredential)...), env.Values()...)); redactErr != nil {
-		slog.Warn("registro de andamento não mascarado; removido", "demanda", d.ID, "erro", redactErr)
-		os.RemoveAll(progress)
 	}
 	if err != nil {
 		// Only this error says something of the account: its credential, its use left (accounts.go).
@@ -1914,10 +1972,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		link = &core.DemandLink{LinkRequest: *l, ProductID: target.ID, ProductName: target.Name, RunID: r.ID, AgentID: a.ID, DeclaredAt: core.Now()}
 		link.Source = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(l.Source), "@"))
 	}
-	// The stage delivered its report: its notes have served.
-	os.RemoveAll(progress)
 	r.Report = &res.Report
 	r.Status = res.Report.Verdict
+	if d.Stage == core.Development && res.Report.Verdict == "blocked" && !held && len(unverifiable) == 0 {
+		// Ordinary blocked development has no canonical delivery. Recovery uses
+		// the private pre-run Git base, never the .git returned by the harness.
+		return errors.New("agente não conseguiu comprovar a entrega: " + res.Report.Summary)
+	}
 	patch, files, err := gitops.Changes(ctx, workspace, baseline)
 	if err != nil {
 		return err
@@ -1999,6 +2060,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return err
 		}
 	}
+	checkpointNeeded = false
+	if checkpointBase != nil {
+		d.Checkpoint = nil
+	}
+	os.RemoveAll(progress)
 	r.OutputSHA = d.CandidateSHA
 	d.FindingsLedger = ledger
 	for i := range d.FindingsLedger {

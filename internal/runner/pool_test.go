@@ -500,3 +500,37 @@ func TestKeptVMThatCannotReceiveTheWorkspaceGivesItsJobToANewOne(t *testing.T) {
 		t.Fatalf("VM not kept after the retry: %v", k.boots)
 	}
 }
+
+func TestKeptStagePreparationRetryDoesNotStartRecoveryWindow(t *testing.T) {
+	k := keptVM(t)
+	d := keptDemand(t)
+	k.check(d, k.snapshot(d))
+	ctx, closeWindow := WithRecoveryWindow(context.Background())
+	defer closeWindow()
+	window := ctx.Value(recoveryWindowKey{}).(*recoveryWindow)
+	k.refuse = true
+	k.act = func(_, job, _ string) int {
+		window.mu.Lock()
+		began := window.ctx != nil
+		window.mu.Unlock()
+		if began {
+			t.Error("preparation retry consumed recovery window")
+		}
+		if err := os.WriteFile(filepath.Join(job, "output", "report.json"), []byte(`{"verdict":"passed","summary":"valid retry"}`), 0600); err != nil {
+			t.Error(err)
+			return 1
+		}
+		return 0
+	}
+	r := Request{Demand: d, Run: core.Run{ID: "retry-stage", Stage: core.Development}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "fixture-credential", Workspace: k.snapshot(d)}
+	result, err := k.Execute(ctx, r)
+	if err != nil || result.Report.Verdict != "passed" || len(k.boots) != 2 {
+		t.Fatalf("retry failed: %+v %v boots %v", result, err, k.boots)
+	}
+	window.mu.Lock()
+	began := window.ctx != nil
+	window.mu.Unlock()
+	if began {
+		t.Fatal("normal successful collection consumed recovery window")
+	}
+}

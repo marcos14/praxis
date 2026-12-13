@@ -19,8 +19,9 @@ O andamento abaixo distingue código implementado, validação e pendências ope
 |---|---|---|
 | Fase 0 — inventário e baseline | Prontidão local validada; operação externa parcial | Consulta somente leitura, suíte completa Linux, build Windows e pipeline Docker falso aprovados; falta medir/ajustar os produtos reais |
 | Fase 1A — orçamentos e execução | Implementada e validada | Suíte completa Linux, vet/build, Windows, Docker, navegação e testes de corrida; decisão 60 |
-| Fase 1B — checkpoints e andamento | Próxima parte | Agente dedicado após conclusão da validação 1A |
-| Fases 1C a 4 — plataforma | Aguardando parte anterior | Implementar e validar cada parte antes da seguinte |
+| Fase 1B — checkpoints e andamento | Implementada e validada | Revisão de segurança, suíte completa, Docker, POSIX, Windows e testes de corrida; decisão 61 |
+| Fase 1C — preparo e proveniência | Próxima parte | Agente dedicado após conclusão da validação 1B |
+| Fases 1D a 4 — plataforma | Aguardando parte anterior | Implementar e validar cada parte antes da seguinte |
 | Frente P — produtos | Dependências externas em levantamento | Nenhum repositório de produto alterado |
 | Fase 5 — Google Chat | Depende do chat interno e configuração externa | Nenhuma integração externa criada |
 

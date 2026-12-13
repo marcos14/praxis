@@ -9,6 +9,7 @@ import (
 	"github.com/marcos14/praxis/internal/security"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // stage writes the inputs and the credential of one run. The caller removes auth.
@@ -117,7 +118,15 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 		}
 	}
 	if runErr != nil {
-		return result, fmt.Errorf("%w: %s", runErr, security.Redact(stream.Tail(3000), secrets...))
+		// The VM can put a secret in an invalid filename or manifest line too,
+		// so mask the complete diagnostic while preserving its typed cause.
+		text := security.Redact(fmt.Sprintf("%v: %s", runErr, stream.Tail(3000)), secrets...)
+		for _, secret := range secrets {
+			if secret != "" {
+				text = strings.ReplaceAll(text, secret, "[REDACTED]")
+			}
+		}
+		return result, &maskedRunError{cause: runErr, text: text}
 	}
 	reportFile, err := security.SafeFile(out, "report.json")
 	if err != nil {
@@ -197,3 +206,11 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	}
 	return result, nil
 }
+
+type maskedRunError struct {
+	cause error
+	text  string
+}
+
+func (e *maskedRunError) Error() string { return e.text }
+func (e *maskedRunError) Unwrap() error { return e.cause }

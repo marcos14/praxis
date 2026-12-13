@@ -35,6 +35,7 @@ type PhaseTimes struct {
 	AgentMS       int64 `json:"agent_ms"`
 	GatesMS       int64 `json:"gates_ms"`
 	CollectionMS  int64 `json:"collection_ms"`
+	RecoveryMS    int64 `json:"recovery_ms,omitempty"`
 	GlobalLimitMS int64 `json:"global_limit_ms"`
 	Interrupted   bool  `json:"interrupted,omitempty"`
 }

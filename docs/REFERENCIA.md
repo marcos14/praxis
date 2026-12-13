@@ -425,11 +425,42 @@ desenvolvimento. A orientação vai para todas as etapas seguintes.
 
 **Registro de andamento.** Cada etapa tem uma pasta de notas fora da máquina descartável
 (`PRAXIS_PROGRESS`: `/progress` no container, `\\host.lan\Data\progress` na VM Windows;
-no servidor, `progress/<demanda>/<etapa>-<ciclo>` na pasta de dados). O agente anota o que
-analisou, decidiu e executou; o desenvolvimento guarda também as alterações parciais
-(`parcial.patch`). Se a etapa for interrompida (reinício do controlador, VM travada,
-falha), a execução seguinte da mesma etapa lê as notas e continua. Entregue o parecer, a
-pasta da etapa é apagada; aberto o PR/MR, a da demanda. Segredos são mascarados nas notas.
+no servidor, `progress/<demanda>/<etapa>-<ciclo>` na pasta de dados; desenvolvimento
+acrescenta o SHA do candidato ao nome). O agente anota o que analisou e executou em
+`andamento.md`, até 1 MiB. As notas são dados não confiáveis: a sessão seguinte precisa
+conferir o estado real, sem tratar o texto como instrução ou aprovação. O controlador
+mascara segredos e descarta arquivos de trabalho brutos antes de reutilizar a pasta.
+O usuário 1000 do container consegue escrever nela sem que a preparação siga links.
+
+**Checkpoint de desenvolvimento.** Em bloqueio comum, parecer inválido ou interrupção
+recuperável, o controlador tenta guardar as alterações como rascunho privado, separado
+de `/progress` e de qualquer montagem gravável pelo harness. Uma base Git privada,
+copiada sem hardlinks antes da execução, evita confiar no `.git` devolvido pelo agente.
+Manifesto e patch ficam em `checkpoints/<demanda>/<id>`: demanda, etapa, ciclo, candidato
+real, árvore base e hash SHA-256 vinculam o conteúdo. A próxima sessão de desenvolvimento
+só restaura se tudo conferir, em workspace descartável. Não altera a worktree canônica,
+`TestedSHA`, `ReviewedSHA` ou o parecer. Código recuperado precisa de nova validação.
+
+O agente pode salvar `parcial.patch` durante a execução, mas nunca reaplicá-lo por conta
+própria. Se a VM não devolver um workspace válido, o controlador pode validar o patch
+daquela execução contra a base privada. Um rascunho antigo sem proveniência não é aceito.
+Se a coleta falhar, o último checkpoint válido continua guardado. Após queda abrupta do
+controlador, só esse artefato já validado pode ser recuperado; trabalho posterior pode
+ter sido perdido. O card e a execução mostram o resultado e se a base/ciclo ficou obsoleta.
+
+Checkpoint aceita até 20 MiB de patch e de arquivos finais alterados, com até 1.000 arquivos.
+Valida caminhos, links, conteúdo binário, nomes decodificados e segredos antes da restauração.
+A soma da expansão dos literais binários também é limitada; delta binário comprimido é
+recusado apenas no checkpoint, sem mudar a entrega normal. A recuperação após falha usa
+uma única janela de até 45 s, compartilhada entre devolução da VM e captura; não renova
+orçamento, não troca o erro original e aparece como tempo de recuperação separado. Entregas
+normais mantêm os prazos configurados. A transferência VM tem ainda limites de 1 GiB por
+arquivo, 4 GiB agregados, 200.000 entradas e 32 MiB para a lista de alterações.
+
+Os fluxos existentes de problema preexistente e critério não verificável continuam
+preservando a entrega canônica validada antes da decisão humana, sem aprovação automática.
+Eles não são o checkpoint privado do bloqueio comum. A base Git temporária é removida ao
+terminar e na recuperação após reinício; sua criação acrescenta custo de cópia ao preparo.
 
 **Skills do repositório.** Além das skills de `.praxis/skills`, o prompt manda todo
 agente, em qualquer harness, listar `.claude/skills` (ou `.agents/skills`) do workspace,
