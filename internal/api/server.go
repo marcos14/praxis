@@ -132,6 +132,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/sources", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.refreshSources)))
 	m.Handle("POST /api/v1/demands/{id}/sources/include", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.includeSource)))
 	m.Handle("POST /api/v1/demands/{id}/proposal/approve", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.approveProposal)))
+	m.Handle("POST /api/v1/demands/{id}/scope/accept", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.acceptScope)))
 	m.Handle("POST /api/v1/demands/{id}/proposal/return", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.returnProposal)))
 	m.Handle("GET /api/v1/demands/{id}/proposal/returns/{rid}/{name}", s.auth("", http.HandlerFunc(s.returnImage)))
 	m.Handle("POST /api/v1/demands/{id}/rule/accept", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.acceptRule)))

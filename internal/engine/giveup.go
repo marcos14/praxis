@@ -178,6 +178,9 @@ func (e *Engine) Reopen(id, text, by string) (core.Demand, error) {
 	}
 	// The limit of cycles or the impasse that stopped it is decided by the guidance of the reopening.
 	d.Status, d.Error, d.CycleLimit, d.Impasse = "queued", "", false, false
+	// An explicit reopening re-evaluates the concrete scope at publication. It
+	// does not carry a stale hold into a queue that cannot run, nor grant acceptance.
+	d.ScopeHold = false
 	d.HumanNotes = append(d.HumanNotes, core.HumanNote{By: by, At: now, Text: text})
 	if c := e.cardTarget(&d, core.CardNoteReopened); c != nil {
 		c.Comment = core.CardComment{Text: core.ReopenText(demandName(d), *r.Reopened), Mark: "Praxis 2 · reabertura " + d.ID + " " + now}

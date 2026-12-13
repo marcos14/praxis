@@ -145,7 +145,17 @@ func (e *Engine) Dossier(ctx context.Context, id string) (Dossier, error) {
 	put("politicas.json", e.PolicyWords())
 
 	if e.Git != nil {
+		if core.Prepared(d) {
+			if scope, err := e.Git.Scope(ctx, d); err == nil {
+				d.ChangeScope = scope
+				put("proveniencia.json", map[string]any{"scope": scope, "controller": d.GitProvenance, "decisions": d.ScopeDecisions})
+				out.Files["escopo.txt"] = mask([]byte(core.ScopeSummary(d)))
+			}
+		}
 		patch, cut, err := e.Git.Diff(ctx, d, dossierPatchMax)
+		if err != nil && d.ScopeHold {
+			return out, fmt.Errorf("não foi possível ler a diferença para a decisão de escopo: %w", err)
+		}
 		if err == nil {
 			out.Patch, out.PatchCut = mask(patch), cut
 			if cut {

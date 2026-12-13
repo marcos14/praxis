@@ -115,6 +115,7 @@ func (g *Git) repo(p core.Product) string {
 	digest := sha256.Sum256([]byte(p.RepoURL))
 	return filepath.Join(g.Root, "repos", fmt.Sprintf("%s-%x", p.ID, digest[:8]))
 }
+
 // fetch updates the clone of the product (creating it when missing) with its base and target
 // branches; extra names more branches to fetch (a product read as a source of another one).
 func (g *Git) fetch(ctx context.Context, p core.Product, token string, extra ...string) (string, error) {
@@ -129,6 +130,9 @@ func (g *Git) fetch(ctx context.Context, p core.Product, token string, extra ...
 
 func (g *Git) fetchBranches(ctx context.Context, p core.Product, token string, branches []string) (string, error) {
 	dir := g.repo(p)
+	if err := noLinkedPath(dir); err != nil {
+		return "", err
+	}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
 		if err = os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
 			return "", err
@@ -137,11 +141,15 @@ func (g *Git) fetchBranches(ctx context.Context, p core.Product, token string, b
 			return "", err
 		}
 	}
+	origin, err := Run(ctx, dir, "", "", nil, "remote", "get-url", "origin")
+	if err != nil || strings.TrimSpace(string(origin)) != p.RepoURL {
+		return "", errors.New("clone não pertence ao repositório congelado")
+	}
 	args := []string{"fetch", "--prune", "origin"}
 	for _, b := range branches {
 		args = append(args, "+refs/heads/"+b+":refs/remotes/origin/"+b)
 	}
-	_, err := Run(ctx, dir, token, p.RepoURL, nil, args...)
+	_, err = Run(ctx, dir, token, p.RepoURL, nil, args...)
 	return dir, err
 }
 func Head(ctx context.Context, dir string) (string, error) {
@@ -151,38 +159,7 @@ func Head(ctx context.Context, dir string) (string, error) {
 func (g *Git) Prepare(ctx context.Context, d *core.Demand, token string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	dir, err := g.fetch(ctx, d.Product, token)
-	if err != nil {
-		return err
-	}
-	base, err := Run(ctx, dir, "", "", nil, "rev-parse", "refs/remotes/origin/"+d.Product.BaseBranch)
-	if err != nil {
-		return err
-	}
-	target, err := Run(ctx, dir, "", "", nil, "rev-parse", "refs/remotes/origin/"+d.Product.TargetBranch)
-	if err != nil {
-		return err
-	}
-	d.BaseSHA = strings.TrimSpace(string(base))
-	d.TargetSHA = strings.TrimSpace(string(target))
-	d.Workspace = filepath.Join(g.Root, "worktrees", d.ID)
-	// The worktree is always on the controller's own branch (core.LocalBranch); d.Branch is the
-	// name it is published under, set at creation from the ref (core.BranchName), or the local
-	// name for a demand without one.
-	if d.Branch == "" {
-		d.Branch = core.LocalBranch(d.ID)
-	}
-	if err = os.MkdirAll(filepath.Dir(d.Workspace), 0700); err != nil {
-		return err
-	}
-	// A crash after worktree creation can resume the same owned directory and branch.
-	if _, err = os.Stat(filepath.Join(d.Workspace, ".git")); errors.Is(err, os.ErrNotExist) {
-		if _, err = Run(ctx, dir, "", "", nil, "worktree", "add", "-b", core.LocalBranch(d.ID), d.Workspace, d.BaseSHA); err != nil {
-			return err
-		}
-	}
-	d.CandidateSHA, err = Head(ctx, d.Workspace)
-	return err
+	return g.prepare(ctx, d, token, false)
 }
 func (g *Git) Target(ctx context.Context, d core.Demand, token string) (string, error) {
 	g.mu.Lock()
@@ -194,6 +171,7 @@ func (g *Git) Target(ctx context.Context, d core.Demand, token string) (string, 
 	b, err := Run(ctx, dir, "", "", nil, "rev-parse", "refs/remotes/origin/"+d.Product.TargetBranch)
 	return strings.TrimSpace(string(b)), err
 }
+
 // MergeTarget merges the target branch at sha into the demand's branch. A merge with content
 // conflicts is still committed, with the conflict markers in the files, and the conflicted
 // files are returned: the demand goes back to development to resolve them (decision 40). Any
@@ -201,6 +179,10 @@ func (g *Git) Target(ctx context.Context, d core.Demand, token string) (string, 
 func (g *Git) MergeTarget(ctx context.Context, d *core.Demand, sha string) ([]string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := g.ownWorktree(ctx, *d); err != nil {
+		return nil, err
+	}
+	parent := d.CandidateSHA
 	var conflicts []string
 	if _, err := Run(ctx, d.Workspace, "", "", nil, "merge", "--no-edit", sha); err != nil {
 		out, listErr := Run(ctx, d.Workspace, "", "", nil, "diff", "--name-only", "-z", "--diff-filter=U")
@@ -231,6 +213,9 @@ func (g *Git) MergeTarget(ctx context.Context, d *core.Demand, sha string) ([]st
 	d.CandidateSHA = head
 	d.TestedSHA = ""
 	d.ReviewedSHA = ""
+	if err := g.recordCommit(d, "target", parent, sha); err != nil {
+		return nil, err
+	}
 	return conflicts, nil
 }
 
@@ -257,6 +242,7 @@ func ConflictMarkers(ctx context.Context, workspace, base, sha string) ([]string
 	}
 	return files, nil
 }
+
 // Stamp is a file as a machine that keeps the workspace has it: the content (blob of the
 // product's repository) and the modification time, in seconds.
 type Stamp struct {
@@ -366,6 +352,7 @@ func Snapshot(ctx context.Context, workspace, base, sha, dest string, known map[
 	}
 	return Head(ctx, dest)
 }
+
 // archive runs git archive of sha and hands its output to read as a stream.
 // parent rewrites the head of the snapshot in dest as a child of a commit with the files of
 // base. Only the entries that differ between base and sha are read from the product: the rest
@@ -504,6 +491,7 @@ func extract(tr *tar.Reader, dest string, times map[string]time.Time) error {
 		}
 	}
 }
+
 // WindowsBuildOutput lists files Delphi, MSBuild and Visual Studio generate while building.
 var WindowsBuildOutput = []string{"__history/", "__recovery/", "*.dcu", "*.dcp", "*.bpl", "*.drc", "*.map", "*.rsm", "*.tds", "*.obj", "*.o", "*.pdb", "*.ilk", "*.exe", "*.dll", "*.local", "*.identcache", "*.tvsconfig", "*.dsk", "*.stat", "*.~*", "Win32/", "Win64/", "bin/", "obj/"}
 
@@ -603,6 +591,9 @@ func (g *Git) Apply(ctx context.Context, d *core.Demand, patch []byte, message s
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := g.ownWorktree(ctx, *d); err != nil {
+		return err
+	}
 	sha, err := Head(ctx, d.Workspace)
 	if err != nil {
 		return err
@@ -619,8 +610,12 @@ func (g *Git) Apply(ctx context.Context, d *core.Demand, patch []byte, message s
 	d.CandidateSHA, err = Head(ctx, d.Workspace)
 	d.TestedSHA = ""
 	d.ReviewedSHA = ""
-	return err
+	if err != nil {
+		return err
+	}
+	return g.recordCommit(d, "demand", sha, "")
 }
+
 // Restart discards the work of the demand: its own branch, in its own worktree, goes back to
 // the origin commit (BaseSHA). Nothing outside that worktree and branch is touched, and
 // nothing is pushed. A target the branch had already integrated (MergeTarget) is merged
@@ -632,6 +627,9 @@ func (g *Git) Restart(ctx context.Context, d *core.Demand) error {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := g.ownWorktree(ctx, *d); err != nil {
+		return err
+	}
 	head, err := Head(ctx, d.Workspace)
 	if err != nil {
 		return err
@@ -661,7 +659,10 @@ func (g *Git) Restart(ctx context.Context, d *core.Demand) error {
 	d.CandidateSHA, err = Head(ctx, d.Workspace)
 	d.TestedSHA = ""
 	d.ReviewedSHA = ""
-	return err
+	if err != nil {
+		return err
+	}
+	return g.recordCommit(d, "restart", d.BaseSHA, d.TargetSHA, head)
 }
 
 func (g *Git) Push(ctx context.Context, d core.Demand, token string) error {
@@ -671,6 +672,17 @@ func (g *Git) Push(ctx context.Context, d core.Demand, token string) error {
 	}
 	if sha != d.TestedSHA || sha != d.ReviewedSHA {
 		return errors.New("commit atual não possui testes e revisão aprovados")
+	}
+	if _, err := Run(ctx, d.Workspace, "", "", nil, "merge-base", "--is-ancestor", d.TargetSHA, sha); err != nil {
+		return errors.New("o candidato validado ainda não integra o commit de destino")
+	}
+	scope, err := g.Scope(ctx, d)
+	if err != nil {
+		return err
+	}
+	d.ChangeScope = scope
+	if !core.ScopeAccepted(d) {
+		return errors.New("escopo externo ou desconhecido do PR exige decisão humana sobre estes commits")
 	}
 	return push(ctx, d, sha, token)
 }
@@ -689,6 +701,9 @@ func (g *Git) PushBranch(ctx context.Context, d core.Demand, token string) error
 // pushable checks that the published name is the demand's own (the local branch, or the name
 // its kind and ref give) and that the worktree is at the commit the controller recorded.
 func (g *Git) pushable(ctx context.Context, d core.Demand) (string, error) {
+	if err := g.ownWorktree(ctx, d); err != nil {
+		return "", err
+	}
 	if d.Branch != core.LocalBranch(d.ID) && (d.Branch == "" || d.Branch != core.BranchName(d.Kind, d.Ref)) {
 		return "", errors.New("branch fora do escopo da demanda")
 	}

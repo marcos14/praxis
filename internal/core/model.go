@@ -222,6 +222,10 @@ type Demand struct {
 
 	Checkpoint       *Checkpoint       `json:"checkpoint,omitempty"`
 	CheckpointResult *CheckpointResult `json:"checkpoint_result,omitempty"`
+	GitProvenance    *GitProvenance    `json:"git_provenance,omitempty"`
+	ChangeScope      *ChangeScope      `json:"change_scope,omitempty"`
+	ScopeDecisions   []ScopeDecision   `json:"scope_decisions,omitempty"`
+	ScopeHold        bool              `json:"scope_hold,omitempty"`
 
 	Branch       string   `json:"branch"`
 	BaseSHA      string   `json:"base_sha,omitempty"`

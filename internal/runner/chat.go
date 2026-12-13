@@ -61,7 +61,7 @@ CONTEXTO (input/dossie): a conversa é sobre a demanda %s (%s, %s).
 - runs/<id>/log.txt e runs/<id>/atividade.jsonl: o fim do log e da atividade das últimas execuções.
 - paradas.json: cada parada, a situação, quanto durou e o que a destravou.
 - contas.json, fila.json, produto.json e politicas.json: contas, fila, cadastro do produto e as autorizações ativas do coordenador, em palavras (o que ele pode aplicar sozinho, com que limites, e o que não deve recomendar).
-- input/change.patch: a mudança da demanda em relação à branch de destino (limitada).
+- input/change.patch: a diferença integral proposta pelo PR, incluindo conteúdo herdado ou desconhecido (limitada). Consulte proveniencia.json e escopo.txt no dossiê para separar autoria e integrações.
 `, d.ID, d.Title, d.Product.Name)
 		// The chat runs in a Linux container, also for a Windows product: its paths are the ones of
 		// Linux.

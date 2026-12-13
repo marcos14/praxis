@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/marcos14/praxis/internal/core"
@@ -65,39 +63,7 @@ func testBase(ctx context.Context, dir string, d *core.Demand, head string) (str
 func (g *Git) PrepareTest(ctx context.Context, d *core.Demand, token string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	dir, head, err := g.fetchTest(ctx, d, token)
-	if err != nil {
-		return err
-	}
-	// Nothing of the demand changes before the branch proved to have something to test: a
-	// failure here leaves it in the backlog state, and resuming it prepares it again.
-	if _, err = testBase(ctx, dir, d, head); err != nil {
-		return err
-	}
-	workspace := filepath.Join(g.Root, "worktrees", d.ID)
-	if err = os.MkdirAll(filepath.Dir(workspace), 0700); err != nil {
-		return err
-	}
-	// A crash after worktree creation resumes the same owned directory and branch, at the commit
-	// it was created on: the next sync brings whatever the branch received since.
-	if _, err = os.Stat(filepath.Join(workspace, ".git")); errors.Is(err, os.ErrNotExist) {
-		if _, err = Run(ctx, dir, "", "", nil, "worktree", "add", "-b", core.LocalBranch(d.ID), workspace, head); err != nil {
-			return err
-		}
-	}
-	sha, err := Head(ctx, workspace)
-	if err != nil {
-		return err
-	}
-	base, err := testBase(ctx, dir, d, sha)
-	if err != nil {
-		return err
-	}
-	d.Workspace, d.Branch = workspace, d.Test.Branch
-	d.CandidateSHA, d.BaseSHA, d.TargetSHA = sha, sha, base
-	d.Test.HeadSHA, d.Test.PushedSHA = sha, ""
-	d.TestedSHA, d.ReviewedSHA = "", ""
-	return nil
+	return g.prepare(ctx, d, token, true)
 }
 
 // SyncTest brings to the worktree what the branch of the person received since the demand last
@@ -114,6 +80,7 @@ func (g *Git) SyncTest(ctx context.Context, d *core.Demand, token string) (moved
 	if head == d.Test.HeadSHA {
 		return false, false, nil
 	}
+	previous := d.CandidateSHA
 	if err = g.ownWorktree(ctx, *d); err != nil {
 		return false, false, err
 	}
@@ -138,12 +105,21 @@ func (g *Git) SyncTest(ctx context.Context, d *core.Demand, token string) (moved
 	}
 	d.Test.HeadSHA, d.BaseSHA, d.TargetSHA = head, head, base
 	d.TestedSHA, d.ReviewedSHA = "", ""
+	if err = g.recordCommit(d, "test_sync", previous, head); err != nil {
+		return false, dropped, err
+	}
 	return true, dropped, nil
 }
 
 // ownWorktree checks that the worktree is on the controller's branch of the demand, at the
 // commit the controller recorded.
 func (g *Git) ownWorktree(ctx context.Context, d core.Demand) error {
+	if err := g.validateOwned(ctx, d); err != nil {
+		return err
+	}
+	if err := cleanWorktree(ctx, d.Workspace); err != nil {
+		return err
+	}
 	sha, err := Head(ctx, d.Workspace)
 	if err != nil {
 		return err

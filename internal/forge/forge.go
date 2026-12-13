@@ -155,6 +155,7 @@ func body(d core.Demand, runs []core.Run, max int) string {
 		b = s + "\n"
 	}
 	b += d.Description + "\n\nCritérios de aceite:\n" + d.Acceptance + "\n\nValidação independente\n\nCommit validado: " + d.CandidateSHA + "\nDestino verificado: " + d.TargetSHA + "\nDemanda: " + d.ID + "\n"
+	b += "\nProveniência e escopo da entrega\n\n" + core.ScopeSummary(d)
 	for _, r := range runs {
 		if r.Status == "passed" && r.OutputSHA == d.CandidateSHA && (r.Stage == core.Testing || r.Stage == core.Review) {
 			b += "\n- " + string(r.Stage) + " · " + r.Harness + " · agente " + r.AgentID

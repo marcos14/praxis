@@ -37,23 +37,29 @@ func TestRunKeepsStdoutWhenStderrIsEmpty(t *testing.T) {
 
 	// MergeTarget keeps the merge with the markers and returns the conflicted files; the
 	// markers are seen against the target, and not once the file is resolved.
-	d := &core.Demand{Workspace: repo}
+	g := &Git{Root: t.TempDir()}
+	d := &core.Demand{ID: "merge", Product: core.Product{ID: "merge", RepoURL: repo, BaseBranch: "main", TargetBranch: "other"}}
+	if err := g.Prepare(ctx, d, ""); err != nil {
+		t.Fatal(err)
+	}
 	other, _ := Run(ctx, repo, "", "", nil, "rev-parse", "other")
 	target := strings.TrimSpace(string(other))
-	conflicts, err := (&Git{}).MergeTarget(ctx, d, target)
+	conflicts, err := g.MergeTarget(ctx, d, target)
 	if err != nil || strings.Join(conflicts, ",") != "a.txt" || d.TargetSHA != target {
 		t.Fatal(conflicts, err)
 	}
-	if head, _ := Head(ctx, repo); head != d.CandidateSHA {
+	if head, _ := Head(ctx, d.Workspace); head != d.CandidateSHA {
 		t.Fatal("merge not committed")
 	}
-	if files, err := ConflictMarkers(ctx, repo, target, d.CandidateSHA); err != nil || strings.Join(files, ",") != "a.txt" {
+	if files, err := ConflictMarkers(ctx, d.Workspace, target, d.CandidateSHA); err != nil || strings.Join(files, ",") != "a.txt" {
 		t.Fatal(files, err)
 	}
-	os.WriteFile(filepath.Join(repo, "a.txt"), []byte("main and other\n"), 0644)
-	git("commit", "-am", "resolved")
-	head, _ := Head(ctx, repo)
-	if files, err := ConflictMarkers(ctx, repo, target, head); err != nil || len(files) != 0 {
+	os.WriteFile(filepath.Join(d.Workspace, "a.txt"), []byte("main and other\n"), 0644)
+	if _, err := Run(ctx, d.Workspace, "", "", nil, "commit", "-am", "resolved"); err != nil {
+		t.Fatal(err)
+	}
+	head, _ := Head(ctx, d.Workspace)
+	if files, err := ConflictMarkers(ctx, d.Workspace, target, head); err != nil || len(files) != 0 {
 		t.Fatal(files, err)
 	}
 }

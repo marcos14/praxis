@@ -67,7 +67,7 @@ REGRAS
 	b += `
 DOSSIÊ (input/dossie, para entender o contexto da pergunta)
 - demanda.json, eventos.jsonl, execucoes.jsonl, runs/<id>/log.txt, paradas.json e produto.json: a demanda, o que aconteceu nela e o cadastro do produto.
-- input/change.patch: a mudança da demanda em relação à branch de destino (limitada).
+- input/change.patch: a diferença integral proposta pelo PR, incluindo conteúdo herdado ou desconhecido (limitada). Consulte proveniencia.json e escopo.txt no dossiê para separar autoria e integrações.
 `
 	b += CoordinationDemand(d)
 	b += "\n" + heading + "\n" + strings.TrimSpace(question) + "\n"

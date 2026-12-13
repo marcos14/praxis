@@ -1474,6 +1474,43 @@ recusa delta binário comprimido, mais de 20 MiB ou mais de 1.000 arquivos. A c�
 do Git precisa de medição nos produtos grandes. Não houve implantação, modelo pago nem
 PR remoto. Preparo atômico/proveniência e cache ainda são partes seguintes.
 
+## Autonomia e fluxo, fase 1C (2026-12-13, decisão 62)
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa Linux, seguida de vet e build (`validate-linux.ps1 -Phase phase1c-final`) | ok: engine 198 s, runner 119 s, API 36 s, gitops 13 s |
+| Windows: API/core/web/cmd e build do controlador | ok; API 45 s na rodada final |
+| Node, Compose e `git diff --check` | ok |
+| Pipeline, navegação, checkpoints e progress em Docker com harness falso | ok: engine 121 s, runner 25 s na rodada final |
+| `-race`: confirmações concorrentes de escopo e recuperação de commits/tipo teste | ok; engine 4 s |
+| Seleções nativas de preparo/escopo/sincronização/rotas e revisão independente | ok; última seleção após o ajuste de identidade: gitops 44 s, engine 85 s |
+
+Os cenários cobrem intenção gravada antes da branch, checkout interrompido com arquivo
+presente e lock abandonado, índice divergente preservado, referência congelada apesar de
+avanço do remoto, preparo concluído com remoto indisponível, diretório/repositório/branch
+alheios, legado com Workspace e sem CandidateSHA e estado recente copiado de outra demanda.
+Recuperação distingue sucessor registrado de HEAD inesperado; demandas do tipo teste,
+reinício, fontes ligadas e saída manual mantêm os próprios fluxos.
+
+Proveniência separa alterações próprias, integrações e conteúdo herdado presente no PR.
+Os testes comprovam diff integral, origem legada desconhecida sem autoria inventada,
+integração sem alteração incapaz de legitimar commit desconhecido e destino inicialmente
+adiantado exigindo integração e nova validação sem gastar ciclo funcional. Aceite exige
+permissão, fingerprint e commits exatos; duas confirmações gravam uma decisão; guia/retry
+não a substituem; publicação continua exigindo o mesmo SHA testado e homologado.
+
+A primeira suíte completa encontrou uma fixture que copiava o estado Git de uma demanda
+preparada para outra. A fixture passou a criar uma demanda nova. A regressão adicional
+revelou e corrigiu a aceitação de metadados recentes copiados como se fossem um legado.
+A suíte completa final passou após ambos os ajustes. Falhas transitórias de clone/MSYS
+em rodadas nativas foram verificadas novamente em execução sequencial com acesso de teste
+adequado, sem afrouxar asserções. A revisão independente não deixou achados bloqueantes.
+
+Limites: arquivos extras ou modificados e transições sem registro confiável são preservados
+para conferência, não reparados à força. Listas por arquivo não provam autoria de todas as
+linhas. A visualização do diff no dossiê é limitada a 512 KiB e informa o corte. Sem medição
+em produto grande, VM Windows real, modelo pago, PR remoto ou alteração de produção.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

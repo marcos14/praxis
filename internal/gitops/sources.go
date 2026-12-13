@@ -252,6 +252,13 @@ func (g *Git) CleanSources(inUse func() (map[string]bool, error)) ([]string, err
 // commits of the worktree of the demand. Without a candidate there is nothing to show.
 func (g *Git) Diff(ctx context.Context, d core.Demand, max int) (patch []byte, cut bool, err error) {
 	from := d.TargetSHA
+	if core.Prepared(d) {
+		scope, err := g.Scope(ctx, d)
+		if err != nil {
+			return nil, false, err
+		}
+		from = scope.FinalBaseSHA
+	}
 	if from == "" {
 		from = d.BaseSHA
 	}

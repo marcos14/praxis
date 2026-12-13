@@ -20,7 +20,7 @@ O andamento abaixo distingue código implementado, validação e pendências ope
 | Fase 0 — inventário e baseline | Prontidão local validada; operação externa parcial | Consulta somente leitura, suíte completa Linux, build Windows e pipeline Docker falso aprovados; falta medir/ajustar os produtos reais |
 | Fase 1A — orçamentos e execução | Implementada e validada | Suíte completa Linux, vet/build, Windows, Docker, navegação e testes de corrida; decisão 60 |
 | Fase 1B — checkpoints e andamento | Implementada e validada | Revisão de segurança, suíte completa, Docker, POSIX, Windows e testes de corrida; decisão 61 |
-| Fase 1C — preparo e proveniência | Próxima parte | Agente dedicado após conclusão da validação 1B |
+| Fase 1C — preparo e proveniência | Implementada e validada | Recuperação, identidade Git, escopo e decisão tipada; suíte completa, Windows, Docker e concorrência; decisão 62 |
 | Fases 1D a 4 — plataforma | Aguardando parte anterior | Implementar e validar cada parte antes da seguinte |
 | Frente P — produtos | Dependências externas em levantamento | Nenhum repositório de produto alterado |
 | Fase 5 — Google Chat | Depende do chat interno e configuração externa | Nenhuma integração externa criada |
@@ -514,8 +514,9 @@ Conjuntos mínimos de cenários de regressão, com dados sintéticos e harness f
 Na implementação, executar as verificações do projeto conforme o escopo: `go test ./...`,
 `go vet ./...`, `go build ./cmd/praxis`, `node --check web/app.js` e
 `docker compose config --quiet`; exercitar mudanças de runner no ambiente Linux/Windows
-correspondente. Este plano foi produzido por leitura e revisão documental, sem executar o
-pipeline, alterar produção, chamar harness pago ou abrir PR remoto.
+correspondente. A elaboração inicial foi documental. Os testes executados durante a
+implementação ficam registrados em [VALIDACAO.md](VALIDACAO.md), por parte, incluindo
+limites de comprovação. A autorização não inclui implantação ou alteração da produção.
 
 Liberar por produto e classe de causa, primeiro observando, depois em piloto autorizado.
 Proposta de critério de avanço: pelo menos 20 situações avaliadas por classe com zero ação
@@ -543,6 +544,8 @@ de decisões entre demandas; estados de resolução e encerramento antecipado; i
 evidência externa; novo fluxo de investigação. A autorização para implementar não habilita
 ações autônomas em produção nem decide as regras de negócio dos cards atuais.
 
-Ainda não verificado: estado atual da produção, código dos produtos, causas dos cancelamentos,
-conteúdo/aceitação dos PRs, comportamento real de novos contratos de evidência e condições de
-instalação do aplicativo Google Chat. Esses levantamentos são entregas da fase 0 e da frente P.
+O inventário de produção foi consultado somente para leitura na fase 0; a versão da API
+não identifica o commit implantado. Ainda faltam a conferência do código e das suítes dos
+produtos, causas dos cancelamentos, conteúdo/aceitação dos PRs, comportamento real dos novos
+contratos de evidência e condições de instalação do aplicativo Google Chat. São pendências
+operacionais da fase 0, da frente P e da ativação do canal externo.

@@ -204,10 +204,10 @@ func TestRepositoryChangeDoesNotRedirectExistingDemands(t *testing.T) {
 	if _, err := gitops.Run(ctx, "", "", "", nil, "clone", "--bare", first.Product.RepoURL, secondRemote); err != nil {
 		t.Fatal(err)
 	}
-	second := *first
-	second.ID = core.ID()
+	// A new demand freezes the new repository, without borrowing the worktree,
+	// commits or controller provenance of the demand already in progress.
+	second := core.Demand{ID: core.ID(), ProductID: first.ProductID, Product: first.Product}
 	second.Product.RepoURL = secondRemote
-	second.Workspace = ""
 	if err := e.Git.Prepare(ctx, &second, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -216,6 +216,30 @@ func TestRepositoryChangeDoesNotRedirectExistingDemands(t *testing.T) {
 		if err != nil || filepath.Clean(strings.TrimSpace(string(b))) != filepath.Clean(d.Product.RepoURL) {
 			t.Fatal("demand repository changed", string(b), d.Product.RepoURL, err)
 		}
+	}
+	// Even after both clones exist (and share initial commits), copied state is
+	// not an intent to prepare a different demand or publish another local branch.
+	for _, contradiction := range []string{"provenance", "branch"} {
+		t.Run(contradiction, func(t *testing.T) {
+			copied := *first
+			copied.ID, copied.Workspace = core.ID(), ""
+			copied.Product = second.Product
+			if contradiction == "provenance" {
+				copied.Branch = core.LocalBranch(copied.ID)
+			} else {
+				copied.GitProvenance = nil
+			}
+			before := core.JSON(copied)
+			if err := e.Git.Prepare(ctx, &copied, ""); err == nil {
+				t.Fatal("accepted Git state copied from a different demand and repository")
+			}
+			if core.JSON(copied) != before {
+				t.Fatal("refusal published partial fields")
+			}
+			if _, err := os.Stat(filepath.Join(e.Root, "worktrees", copied.ID)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("refusal created a worktree", err)
+			}
+		})
 	}
 }
 func TestFailedGateReturnsToDevelopmentAndNeverPublishes(t *testing.T) {

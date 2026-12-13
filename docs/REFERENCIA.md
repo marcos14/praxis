@@ -462,6 +462,36 @@ preservando a entrega canônica validada antes da decisão humana, sem aprovaç�
 Eles não são o checkpoint privado do bloqueio comum. A base Git temporária é removida ao
 terminar e na recuperação após reinício; sua criação acrescenta custo de cópia ao preparo.
 
+**Preparo recuperável e proveniência.** Antes de criar a worktree, o controlador grava em
+`preparations/<demanda>.json` o repositório, as referências e as fontes congeladas. Só
+publica o estado preparado depois de conferir caminho, repositório, branch, commits e
+índice/arquivos. Uma preparação já concluída não faz novo fetch para ser reutilizada.
+Uma criação interrompida pode completar os arquivos faltantes se os existentes e o índice
+corresponderem ao commit congelado; conteúdo adicional ou alterado fica preservado para
+conferência. Essa inspeção detalhada não roda no preparo normal bem-sucedido.
+
+O registro privado também acompanha as transições Git do controlador. Após reinício,
+um commit gravado nesse registro antes da atualização do banco pode ser recuperado; um
+HEAD inesperado não é adotado. Recuperar candidato invalida os carimbos de teste e
+homologação. Demandas antigas com preparo parcial podem ser recuperadas após verificar
+propriedade e referências, sem inventar sua origem histórica.
+
+O painel, o dossiê, os contextos das etapas e o PR distinguem arquivos tocados pelos
+commits registrados da demanda, alterações recebidas nas integrações do destino e a
+diferença integral proposta pelo PR. Conteúdo herdado da origem fica destacado. Essas
+listas podem se sobrepor: modificar um arquivo não torna todo o seu conteúdo autoria da
+demanda. O diff sintético recebido pelas etapas usa a base da diferença final; a confiança
+na configuração `.praxis` de testes e homologação continua vinculada ao destino.
+
+Quando há conteúdo externo ou de autoria não comprovada na entrega, a publicação espera
+uma confirmação de quem tem `demands.decide`, com justificativa e os commits exatos.
+O botão mostra o diff disponível no dossiê, avisando quando a visualização de 512 KiB
+está truncada. O aceite é idempotente e vale apenas para aquele escopo, candidato e
+destino; não altera branches nem autoriza permanentemente uma estratégia. Histórico
+antigo sem metadados, sozinho, não bloqueia quando os commits efetivamente entregues são
+comprovados. O coordenador, uma orientação textual ou uma retomada não substituem o
+aceite. A saída manual sem PR e as demandas do tipo teste mantêm seus fluxos próprios.
+
 **Skills do repositório.** Além das skills de `.praxis/skills`, o prompt manda todo
 agente, em qualquer harness, listar `.claude/skills` (ou `.agents/skills`) do workspace,
 ler o `SKILL.md` da que corresponder à tarefa e seguir o roteiro; passos que pedem
@@ -469,6 +499,7 @@ confirmação humana não se aplicam. O prompt também diz que a base de dados i
 pedido vale para todas as etapas e que critério que depende do banco só é comprovado com
 execução real.
 Limite de ciclos e timeout são configurados por produto. Se a branch destino avançar,
+ou se o destino congelado ainda não estiver integrado no candidato,
 a publicação integra a atualização e a demanda volta ao desenvolvimento, usando o
 orçamento próprio de integração e sem consumir ciclo funcional, para
 revalidar. Com conflito, o controlador grava o merge com os marcadores de conflito

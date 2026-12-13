@@ -1681,10 +1681,20 @@ function detailView(){
   // action of the card: the next step, the decision it leads to, and the rest in "Mais ações".
   const c=cardOf(d.id),step=themStep(d,c,nextStep(d,c)),dec=c?.family==='them'&&standIn[d.id]!==c.question?.id?null:pageDecision(d,runs,c,step),hist=historyItems(state.detail);
   const more=[...moreActs(d,c,step),...(state.detail.owner&&can('demands.operate')?[{act:'owner',label:'Trocar responsável'}]:[])];
-  $('#content').innerHTML=demandHead(d,more)+nextHTML(step)+trackHTML(d,c,runs)+
+  $('#content').innerHTML=demandHead(d,more)+nextHTML(step)+scopeHTML(d)+trackHTML(d,c,runs)+
     tabsHTML(d,{execucoes:runs.length,historico:hist.length,anexos:attachmentCount(d)},!!dec)+
     panelHTML('agora',nowHTML(d,c,step,runs,dec))+panelHTML('pedido',requestTabHTML(d,c,runs))+panelHTML('execucoes',runsTabHTML(d,runs))+panelHTML('historico',historyHTML(d,hist))+panelHTML('anexos',attachmentsTabHTML(d));
   bindNext($('#next-step'),d,runs);
+  const scopeButton=$('[data-accept-scope]');
+  if(scopeButton)scopeButton.onclick=async()=>{try{
+    const dossier=await request('/demands/'+d.id+'/dossier'),actual=JSON.parse(dossier.files['proveniencia.json']||'{}').scope;
+    if(actual?.fingerprint!==d.change_scope.fingerprint)throw new Error('O escopo mudou. Atualize a demanda e confira novamente.');
+    formDialog('Confirmar escopo desta entrega','O aceite vale somente para os commits mostrados. Não altera as branches do produto nem autoriza futuras entregas.',
+    scopeHTML(d,true)+`<details open><summary>Diff integral proposto pelo PR${dossier.change_patch_cut?' · visualização truncada em 512 KB':''}</summary>${dossier.change_patch_cut?'<p>Esta visualização está truncada. Confira a diferença completa destes commits no repositório antes de confirmar.</p>':''}<pre>${esc(dossier.change_patch||'(Sem diferença textual disponível; confira os arquivos binários no repositório.)')}</pre></details>`+area('Justificativa do aceite','text','','Explique por que o conteúdo herdado ou desconhecido pode fazer parte deste PR.'),async fd=>{
+      await send('/demands/'+d.id+'/scope/accept',{fingerprint:d.change_scope.fingerprint,candidate_sha:d.candidate_sha,target_sha:d.target_sha,text:String(fd.get('text')||'')});
+      toast('Escopo confirmado para estes commits.');
+    },'Confirmar este escopo');
+  }catch(err){toast(err.message);}};
   bindMore($('.detail-head'),act=>act==='owner'?ownerForm(d):demandAction(act,d,runs));
   bindBells($('#content'));
   bindTabs();
@@ -1706,6 +1716,18 @@ function detailView(){
   mountActivity();
   fitClamps();
   watchNote();
+}
+function scopeHTML(d,inside=false){
+  const s=d.change_scope;if(!s)return '';
+  const accepted=(d.scope_decisions||[]).some(a=>a.fingerprint===s.fingerprint&&a.candidate_sha===d.candidate_sha&&a.target_sha===d.target_sha);
+  const names=(title,files)=>`<details><summary>${esc(title)} · ${(files||[]).length} arquivo(s)</summary>${files?.length?`<ul>${files.map(f=>`<li><code>${esc(f)}</code></li>`).join('')}</ul>`:'<p class="px-muted">Nenhum.</p>'}</details>`;
+  const content=`<p class="px-muted">Candidato <code>${esc(s.candidate_sha)}</code> · destino <code>${esc(s.target_sha)}</code>. As listas podem se sobrepor: tocar um arquivo não torna todo o seu conteúdo autoria desta demanda.</p>`+
+    names('Mudanças registradas da demanda',s.own_files)+names('Mudanças recebidas nas integrações do destino',s.target_files)+names('Conteúdo herdado da origem presente no PR',s.inherited_files)+names('Diferença integral proposta pelo PR',s.final_files)+
+    (s.unknown?'<p>Parte da autoria histórica é desconhecida; não foi atribuída a esta demanda.</p>':'')+
+    (s.origin_unknown?'<p>A origem histórica não pôde ser comprovada. Os commits registrados desde então continuam identificados.</p>':'')+
+    (s.needs_decision?`<p>${accepted?'Escopo concreto confirmado por uma pessoa.':'A publicação exige uma decisão humana sobre este conteúdo adicional.'} Testes e homologação continuam obrigatórios sobre o candidato integral.</p>`:'')+
+    (!inside&&d.scope_hold&&!accepted&&can('demands.decide')?'<button type="button" class="px-btn" data-accept-scope>Conferir e decidir o escopo</button>':'');
+  return inside?content:pxPanel('scope','Escopo e proveniência da entrega','','',content);
 }
 // A demand that did not load: the way back, what failed and a new attempt.
 function detailErrorView(){

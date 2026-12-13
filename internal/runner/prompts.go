@@ -43,6 +43,9 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 %s
 `, stage, work, d.CandidateSHA, out, note, testsRule(stage), d.Title, d.Description, d.Acceptance, approvedProposalSection(d), d.Product.Instructions, core.JSON(d.Product.Checks))
 	base += attachmentSection(d)
+	if d.ChangeScope != nil {
+		base += "\nPROVENIÊNCIA E ESCOPO DA ENTREGA\n" + core.ScopeSummary(d) + "Registros do controlador: " + core.JSON(d.GitProvenance) + "\n"
+	}
 	if len(d.GateFeedback) > 0 {
 		base += "\nRESULTADOS ESTRUTURADOS DAS VERIFICAÇÕES\n" + core.JSON(d.GateFeedback)
 	}

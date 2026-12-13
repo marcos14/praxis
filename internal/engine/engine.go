@@ -424,17 +424,25 @@ func (e *Engine) Recover(ctx context.Context) error {
 			os.RemoveAll(runner.ProgressDir(e.Root, d))
 			d.CheckpointResult = &core.CheckpointResult{Status: "unavailable", At: core.Now(), Detail: "Execução interrompida pelo reinício. Somente o último rascunho já validado, se houver, pode ser recuperado; o trabalho posterior pode ter sido perdido."}
 		}
-		if d.Workspace != "" {
-			sha, err := gitops.Head(ctx, d.Workspace)
-			if err != nil {
-				d.Status = "failed"
-				d.Error = err.Error()
+		if e.Git.PreparationStarted(d) {
+			before, beforeTarget := d.CandidateSHA, d.TargetSHA
+			var prepareErr error
+			if core.TestOnly(d) {
+				prepareErr = e.Git.PrepareTest(ctx, &d, "")
 			} else {
-				if sha != d.CandidateSHA {
-					d.CandidateSHA = sha
-					d.TestedSHA = ""
-					d.ReviewedSHA = ""
-					d.Stage = core.Testing
+				prepareErr = e.Git.Prepare(ctx, &d, "")
+			}
+			if prepareErr != nil {
+				d.Status = "failed"
+				d.Error = prepareErr.Error()
+			} else {
+				if (before != d.CandidateSHA || beforeTarget != d.TargetSHA) && d.Stage == core.Publish && !core.Manual(d) {
+					// The integration reservation was already durable before Git.
+					d.Stage = core.Development
+					if core.TestOnly(d) {
+						d.Stage = core.Testing
+					}
+					d.Feedback = []string{"Integração recuperada após reinício; valide novamente o candidato integral."}
 				}
 				d.Status = "queued"
 				d.Error = ""
@@ -446,7 +454,11 @@ func (e *Engine) Recover(ctx context.Context) error {
 		if err = e.Store.Put("demand", d.ID, d); err != nil {
 			return err
 		}
-		e.Store.Event(d.ID, "recovery", "Execução interrompida recuperada; sessão anterior não será reutilizada.")
+		message := "Execução interrompida recuperada; sessão anterior não será reutilizada."
+		if d.Status == "failed" {
+			message = "Recuperação recusada sem alterar o código: " + d.Error
+		}
+		e.Store.Event(d.ID, "recovery", message)
 	}
 	runs, err := store.List[core.Run](e.Store, "run")
 	if err != nil {
@@ -657,6 +669,9 @@ func (e *Engine) Tick(ctx context.Context) {
 	// The waits for a shared resource are those of this round (resource.go).
 	capacities := e.resourceRound(queue)
 	for _, d := range queue {
+		if d.ScopeHold && !core.Manual(d) {
+			continue
+		}
 		// While the controller drains nothing starts, and what waits keeps its state (drain.go).
 		if e.drain != nil {
 			break
@@ -973,6 +988,9 @@ func (e *Engine) Control(id, action, by string) error {
 		d.Error = "Pausada por " + by + "."
 		message = d.Error
 	case "retry":
+		if d.ScopeHold && !core.Manual(d) {
+			return ErrScopeDecision
+		}
 		if err := budgetGuard(d); err != nil {
 			return err
 		}
@@ -1175,7 +1193,7 @@ func (e *Engine) ApplyLimits(id, by string) (core.Demand, error) {
 		d.ExecutionBudget.Blocked = ""
 	}
 	message := by + " aplicou os limites de tempo do cadastro: " + strings.Join(changes, "; ") + "."
-	if d.Status == "failed" && !core.CycleLimitReached(d) && !d.ExecutionBudget.Exhausted() {
+	if d.Status == "failed" && !d.ScopeHold && !core.CycleLimitReached(d) && !d.ExecutionBudget.Exhausted() {
 		d.Status = "queued"
 		d.Error = ""
 		message += " Demanda retomada."
@@ -1480,9 +1498,19 @@ func discardCopies(run string) {
 // never enters a delivery, even when the product has no .gitignore for it.
 // The evidence folder of the gates is never part of a delivery either.
 func (e *Engine) snapshot(ctx context.Context, d *core.Demand, dest string) (string, error) {
-	// The parent of the snapshot is the target the candidate was last merged with: the
-	// difference to it is what the demand changed.
+	if core.Prepared(*d) && !core.Manual(*d) && !core.TestOnly(*d) && (d.ChangeScope == nil || d.ChangeScope.CandidateSHA != d.CandidateSHA || d.ChangeScope.TargetSHA != d.TargetSHA) {
+		var err error
+		d.ChangeScope, err = e.Git.Scope(ctx, *d)
+		if err != nil {
+			return "", err
+		}
+	}
+	// The synthetic parent exposes the whole proposed PR, including inherited
+	// content. Repository guidance still uses the trusted TargetSHA separately.
 	base := d.TargetSHA
+	if s := d.ChangeScope; s != nil && s.CandidateSHA == d.CandidateSHA && s.TargetSHA == d.TargetSHA {
+		base = s.FinalBaseSHA
+	}
 	if base == "" {
 		base = d.BaseSHA
 	}
@@ -1650,17 +1678,20 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		return err
 	}
-	fresh := false
-	if d.Workspace == "" {
-		// Leaving the backlog: the sources of consultation the demand receives (wantedSources:
-		// the "always" ones and the ones the request mentions) are frozen with the base, from
-		// the current registration of each source product. A source that cannot be resolved
-		// stops here, before the worktree exists, so the retry resolves them again.
-		if d.Sources, err = e.resolveSources(ctx, wantedSources(*d)); err != nil {
-			return err
-		}
-		if len(d.Sources) > 0 {
-			e.Store.Event(d.ID, "sources_frozen", "Fontes de consulta congeladas: "+sourcesList(d.Sources)+".")
+	fresh := !core.Prepared(*d)
+	previousCandidate, previousTarget := d.CandidateSHA, d.TargetSHA
+	{
+		if !e.Git.PreparationStarted(*d) {
+			// Leaving the backlog: the sources of consultation the demand receives (wantedSources:
+			// the "always" ones and the ones the request mentions) are frozen with the base, from
+			// the current registration of each source product. A source that cannot be resolved
+			// stops here, before the worktree exists, so the retry resolves them again.
+			if d.Sources, err = e.resolveSources(ctx, wantedSources(*d)); err != nil {
+				return err
+			}
+			if len(d.Sources) > 0 {
+				e.Store.Event(d.ID, "sources_frozen", "Fontes de consulta congeladas: "+sourcesList(d.Sources)+".")
+			}
 		}
 		if core.TestOnly(*d) {
 			// A test starts at the head of the branch a person developed the card on (testkind.go).
@@ -1671,7 +1702,6 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if err != nil {
 			return err
 		}
-		fresh = true
 		e.mu.Lock()
 		var current core.Demand
 		err = e.Store.Get("demand", d.ID, &current)
@@ -1683,6 +1713,20 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			err = e.Store.Put("demand", d.ID, d)
 		}
 		e.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	if previousCandidate != "" && (previousCandidate != d.CandidateSHA || previousTarget != d.TargetSHA) && d.Stage == core.Publish && !core.Manual(*d) {
+		if core.TestOnly(*d) {
+			d.Stage, d.Status, d.Error = core.Testing, "queued", ""
+			return nil
+		}
+		e.integrate(d, []string{"Uma integração já gravada foi recuperada após reinício; valide novamente o candidato."}, true)
+		return nil
+	}
+	if !core.TestOnly(*d) && !core.Manual(*d) {
+		d.ChangeScope, err = e.Git.Scope(ctx, *d)
 		if err != nil {
 			return err
 		}
@@ -1718,7 +1762,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if err != nil {
 			return err
 		}
-		if target != d.TargetSHA {
+		_, targetMissing := gitops.Run(ctx, d.Workspace, "", "", nil, "merge-base", "--is-ancestor", target, d.CandidateSHA)
+		if target != d.TargetSHA || targetMissing != nil {
 			if err = e.reserveTargetIntegration(d); err != nil {
 				return err
 			}
@@ -1734,6 +1779,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			e.integrate(d, []string{"A branch de destino avançou; revise a integração e valide novamente."}, true)
 			return nil
 		}
+		if !core.ScopeAccepted(*d) {
+			d.ScopeHold, d.Status = true, "failed"
+			d.Error = "O PR inclui conteúdo herdado da origem ou de autoria desconhecida. Uma pessoa com permissão de decidir deve confirmar este escopo e estes commits no painel."
+			e.waitHuman(*d, "error", d.Error)
+			return nil
+		}
+		d.ScopeHold = false
 		if err = e.Git.Push(ctx, *d, token); err != nil {
 			return err
 		}
@@ -1815,7 +1867,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	var diff []byte
 	if d.Stage == core.Review || (drafting && conversion.Keep) {
-		diff, err = gitops.Run(ctx, d.Workspace, "", "", nil, "diff", "--binary", d.TargetSHA, d.CandidateSHA)
+		diff, err = e.Git.ReviewDiff(ctx, *d)
 		if err != nil {
 			return err
 		}

@@ -21,7 +21,7 @@ import (
 // failure or a block, paused, or waiting for an account. A demand stopped by the cycle limit
 // or an impasse is decided by MoreCycles, which takes the same text.
 func Guidable(d core.Demand) bool {
-	return core.Contains([]string{"failed", "paused", "waiting_agent"}, d.Status) && !core.CycleLimitReached(d)
+	return (!d.ScopeHold || core.Manual(d)) && core.Contains([]string{"failed", "paused", "waiting_agent"}, d.Status) && !core.CycleLimitReached(d)
 }
 
 // Movable reports whether a human can move the card (Move): not finished, not given up (it is
@@ -116,6 +116,7 @@ func (e *Engine) Move(id, to, text, by string) (core.Demand, error) {
 	}
 	move := core.ManualMove{From: core.Column(d), To: to, Stage: d.Stage, By: by, At: core.Now(), Text: text}
 	d.Moves = append(d.Moves, move)
+	d.ScopeHold = false
 	d.HumanNotes = append(d.HumanNotes, core.HumanNote{By: by, At: move.At, Text: fmt.Sprintf("Card movido para %s, sem PR no fim: %s", name, text)})
 	d.Error, d.CycleLimit, d.Impasse = "", false, false
 	d.Feedback = []string{}

@@ -99,6 +99,7 @@ var (
 
 // actionEvents are the kinds of the events each action writes, which get the actor and the way.
 var actionEvents = map[string][]string{
+	"accept_scope": {"scope_accepted"},
 	core.ActResume: {"control"}, core.ActPause: {"control"}, core.ActCancel: {"control"},
 	core.ActPrioritize: {"priority"}, core.ActDeprioritize: {"priority"},
 	core.ActApplyLimits: {"limits"}, core.ActMoreCycles: {"cycles"}, core.ActGuide: {"guided"},
@@ -185,6 +186,10 @@ func (e *Engine) Execute(ctx context.Context, a Action, actor Actor) (core.Deman
 
 // run runs action a as actor, the result in d.
 func (e *Engine) run(ctx context.Context, a Action, actor Actor, d *core.Demand) error {
+	var current core.Demand
+	if e.Store.Get("demand", a.Demand, &current) == nil && current.ScopeHold && !core.Manual(current) && !core.Contains([]string{core.ActCancel, core.ActMove, core.ActGiveUp, core.ActReopen, core.ActAskPerson, core.ActPrioritize, core.ActDeprioritize}, a.Kind) {
+		return ErrScopeDecision
+	}
 	{
 		var err error
 		by := actor.By()

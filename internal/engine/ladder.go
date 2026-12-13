@@ -237,6 +237,9 @@ func (e *Engine) ladderContext(c core.CoordinationDoc, d core.Demand) string {
 // ladderActions are the actions the coordinator may recommend at the stop of c of d (the list of the
 // prompt): the ones of the situation, as the ladder leaves them.
 func (e *Engine) ladderActions(c core.CoordinationDoc, d core.Demand) []string {
+	if d.ScopeHold && !core.Manual(d) {
+		return []string{core.ActAskPerson}
+	}
 	if c.Situation.HumanOnly() {
 		return core.SituationActions(c.Situation)
 	}
@@ -248,6 +251,9 @@ func (e *Engine) ladderActions(c core.CoordinationDoc, d core.Demand) []string {
 // recurring cause of the stop already has one open at another demand is refused like a path already
 // tried (recurringask.go).
 func (e *Engine) ladderRefusal(c core.CoordinationDoc, d core.Demand, a *core.CoordinationAnswer) string {
+	if d.ScopeHold && !core.Manual(d) && a != nil && a.Recommendation.Action.Action != core.ActAskPerson {
+		return ErrScopeDecision.Error()
+	}
 	if a == nil || c.Situation.HumanOnly() {
 		return ""
 	}

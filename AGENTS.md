@@ -2243,3 +2243,31 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     pipeline/navegação/checkpoint/progress Docker com harness falso, escrita POSIX UID 1000,
     caminho Windows acima de 300 caracteres e testes de corrida. Sem VM real, modelos pagos,
     PR remoto ou mudança de produção. Evidência e limites em docs/VALIDACAO.md.
+62. 2026-12-13: fase 1C, preparo recuperável e proveniência da entrega.
+    - Manifesto privado em preparations/<demanda>.json congela referências/fontes antes
+      da worktree. Preparo completo confere caminho/repositório/branch/HEAD/índice e não
+      refaz fetch. Criação interrompida só completa arquivos que faltam depois de conferir
+      os existentes; extras, alterações e índice divergente são preservados e recusados.
+      A inspeção por arquivo não roda em uma criação normal bem-sucedida.
+    - Legado parcial, inclusive Workspace sem CandidateSHA, migra após comprovar propriedade
+      e commits disponíveis, sem inventar origem. Metadado recente sem manifesto não é
+      legado; branch e proveniência copiadas de outra demanda são recusadas sem mutação.
+      Commits/integrações registrados antes da atualização do banco podem ser recuperados;
+      Recover não adota HEAD arbitrário. Novo candidato perde teste/homologação anteriores.
+    - Escopo distingue commits próprios registrados, integrações do destino e diff integral
+      do PR, destacando conteúdo herdado. Base comum não vira autoria. Histórico legado
+      desconhecido sozinho não bloqueia quando os commits entregues são comprovados;
+      integração sem mudança não legitima um commit desconhecido. Listas podem se sobrepor.
+      Snapshot mostra o diff final; configuração confiável continua vindo do destino.
+    - Publicação integra destino ainda não incorporado, mesmo que ele já estivesse adiantado
+      no preparo, e exige nova validação usando o orçamento de integração. Conteúdo externo
+      ou desconhecido material espera aceite tipado em scope/accept com demands.decide,
+      fingerprint/candidato/destino exatos e justificativa. Concorrência é idempotente,
+      autoria e pergunta seguem o serviço de decisões; o coordenador, retry e guia não
+      concedem esse aceite. UI mostra diff e corte de 512 KiB. Não altera estratégia de
+      branches. PR inclui o escopo e o aceite; resumos limitam listas, dossiê mantém totais.
+    - Saída manual sem PR, teste de branch, Restart, FollowLink e reabertura preservam seus
+      fluxos; reabrir não dispensa a conferência de escopo na publicação.
+    Validado: suíte completa Linux/vet/build, Windows/API/core/web/build, Node/Compose,
+    pipeline/navegação/checkpoints Docker, concorrência com race e revisão independente.
+    Detalhes e limitações em docs/VALIDACAO.md. Sem VM real, produção ou chamadas pagas.
