@@ -30,9 +30,49 @@ O andamento abaixo distingue código implementado, validação e pendências ope
 | Fase 3A — conversas compartilhadas | Implementada e validada | Sala por demanda/incidente, autoria e acesso; suíte Linux/Windows, Docker, race e revisão; decisão 69 |
 | Fase 3B — decisões na conversa | Implementada e validada | Perguntas, confirmações tipadas, orientações com escopo e autoridade atual; bateria completa e navegador registrados em VALIDACAO.md |
 | Fase 3C — revisão após retomada | Implementada e validada | Ciclo independente, inbox e avisos; suíte Linux/Windows, Docker, race, navegador e revisão; decisão 71 |
-| Fase 4 — autonomia e saída | Aguardando fase 3 | Fatos/simulação, avaliação e testabilidade; validar cada parte antes da seguinte |
+| Fase 4A — fatos e ações viáveis | Aguardando retomada | Apenas levantamento inicial, sem código parcial; começar a partir da 3C validada no commit ac8c0b9 |
+| Fase 4B — avaliação reproduzível | Aguardando validação da 4A | Casos anonimizados, snapshots e reprodução sem gasto de modelo |
+| Fase 4C — testabilidade e saída | Aguardando validação da 4B | Testabilidade antecipada, evidência externa e encerramento honesto |
 | Frente P — produtos | Dependências externas em levantamento | Nenhum repositório de produto alterado |
 | Fase 5 — Google Chat | Depende do chat interno e configuração externa | Nenhuma integração externa criada |
+
+### Ponto de interrupção e retomada — 13/12/2026
+
+Por solicitação do proprietário, o trabalho para no fechamento da **fase 3C**. O último
+commit de implementação é **ac8c0b9**, na branch `praxis_v2`. Todas as partes de 1A a 3C
+foram concluídas com validação entre elas; a fase 0 conserva as pendências operacionais
+indicadas na tabela. A bateria final da 3C passou: suíte completa Linux, vet/build,
+Windows/API/core/web/cmd/build, testes Docker, race, Node/Compose e navegador. Os detalhes
+e os limites de comprovação estão em [VALIDACAO.md](VALIDACAO.md).
+
+A 4A foi apenas estudada: seus agentes foram interrompidos antes de editar código.
+Não existe implementação parcial para integrar, descartar ou terminar. A retomada deve
+começar pela **4A**, com agente dedicado e revisão independente; concluir a bateria e
+registrar o commit antes de iniciar 4B, 4C, a parte independente da frente P e a fase 5.
+Não é necessário reimplementar ou revalidar indiscriminadamente as fases concluídas.
+
+Orientação técnica do levantamento da 4A, ainda não implementada:
+
+- Uma projeção factual limitada deve alimentar dossiê, entrada do modelo e ferramentas
+  de consulta/simulação, sem alterar estado, reconstruir histórico gravando dados,
+  reservar contas ou consumir orçamento de execução.
+- Referências estruturadas precisam conferir demanda, execução, commit e propriedade
+  da evidência. Execução de ProofDoc não pertence diretamente à demanda. Timeout ou
+  coleta incompleta não comprovam aprovação; checkpoint exige artefato íntegro real.
+- Recomendação precisa passar pelo mesmo controle factual ao registrar e antes de agir,
+  inclusive no aceite humano de recomendação, Policy e Trust. Preservar admissão da 2D,
+  permissões e serviços existentes. Texto legado continua legível, sem dispensar as
+  condições para uma aplicação nova. Recusar uma recomendação não deve exigir que ela
+  seja executável.
+- Conferir opções indisponíveis, fontes ausentes, orçamentos e preservação das identidades
+  de teste/homologação. Horários vêm do controlador no fuso configurado. Não prescrever
+  alteração de código como fato confirmado sem evidência; usar codeask quando necessário.
+
+Código concluído não significa implantação concluída: não houve alteração da produção,
+execução por modelos pagos nem ajuste de repositórios de produtos. Ainda será necessário
+um piloto para medir redução de bloqueios e a aproximação dos 80%; PR com ressalva continua
+fora do indicador principal. Ativação do Google Chat e testes com recursos físicos ou
+credenciais reais permanecem dependências externas.
 
 ## 1. Diagnóstico e alcance da meta
 
