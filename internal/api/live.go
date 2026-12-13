@@ -57,6 +57,9 @@ type teamAgent struct {
 	Note          string       `json:"note,omitempty"`
 	// Wait is the pause of an account without use left, in words ("Sem cota até 21:46").
 	Wait string `json:"wait,omitempty"`
+	// QuotaCheck is the check of the franchise of the account a person asked (engine/quota.go):
+	// running, or how the latest one ended.
+	QuotaCheck *engine.QuotaState `json:"quota_check,omitempty"`
 	// Quarantine is why and since when a refused credential took the account out of the draw.
 	Quarantine *core.AgentQuarantine `json:"quarantine,omitempty"`
 	Demand     *teamDemand           `json:"demand,omitempty"`
@@ -121,8 +124,12 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	out := []teamAgent{}
+	checks := s.Engine.QuotaStates()
 	for _, a := range agents {
 		t := teamAgent{ID: a.ID, Name: a.Name, Harness: a.Harness, Model: a.Model, RoleModels: a.RoleModels, Roles: a.Roles, State: "idle", Note: a.LastError}
+		if c, ok := checks[a.ID]; ok {
+			t.QuotaCheck = &c
+		}
 		if until, err := time.Parse(time.RFC3339Nano, a.CooldownUntil); err == nil && until.After(now) {
 			t.State, t.CooldownUntil, t.Wait = "paused", a.CooldownUntil, core.NoQuota(until, now)
 		}

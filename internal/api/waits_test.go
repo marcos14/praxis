@@ -200,3 +200,101 @@ func TestTeamAndReactivationOfARefusedAccount(t *testing.T) {
 		t.Fatal("a new credential did not bring the account back")
 	}
 }
+
+// okRunner accepts every run: the provider answered the account.
+type okRunner struct{ stubRunner }
+
+func (okRunner) Execute(context.Context, runner.Request) (runner.Result, error) {
+	return runner.Result{Report: core.Report{Verdict: "passed", Summary: "ok"}}, nil
+}
+
+// A person with the permission asks for the check of the franchise of an account paused for its limit
+// of use: the answer is only that it was asked; the lists say that it runs and, after the round that
+// makes it, how it ended. Accepted by the provider, the account no longer waits.
+func TestQuotaCheckOfAPausedAccount(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _ := security.NewVault(s, dir, "")
+	for _, role := range []string{"admin", "viewer"} {
+		s.DB.Exec("INSERT INTO tokens(id,name,hash,role,created) VALUES(?,?,?,?,?)", role, role, security.Hash(role+"-test-token"), role, core.Now())
+	}
+	e := engine.New(s, v, &gitops.Git{Root: dir}, okRunner{}, nil, dir)
+	ts := httptest.NewServer((&Server{Store: s, Vault: v, Engine: e, Web: http.NotFoundHandler()}).Handler())
+	t.Cleanup(func() { ts.Close(); s.Close() })
+	secret, _ := v.Put("", "credencial-de-teste")
+	until := time.Now().Add(2 * time.Hour)
+	s.Put("agent", "a1", core.Agent{ID: "a1", Name: "Conta A", Harness: "claude", AuthMode: "claude_oauth", Enabled: true, CredentialID: secret, Roles: core.AgentStages, CooldownUntil: until.UTC().Format(time.RFC3339), LastError: "Limite de uso da conta."})
+	s.Put("agent", "a2", core.Agent{ID: "a2", Name: "Conta B", Harness: "claude", AuthMode: "claude_oauth", Enabled: true, CredentialID: secret, Roles: core.AgentStages})
+	// Only with the permission, only an account that exists and waits for its limit of use.
+	if code, _ := req(t, ts, "POST", "/agents/a1/quota/check", "viewer", "", nil); code != 403 {
+		t.Fatal(code)
+	}
+	if code, _ := req(t, ts, "POST", "/agents/nao-existe/quota/check", "admin", "", nil); code != 404 {
+		t.Fatal(code)
+	}
+	if code, body := req(t, ts, "POST", "/agents/a2/quota/check", "admin", "", nil); code != 409 || !strings.Contains(body, "não está em espera por limite de uso") {
+		t.Fatal(code, body)
+	}
+	code, body := req(t, ts, "POST", "/agents/a1/quota/check", "admin", "", nil)
+	if code != 202 || !strings.Contains(body, `"running":true`) {
+		t.Fatal(code, body)
+	}
+	type listed struct {
+		ID         string             `json:"id"`
+		State      string             `json:"state"`
+		Busy       bool               `json:"busy"`
+		Wait       string             `json:"wait"`
+		QuotaCheck *engine.QuotaState `json:"quota_check"`
+	}
+	agent := func(path, role string) listed {
+		t.Helper()
+		code, body := req(t, ts, "GET", path, role, "", nil)
+		list := []listed{}
+		if path == "/team" {
+			var team struct {
+				Agents []listed `json:"agents"`
+			}
+			json.Unmarshal([]byte(body), &team)
+			list = team.Agents
+		} else {
+			json.Unmarshal([]byte(body), &list)
+		}
+		for _, a := range list {
+			if a.ID == "a1" {
+				return a
+			}
+		}
+		t.Fatal(code, body)
+		return listed{}
+	}
+	// Asked: both lists say it runs, the account is held and a second check is refused.
+	if a := agent("/agents", "admin"); a.QuotaCheck == nil || !a.QuotaCheck.Running || !a.Busy || a.Wait == "" {
+		t.Fatalf("%+v", a)
+	}
+	if a := agent("/team", "viewer"); a.QuotaCheck == nil || !a.QuotaCheck.Running || a.State != "paused" {
+		t.Fatalf("%+v", a)
+	}
+	if code, _ = req(t, ts, "POST", "/agents/a1/quota/check", "admin", "", nil); code != 409 {
+		t.Fatal(code)
+	}
+	if code, _ = req(t, ts, "PUT", "/agents/a1", "admin", core.JSON(map[string]any{"name": "Conta A", "harness": "claude", "auth_mode": "claude_oauth", "roles": core.AgentStages, "enabled": true}), nil); code != 409 {
+		t.Fatal(code)
+	}
+	// The round makes the check; the provider accepts the account: it no longer waits.
+	e.Tick(context.Background())
+	var a listed
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if a = agent("/agents", "admin"); a.QuotaCheck != nil && !a.QuotaCheck.Running {
+			break
+		}
+	}
+	if a.QuotaCheck == nil || a.QuotaCheck.Running || a.QuotaCheck.Outcome != engine.QuotaBack || !strings.Contains(a.QuotaCheck.Text, "Franquia validada") || a.Wait != "" || a.Busy {
+		t.Fatalf("%+v %+v", a, a.QuotaCheck)
+	}
+	if a = agent("/team", "viewer"); a.State != "idle" || a.QuotaCheck == nil || a.QuotaCheck.Outcome != engine.QuotaBack {
+		t.Fatalf("%+v", a)
+	}
+}

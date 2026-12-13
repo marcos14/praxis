@@ -121,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/agents", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
 	m.Handle("PUT /api/v1/agents/{id}", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
 	m.Handle("POST /api/v1/agents/{id}/reactivate", s.auth(core.PermAgents, http.HandlerFunc(s.reactivateAgent)))
+	m.Handle("POST /api/v1/agents/{id}/quota/check", s.auth(core.PermAgents, http.HandlerFunc(s.checkAgentQuota)))
 	m.Handle("GET /api/v1/demands", s.auth("", http.HandlerFunc(s.demands)))
 	m.Handle("POST /api/v1/demands", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.createDemand)))
 	m.Handle("GET /api/v1/demands/{id}", s.auth("", http.HandlerFunc(s.demand)))
@@ -519,6 +520,7 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := []map[string]any{}
+	checks := s.Engine.QuotaStates()
 	for _, a := range as {
 		var m map[string]any
 		json.Unmarshal([]byte(core.JSON(a)), &m)
@@ -526,6 +528,10 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 		// The pause of an account without use left, in the words of every screen.
 		if until, err := time.Parse(time.RFC3339Nano, a.CooldownUntil); err == nil && until.After(time.Now()) {
 			m["wait"] = core.NoQuota(until, time.Now())
+		}
+		// The check of its franchise a person asked: running, or how the latest ended (engine/quota.go).
+		if c, ok := checks[a.ID]; ok {
+			m["quota_check"] = c
 		}
 		out = append(out, m)
 	}
@@ -623,6 +629,25 @@ func (s *Server) reactivateAgent(w http.ResponseWriter, r *http.Request) {
 		problem(w, 500, err)
 	default:
 		respond(w, 200, a)
+	}
+}
+
+// checkAgentQuota asks the controller to check whether an account paused for its limit of use has use
+// again (engine/quota.go): whoever administers the account may have reset its franchise or bought
+// credits, and the pause only ends by itself at the moment the provider gave. The check is one small
+// run of the harness with the account, started by the next round of the queue; the answer here is
+// only that it was asked (202), and GET /agents and GET /team tell how it goes and how it ended.
+func (s *Server) checkAgentQuota(w http.ResponseWriter, r *http.Request) {
+	err := s.Engine.CheckQuota(r.PathValue("id"), who(r).Name)
+	switch {
+	case errors.Is(err, engine.ErrNotPaused), errors.Is(err, engine.ErrQuotaRunning), errors.Is(err, engine.ErrQuotaBusy), errors.Is(err, engine.ErrQuotaDraining):
+		problem(w, 409, err)
+	case errors.Is(err, sql.ErrNoRows):
+		problem(w, 404, errors.New("agente não encontrado"))
+	case err != nil:
+		problem(w, 500, err)
+	default:
+		respond(w, 202, map[string]any{"quota_check": engine.QuotaState{Running: true}})
 	}
 }
 func (s *Server) demands(w http.ResponseWriter, r *http.Request) {

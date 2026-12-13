@@ -777,6 +777,18 @@ demanda fica na família "na fila" e a tela diz o que ela espera e, quando se sa
   provedor informa (com 1 minuto de folga e no máximo 24 horas; sem hora, 15 minutos) e a etapa é
   sorteada para outra conta. Se todas as contas possíveis estão em pausa, a demanda mostra
   "Aguardando conta até 21:46". Em Equipe a conta aparece "Sem cota até 21:46".
+  Quem administra a conta pode devolver o uso antes dessa hora (resetar a franquia, comprar
+  créditos), e o controlador não tem como saber. Para isso existe o botão "Validar franquia", no
+  cartão da conta em Agentes e em Equipe (permissão de gerenciar agentes): o controlador faz uma
+  chamada mínima do harness com a credencial da conta, uma para cada modelo que ela usa. Se o
+  provedor aceitar, a pausa acaba na hora e a conta volta ao sorteio. Se ainda recusar por
+  limite de uso, a conta continua em espera até a hora que o provedor informar agora (nunca
+  antes da que já valia). Se recusar a credencial, a conta sai do sorteio como em "Credencial
+  recusada". Se a chamada não disser nada (provedor fora do ar, mais de 3 minutos), nada muda. O
+  resultado aparece na tela de quem pediu e fica no evento `agent_quota_checked`, com o nome de
+  quem pediu. A validação gasta um pouco do uso da conta quando é aceita, por isso só roda a
+  pedido. Enquanto roda, a conta não pode ser editada e a validação ocupa um lugar entre as
+  execuções simultâneas. Durante um dreno ela é recusada.
 - **Credencial recusada.** A conta sai do sorteio e não volta sozinha. Em Equipe ela aparece com o
   motivo e duas ações: "Editar credencial" (salvar uma credencial nova devolve a conta) e
   "Reativar" (devolve a conta sem testar a credencial). A etapa que encontrou a recusa volta à
@@ -803,7 +815,13 @@ demanda fica na família "na fila" e a tela diz o que ela espera e, quando se sa
 Na API: `GET /board` traz por card `wait`, `wait_until` e `stale`; `GET /team` traz por conta
 `wait` e `quarantine` e a lista `resources`; `POST /api/v1/agents/{id}/reactivate` tira a conta
 da quarentena (permissão de gerenciar agentes; 409 se ela não estiver em quarentena ou estiver
-ocupada); o produto aceita `shared_resources` (`name`, `capacity`); as configurações aceitam
+ocupada); `POST /api/v1/agents/{id}/quota/check` pede a validação da franquia de uma conta em
+espera por limite de uso (mesma permissão; responde 202 e a validação roda no controlador; 409
+se a conta não estiver em espera por limite de uso, se já houver uma validação dela em andamento
+ou se o controlador estiver em dreno), e `GET /agents` e `GET /team` trazem por conta
+`quota_check` (`running`, ou `outcome` `back`, `limited`, `refused` ou `failed`, com `at` e a
+frase em `text`) da última validação pedida desde que o controlador iniciou; `GET /system` conta
+em `drain.quota_checks` as validações em curso; o produto aceita `shared_resources` (`name`, `capacity`); as configurações aceitam
 `stale_days` e `timezone`.
 
 Recomendação para os testes de cada produto (vale registrar no `.praxis/instrucoes.md`): cada

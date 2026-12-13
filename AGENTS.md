@@ -1278,7 +1278,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       só sobre o erro da execução do harness (agentError), nunca sobre erro de Git ou de gate. A
       pausa vai até o resetsAt do provedor (folga de 1 min, teto de 24 h; sem instante, no
       passado ou absurdo, os 15 min de antes). A etapa volta a waiting_agent e é sorteada para
-      outra conta; evento account_limit com a hora de volta.
+      outra conta; evento account_limit com a hora de volta. Revisto na decisão 57: uma pessoa
+      pode pedir a validação da franquia antes dessa hora.
     - Credencial recusada: a conta sai do sorteio em quarentena (Agent.Quarantine, com motivo,
       data e demanda), e não volta sozinha: só quando alguém salva credencial nova ou clica em
       "Reativar" (POST /api/v1/agents/{id}/reactivate, permissão de gerenciar agentes). Não há
@@ -2115,3 +2116,34 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Risco aceito: com uma alteração não salva esquecida, a tela fica parada até salvar ou
       recarregar. Uma ação na mesma tela ainda redesenha e descarta a alteração, como antes.
     Validado no painel de uma instalação de teste. Não validado: produção.
+57. 2026-12-13: validação da franquia de uma conta sem cota, pedida pelo dono. A conta que bate no
+    limite de uso fica em pausa até a hora que o provedor informou (decisões 44 e 55), e isso
+    continua certo. Mas quem administra a conta pode devolver o uso antes (resetar a franquia,
+    comprar créditos) e o controlador não tinha como saber: a conta ficava parada à toa.
+    - Botão "Validar franquia" no cartão da conta em pausa, em Agentes e em Equipe (permissão de
+      gerenciar agentes). POST /api/v1/agents/{id}/quota/check só registra o pedido (202); a
+      rodada seguinte da fila faz a validação (engine/quota.go).
+    - A validação é uma execução mínima do harness (runner/probe.go: prompt e schema próprios,
+      parecer que ninguém valida), em container Linux com a imagem da plataforma, com a credencial
+      da conta e uma vez para cada modelo que ela usa nos seus papéis. É o mesmo caminho de uma
+      etapa: o que o provedor responde a ela é o que responderia a uma etapa.
+    - Resultado: aceita, a pausa acaba na hora; ainda recusada por limite de uso, a pausa vai até
+      a hora que o provedor informa agora, nunca antes da que já valia; credencial recusada, a
+      conta sai do sorteio como numa etapa; qualquer outro fim (provedor fora, mais de 3 min),
+      nada muda. A frase do resultado vem do servidor (quota_check em GET /agents e GET /team),
+      aparece para quem pediu e fica no evento agent_quota_checked com o nome de quem pediu.
+    - Enquanto roda, a validação reserva a conta (nenhuma etapa é sorteada para ela e o cadastro
+      não é editado) e ocupa um lugar entre as execuções simultâneas. Não grava execução nem
+      deixa pasta em runs. O dreno não começa validação e conta as que estão em curso.
+    - Decidido pelo agente: validar com uma chamada real em vez de só tirar a pausa. Tirar a
+      pausa sem testar faria uma etapa de demanda descobrir que a conta continua sem cota, com
+      uma execução falha no histórico dela. A chamada gasta um pouco do uso da conta quando é
+      aceita, por isso só roda a pedido de uma pessoa, nunca sozinha. A decisão 44 não testava a
+      credencial em "Reativar" pelo mesmo custo; isso não mudou.
+    - Decidido pelo agente: todos os modelos da conta precisam responder para ela voltar, porque
+      o limite do provedor pode ser de um modelo e a pausa é da conta inteira.
+    - Fora desta entrega: validar sozinho de tempos em tempos, validar várias contas de uma vez
+      e o modelo do coordenador (OpenRouter), que tem a própria espera.
+    Validado (docs/VALIDACAO.md): testes do motor, do runner e da API, e o clique numa instância
+    de teste, até o provedor recusar uma credencial falsa. Não validado: uma conta real que
+    recuperou a franquia, Codex e o controlador em container.

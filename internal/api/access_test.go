@@ -267,6 +267,7 @@ var accessProbes = []accessProbe{
 	{core.PermAgents, "POST", "/agents", "{}"},
 	{core.PermAgents, "PUT", "/agents/nao-existe", "{}"},
 	{core.PermAgents, "POST", "/agents/nao-existe/reactivate", ""},
+	{core.PermAgents, "POST", "/agents/nao-existe/quota/check", ""},
 	{core.PermDemandsCreate, "POST", "/demands", "{}"},
 	{core.PermDemandsCreate, "GET", "/products/nao-existe/cards", ""},
 	{core.PermDemandsCreate, "POST", "/products/nao-existe/cards/import", `{"cards":[{"id":1,"kind":"bug"}]}`},

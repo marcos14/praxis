@@ -1364,6 +1364,27 @@ um provedor lento ou com o fluxo cortado por um proxy; um cliente MCP real (edit
 assistente) ligado ao endpoint, que foi exercitado só por chamadas diretas pela linha de
 comando; o endpoint atrás de um proxy reverso; o teto de ações por minuto atingido de fato.
 
+## Validação da franquia de uma conta sem cota (2026-12-13, decisão 57)
+
+Controlador nativo numa pasta de dados descartável, com a imagem `praxis-runner:local` e duas
+contas de teste com credencial falsa, postas em pausa direto no banco.
+
+| Verificação | Resultado |
+|---|---|
+| `go build ./...`, `go vet` e `node --check web/app.js` no Windows; `go vet ./...` e `go test ./...` em Linux | ok |
+| Conta aceita pelo provedor: a pausa acaba, a conta volta ao sorteio, nada da execução fica gravado | ok, por teste do motor e da API com harness falso |
+| Conta ainda recusada por limite de uso: continua em pausa até a hora informada agora, nunca antes da que já valia | ok, por teste do motor |
+| Chamada que não diz nada (rede, limite de 3 min): nada muda | ok, por teste do motor |
+| Conta com mais de um modelo: uma chamada por modelo, e a segunda recusada mantém a pausa | ok, por teste do motor |
+| Dreno: validação nova recusada, a pedida e não iniciada é encerrada, a que roda é contada | ok, por teste do motor |
+| Permissão, conta inexistente, conta que não está em pausa, segundo pedido e edição da conta durante a validação | ok, por teste da API |
+| Botão "Validar franquia" no cartão da conta em pausa, em Agentes e em Equipe; durante a validação o cartão mostra "Validando a franquia…" e "Editar" fica desabilitado | ok, visto no navegador |
+| Caminho real até o provedor: o clique subiu o container, o Claude Code real recusou a credencial falsa e a conta saiu do sorteio com o motivo; nenhuma pasta em `runs` e nenhum container ficaram | ok, em menos de 15 s |
+
+Não validado: uma conta real que recuperou a franquia (o caminho "aceita" só rodou com harness
+falso, porque exigiria uma chamada paga); a mensagem real de limite de uso lida de uma
+validação; Codex; a validação com o controlador em container (modo Docker).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

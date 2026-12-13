@@ -25,6 +25,9 @@ func (r Request) schema() string {
 	if r.CodeQuestion {
 		return CodeAnswerSchema
 	}
+	if r.Probe {
+		return ProbeSchema
+	}
 	return schemaFor(r.Run.Stage)
 }
 

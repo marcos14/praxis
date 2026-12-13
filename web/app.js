@@ -316,7 +316,7 @@ async function refresh(){
     if(values['/me/subscriptions'])state.subs=values['/me/subscriptions'];
     if(values['/products/owners'])state.owners=values['/products/owners'];
     state.proposals=values['/registry/proposals']||null;
-    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];state.board=values['/board'];if(onTriage)state.triage=values['/intakes'];state.coordinator=values['/coordinator']||null;state.chatAudit=values['/chat/audit']||null;state.policies=values['/policies']||null;state.trust=values['/coordinator/trust']||null;
+    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];if(values['/agents'])quotaResults(state.agents);state.board=values['/board'];if(onTriage)state.triage=values['/intakes'];state.coordinator=values['/coordinator']||null;state.chatAudit=values['/chat/audit']||null;state.policies=values['/policies']||null;state.trust=values['/coordinator/trust']||null;
     state.users=values['/users']||[];state.roles=values['/roles']||null;state.tokens=values['/tokens']||[];state.mcp=values['/integrations/mcp']||null;
     // A demand that does not load says so on its page, with a new attempt; the same page already on
     // screen stays as it was (the toast says what failed).
@@ -364,7 +364,7 @@ function drawDrain(){
   const box=$('#drain-note');if(!box)return;
   const d=state.system?.drain;
   if(!d?.active){if(!box.hidden){box.hidden=true;box.innerHTML='';delete box.dataset.text;}return;}
-  const kinds=[[d.stages,'etapa','etapas'],[d.coordinations,'coordenação','coordenações'],[d.triages,'triagem','triagens'],[d.proofs,'prova','provas'],[d.chats,'turno de conversa','turnos de conversa'],[d.boards,'leitura ou escrita de quadro','leituras ou escritas de quadro']]
+  const kinds=[[d.stages,'etapa','etapas'],[d.coordinations,'coordenação','coordenações'],[d.triages,'triagem','triagens'],[d.proofs,'prova','provas'],[d.chats,'turno de conversa','turnos de conversa'],[d.boards,'leitura ou escrita de quadro','leituras ou escritas de quadro'],[d.quota_checks,'validação de franquia','validações de franquia']]
     .filter(([n])=>n>0).map(([n,one,many])=>n===1?'1 '+one:n+' '+many);
   const running=(!d.running?'Nenhuma execução em curso':d.running===1?'1 execução em curso':d.running+' execuções em curso')+(kinds.length?' ('+kinds.join(', ')+')':'');
   const text=d.done?'Implantação em andamento: nenhuma execução em curso, o controlador vai reiniciar. O que está na fila segue quando ele voltar.':
@@ -779,8 +779,38 @@ function productsView(){
 function agentsView(){
   $('#content').innerHTML=head('Agentes','Contas independentes, escolhidas conforme a função e a disponibilidade.',`<button class="btn primary" id="new-agent">${icon('plus')}Cadastrar agente</button>`)+
   `<div class="form-hint">Cadastre pelo menos três identidades para separar desenvolvimento, testes e revisão. O padrão sorteia primeiro o harness elegível e depois uma conta disponível. Cada conta executa uma etapa por vez.</div>`+
-  (state.agents.length?`<div class="cards">${state.agents.map(a=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('bot')}</span><div><h3>${esc(a.name)}</h3><span class="small muted">${a.harness==='claude'?'Claude Code':'Codex'} · ${esc(a.model||'Modelo padrão')}${roleModelsText(a)}</span></div><button class="btn small" data-edit-agent="${a.id}" ${a.busy?'disabled':''}>Editar</button></div><div class="chips">${a.roles.map(r=>`<span class="chip">${roleNames[r]||esc(r)}</span>`).join('')}</div><div class="resource-data"><div><span>Disponibilidade</span><strong>${a.busy?'Em execução':!a.enabled?'Inativo':a.quarantine?'Credencial inválida':a.wait?esc(a.wait):'Disponível'}</strong></div><div><span>Credencial</span><strong>${a.credential_id?'Cadastrada no cofre':'Pendente'}</strong></div></div>${a.last_error?`<p>${esc(a.last_error)}</p>`:''}</article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('bot')}</div><h3>Monte seu time de execução.</h3><p>Conecte suas contas Claude Code e Codex. As credenciais ficam no cofre e são entregues apenas ao executor escolhido.</p></div></section>`);
+  (state.agents.length?`<div class="cards">${state.agents.map(a=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('bot')}</span><div><h3>${esc(a.name)}</h3><span class="small muted">${a.harness==='claude'?'Claude Code':'Codex'} · ${esc(a.model||'Modelo padrão')}${roleModelsText(a)}</span></div><button class="btn small" data-edit-agent="${a.id}" ${a.busy?'disabled':''}>Editar</button></div><div class="chips">${a.roles.map(r=>`<span class="chip">${roleNames[r]||esc(r)}</span>`).join('')}</div><div class="resource-data"><div><span>Disponibilidade</span><strong>${a.quota_check?.running?'Validando a franquia…':a.busy?'Em execução':!a.enabled?'Inativo':a.quarantine?'Credencial inválida':a.wait?esc(a.wait):'Disponível'}</strong></div><div><span>Credencial</span><strong>${a.credential_id?'Cadastrada no cofre':'Pendente'}</strong></div></div>${a.last_error?`<p>${esc(a.last_error)}</p>`:''}${a.enabled&&!a.quarantine&&a.wait?quotaAction(a):''}</article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('bot')}</div><h3>Monte seu time de execução.</h3><p>Conecte suas contas Claude Code e Codex. As credenciais ficam no cofre e são entregues apenas ao executor escolhido.</p></div></section>`);
   $('#new-agent').onclick=()=>agentForm();$$('[data-edit-agent]').forEach(b=>b.onclick=()=>agentForm(state.agents.find(a=>a.id===b.dataset.editAgent)));
+  $$('[data-agent-quota]').forEach(b=>b.onclick=()=>checkQuota(b.dataset.agentQuota));
+}
+// An account without use left comes back by itself at the moment the provider gave. Whoever administers
+// it may give it use before that (a reset of the franchise, credits bought): the button asks the
+// controller to check now (POST /agents/{id}/quota/check; engine/quota.go), with one small call of
+// the harness with the account. Accepted, the account is back in the draw at once. The check runs in
+// the controller: quota_check, in GET /agents and GET /team, says that it runs and how it ended.
+function quotaAction(a){
+  if(!can('agents.manage'))return '';
+  const running=!!a.quota_check?.running;
+  return `<div class="px team-card-actions"><button type="button" class="px-btn px-btn--sm" data-agent-quota="${esc(a.id)}" title="Faz uma chamada mínima ao provedor com esta conta, para ver se a franquia voltou. Use depois de resetar a franquia ou comprar créditos."${running?' disabled':''}>${running?'Validando a franquia…':'Validar franquia'}</button></div>`;
+}
+// The checks this person asked and whose end was not said yet; each end is said once, in the words of
+// the server.
+const quotaWatch=new Map();
+async function checkQuota(id){
+  try{
+    await send('/agents/'+encodeURIComponent(id)+'/quota/check',{});
+    quotaWatch.set(id,Date.now());toast('Validação da franquia pedida. O resultado aparece aqui em instantes.');
+    if(state.page==='team'&&!state.detail)livePoll();else refresh();
+  }catch(err){toast(err.message);}
+}
+function quotaResults(agents){
+  for(const [id,asked] of [...quotaWatch]){
+    const c=(agents||[]).find(a=>a.id===id)?.quota_check;
+    // A list read before the request was answered says nothing of the check yet: it is not its end.
+    if(c?.running||!c&&Date.now()-asked<10000)continue;
+    quotaWatch.delete(id);
+    if(c?.text)toast(c.text);
+  }
 }
 // Coordinator (decision 41, phases 1 and 2; coordinator.manage): the switch (Desligado, Só recomenda,
 // Age com autorização) with its ceilings, the authorizations, and what it recommended, how often the
@@ -4419,10 +4449,10 @@ function agentCard(a){
   const open=a.run_id?` role="button" tabindex="0" data-run="${esc(a.run_id)}" aria-label="Abrir a atividade de ${esc(a.name)}"`:'';
   // An account without use left waits (a.wait, from the server); a refused credential is a failure: the
   // card itself says why and holds what solves it, for whoever scrolls straight to it.
-  const rest=a.state==='paused'?`${esc(a.wait||'Sem cota')}. Volta ao sorteio sozinha.`:a.state==='quarantined'?quarantineText(a):a.state==='disabled'?'Conta inativa no cadastro.':`Pronto para: ${(a.roles||[]).map(r=>roleNames[r]||r).join(', ')}.`;
+  const rest=a.state==='paused'?`${esc(a.wait||'Sem cota')}. Volta ao sorteio sozinha${can('agents.manage')?'; se a franquia já foi renovada, valide para ela voltar agora':''}.`:a.state==='quarantined'?quarantineText(a):a.state==='disabled'?'Conta inativa no cadastro.':`Pronto para: ${(a.roles||[]).map(r=>roleNames[r]||r).join(', ')}.`;
   return `<article class="team-card ${esc(a.state)}" id="agent-${esc(a.id)}"${open}><div class="team-top"><span class="team-avatar ${esc(a.harness)}">${esc(initials(a.name))}</span><div class="team-who"><strong>${esc(a.name)}</strong><span>${esc(harnessNames[a.harness]||a.harness)} · ${esc(a.model||'modelo padrão')}${roleModelsText(a)}</span></div><span class="team-state"><i class="live-dot"></i>${label}</span></div>`+
     (busy?`<div class="team-demand">${esc(a.demand?.title||'Demanda')}</div><div class="team-meta">${esc(stageLabel(a.stage))} · ${esc(a.demand?.product||'')} · há <span data-since="${esc(a.started_at)}"></span></div>${subs}<div class="team-action ${esc(last?.kind||'')} ${last?.state==='started'?'running':''}"><span class="act-icon">${icon(last?.name==='Agent'?'team':kindIcons[last?.kind]||'clock')}</span><p>${esc(action)}</p>${a.last&&!gate?`<time data-ago="${esc(a.last.ts)}"></time>`:''}</div>${screenButton(a.screen,`${a.name} · ${gate?`verificação “${gate.name}”`:stageLabel(a.stage)} · ${a.demand?.title||''}`)}${a.run_id?'<span class="team-open">Acompanhar ao vivo →</span>':''}`
-      :`<p class="team-rest">${rest}</p>${a.state==='quarantined'?quarantineActions(a):''}${a.note&&!['idle','paused','quarantined'].includes(a.state)?`<p class="team-rest muted">${esc(a.note)}</p>`:''}`)+`</article>`;
+      :`<p class="team-rest">${rest}</p>${a.state==='quarantined'?quarantineActions(a):a.state==='paused'?quotaAction(a):''}${a.note&&!['idle','paused','quarantined'].includes(a.state)?`<p class="team-rest muted">${esc(a.note)}</p>`:''}`)+`</article>`;
 }
 // Why a refused credential took the account out of the draw, and since when.
 const quarantineText=a=>(a.quarantine?`Credencial recusada: ${esc(a.quarantine.reason)}, em ${esc(date(a.quarantine.at))}. `:'')+'Fora do sorteio até alguém salvar a credencial de novo ou reativar a conta.';
@@ -4641,6 +4671,7 @@ function teamResources(t){
 }
 function bindTeam(){
   $$('[data-agent-reactivate]').forEach(b=>b.onclick=()=>reactivateAgent(b.dataset.agentReactivate));
+  $$('[data-agent-quota]').forEach(b=>b.onclick=()=>checkQuota(b.dataset.agentQuota));
   $$('[data-agent-edit]').forEach(b=>b.onclick=()=>editAgentCredential(b.dataset.agentEdit));
   $$('[data-agent-focus]').forEach(b=>b.onclick=()=>focusAgent(b.dataset.agentFocus));
   $$('[data-run]').forEach(el=>{el.onclick=()=>openActivity(el.dataset.run);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openActivity(el.dataset.run)}}});
@@ -4816,7 +4847,7 @@ async function livePoll(){
   try{
     if(modal.open){if(live.viewing)await refreshActivity(live.viewing);return;}
     const detail=state.detail,watchTeam=(state.page==='team'&&!detail)||detail?.demand.status==='running';
-    if(watchTeam){const t=await request('/team');live.skew=Date.parse(t.now)-Date.now();live.team=t;}
+    if(watchTeam){const t=await request('/team');live.skew=Date.parse(t.now)-Date.now();live.team=t;if(state.page==='team'&&!detail)quotaResults(t.agents);}
     if(state.page==='team'&&!detail)drawTeam();
     if(state.page==='resources'&&!detail&&Date.now()-live.resourcesAt>=5000){live.resourcesAt=Date.now();live.resources=await request('/resources');drawResources();}
     if(detail){

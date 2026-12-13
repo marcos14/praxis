@@ -41,6 +41,9 @@ type active struct {
 	// proof: the work is the proof of a preexisting problem at the target commit (proof.go), keyed by
 	// the id of its document; no agent.
 	proof bool
+	// quota: the work is the check of the franchise of an account a person asked (quota.go), keyed by
+	// quotaKey of the account; no demand.
+	quota bool
 	// resources are the shared resources the stage holds while it runs (core.ResourceKey).
 	resources []string
 	cancel    context.CancelFunc
@@ -63,6 +66,10 @@ type Engine struct {
 	// the latest round, and the resource each one was recorded waiting for (one event per wait).
 	waits         map[string]string
 	waitingFor    map[string]string
+	// The checks of the franchise of the accounts (quota.go): the ones asked and not started yet (the
+	// account, and who asked), and how the latest of each account ended.
+	quotaAsked    map[string]string
+	quotaLast     map[string]QuotaState
 	staleLooked   time.Time // latest look at the old stops (stale.go)
 	wg            sync.WaitGroup
 	// drain: the controller starts nothing new and waits for what runs (drain.go); nil: as usual.
@@ -244,7 +251,7 @@ func (e *Engine) Live() (map[string]string, []LiveGate) {
 	defer e.mu.Unlock()
 	demands := map[string]string{}
 	for id, a := range e.active {
-		if !a.triage && !a.coordination && !a.chat && !a.proof {
+		if !a.triage && !a.coordination && !a.chat && !a.proof && !a.quota {
 			demands[id] = a.agent
 		}
 	}
@@ -623,6 +630,8 @@ func (e *Engine) Tick(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	// The checks of the franchise of the accounts a person asked since the last round (quota.go).
+	e.quotaTick(ctx)
 	// A drain boots no VM to wait for the next demand (drain.go).
 	if e.drain == nil {
 		e.warm()

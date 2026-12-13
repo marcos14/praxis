@@ -50,6 +50,9 @@ type Request struct {
 	// of the coordinator asked (CodeQuestionPrompt), in the schema CodeAnswerSchema, instead of
 	// analysing the stop.
 	CodeQuestion bool
+	// Probe: the run only checks that the provider accepts the account (probe.go): ProbePrompt in the
+	// schema ProbeSchema, and a report nobody validates.
+	Probe bool
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv TestEnv
 }
@@ -192,8 +195,9 @@ func (d *Docker) container(ctx context.Context, name, image string, labels []str
 }
 func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	r.testEnv = TestEnvFrom(ctx)
-	if r.Run.Stage != core.Triage && r.Run.Stage != core.Coordination && r.Run.Stage != core.Chat {
-		// A triage, a coordination and a turn of the chat only read: they test no screen.
+	if r.Run.Stage != core.Triage && r.Run.Stage != core.Coordination && r.Run.Stage != core.Chat && !r.Probe {
+		// A triage, a coordination and a turn of the chat only read: they test no screen. Nor does
+		// the check of the franchise of an account.
 		r.Prompt += navegadorNote
 	}
 	root := filepath.Join(d.Root, "runs", r.Run.ID)

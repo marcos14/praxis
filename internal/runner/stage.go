@@ -141,6 +141,10 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if err = os.WriteFile(filepath.Join(out, "report.json"), []byte(clean), 0600); err != nil {
 		return result, err
 	}
+	// The check of the franchise of an account (probe.go) only had to be answered.
+	if r.Probe {
+		return result, nil
+	}
 	// A declaration nobody asked for is not a declaration: only the analysis, the development
 	// and the review of a bug are asked (harnesses sometimes fill the field anyway).
 	if r.Demand.Kind != core.Bug || r.Run.Stage == core.Testing {

@@ -48,6 +48,7 @@ type DrainStatus struct {
 	Proofs        int    `json:"proofs"`
 	Chats         int    `json:"chats"`
 	Boards        int    `json:"boards"` // captures of the boards and writes in the cards
+	QuotaChecks   int    `json:"quota_checks"` // checks of the franchise of accounts (quota.go)
 }
 
 // Drain puts the controller in drain for at most wait; exit asks it to end when the drain is over.
@@ -107,6 +108,8 @@ func (e *Engine) drainStatus() DrainStatus {
 			s.Proofs++
 		case a.chat:
 			s.Chats++
+		case a.quota:
+			s.QuotaChecks++
 		default:
 			s.Stages++
 		}
@@ -121,7 +124,7 @@ func (e *Engine) drainStatus() DrainStatus {
 	if e.writing {
 		s.Boards++
 	}
-	s.Running = s.Stages + s.Triages + s.Coordinations + s.Proofs + s.Chats + s.Boards
+	s.Running = s.Stages + s.Triages + s.Coordinations + s.Proofs + s.Chats + s.Boards + s.QuotaChecks
 	if d := e.drain; d != nil {
 		s.Active, s.By, s.Exit, s.Done, s.Expired = true, d.by, d.exit, d.done && s.Running == 0, d.expired
 		s.Since, s.Deadline = d.since.UTC().Format(time.RFC3339), d.deadline.UTC().Format(time.RFC3339)
