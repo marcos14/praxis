@@ -179,8 +179,20 @@ function focusKey(el){
   if(!el||!$('#content')?.contains(el))return '';
   if(el.id)return '#'+CSS.escape(el.id);
   if(el.name&&el.form?.id)return `#${CSS.escape(el.form.id)} [name="${CSS.escape(el.name)}"]`+(['radio','checkbox'].includes(el.type)?`[value="${CSS.escape(el.value)}"]`:'');
+  // The title of a folded block (summary): by the key of the block, when the page has one with it only.
+  const more=el.localName==='summary'&&el.parentElement?.dataset.more;
+  if(more){const s=`details[data-more="${CSS.escape(more)}"]>summary`;if($$('#content '+s).length===1)return '#content '+s;}
   const a=[...el.attributes].find(x=>x.name.startsWith('data-'));
   return a?`${el.localName}[${a.name}="${CSS.escape(a.value)}"]`:'';
+}
+// A form of the page with something changed and not saved yet (against what it was drawn with). The
+// page is not drawn again by itself under it: the redraw would bring the saved values back.
+function unsaved(){
+  return $$('#content form').some(f=>[...f.elements].some(c=>{
+    if(c.type==='checkbox'||c.type==='radio')return c.checked!==c.defaultChecked;
+    if(c.localName==='select')return [...c.options].some(o=>o.defaultSelected)?[...c.options].some(o=>o.selected!==o.defaultSelected):c.selectedIndex>0;
+    return 'defaultValue' in c&&c.type!=='file'&&c.type!=='hidden'&&c.value!==c.defaultValue;
+  }));
 }
 // A redraw keeps what was open and what was closed (the latest run opens by default), and the
 // decision being made on the page: while it asks the same thing (data-sig), the form on screen,
@@ -322,7 +334,9 @@ async function refresh(){
     else if(onList&&$('#list-panel'))drawDemands();
     else if(onYou&&$('#you-main'))drawYou();
     else if(onOverview&&$('#overview-stats'))drawOverview();
-    else if(!modal.open&&!ask.open){if(state.detail&&watch.id===state.detail.demand.id&&$('#content')){if(moreOpen())watch.stale=true;else renderKeeping();}else render();}
+    // Any other page already on screen is drawn again in place too (data-page): what was open, the
+    // scroll and the focus stay. A page that was not on screen is drawn from the top.
+    else if(!modal.open&&!ask.open){if(state.detail&&watch.id===state.detail.demand.id&&$('#content')){if(moreOpen())watch.stale=true;else renderKeeping();}else if(!state.detail&&!state.detailError&&$('#content')?.dataset.page===state.page)renderKeeping();else render();}
     drawDrain();
     watchDetail();
     chatRoute();
@@ -334,7 +348,7 @@ function render(){
   const pageTitle=state.detail||state.detailError?'Detalhes da demanda':({'sua-vez':'Sua vez',overview:'Visão geral',board:'Quadro',triage:'Triagem',demands:'Demandas',team:'Equipe',resources:'Recursos',products:'Produtos',agents:'Agentes',coordenador:'Coordenador',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Sua vez');
   if(!$('#side'))$('#app').innerHTML='<div class="shell"><nav class="px px-side side" id="side" aria-label="Principal"></nav><main class="main" id="main"></main><aside class="chat-rail" id="chat-rail" aria-label="Conversa com o Praxis" hidden></aside></div>';
   drawSide();
-  $('#main').innerHTML=`<header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content drain-note" id="drain-note" hidden></div><div class="content" id="content"></div>`;
+  $('#main').innerHTML=`<header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content drain-note" id="drain-note" hidden></div><div class="content" id="content" data-page="${state.detail||state.detailError?'':esc(state.page)}"></div>`;
   drawDrain();
   const allowed=p=>state.page===p&&(can(pagePerms[p])||p==='coordenador'&&ownsProduct());
   if(state.detail)detailView();else if(state.detailError)detailErrorView();else if(state.page==='board')boardView();else if(state.page==='triage')triageView();else if(state.page==='team')teamView();else if(state.page==='resources')resourcesView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('coordenador'))coordinatorView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else if(state.page==='overview')overviewView();else youView();
@@ -4886,7 +4900,8 @@ setInterval(tick,1000);
 window.addEventListener('hashchange',()=>{if(ask.open)ask.close();if(!tabRoute()&&!listRoute())refresh();});
 // The page of a demand is not refreshed on a timer (see watch): it would redraw under the reader.
 // Neither is a page under a dialog: the board and the list would move the control it goes back to.
-setInterval(()=>{if(!modal.open&&!ask.open&&!moreOpen()&&!refreshBusy&&!watching()&&state.user&&!state.user.must_change&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refresh()},5000);
+// The page refreshes by itself, except while something is open, typed in or changed and not saved.
+setInterval(()=>{if(!modal.open&&!ask.open&&!moreOpen()&&!refreshBusy&&!watching()&&state.user&&!state.user.must_change&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)&&!unsaved())refresh()},5000);
 (async()=>{try{state.user=await request('/me');await refresh()}catch{loginView()}})();
 // The service worker of the notifications (web/sw.js) only where push can work: in a secure context
 // (HTTPS, or the controller on this machine). A notification opened while the panel is open brings

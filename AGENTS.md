@@ -2103,3 +2103,15 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       - Pendente de decisão do dono: GET /demands/{id}/dossier e a conversa respondida por
         conta de agente continuam entregando autorizações, contas e fila a qualquer
         autenticado. São anteriores a esta fase e não foram alterados.
+56. 2026-12-13: telas que se atualizam sozinhas não fecham o que está aberto, relatado pelo dono
+    em produção. Na seção Modo do Coordenador, um bloco expandido se fechava em segundos: fora
+    do quadro, das listas e da página da demanda, a atualização a cada 5 s redesenhava a tela
+    inteira, o que fechava os blocos e trazia de volta os valores salvos por cima do que tinha
+    sido alterado e ainda não salvo. O defeito é anterior à decisão 55.
+    - A tela que já está aberta é redesenhada no lugar: blocos abertos, rolagem e foco ficam,
+      como na página da demanda (decisão 30). Uma tela que não estava aberta nasce do topo.
+    - A atualização por tempo espera enquanto um formulário da tela tem alteração não salva.
+      Salvar redesenha na hora e ela volta.
+    - Risco aceito: com uma alteração não salva esquecida, a tela fica parada até salvar ou
+      recarregar. Uma ação na mesma tela ainda redesenha e descarta a alteração, como antes.
+    Validado no painel de uma instalação de teste. Não validado: produção.

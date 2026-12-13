@@ -589,7 +589,9 @@ calculados no servidor a partir da etapa e da situação (`core.Lane`), e a situ
 demanda também (veja `family` em GET /board, na API); não há arrastar e soltar. Concluídas sem
 PR e canceladas saem do fluxo e aparecem em "Encerradas", com "Mostrar encerradas". A busca
 do quadro é pelo título; o filtro, por produto. O quadro se atualiza a cada 5 segundos sem
-perder a rolagem nem o foco.
+perder a rolagem nem o foco. As telas de configuração (Coordenador, Integrações, Recursos e as
+demais) também: os blocos abertos, a rolagem e o foco ficam, e a atualização espera enquanto um
+formulário da tela tem alteração não salva.
 
 Cada card mostra o número (o ID interno ou o do card do Azure DevOps), o produto, há quanto
 tempo espera (quando espera uma pessoa, está parado, em espera ou com PR aberto), o título
