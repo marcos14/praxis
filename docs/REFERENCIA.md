@@ -2296,15 +2296,28 @@ do cadastro e executados pelos gates. As skills da pasta apontam para eles. Pró
 o kit do ERP (migrar a skill do time de QA e as palavras-chave específicas do produto para
 a pasta do repositório dele).
 
-**Preparar um repositório para virar produto.** A skill [skills/preparar-produto](../skills/preparar-produto/SKILL.md)
+**Preparar ou atualizar um produto.** No modo novo, a skill [skills/preparar-produto](../skills/preparar-produto/SKILL.md)
 leva um agente (Claude Code, Codex ou outro) a analisar um repositório e gerar a proposta de
 cadastro (textos campo a campo com os rótulos do painel e o JSON de `POST /api/v1/products`,
 fora do Git), a pasta `.praxis` vinculando a orientação que o repositório já tem, e as
 propostas de build, testes e `.gitignore` que tornam as verificações possíveis, sem alterar
 código de produção nem commitar. A pasta é autossuficiente (contrato da plataforma,
 modelos e scripts de levantamento e conferência em Node): copie-a para o repositório ou
-para as skills do harness e peça ao agente para seguir o `SKILL.md`. Em produto do Azure
-DevOps, a skill pergunta se o time de produto tria cards de um quadro e, se sim, propõe a
+para as skills do harness e peça ao agente para seguir o `SKILL.md`.
+
+Para um projeto já preparado, peça “Use preparar-produto no modo atualizar, preserve
+as personalizações e apresente o diagnóstico de maturidade”. O levantamento detecta
+preparação anterior mesmo se as propostas locais estiverem ignoradas pelo Git.
+O modo atualizar revisa `.praxis` e propõe diferenças em `cadastro-praxis.md`, sem
+substituir o JSON de criação nem enviar mudanças ao painel. Os perfis de banco
+propostos ficam no Markdown, só com nomes públicos e nomes das variáveis.
+
+Nos dois modos, `preparacao-praxis.md` registra a evidência, o impacto e a próxima
+ação em oito eixos. Na raiz do produto, `node <skill>/scripts/conferir.mjs . --modo atualizar --diagnostico`
+confere a estrutura e resume os estados declarados. Uma avaliação limitada ao
+repositório deixa pendente a conferência do cadastro no servidor.
+
+Em produto novo do Azure DevOps, a skill pergunta se o time de produto tria cards de um quadro e, se sim, propõe a
 seção "Triagem de cards" do cadastro (com a escrita no quadro desligada), o objeto `triage` do
 JSON e o `.praxis/triagem.md`; o `conferir.mjs` aplica ao JSON as mesmas regras do cadastro
 (endereço do quadro na organização do produto, critérios, pesos somando 100).

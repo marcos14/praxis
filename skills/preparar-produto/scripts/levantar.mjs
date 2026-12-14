@@ -1,12 +1,19 @@
 #!/usr/bin/env node
 // Levantamento do repositório para a skill preparar-produto. Só lê: não altera nada.
-// Uso: node levantar.mjs [pasta do repositório]        (padrão: a pasta atual)
+// Uso: node levantar.mjs [pasta do repositório] [--modo novo|atualizar]
 // Requer Node 18+ e git no PATH. Saída em Markdown no stdout.
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const root = path.resolve(process.argv[2] || '.');
+const args = process.argv.slice(2);
+const modeIndex = args.indexOf('--modo');
+const requested = modeIndex < 0 ? 'auto' : args.splice(modeIndex, 2)[1];
+if (!['novo', 'atualizar', 'auto'].includes(requested) || args.length > 1 || args[0]?.startsWith('--')) {
+  console.error('Uso: node levantar.mjs [pasta] [--modo novo|atualizar]');
+  process.exit(2);
+}
+const root = path.resolve(args[0] || '.');
 const MAX_LIST = 40;          // itens mostrados por categoria
 const SAMPLE_PER_EXT = 300;   // arquivos lidos por extensão na amostra de codificação
 const SAMPLE_BYTES = 256 << 10;
@@ -35,7 +42,7 @@ say(`- Branch atual: ${tryGit(['branch', '--show-current']).trim() || '(destacad
 say(`- HEAD: ${head ? head.slice(0, 12) : '(sem commits)'}`);
 const remote = tryGit(['remote', 'get-url', 'origin']).trim();
 // Nunca mostrar credencial embutida na URL.
-say(`- Remote origin: ${remote ? remote.replace(/\/\/[^@/]+@/, '//***@') : '(nenhum)'}`);
+say(`- Remote origin: ${remote ? remote.split(/[?#]/)[0].replace(/\/\/[^/]*@/, '//***@') : '(nenhum)'}`);
 const dirty = tryGit(['status', '--porcelain']).trim();
 say(`- Árvore de trabalho: ${dirty ? `com alterações (${dirty.split('\n').length} entradas)` : 'limpa'}`);
 say(`- Branches remotas: ${tryGit(['branch', '-r', '--format=%(refname:short)']).trim().split('\n').filter(Boolean).slice(0, 10).join(', ') || '(nenhuma)'}`);
@@ -51,6 +58,18 @@ if (head) {
   }
 }
 const files = entries.filter(e => e.type === 'blob').map(e => e.path);
+// Inclui propostas locais ignoradas pelo Git e remoções ainda não commitadas.
+const markers = ['.praxis', 'cadastro-praxis.md', 'cadastro-praxis.json', 'preparacao-praxis.md'];
+const local = markers.filter(f => fs.lstatSync(path.join(top, f), {throwIfNoEntry: false}));
+const previous = head && !local.includes('.praxis') && tryGit(['log', '-1', '--format=%h', '--', ':(top).praxis']).trim();
+const existing = local.length || previous || entries.some(e => e.path.startsWith('.praxis/'));
+const mode = requested === 'atualizar' || existing ? 'atualizar' : 'novo';
+say();
+say('## Preparação do produto');
+say(`- Modo sugerido: ${mode}`);
+say(`- Evidências locais: ${local.join(', ') || 'nenhuma'}. Cadastro no painel não consultado.`);
+if (previous) say(`- .praxis ausente com histórico em ${previous}. Não recrie automaticamente.`);
+if (requested === 'novo' && existing) say('- Já há preparação anterior. Preserve as personalizações e confira a identidade do produto.');
 const total = entries.reduce((s, e) => s + e.size, 0);
 say();
 say('## Tamanho');

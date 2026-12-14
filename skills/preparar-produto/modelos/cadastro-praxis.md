@@ -5,9 +5,9 @@ Este arquivo é proposta para quem administra o painel: fica fora do Git (`.git/
 Os campos seguem a ordem e os rótulos do formulário "Cadastrar produto". Copie cada bloco
 para o campo de mesmo nome. Campos marcados **SEGREDO** são preenchidos só no painel.
 
-O produto é congelado em cada demanda quando ela é criada: confira os comandos antes da
-primeira demanda. Corrigir o cadastro depois só vale para demandas novas; só os limites de
-tempo podem ser levados a uma demanda existente, pela ação "Aplicar limites do cadastro".
+Confira os comandos antes da primeira demanda. Elas preservam as verificações e ciclos
+da criação. Um humano pode aplicar os limites de tempo do cadastro. O catálogo de bases
+e os valores do cofre são consultados na execução. Uma pendência exige nova conferência.
 
 ## Nome do produto
 
@@ -140,6 +140,26 @@ em `.praxis/ambiente-teste.env`.
 |---|---|---|
 | `{{NOME}}` | {{descrição}} | {{time ou sistema}} |
 
+## Bases autorizadas
+
+{{Se inaplicável, remova o exemplo com o marcador e explique o motivo. Se houver perfis,
+substitua o exemplo pelos dados públicos confirmados. Use um só bloco com o marcador.
+Indique se a lista é parcial. Para cada perfil registre finalidade, consumo pelo kit,
+responsável pelos valores e teste de identidade. Se o cadastro não foi consultado,
+indique quais perfis ainda precisam de confirmação.}}
+
+<!-- praxis:perfis -->
+```json
+[
+  {"id":"erp-teste","name":"ERP_TESTE.fdb","aliases":["ERP_QA"],"env":["DB_HOST","DB_NAME","DB_PASSWORD"]}
+]
+```
+
+Preencha no painel o identificador estável (`id`), nome público (`name`), apelidos
+públicos (`aliases`, um por linha) e nomes das variáveis (`env`). Informe os valores
+somente no cofre. A extensão `.fdb` e as maiúsculas não distinguem nomes públicos.
+Não envie este bloco isoladamente à API.
+
 ## Triagem de cards
 
 {{Só para produto do Azure DevOps cujo time de produto tria cards de um quadro antes de virarem demanda. Se não for o caso, escreva "Não usa" e apague os blocos abaixo.}}
@@ -185,6 +205,16 @@ Os pesos somam 100. Sem mudança, valem os quatro padrão da plataforma.
 
 {{Confirme com quem administra o processo do Azure DevOps o nome de referência de cada campo. A orientação em texto para o agente fica em `.praxis/triagem.md`.}}
 
+## Quem responde
+
+{{Indique quem responde pelo produto e quem cobre sua ausência, quando confirmado.
+Registre qual equipe trata cadastro de bases e qual decide questões de negócio.}}
+
+### Prazo de espera por uma pessoa (dias úteis, 0 desliga)
+
+{{Preserve o atual. No produto novo, mantenha desligado salvo decisão explícita.
+Um prazo pode encerrar sem conclusão demandas que aguardam resposta.}}
+
 ## Avisos no Google Chat
 
 ### Webhook de entrada do espaço (opcional)
@@ -195,7 +225,7 @@ receber os avisos deste produto. Em branco, vale o webhook da instalação, se h
 ### Estados que avisam
 
 ```text
-Todos (padrão; inclui os dois da triagem de cards: card aguardando decisão e triagem falha)
+Todos por padrão. Ao revisar filtros, confira Pré-requisitos ausentes e Revisão de decisão aguardando resposta.
 ```
 
 ## Independência e capacidade
@@ -242,17 +272,16 @@ Sorteio automático nas quatro etapas
 
 {{O que precisa existir antes da primeira demanda e não depende do repositório: campos do card que a triagem lê, criados no processo do Azure DevOps (quando houver triagem); imagem Docker própria (com o Dockerfile proposto), imagem de VM com toolchain e componentes de terceiros, banco ou serviço de teste acessível, licenças. "Nenhum além da imagem padrão" se for o caso.}}
 
-## JSON equivalente
+## JSON de criação
 
 `cadastro-praxis.json`, para `POST /api/v1/products` com uma chave de acesso cujo papel tenha a permissão de produtos.
-Ele não leva segredos: credencial e ambiente de teste ficam de fora e são preenchidos no
-painel depois de criado (a API recusa nomes de variável sem valor). Vem com
+Preencha no painel a credencial, o ambiente de teste e os perfis de banco após criar
+o produto. A API recusa variáveis novas sem valor. O JSON vem com
 `"enabled": false`; ative no painel depois de completar os segredos.
 
 ```sh
 curl -X POST {{URL do Praxis 2}}/api/v1/products -H "Authorization: Bearer <chave de acesso com a permissão de produtos>" -H "Content-Type: application/json" --data-binary @cadastro-praxis.json
 ```
 
-No PowerShell do Windows, use `curl.exe` (o `curl` do PowerShell 5.1 é outro comando). A
-resposta traz o `id` do produto; para alterar depois, `PUT /api/v1/products/{id}` com o JSON
-completo (a URL do repositório não pode mudar).
+No PowerShell do Windows, use `curl.exe`. A resposta traz o `id` do produto.
+Não use a proposta de criação para atualizar o cadastro existente.

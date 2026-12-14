@@ -40,8 +40,25 @@ Passos de uma skill que pedem confirmação ou escolha de uma pessoa não se apl
 ## Testes de navegação
 
 {{Apague a seção se o produto não tem interface.}}
-{{Windows/VCL: "As suítes ficam em `tests\ui\` e usam o comando `robo` da plataforma. Palavras-chave próprias do produto em `tests\ui\recursos\*.resource`. Antes de abrir o programa: {{preparação real, por exemplo apagar o banco de teste}}."}}
+{{Windows/VCL: "As suítes ficam em `tests\ui\` e usam o comando `robo` da plataforma. Palavras-chave próprias do produto em `tests\ui\recursos\*.resource`. Antes de abrir o programa: {{preparação em ambiente de teste isolado}}."}}
 {{Linux/web: "As suítes Playwright ficam em `{{pasta}}`, com `playwright.config.{{ext}}` na raiz. Rode com `navegar executar` da plataforma; a aplicação sobe pelo webServer da configuração."}}
+
+## Testes e homologação
+
+- Nos testes, cubra o pedido, a alteração e seus efeitos diretos em {{rotinas}}. Rode
+  `{{comando focal}}` e registre {{resultado e evidência}}.
+- Na homologação, amplie para {{fluxos adjacentes, limites e regressões da rotina}} com
+  `{{comando ou procedimento}}`. Preserve todas as verificações obrigatórias. Uma falha
+  fora do arquivo alterado também pode ser uma regressão.
+- Compare problemas anteriores com a mesma entrada e ambiente. Registre a evidência e
+  encaminhe o que exigir decisão. Preserve o ID e o critério de achados anteriores.
+
+## Entradas para reproduzir o pedido
+
+{{Arquivos indispensáveis por cenário, onde localizá-los e como validar a entrada.}}
+Na análise, confira descrição, critérios e anexos. Se faltar uma entrada necessária,
+declare o pré-requisito e peça o material específico. Um XML gerado pela rotina é uma
+saída. Um XML de importação necessário para reproduzir a falha é uma entrada.
 
 ## Ambiente de teste
 
@@ -54,7 +71,13 @@ As variáveis descritas em `.praxis/ambiente-teste.env` chegam como variáveis d
 
 - Consultar e aplicar: {{skill ou ferramenta, com o comando conferido}}.
 - Base padrão: {{nome do ambiente, sem credencial; a conexão vem das variáveis do ambiente de teste}}.
-- Base do pedido: quando o pedido indicar uma base preparada para o caso, ela é a base da demanda em todas as etapas, e o cenário preparado nela é o primeiro teste.
+- Se o pedido indicar uma base, use o perfil autorizado correspondente em todas as
+  etapas. Se faltar ou houver ambiguidade, declare a pendência. Nunca substitua
+  silenciosamente pela base padrão.
+- Antes de gravar, confira a identidade por {{procedimento sem revelar conexão}} e
+  os dados de {{empresa, parâmetros, volume e registros necessários}}.
+- Prepare e reverta o cenário por {{procedimento em cópia isolada}}. Se faltar dado
+  ou permissão, informe precisamente o que falta. Não altere parâmetros compartilhados.
 - Permitido para comprovar um critério: {{o que a etapa pode gravar e aplicar na base de teste: procedures, triggers e views alteradas pela demanda, dados de teste}}. Diga nos achados o que aplicou ou gravou e em qual base.
 - Nunca: {{bases de produção, e o que mais for proibido}}.
 - Critério de aceite que depende do banco só é aprovado com a consulta ou a rotina executada; leitura de código não comprova.

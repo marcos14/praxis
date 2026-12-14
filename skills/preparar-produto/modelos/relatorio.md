@@ -3,7 +3,35 @@
 Skill preparar-produto, {{data}}, commit {{hash curto}} da branch {{branch}}. Fora do Git
 (`.git/info/exclude`). Nada foi commitado.
 
-## O que foi criado
+Modo {{novo ou atualizar}}. Escopo {{módulos e rotinas}}. Cadastro {{fonte e data ou não consultado}}.
+
+## Diagnóstico de maturidade
+
+{{Manter o marcador e as oito linhas. Preencher cada célula conforme diagnostico.md.}}
+
+<!-- praxis:maturidade -->
+| Eixo | Estado | Evidência | Impacto | Próxima ação e responsável |
+|---|---|---|---|---|
+| repositorio | {{estado}} | {{commit e branches}} | {{impacto}} | {{ação}} |
+| ambiente | {{estado}} | {{imagem e duração}} | {{impacto}} | {{ação}} |
+| bases | {{estado}} | {{perfil e cenário}} | {{impacto}} | {{ação}} |
+| insumos | {{estado}} | {{origem e verificação}} | {{impacto}} | {{ação}} |
+| testes | {{estado}} | {{casos e resultados}} | {{impacto}} | {{ação}} |
+| homologacao | {{estado}} | {{rotina e gates}} | {{impacto}} | {{ação}} |
+| dependencias | {{estado}} | {{recurso e disponibilidade}} | {{impacto}} | {{ação}} |
+| cadastro | {{estado}} | {{conferência no painel}} | {{impacto}} | {{ação}} |
+
+{{Resumo do estado e eixos verificados/aplicáveis. Comparar com o diagnóstico anterior quando disponível.}}
+
+## Prioridades e validação
+
+| Prioridade | Produto, plataforma ou dependência externa | Evidência e impacto | Correção proposta | Como validar e quem valida |
+|---|---|---|---|---|
+| {{ordem}} | {{origem}} | {{frequência e caso}} | {{ação}} | {{teste e responsável}} |
+
+{{Piloto, dados necessários, resultado esperado, sinal de falha e evidência a conferir.}}
+
+## O que foi criado, alterado e preservado
 
 | Arquivo | O que é |
 |---|---|
@@ -34,6 +62,9 @@ Skills existentes não levadas e por quê: {{lista}}.
 | Triagem de cards | {{conferir.mjs: critérios e endereço do quadro; quem informou o quadro e os campos}} | {{pesos somam 100; campos a criar}} |
 
 ## O que você precisa fazer
+
+{{Adapte à situação real. Em atualização, retire as instruções de criação e ativação.
+Liste somente as diferenças do cadastro, a revisão do kit e a verificação nos cards existentes.}}
 
 1. Revisar e commitar `.praxis/` (por PR) e fazer o merge na branch de origem e na de
    destino do produto antes da primeira demanda: a plataforma lê a pasta do commit, e testes

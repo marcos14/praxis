@@ -45,19 +45,26 @@ commit e6426a7 (2026-12-08).
   HISTÓRICO DA DEMANDA: o que cada etapa anterior fez em cada ciclo (resumo, achados,
   testes executados com o resultado, critérios conferidos, resultado das verificações) e
   as orientações que humanos deram. Em retrabalho, o desenvolvedor trata só as correções
-  pedidas, os testes cobrem o que mudou e a homologação parte do que já foi testado
-  (internal/runner/history.go).
+  pedidas, os testes independentes cobrem a mudança desde o último commit testado,
+  seus critérios e impactos. A homologação amplia a avaliação da rotina. Mudou a
+  base, o material, o commit ou o ambiente, confira de novo as evidências afetadas.
+  O foco orienta o agente e preserva os gates obrigatórios do cadastro.
 - **Impasse.** Quando testes ou homologação veem no histórico que o pedido deles repete um
   já tentado e recusado, ou contraria outra etapa, a demanda para sem gastar ciclo. Um
   humano escreve a orientação que decide e a demanda volta ao desenvolvimento.
 - **Achados classificados.** Testes e homologação marcam cada achado como [DEFEITO] (o que
   a demanda introduziu ou deixou de cumprir), [PREEXISTENTE] ou [OBSERVAÇÃO]. Só [DEFEITO]
-  devolve a demanda; os [PREEXISTENTE] da aprovação aparecem no PR/MR.
+  devolve por reprovação funcional. Na homologação, um problema material comprovadamente
+  anterior e fora do pedido exige parecer `blocked` com `preexisting`, reprodução e
+  impacto, mesmo sem gate associado. Uma pessoa pode ignorar nessa demanda e retomar a
+  homologação, ou incluir a correção e voltar ao desenvolvimento. Isso não aprova o
+  candidato. Regressão causada pela mudança continua sendo defeito. Ao atualizar um
+  achado, preserve ID e texto do critério. Uma decisão anterior só vale no seu escopo.
 - **Registro de andamento.** Cada etapa anota o que já analisou e decidiu numa pasta que
   sobrevive à interrupção (`PRAXIS_PROGRESS`); se a etapa for interrompida, o agente
   seguinte lê e continua. O desenvolvimento guarda ali também as alterações parciais.
 - **O produto é congelado na demanda quando ela é criada.** Corrigir o cadastro depois só
-  vale para demandas novas. Exceções: credencial Git e valores do ambiente de teste vêm do
+  vale para demandas novas. Exceções: credencial Git, catálogo de bases e valores do ambiente de teste vêm do
   cadastro atual; e os limites de tempo (da etapa e de cada verificação de mesmo nome)
   podem ser trazidos para uma demanda existente pela ação humana "Aplicar limites do
   cadastro" no card. Comandos e verificações nunca: precisam estar certos antes do
@@ -114,6 +121,7 @@ ValidateProduct).
 | 14 | Verificações (uma linha por verificação): Nome, Tipo, Comando no container, Tempo limite (s) | `checks[]`: `name`, `kind`, `command`, `timeout_seconds` | Pelo menos uma. Nome único. Tipo: `unit` (Testes unitários), `api` (API), `browser` (Navegação), `build` (Build), `integration` (Integração). Tempo: padrão 600, de 1 a 7200 |
 | | *Seção "Ambiente de teste (segredos)"* | | |
 | 15 | Nome da variável / Valor | `test_env` (nomes) e `test_env_values` (valores) | **Segredo**. Ver seção 7 |
+| 15.1 | Bases autorizadas | `database_profiles` e `database_profile_values` | Identidade pública e variáveis por base. Preencher no painel conforme seção 7 |
 | | *Seção "Triagem de cards"* (só Azure DevOps; seção 13) | | |
 | T1 | Triar os cards do quadro deste produto | `triage.enabled` | Padrão desligado. Só com `provider` `azure`; recusado em produto só de referência. O quadro só é lido com o produto ativo |
 | T2 | Endereço do quadro ou da consulta do produto | `triage.filter` | Obrigatório com a triagem ligada. Uma linha, até 2.000 caracteres, na organização do `forge_url`. Formas aceitas na seção 13 |
@@ -121,9 +129,11 @@ ValidateProduct).
 | T4 | Escrever no Azure DevOps: a decisão no card, a ordem do backlog pelo score e o refinamento aprovado | `triage.write` | Padrão desligado (modo sombra: a triagem só lê o quadro). Ligado, o token precisa de Work Items (leitura e escrita) |
 | T5 | Campo de ordem do backlog (opcional) | `triage.order_field` | Nome de referência. Vazio: o do processo do time do quadro |
 | T6 | Critérios (uma linha por critério): Critério, Peso (%), origem da nota, Identificador e, na nota de campo, Nome de referência do campo, escala, Limites das notas 1 a 4 ou Valores e notas, Valor quando o campo está vazio | `triage.criteria[]`: `key`, `name`, `weight`, `source`, `guide`, `inverse`, `field`, `scale`, `bands`, `options`, `default` | Até 12; os pesos somam 100. Ausente ou vazio: os quatro critérios padrão (seção 13) |
+| | Quem responde | Responsável e substituto | Conferir no painel. A confiança e os tetos de autonomia são administrados na página Coordenador. |
+| | Prazo de espera por uma pessoa | `wait_deadline_days` | Em dias úteis. Zero desliga. Preservar o prazo de produtos existentes. |
 | | *Seção "Avisos no Google Chat"* | | |
 | 15a | Webhook de entrada do espaço (opcional) | `notify_webhook` | **Segredo** (a URL traz a chave do espaço). HTTPS em `chat.googleapis.com`. Sem webhook próprio, vale o da instalação, se houver |
-| 15b | Estados que avisam | `notify_states[]` | Vazio ou ausente: todos. Valores: `awaiting_approval` (proposta aguardando aprovação), `rule_blocked` (bloqueada: muda regra de negócio), `link_pending` (aguardando decisão sobre demanda ligada), `preexisting_pending` (aguardando decisão sobre problema preexistente), `unverifiable_pending` (aguardando decisão sobre critério que a plataforma não verifica; um produto que escolheu os estados antes recebe com `error`), `cycle_limit`, `error` (falha), `pr_open`, `human_check` (PR/MR aberto que precisa de conferência e testes humanos; recebe também com `pr_open`) e, na triagem de cards, `triage_ready` (card aguardando decisão) e `triage_failed` (triagem falhou), agrupados por produto. Um produto com estados escolhidos só recebe os que estiverem na lista |
+| 15b | Estados que avisam | `notify_states[]` | Vazio ou ausente inclui todos. Confira especialmente `prerequisites_pending` e `decision_review`. Também existem `awaiting_approval`, `rule_blocked`, `link_pending`, `preexisting_pending`, `unverifiable_pending`, `cycle_limit`, `error`, `given_up`, `pr_open`, `human_check`, `test_done`, `triage_ready`, `triage_failed`, `agent_invalid` e `stale_digest`. |
 | | *Seção "Independência e capacidade"* | | |
 | 16 | Padrões de arquivos que o testador pode alterar (um por linha) | `test_patterns[]` | Padrão: `tests/**`, `test/**`, `**/*_test.go`, `**/*.test.*`, `**/*.spec.*`. Sem `..`, sem `/` no início, sem `\` |
 | 17 | Demandas simultâneas | `max_concurrent` | Padrão 2, de 1 a 16 |
@@ -424,6 +434,45 @@ Regras de leitura:
   com a descrição e avisa as descritas no repositório que não estão cadastradas.
 - Instrução que mande imprimir uma variável conflita com a regra dos agentes de não ler
   credenciais: na validação, um agente de testes tratou isso como defeito.
+
+### Bases autorizadas e pré-requisitos
+
+O cadastro aceita até 32 perfis. Em `cadastro-praxis.md` use o bloco público do
+modelo, sem inventar variáveis, endereços ou conexões.
+
+- `id` é estável e único. Proponha 1 a 64 letras minúsculas ASCII, números e hífens,
+  começando por letra ou número. Para `ERP_TESTE.fdb`, por exemplo, use `erp-teste`.
+  Preserve IDs existentes.
+- `name` e até 20 `aliases` por perfil usam letras ASCII, números, hífen e sublinhado,
+  primeiro caractere alfanumérico, até 120 caracteres e extensão opcional `.FDB`.
+  A seleção é pelo nome público ou apelido exato, ignorando caixa e extensão. Não
+  duplique `ERP_TESTE` como apelido de `ERP_TESTE.fdb`, nem em outro perfil.
+- `env` reúne até 50 nomes distintos pelas regras da seção 7. Endereço, usuário e
+  senha ficam no cofre. Na API, `database_profile_values` agrupa os valores por ID e
+  nome da variável. Variável nova precisa de valor. Valor vazio mantém o anterior na
+  edição. `env_id` é interno. A revisão protege a edição concorrente. Omitir o catálogo
+  preserva os perfis. Enviar `[]` remove todos, inclusive os valores associados.
+
+Uma seleção inicial válida repete a etapa com o perfil no mesmo ciclo. O perfil
+prevalece sobre variáveis comuns de mesmo nome e acompanha os gates da etapa. Alterar
+o catálogo ou os valores invalida a equivalência das provas anteriores. O kit precisa
+consumir as variáveis e comprovar identidade e acesso sem revelar segredos. Caminho
+fixo no código continua fixo. Verifique a empresa, volume e parâmetros em cópia isolada.
+
+Na análise diferencie a base indicada no pedido da infraestrutura padrão do produto.
+Sem indicação, confira a necessidade real e o ambiente padrão usado pelo kit.
+Não exija uma base diferente só por haver banco no produto. A demanda suporta um
+perfil selecionado. Se duas bases forem indispensáveis, registre a pendência.
+Nunca escolha arbitrariamente nem substitua a base solicitada pela padrão.
+
+Confira arquivos mencionados e entradas indispensáveis para reprodução nos anexos,
+suplementos ou snapshot original. Um arquivo criado pelo agente não substitui entrada
+específica ausente. Uma saída gerada pela rotina não é entrada faltante. Se faltar base
+ou arquivo, registre `prerequisites` com origem e critério. A pendência
+`prerequisites_pending` pode surgir inclusive depois da análise. O administrador
+cadastra a base, ou o solicitante fornece ZIP complementar sem substituir o pedido.
+Uma pessoa pode pedir **Conferir novamente** após correção ou esclarecimento.
+O esclarecimento sozinho não comprova disponibilidade.
 
 ## 8. Imagens de execução
 

@@ -230,10 +230,10 @@ Para que quem desenvolve não influencie quem fiscaliza, análise e desenvolvime
 pasta do commit em que trabalham, enquanto testes e homologação seguem a versão da branch de
 destino: uma mudança na pasta só passa a orientar a fiscalização depois do merge.
 
-Para preparar um repositório, a skill [preparar-produto](skills/preparar-produto/SKILL.md) leva
-um agente (Claude Code, Codex ou outro) a analisar o código e gerar a proposta de cadastro
-campo a campo, a pasta `.praxis` e as propostas de build e testes que tornam as verificações
-possíveis, sem alterar código de produção nem fazer commit.
+A skill [preparar-produto](skills/preparar-produto/SKILL.md) prepara um produto novo ou
+atualiza uma integração existente preservando as personalizações. Nos dois modos, gera
+um diagnóstico de maturidade com evidências e ações para o repositório, o ambiente de
+testes e o painel. As mudanças no servidor ficam a cargo de quem administra o produto.
 
 ## Segurança e limites
 

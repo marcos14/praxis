@@ -5,18 +5,26 @@
 //   --cadastro  JSON proposto para POST /api/v1/products (padrão: cadastro-praxis.json na raiz)
 //   --padrao    padrão de teste a conferir no lugar dos do JSON (repetível; serve antes de o JSON existir)
 //   --caminho   caminho hipotético de arquivo para testar contra os padrões (repetível)
+//   --diagnostico  exige o diagnóstico no relatório e resume a maturidade declarada
+//   --modo atualizar  preserva a proposta de criação anterior sem usá-la como cadastro atual
 // Sai com código 1 se houver erro; avisos não mudam o código de saída.
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const args = process.argv.slice(2);
-let root = '.', cadastroArg = '', extraPaths = [], givenPatterns = [];
+let root = '.', cadastroArg = '', extraPaths = [], givenPatterns = [], diagnostic = false, mode = 'novo';
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--cadastro') cadastroArg = args[++i];
+  else if (args[i] === '--diagnostico') diagnostic = true;
+  else if (args[i] === '--modo') mode = args[++i];
   else if (args[i] === '--caminho') extraPaths.push(args[++i]);
   else if (args[i] === '--padrao') givenPatterns.push(args[++i]);
   else root = args[i];
+}
+if (!['novo', 'atualizar'].includes(mode)) {
+  console.error('Escolha --modo novo ou --modo atualizar.');
+  process.exit(2);
 }
 root = path.resolve(root);
 const git = (a, input) => { try { return execFileSync('git', ['-C', root, '-c', 'core.quotepath=off', ...a], {encoding: 'utf8', maxBuffer: 1 << 30, input, stdio: ['pipe', 'pipe', 'pipe']}); } catch { return null; } };
@@ -25,6 +33,11 @@ if (!top) { console.error('Não é um repositório Git: ' + root); process.exit(
 
 const errors = [], warnings = [], notes = [];
 const err = s => errors.push(s), warn = s => warnings.push(s), note = s => notes.push(s);
+function regularFile(file) {
+  const st = fs.lstatSync(file, {throwIfNoEntry: false});
+  if (st && !st.isFile()) err(`${path.basename(file)} precisa ser arquivo regular, sem link.`);
+  return st?.isFile();
+}
 
 // ---- Regras copiadas da plataforma (internal/core e internal/repoconfig) ----
 const MAX_FILES = 200, MAX_FILE = 256 << 10, MAX_TOTAL = 2 << 20, MAX_PATH = 150, PROMPT_INSTR = 24 << 10, PROMPT_TRIAGE = 16 << 10;
@@ -108,7 +121,10 @@ function testPath(patterns, file) {
 const cfg = path.join(top, '.praxis');
 const envNames = [];
 let triageGuide = false;
-if (!fs.existsSync(cfg)) {
+const cfgStat = fs.lstatSync(cfg, {throwIfNoEntry: false});
+if (cfgStat && !cfgStat.isDirectory()) {
+  err('.praxis precisa ser uma pasta sem link simbólico.');
+} else if (!cfgStat) {
   warn(fs.existsSync(path.join(top, '.orquestrador'))
     ? 'Não há pasta .praxis na raiz, e há uma .orquestrador (nome antigo): a plataforma só lê .praxis. Renomeie a pasta.'
     : 'Não há pasta .praxis na raiz.');
@@ -173,9 +189,9 @@ if (!fs.existsSync(cfg)) {
         const eq = line.replace(/^export /, '');
         const name = eq.split('=')[0].trim(), value = eq.includes('=') ? eq.slice(eq.indexOf('=') + 1).trim() : '';
         const p = envProblem(name);
-        if (p) err(`ambiente-teste.env: ${name}: ${p} (a plataforma ignora a linha)`);
+        if (p) err(`ambiente-teste.env: ${p} (a plataforma ignora a linha)`);
         else envNames.push(name);
-        if (value) err(`ambiente-teste.env: ${name} tem valor; deixe vazio (o valor vai só para o cofre, no painel)`);
+        if (value) err('ambiente-teste.env contém valor. Deixe os valores apenas no cofre.');
         if (!p && !pendingNote) warn(`ambiente-teste.env: ${name} sem comentário de descrição logo acima`);
         pendingNote = false;
       }
@@ -225,10 +241,15 @@ function checkPatterns(patterns, origin) {
 }
 if (givenPatterns.length) checkPatterns(givenPatterns, '--padrao');
 let product = null;
-if (!fs.existsSync(cadastro)) warn(`Não encontrei ${path.relative(top, cadastro) || cadastro}.`);
+if (mode === 'atualizar' && !cadastroArg) note('Atualização incremental. JSON de criação desconsiderado.');
+else if (!regularFile(cadastro)) (diagnostic ? err : warn)(`Não encontrei ${path.relative(top, cadastro) || cadastro}.`);
 else {
   try { product = JSON.parse(fs.readFileSync(cadastro, 'utf8').replace(/^\uFEFF/, '')); }
-  catch (e) { err(`${path.basename(cadastro)} não é JSON válido: ${e.message}`); }
+  catch { err(`${path.basename(cadastro)} não é JSON válido`); }
+  if (!product || typeof product !== 'object' || Array.isArray(product)) {
+    err('A proposta deve ser um objeto JSON.');
+    product = null;
+  }
 }
 if (product) {
   const p = product, name = path.basename(cadastro);
@@ -362,10 +383,13 @@ if (product) {
     }
   }
   if (triageGuide && !(tr && tr.enabled)) warn(`${name}: há .praxis/triagem.md, mas o cadastro não liga a triagem de cards (triage.enabled).`);
-  const noticeStates = ['awaiting_approval', 'rule_blocked', 'link_pending', 'preexisting_pending', 'unverifiable_pending', 'cycle_limit', 'error', 'pr_open', 'human_check', 'triage_ready', 'triage_failed'];
+  const noticeStates = ['prerequisites_pending', 'awaiting_approval', 'rule_blocked', 'link_pending', 'preexisting_pending', 'unverifiable_pending', 'cycle_limit', 'error', 'given_up', 'pr_open', 'human_check', 'test_done', 'triage_ready', 'triage_failed', 'agent_invalid', 'stale_digest', 'decision_review'];
   if (Array.isArray(p.notify_states) && p.notify_states.length) {
     for (const st of p.notify_states) if (!noticeStates.includes(st)) warn(`${name}: notify_states: estado desconhecido: ${st}`);
     if (tr && tr.enabled && !p.notify_states.includes('triage_ready')) note('notify_states não inclui triage_ready: este produto não avisa quando há card aguardando decisão na triagem.');
+  }
+  for (const field of ['database_profiles', 'database_profile_values', 'test_env_id', 'credential_id', 'notify_webhook', 'notify_webhook_id']) {
+    if (field in p) err(`${name}: omita ${field} da proposta de criação. Preencha o cofre no painel.`);
   }
   if ('credential' in p && p.credential) err(`${name}: tem credential; segredo não vai no arquivo (preencha no painel)`);
   if (p.test_env_values && Object.keys(p.test_env_values).length) err(`${name}: tem test_env_values; segredo não vai no arquivo (preencha no painel)`);
@@ -375,14 +399,90 @@ if (product) {
   for (const n of envNames) if (text.includes(n)) note(`Variável ${n} citada no cadastro (por nome): confira que nenhum valor aparece.`);
 }
 
+// Catálogo proposto no Markdown, sem valores nem referências internas do cofre.
+function checkProfiles(text) {
+  const parts = text.split('<!-- praxis:perfis -->');
+  if (parts.length === 1) return;
+  const block = parts[1].match(/^\s*`{3}json\s*\n([\s\S]*?)\n`{3}[ \t]*\r?(?:\n|$)/);
+  if (!block || parts.length !== 2) return err('Use um único bloco JSON após o marcador de perfis.');
+  let profiles;
+  try { profiles = JSON.parse(block[1]); }
+  catch { return err('JSON inválido no bloco de perfis do cadastro.'); }
+  if (!Array.isArray(profiles) || profiles.length > 32) return err('Informe uma lista de até 32 bases autorizadas.');
+  const ids = new Set(), aliases = new Set();
+  for (const [i, p] of profiles.entries()) {
+    const issue = msg => err(`Base ${i + 1}: ${msg}`);
+    if (!p || typeof p !== 'object' || Array.isArray(p) ||
+        Object.keys(p).some(k => !['id', 'name', 'aliases', 'env'].includes(k))) {
+      issue('use apenas id, name, aliases e env, sem valores ou referências do cofre.');
+      continue;
+    }
+    if (typeof p.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id))
+      issue('identificador inválido. Use de 1 a 64 letras minúsculas, números ou hífens, sem hífen inicial.');
+    else if (ids.has(p.id)) issue('identificador repetido.');
+    ids.add(p.id);
+    const {aliases: names = [], env = []} = p;
+    if (!Array.isArray(names) || names.length > 20) issue('informe até 20 apelidos em uma lista.');
+    else for (const n of [p.name, ...names]) {
+      if (typeof n !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,119}(\.fdb)?$/i.test(n)) {
+        issue('nome ou apelido inválido. Use um nome público, sem caminho ou conexão.');
+        continue;
+      }
+      const key = n.toLowerCase().replace(/\.fdb$/, '');
+      if (aliases.has(key)) issue('nome ou apelido repetido. Maiúsculas e a extensão .FDB não diferenciam bases.');
+      aliases.add(key);
+    }
+    if (!Array.isArray(env) || env.length > 50 || new Set(env).size !== env.length ||
+        env.some(n => typeof n !== 'string' || envProblem(n))) issue('env deve listar até 50 nomes de variáveis válidos e distintos, sem valores.');
+    else if (!env.length) warn(`Base ${i + 1}: confira como o kit escolhe a base sem variáveis específicas.`);
+  }
+}
+
+// Resumo conservador das evidências declaradas, sem inferir execução pela presença de arquivos.
+function checkDiagnostic() {
+  const report = path.join(top, 'preparacao-praxis.md');
+  if (!regularFile(report)) return err('Falta preparacao-praxis.md para avaliar a maturidade.');
+  const rows = fs.readFileSync(report, 'utf8').split(/\r?\n/);
+  const axes = ['repositorio', 'ambiente', 'bases', 'insumos', 'testes', 'homologacao', 'dependencias', 'cadastro'];
+  const states = ['bloqueado', 'pendente', 'parcial', 'verificado', 'dispensado'];
+  const results = new Map();
+  const start = rows.findIndex(line => line.trim() === '<!-- praxis:maturidade -->');
+  if (start < 0) return err('Falta a tabela de maturidade no relatório.');
+  if (rows.slice(start + 1).some(line => line.trim() === '<!-- praxis:maturidade -->')) return err('Tabela de maturidade repetida.');
+  for (const line of rows.slice(start + 1)) {
+    if (!line.trim().startsWith('|')) break;
+    const [axis, state, ...details] = line.trim().slice(1, -1).split('|').map(s => s.trim());
+    if (axis === 'Eixo' || /^-+$/.test(axis)) continue;
+    if (!axes.includes(axis) || results.has(axis)) {
+      err('Eixo de maturidade desconhecido ou repetido.');
+      continue;
+    }
+    if (!line.trim().endsWith('|') || !states.includes(state) || (state === 'dispensado' && ['repositorio', 'cadastro'].includes(axis)) ||
+        details.length !== 3 || details.some(s => !s || /\{\{|^[-?]+$/.test(s))) {
+      err(`Diagnóstico de ${axis} incompleto. Confira estado, evidência, impacto e ação.`);
+      continue;
+    }
+    results.set(axis, state);
+  }
+  const missing = axes.filter(a => !results.has(a));
+  if (missing.length) return err('Diagnóstico sem avaliação válida de ' + missing.join(', '));
+  const values = [...results.values()];
+  const count = state => values.filter(v => v === state).length;
+  const summary = states.find(state => count(state));
+  if (errors.length) return;
+  note(`Maturidade declarada: ${summary}. ${count('verificado')}/${axes.length - count('dispensado')} eixos aplicáveis verificados. ${count('dispensado')} dispensado(s).`);
+  if (summary !== 'verificado') warn('Há eixos de maturidade por resolver. Consulte preparacao-praxis.md.');
+}
+
 // ---- 3. Conferência declarada no cadastro em texto ----
 const cadastroMd = path.join(top, 'cadastro-praxis.md');
-if (fs.existsSync(cadastroMd)) {
+if (regularFile(cadastroMd)) {
   const text = fs.readFileSync(cadastroMd, 'utf8');
+  checkProfiles(text);
   const skipped = (text.match(/n[ãa]o executad[oa]/gi) || []).length;
-  if (skipped) warn(`cadastro-praxis.md cita "não executado" ${skipped} vez(es): há comando de verificação que ninguém rodou. Rode numa máquina com o toolchain antes de ativar o produto.`);
+  if (skipped) warn(`cadastro-praxis.md cita "não executado" ${skipped} vez(es). Confira os comandos pendentes no ambiente de teste do produto.`);
   if (/A-DEFINIR/.test(text)) warn('cadastro-praxis.md tem campos A-DEFINIR.');
-}
+} else if (diagnostic) err('Falta a proposta de cadastro-praxis.md.');
 
 // ---- 4. Arquivos de proposta fora do Git ----
 for (const f of ['cadastro-praxis.md', 'cadastro-praxis.json', 'preparacao-praxis.md']) {
@@ -391,6 +491,7 @@ for (const f of ['cadastro-praxis.md', 'cadastro-praxis.json', 'preparacao-praxi
   else if (git(['check-ignore', '-q', f]) === null) warn(`${f} não está ignorado; inclua em ${(git(['rev-parse', '--git-path', 'info/exclude']) || '.git/info/exclude').trim()}`);
 }
 
+if (diagnostic) checkDiagnostic();
 const print = (title, list) => { if (list.length) { console.log(`\n${title}`); for (const s of list) console.log('- ' + s); } };
 console.log('# Conferência preparar-produto');
 print('ERROS', errors);
