@@ -255,8 +255,12 @@ No painel, cada etapa tem um nome só, em todas as telas: analysis é **Análise
    homologação.
 3. **Testes independentes:** outra identidade recebe pedido original (numa melhoria, com
    a proposta aprovada por um humano), contexto administrado do produto, snapshot do
-   código e o histórico da demanda (abaixo). Pode acrescentar testes nos padrões
-   configurados.
+   código e o histórico da demanda (abaixo). Testa os critérios do pedido, o comportamento
+   alterado e seus efeitos diretos e indiretos, com casos de limite, erro e regressão
+   pertinentes. O foco é causal: uma rotina compartilhada pode afetar arquivos que não
+   aparecem no diff. Pode acrescentar testes nos padrões configurados. Não precisa
+   repetir toda a suíte do produto apenas por ela estar cadastrada; o controlador executa
+   as verificações obrigatórias que se aplicam.
 4. **Gates determinísticos:** comandos do produto rodam em containers sem credenciais
    de harness, no commit que inclui os testes independentes. Uma verificação com "Só
    quando a demanda alterar" (`paths`, padrões com a sintaxe dos padrões de teste) roda só
@@ -270,8 +274,10 @@ No painel, cada etapa tem um nome só, em todas as telas: analysis é **Análise
    `git gc` automático e com `core.checkStat=minimal`, para a cópia para uma VM não quebrar
    nem deixar o `git status` lento.
 5. **Homologação (revisão final):** terceira identidade, sessão nova, pedido original,
-   código/diff e o histórico da demanda. Parte do que já foi testado, repete o que tiver
-   motivo para duvidar e testa o que faltou; a aprovação continua vinculada ao commit. Numa
+   código/diff e o histórico da demanda. Avalia a rotina de forma mais ampla: seu fluxo
+   completo, comportamentos adjacentes, integrações e riscos pertinentes. Parte do que
+   já foi comprovado no mesmo commit e contexto, repete o que tiver motivo para duvidar
+   e testa o que faltou; a aprovação continua vinculada ao commit. Numa
    correção, também responde, olhando o diff real, se as alterações mudam regra de negócio
    além de uma correção e além do que um humano já aceitou; "sim" ou dúvida num parecer
    aprovado bloqueia a publicação. Numa melhoria com telas aprovadas, abre cada tela no
@@ -377,23 +383,44 @@ os achados, os testes executados com o resultado, os critérios conferidos e o r
 das verificações, além das orientações que humanos deram ao devolver a demanda. O
 histórico informa e não decide: cada etapa responde pelo próprio parecer. Em retrabalho, o
 desenvolvedor trata só as correções pedidas, os testes cobrem o que mudou desde o último
-commit testado e a homologação não refaz o que já foi conferido no mesmo commit. O
+commit testado e seus efeitos, e a homologação amplia a avaliação da rotina sem refazer
+automaticamente o que já foi conferido no mesmo commit e contexto. Base, material ou
+ambiente diferentes exigem nova conferência das evidências afetadas. O
 histórico cabe em 28 KB; passando disso, as entradas mais antigas saem.
 
 **Achados classificados.** Testes e homologação marcam cada achado como [DEFEITO] (o que
 a demanda introduziu ou deixou de cumprir), [PREEXISTENTE] (já existia, fora do pedido) ou
-[OBSERVAÇÃO]. Só [DEFEITO] devolve a demanda. Os [PREEXISTENTE] de um parecer aprovado
-aparecem no texto do PR/MR, para virarem outra demanda.
+[OBSERVAÇÃO]. Só [DEFEITO] devolve a demanda por reprovação funcional. Problema anterior
+sem impacto material fica registrado e pode seguir para outra demanda. Se a avaliação
+mais ampla na homologação encontra problema material comprovadamente anterior e fora do
+pedido, o agente declara `preexisting` com parecer `blocked`, reprodução e impacto,
+mesmo sem uma verificação obrigatória associada (`checks: []`). Uma pessoa pode ignorar
+esse problema nesta demanda ou mandar corrigi-lo: ignorar retoma a homologação, sem
+aprovar o candidato; resolver acrescenta a correção ao pedido e volta ao desenvolvimento.
+A decisão e as evidências permanecem registradas. Um problema causado pela mudança,
+mesmo em outra rotina, continua sendo defeito da demanda.
+
+Essa divisão orienta o trabalho dos agentes. Não muda a ordem nem reduz os gates do
+produto: eles continuam obrigatórios conforme o cadastro e os padrões `paths`. Uma
+falha de gate exige o tratamento e a decisão exatos descritos adiante; nem o parecer nem
+uma marca de preexistência dispensam a verificação inteira por conta própria.
 
 **Acompanhamento dos achados.** O parecer novo também pede `finding_details`: identificador
 estável, critério, reprodução, classificação, estado, motivo da descoberta e evidência. O
 controlador mantém o histórico consolidado da demanda; omitir um achado não o resolve.
-O desenvolvimento informa a correção, e testes e homologação confirmam com referência a
-um teste aprovado ou artefato do parecer. A confirmação acompanha a execução e o commit
+O desenvolvimento informa `corrected`, nunca `confirmed`. Testes e homologação confirmam
+com o valor exato do `command` de um teste aprovado em `tests`, ou do `artifact` declarado
+em `evidence` e realmente coletado. Nome do teste, descrição e justificativa em texto
+livre não substituem essa referência. A confirmação acompanha a execução e o commit
 verificados e não vale para outra etapa ou candidato. Uma entrega recusada não promove o
 estado do achado. Justificativa em texto não dispensa um defeito conhecido, e decisão
 pendente continua bloqueando. Pareceres antigos sem esse campo continuam legíveis; seus
 textos não são convertidos automaticamente em decisões estruturadas.
+
+Quando a resolução usa um artefato, a coleta exige um arquivo real dentro da saída da
+execução. Referência ausente, externa, com link ou ao próprio parecer não comprova a
+resolução. O arquivo existir não demonstra que seu conteúdo prova o resultado: a etapa
+independente ainda precisa inspecionar a evidência e responder por sua conclusão.
 
 **Orçamentos separados.** O ciclo funcional continua em `iteration`. A demanda ganha,
 no primeiro uso, limites próprios de 100 execuções, três interrupções operacionais por

@@ -2611,3 +2611,24 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       ser recuperada na mesma etapa. Encerramento humano não equivale a aprovação.
     Validações e limites desta parte constam em docs/VALIDACAO.md. Configuração real de
     bases e adaptação de kits com conexão fixa continuam dependências operacionais.
+74. 2026-12-14: foco dos testes e alcance da homologação, pedido pelo proprietário.
+    Testes independentes cobrem o pedido, a mudança e seus efeitos diretos e indiretos;
+    não se limitam à lista de arquivos do diff. Homologação avalia o fluxo completo da
+    rotina, comportamentos adjacentes e riscos pertinentes, aproveitando evidência válida
+    do mesmo commit e contexto sem repetir automaticamente toda a suíte.
+    - Problema material comprovadamente anterior e fora do pedido, encontrado na avaliação
+      mais ampla, usa a decisão de preexistência existente, mesmo com checks vazio.
+      Ignorar retoma a homologação sem aprovar; resolver acrescenta trabalho ao pedido e
+      retorna ao desenvolvimento. Falha causada pela mudança continua sendo defeito.
+      Arquivo fora do diff, timeout ou ambiente indisponível não comprovam preexistência.
+    - A divisão é orientação das etapas, sem mudar agendamento, comandos ou obrigatoriedade
+      dos gates. Suas regras de paths continuam valendo. Prompts e mensagens não prometem
+      dispensa ampla: os casos executam e eventual aceite exige decisão exata válida.
+    - A referência da resolução de achados é o command exato de teste aprovado ou artifact
+      declarado e coletado, não nome do teste nem prosa. Desenvolvimento informa corrected;
+      somente testes/homologação podem confirmar. Não há enfraquecimento do validador nem
+      interpretação automática de texto livre como prova ou decisão.
+      Coleta confere a existência e o isolamento do artefato usado para resolver achado,
+      sem aceitar o próprio report.json como evidência da resolução.
+    Validação e limites constam em docs/VALIDACAO.md. Nenhum cadastro ou produto de produção
+    é alterado por esta orientação; kits e bases reais continuam exigindo configuração.

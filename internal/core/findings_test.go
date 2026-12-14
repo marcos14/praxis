@@ -48,6 +48,32 @@ func TestLegacyFindingsRemainCompatible(t *testing.T) {
 	}
 }
 
+func TestFindingEvidenceUsesExactCommandOrArtifactAndDeveloperCannotConfirm(t *testing.T) {
+	for _, tc := range []struct {
+		name, reference, state string
+		stage                  Stage
+		wantOK                 bool
+	}{
+		{"developer command", "go test ./total", "corrected", Development, true},
+		{"tester command", "go test ./total", "confirmed", Testing, true},
+		{"reviewer artifact", "tests/total.txt", "confirmed", Review, true},
+		{"test name", "Teste do total", "corrected", Development, false},
+		{"prose", "O teste do total passou", "confirmed", Review, false},
+		{"different command", "go test ./total -v", "confirmed", Testing, false},
+		{"failed command", "go test ./failing", "corrected", Development, false},
+		{"developer confirmation", "go test ./total", "confirmed", Development, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := Finding{ID: "F1", Title: "Total incorreto", Criterion: "Calcular total", Reproduce: "Somar dois itens", Kind: "defect", State: tc.state, Discovery: "regression", Evidence: tc.reference}
+			r := Report{Verdict: "passed", FindingDetails: []Finding{f}, Tests: []TestEvidence{{Name: "Teste do total", Command: "go test ./total", Status: "passed"}, {Name: "Falha", Command: "go test ./failing", Status: "failed"}}, Evidence: []Evidence{{Artifact: "tests/total.txt"}}}
+			_, err := ConsolidateFindings(nil, r, tc.stage)
+			if (err == nil) != tc.wantOK {
+				t.Fatalf("want accepted=%v, got %v", tc.wantOK, err)
+			}
+		})
+	}
+}
+
 func TestPhaseTimeoutClassification(t *testing.T) {
 	for _, text := range []string{"limite de tempo de execução do agente esgotado", "limite de tempo de preparação e transferência esgotado", "limite de tempo de coleta esgotado"} {
 		if got := Classify(Demand{Status: "failed", Error: text}, "", nil); got != SitStageTimeout {

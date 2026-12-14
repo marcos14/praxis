@@ -58,7 +58,7 @@ func preexistingMessage(d core.Demand) string {
 	if core.PreexistingLater(d) {
 		who = "A etapa de " + stageLabels[d.Preexisting.Stage]
 	}
-	return fmt.Sprintf(who+" encontrou %d problema(s) anterior(es) à demanda que impedem a entrega: %s. Um humano decide, para cada um, ignorar (tratado fora do Praxis, com a verificação dispensada nesta demanda) ou resolver nesta demanda.", len(problems), strings.Join(problems, "; "))
+	return fmt.Sprintf(who+" encontrou %d problema(s) anterior(es) à demanda que impedem a entrega: %s. Um humano decide, para cada um, ignorar nesta demanda e tratar separadamente ou resolver nesta demanda. Ignorar não aprova a entrega: falhas de verificações obrigatórias exigem decisão delimitada válida e os casos continuam sendo executados.", len(problems), strings.Join(problems, "; "))
 }
 
 // DecidePreexisting records the human choices on the preexisting problems of a demand held for

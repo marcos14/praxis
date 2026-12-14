@@ -410,6 +410,53 @@ func TestIndependentStagesAskForAllDefectsAtOnce(t *testing.T) {
 	}
 }
 
+func TestStageFocusPreservesGatesAndRoutesMaterialReviewProblemsToHumans(t *testing.T) {
+	d := core.Demand{Product: core.Product{TestPatterns: []string{"tests/**"}, Checks: []core.Check{{Name: "navegação", Command: "navegar", Paths: []string{"web/**"}}}}}
+	for stage, wants := range map[core.Stage][]string{
+		core.Testing: {"Concentre os testes no pedido", "efeitos diretos e indiretos", "mesmo em arquivos não alterados", "cada critério de aceite e alteração de comportamento", "caminho principal, limites e erros", "Não altere código de produção"},
+		core.Review:  {"fluxo completo da rotina", "rotinas adjacentes", "diff integral", "todo problema material comprovadamente preexistente", "exige decisão humana", "checks e cases vazios", "Não altere arquivos"},
+	} {
+		p := Prompt(d, stage, nil)
+		for _, want := range append(wants, "cadastro congelado do produto", "não transfere gates para a homologação", "Regressão causada pela mudança é [DEFEITO]", "Arquivo não alterado, área diferente ou descoberta tardia não comprovam preexistência", "Ignorar não dispensa gates automaticamente", "falta de pré-requisito não são preexistência dispensável") {
+			if !strings.Contains(p, want) {
+				t.Fatalf("%s missing %q", stage, want)
+			}
+		}
+		for _, old := range []string{"as verificações citadas ficam dispensadas", "registre-o num parecer passed"} {
+			if strings.Contains(p, old) {
+				t.Fatalf("%s still contains %q", stage, old)
+			}
+		}
+	}
+	if p := Prompt(d, core.Analysis, nil); strings.Contains(p, "as verificações citadas ficam dispensadas") || !strings.Contains(p, "eventual aceite de falha exige decisão exata aplicável") {
+		t.Fatal("analysis still promises a broad waiver")
+	}
+	d.Preexisting = &core.PreexistingBlock{Items: []core.PreexistingItem{{Preexisting: core.Preexisting{Problem: "Falha anterior", Checks: []string{"navegação"}}, Decision: core.PreexistingIgnore}}}
+	if p := PreexistingSection(d, core.Review); !strings.Contains(p, "O controlador continua executando todos os casos aplicáveis") || !strings.Contains(p, "não exige repetir a suíte inteira") || !strings.Contains(p, "Sem decisão exata, não transforme comando falho em passed") {
+		t.Fatal("human ignore repeated the suite or authorized a broad waiver", p)
+	}
+	var schema struct {
+		Properties map[string]struct{ Description string }
+	}
+	if err := json.Unmarshal([]byte(ReportSchema), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(schema.Properties["preexisting"].Description, "mesmo com checks e cases vazios") {
+		t.Fatal("schema contradicts the material review stop")
+	}
+}
+
+func TestFindingPromptRequiresExactEvidenceAndIndependentConfirmation(t *testing.T) {
+	for _, stage := range []core.Stage{core.Development, core.Testing, core.Review} {
+		p := Prompt(core.Demand{}, stage, nil)
+		for _, want := range []string{"state=corrected, nunca confirmed", "exatamente o valor de tests[].command", "teste passed deste parecer", "exatamente o valor não vazio de evidence[].artifact", "Nunca use tests[].name", "comando não executado", "Não copie comando do histórico para tests"} {
+			if !strings.Contains(p, want) {
+				t.Fatalf("%s missing %q", stage, want)
+			}
+		}
+	}
+}
+
 // The testing of a demand of kind test (decision 54) is the whole demand: the tester maps what
 // the person changed on the branch, says what is covered, writes what is missing and runs
 // everything that applies. It knows there is no developer, and what the earlier round found.

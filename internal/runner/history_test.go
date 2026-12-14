@@ -38,8 +38,26 @@ func TestHistoryIsOrderedBoundedAndFocused(t *testing.T) {
 	}
 	long[39].StartedAt, long[39].Report.Summary = "2026-11-26T01:00:00Z", "a mais recente"
 	h = HistorySection(core.Demand{}, core.Review, long)
-	if len(h) > historyLimit+6000 || !strings.Contains(h, "a mais recente") || !strings.Contains(h, "mais antiga(s) omitida(s)") || !strings.Contains(h, "HOMOLOGAÇÃO COM FOCO") {
+	if len(h) > historyLimit+6000 || !strings.Contains(h, "a mais recente") || !strings.Contains(h, "mais antiga(s) omitida(s)") || !strings.Contains(h, "HOMOLOGAÇÃO DO FLUXO COMPLETO") {
 		t.Fatal(len(h))
+	}
+}
+
+func TestHistoryRequiresValidContextWithoutRepeatingTheWholeSuite(t *testing.T) {
+	runs := []core.Run{{Stage: core.Testing, Iteration: 1, OutputSHA: "candidate", Report: &core.Report{Verdict: "passed", Summary: "Testes do pedido comprovados"}}}
+	for stage, wants := range map[core.Stage][]string{
+		core.Testing: {"efeitos diretos e indiretos", "comportamento coberto, suas dependências e o contexto não mudaram", "arquivo intocado sozinho não basta", "somente comandos executados nesta rodada", "cadastro e paths"},
+		core.Review:  {"fluxo completo, rotinas adjacentes", "juízo independente", "mesmo commit e contexto", "base, arquivos de entrada, configuração ou contexto", "etapa, ciclo, commit e evidência consultada", "mesmo sem gate", "não são transferidos para esta etapa"},
+	} {
+		h := HistorySection(core.Demand{}, stage, runs)
+		for _, want := range wants {
+			if !strings.Contains(h, want) {
+				t.Fatalf("%s missing %q", stage, want)
+			}
+		}
+		if strings.Contains(h, "não foi tocado não precisa ser refeito") {
+			t.Fatal("an untouched file alone does not preserve evidence")
+		}
 	}
 }
 

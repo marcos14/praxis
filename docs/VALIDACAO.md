@@ -1919,6 +1919,41 @@ exigem intervenção. O kit do produto precisa consumir as variáveis selecionad
 etapa ainda deve comprovar acesso e conteúdo. Cadastro, upload ou reconferência solicitada
 não equivalem a teste aprovado nem demonstram a qualidade de interpretação do modelo.
 
+## Foco de testes e homologação — 14/12/2026
+
+Terceira parte da retomada. Testes focados de core/runner passaram; o conjunto de
+preexistência, fluxo amplo da homologação e paths de gates passou em engine (66,78 s).
+A primeira execução nativa de engine encontrou a restrição Git/MSYS do sandbox; a
+repetição com a permissão local necessária passou. A revisão estática do foco das
+etapas não encontrou bloqueadores após alinhar mensagens e prompts sobre decisões.
+
+O fluxo integrado exercita problema material anterior sem gate: ignorar repete a
+homologação sem aprovar ou publicar; resolver volta ao desenvolvimento, limpa aceites
+e exige nova rodada de testes, gates e homologação. O achado continua na execução.
+Outro cenário impede reclassificar um defeito conhecido como preexistente apenas
+porque o arquivo não foi alterado. A referência de resolução usa comando exato ou
+artefato declarado, nunca nome do teste ou prosa; desenvolvimento não confirma sozinho.
+
+Conferência física de artefatos passou nos testes focados de coleta: referências relativas
+e nos formatos Linux/Windows, arquivo ausente, diretório, caminho externo, URL, travessia,
+link e alias do próprio report.json. Comando aprovado exato continua válido, mesmo quando
+seu texto parece nome de arquivo; evidência descritiva legada não mudou. O controle também
+vale para resoluções em pareceres changes_requested ou blocked. Links podem ser pulados
+no host Windows sem permissão para criá-los; são exercitados novamente na suíte Linux.
+Revisão independente concluída sem achados pendentes.
+
+Validação final aprovada: suíte completa Linux (`go test ./...`, engine 250,11 s,
+runner 123,51 s e API 49,57 s), `go vet ./...` e build; Windows API/core/web/cmd e build
+(API 59,94 s); conjunto `TestDocker` completo (engine 166,06 s e runner 24,94 s),
+Node, Compose e conferência do diff. A suíte Linux executou os casos de links.
+Registros locais ignorados: `data/planos/escopo-final-tests.jsonl`,
+`escopo-final-native.jsonl` e `escopo-final-docker.jsonl`.
+
+Não houve mudança de agendamento de gates. A causalidade de
+problema novo ainda depende da evidência e do julgamento do agente; estes testes não
+demonstram qualidade do raciocínio de um modelo em produção. Não houve modelo pago,
+PR remoto, VM Windows real, acesso Firebird real ou alteração de produção nesta parte.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

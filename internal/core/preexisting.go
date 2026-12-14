@@ -12,7 +12,7 @@ import (
 // than the demand that makes a mandatory check fail or gets in the way of the flow of the request
 // does not stop the demand for it: it delivers the plan (and the proposal) and declares each such
 // problem in its report (preexisting). A human then chooses, for each one, to ignore it (it is
-// handled outside the platform: the checks it makes fail are waived in this demand) or to
+// handled separately; any failed check still requires a valid, scoped decision) or to
 // resolve it (its fix becomes part of the request). In an improvement the choice is made with the
 // approval of the proposal; in a bug blocked by a business rule, with the acceptance; in any
 // other bug, in a stop of its own (PreexistingPending). Other problems older than the demand
@@ -27,7 +27,7 @@ const PreexistingPending = "preexisting_pending"
 
 // Decisions on a preexisting problem.
 const (
-	PreexistingIgnore  = "ignore"  // handled outside the platform; its checks are waived here
+	PreexistingIgnore  = "ignore"  // handled separately; does not itself waive checks
 	PreexistingResolve = "resolve" // its fix becomes part of the request
 )
 
@@ -52,7 +52,8 @@ type Preexisting struct {
 	// affects the use but no check.
 	Checks []string `json:"checks"`
 	// Cases are the test cases that fail because of the problem, as the tool of the check names
-	// them; empty when they cannot be told apart. Ignored, the gate leaves them out (WaivedCases).
+	// them; empty when they cannot be told apart. Names alone do not authorize an exception;
+	// every case still runs and only exact validated decisions can affect acceptance.
 	Cases []string `json:"cases,omitempty"`
 }
 
@@ -377,7 +378,7 @@ func DecidePreexisting(d *Demand, choices []string, text, by string) (string, er
 		k++
 		part := fmt.Sprintf("“%s”: %s", firstSentence(it.Problem), PreexistingNames[it.Decision])
 		if it.Decision == PreexistingIgnore && len(it.Checks) > 0 {
-			part += " (dispensa " + strings.Join(it.Checks, ", ") + ")"
+			part += " (verificações relacionadas: " + strings.Join(it.Checks, ", ") + "; falhas exigem decisão delimitada válida, sem omitir a execução dos casos)"
 		}
 		parts = append(parts, part)
 	}

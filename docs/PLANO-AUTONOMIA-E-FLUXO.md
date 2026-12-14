@@ -30,9 +30,9 @@ O andamento abaixo distingue código implementado, validação e pendências ope
 | Fase 3A — conversas compartilhadas | Implementada e validada | Sala por demanda/incidente, autoria e acesso; suíte Linux/Windows, Docker, race e revisão; decisão 69 |
 | Fase 3B — decisões na conversa | Implementada e validada | Perguntas, confirmações tipadas, orientações com escopo e autoridade atual; bateria completa e navegador registrados em VALIDACAO.md |
 | Fase 3C — revisão após retomada | Implementada e validada | Ciclo independente, inbox e avisos; suíte Linux/Windows, Docker, race, navegador e revisão; decisão 71 |
-| Fase 4A — fatos e ações viáveis | Aguardando retomada | Apenas levantamento inicial, sem código parcial; começar a partir da 3C validada no commit ac8c0b9 |
+| Fase 4A — fatos e ações viáveis | Aguardando retomada | Apenas levantamento inicial, sem código parcial; considerar a 3C e a retomada de pré-requisitos de 14/12 já validadas |
 | Fase 4B — avaliação reproduzível | Aguardando validação da 4A | Casos anonimizados, snapshots e reprodução sem gasto de modelo |
-| Fase 4C — testabilidade e saída | Aguardando validação da 4B | Testabilidade antecipada, evidência externa e encerramento honesto |
+| Fase 4C — testabilidade e saída | Pré-requisitos antecipados e validados em 14/12 | Catálogo de bases, material complementar e reconferência entregues; restante de testabilidade, evidência externa e encerramento ainda depende da sequência 4A/4B |
 | Frente P — produtos | Dependências externas em levantamento | Nenhum repositório de produto alterado |
 | Fase 5 — Google Chat | Depende do chat interno e configuração externa | Nenhuma integração externa criada |
 
@@ -62,10 +62,19 @@ O alcance comprovado de cada parte e suas limitações serão registrados após 
 
 Parte 1 concluída e validada no commit `b2da3d3`: catálogo, cofre, painel e preservação
 de identidades legadas. Passaram suíte completa Linux, vet/build, Windows, integrações
-Docker, navegador e revisão independente. Parte 2 concluída e validada: pendência,
+Docker, navegador e revisão independente. Parte 2 concluída e validada no commit `13f48ae`: pendência,
 seleção, suplementos e reconferência, com suíte Linux completa, vet/build, Windows,
-Docker, race, navegador e revisão independente. Parte 3 ainda não iniciada. A separação de foco das etapas
-não mudará por conta própria quais gates administrativos são obrigatórios.
+Docker, race, navegador e revisão independente. Parte 3 concluída e validada: foco dos
+testes, homologação mais ampla, decisão humana para problema material anterior e
+conferência física dos artefatos usados para resolver achados. Passaram suíte completa
+Linux, vet/build, Windows, Docker e revisão independente; detalhes em VALIDACAO.md.
+A separação de foco das etapas não muda por conta própria os gates administrativos.
+
+Esta retomada está fechada, sem código parcial. Antes do uso real, implantar a versão,
+cadastrar os perfis das bases com valores no cofre e conferir se o kit do produto consome
+essas variáveis, sem conexão fixa. Não houve implantação, mudança de cards, acesso real
+Firebird ou alteração de repositório de produto nesta retomada. Nesta entrega há uma
+base selecionada por demanda; casos que realmente exigem várias bases pedem intervenção.
 
 ### Ponto de interrupção e retomada — 13/12/2026
 

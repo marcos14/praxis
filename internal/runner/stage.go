@@ -198,6 +198,9 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if r.RequirePrerequisites && core.IsStage(r.Run.Stage) && result.Report.Prerequisites == nil {
 		return result, errors.New("parecer sem conferência estruturada dos pré-requisitos")
 	}
+	if err = findingArtifacts(out, result.Report); err != nil {
+		return result, err
+	}
 	if err = core.ValidateReport(r.Demand.Kind, r.Run.Stage, result.Report); err != nil || result.Report.Verdict != "passed" {
 		return result, err
 	}
