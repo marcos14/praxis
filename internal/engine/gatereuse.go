@@ -66,7 +66,7 @@ func (e *Engine) prepareGateReuse(ctx context.Context, d core.Demand, r *core.Ru
 	if current.GateReuse == nil || !current.GateReuse.Hermetic || current.GateReuse.EnvironmentVersion != d.Product.GateReuse.EnvironmentVersion {
 		return refuse("reuso revogado ou versão do ambiente alterada no cadastro atual; configuração da demanda permanece congelada")
 	}
-	if current.TestEnvID != "" || len(current.TestEnv) != 0 || len(current.SharedResources) != 0 {
+	if current.TestEnvID != "" || len(current.TestEnv) != 0 || len(current.DatabaseProfiles) != 0 || len(current.SharedResources) != 0 {
 		return refuse("cadastro atual usa ambiente do cofre ou recurso compartilhado")
 	}
 	if len(runner.BuildSourcesFrom(ctx)) != 0 {

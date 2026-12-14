@@ -1856,6 +1856,31 @@ Não houve VM Windows real, aparelho real de push, mensagem externa, alteração
 modelo pago ou PR remoto. Os avisos foram exercitados com serviços falsos explícitos; o
 navegador usou container sem rede externa e servidor sem workers de execução.
 
+## Catálogo de bases autorizadas — 14/12/2026
+
+Primeira parte da retomada de pré-requisitos, validada antes de iniciar a integração com
+as demandas. Passaram `go test ./...`, `go vet ./...` e build Linux em Go 1.26; testes
+nativos Windows de API/core/web/cmd, build Windows, todos os testes `TestDocker` de
+engine/runner, `node --check web/app.js`, Compose e conferência do diff.
+
+Casos específicos conferem correspondência exata de nomes/apelidos, ambiguidades,
+revisão desatualizada, referências de cofre forjadas, valores somente de escrita,
+preservação de dados omitidos, remoção atômica e rollback. Também conferem preservação
+dos hashes legados sem catálogo, invalidação após mudanças e remoção final, isolamento
+do ambiente padrão e exclusão dos perfis da consulta de código. Revisão independente
+encontrou e levou à correção de invalidação indevida dos hashes legados e de erro no
+filtro de JSON livre não relacionado ao catálogo; não restaram achados.
+
+Chromium com servidor local sem workers, em container sem rede externa, percorreu o
+formulário real: inclusão, edição sem revelar valores, preservação de revisão, variáveis
+separadas das comuns e remoção. Nenhum erro JavaScript; captura inspecionada. Registros
+locais ignorados: `data/planos/bases-catalogo-*.jsonl` e
+`data/planos/_room-browser/database_catalog.cjs`/`database-catalog.png`.
+
+Esta parte não seleciona base para uma execução, não acessou Firebird, não executou VM
+Windows real, modelo pago ou PR remoto, e não alterou produção. Cadastro não é prova de
+conexão nem de critério de aceite; a integração com a demanda vem na parte seguinte.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

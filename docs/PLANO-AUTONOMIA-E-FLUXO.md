@@ -36,6 +36,30 @@ O andamento abaixo distingue código implementado, validação e pendências ope
 | Frente P — produtos | Dependências externas em levantamento | Nenhum repositório de produto alterado |
 | Fase 5 — Google Chat | Depende do chat interno e configuração externa | Nenhuma integração externa criada |
 
+### Retomada — pré-requisitos e alcance dos testes, 14/12/2026
+
+Depois da análise dos casos de produção, o proprietário autorizou antecipar parte da
+testabilidade da fase 4C: a análise deve conferir as bases mencionadas no pedido contra
+o cadastro e o cofre, e identificar arquivos citados ou necessários à reprodução que
+não foram fornecidos. Faltas devem pedir material ou cadastro a uma pessoa, antes do
+desenvolvimento. O pedido original permanece preservado; material complementar precisa
+de autoria, registro e nova conferência. Nenhuma base padrão substitui silenciosamente
+a base solicitada. Cadastro no cofre comprova disponibilidade da configuração, não
+conectividade nem aprovação de um teste.
+
+A sequência desta retomada é independente da 4A e será validada uma parte por vez:
+
+1. Catálogo de bases de teste por produto, identificadores públicos e variáveis no cofre,
+   cadastro no painel, rotação atômica e invalidação de provas anteriores pertinentes.
+2. Declaração estruturada de pré-requisitos pela análise, conferência pelo controlador,
+   seleção do ambiente, pendência humana e envio de material complementar com retomada.
+3. Testes focados no pedido e nos efeitos da mudança; homologação com avaliação mais ampla
+   da rotina. Regressão causada pela demanda exige correção; problema comprovadamente
+   anterior e fora do escopo segue para decisão humana pelos mecanismos existentes.
+
+Não há mudança automática nos cadastros ou nas demandas de produção nesta implementação.
+O alcance comprovado de cada parte e suas limitações serão registrados após a validação.
+
 ### Ponto de interrupção e retomada — 13/12/2026
 
 Por solicitação do proprietário, o trabalho para no fechamento da **fase 3C**. O último

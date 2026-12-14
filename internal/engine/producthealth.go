@@ -93,6 +93,7 @@ func (e *Engine) healthFailure(d core.Demand, r core.Run) {
 	p := d.Product
 	p.Health = current.Health
 	p.TestEnvironmentRevision, p.TestEnv, p.TestEnvID = current.TestEnvironmentRevision, current.TestEnv, current.TestEnvID
+	p.DatabaseProfiles = current.DatabaseProfiles
 	e.enqueueHealth(d, p, "run:"+r.ID, "event")
 }
 
@@ -171,7 +172,7 @@ func (e *Engine) healthTick(ctx context.Context) {
 			e.closeHealth(&j, "unavailable", "autorização de saúde revogada ou alterada; o snapshot do trabalho não é reescrito")
 			continue
 		}
-		if p.TestEnvironmentRevision != j.Product.TestEnvironmentRevision {
+		if p.TestEnvironmentRevision != j.Product.TestEnvironmentRevision || core.CaseDigest(core.PublicDatabaseProfiles(p.DatabaseProfiles)) != core.CaseDigest(core.PublicDatabaseProfiles(j.Product.DatabaseProfiles)) {
 			e.closeHealth(&j, "unavailable", "ambiente rotacionado depois do enfileiramento; nova observação requer a revisão atual")
 			continue
 		}

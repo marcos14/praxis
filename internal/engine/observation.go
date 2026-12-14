@@ -13,7 +13,11 @@ import (
 // healthConfiguration excludes credentials, names, prose and candidate code.
 // TestEnv and shared resources are public declarations, not proof of equivalence.
 func healthConfiguration(p core.Product) string {
-	b, _ := json.Marshal([]any{p.ID, p.RepoURL, p.BaseBranch, p.TargetBranch, p.Platform, p.RunnerImage, p.VMImage, p.SetupCommand, p.Checks, p.Health, p.TestEnv, p.TestEnvironmentRevision, p.SharedResources, p.Sources})
+	configuration := []any{p.ID, p.RepoURL, p.BaseBranch, p.TargetBranch, p.Platform, p.RunnerImage, p.VMImage, p.SetupCommand, p.Checks, p.Health, p.TestEnv, p.TestEnvironmentRevision, p.SharedResources, p.Sources}
+	if len(p.DatabaseProfiles) != 0 {
+		configuration = append(configuration, "database-profiles-v1", core.PublicDatabaseProfiles(p.DatabaseProfiles))
+	}
+	b, _ := json.Marshal(configuration)
 	if security.Redact(string(b)) != string(b) {
 		return ""
 	}
@@ -31,6 +35,9 @@ func mutableObservation(p core.Product) string {
 	}
 	if len(p.TestEnv) > 0 || p.TestEnvID != "" {
 		return "ambiente do cofre mutável; rotação e equivalência não comprovadas"
+	}
+	if len(p.DatabaseProfiles) > 0 {
+		return "catálogo de bases autorizadas mutável; equivalência não comprovada"
 	}
 	if len(p.SharedResources) > 0 {
 		return "recurso compartilhado mutável; equivalência de estado não comprovada"

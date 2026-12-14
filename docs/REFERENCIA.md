@@ -2209,6 +2209,20 @@ etc.). Limites: valores com até 4 caracteres não são mascarados; prints e out
 binários não são inspecionados; o robô não deve registrar senhas no log (use as variáveis
 sem imprimi-las).
 
+**Bases autorizadas.** O cadastro do produto também permite identificar bases pelo nome
+público e por apelidos, sem publicar endereço ou credenciais. Cada base tem identificador
+estável, revisão e suas próprias variáveis no cofre. A associação é exata, desconsiderando
+maiúsculas e o sufixo `.FDB`; nomes ambíguos são recusados. Use apenas nomes de base nesses
+campos: conexão, usuário e senha pertencem às variáveis. Os valores nunca voltam ao
+formulário. Um valor vazio na edição conserva o segredo anterior; remover a variável ou
+a base é explícito. Cadastro e segredos são gravados na mesma transação.
+
+Alterar o catálogo ou seus valores muda a revisão do ambiente, invalidando a equivalência
+de provas anteriores. Produtos sem catálogo preservam sua identidade anterior. A existência
+de uma base no catálogo, por si só, não prova conectividade, empresa, dados nem execução de
+critérios. Perfis incompletos ainda precisam das variáveis necessárias no cofre. A seleção
+para uma demanda e a conferência de pré-requisitos são tratadas no fluxo da demanda.
+
 **Kit de testes do produto.** Suítes, palavras-chave e recursos de teste do produto são
 código comum do repositório (por exemplo `testes/robo/`), cobertos pelos padrões de teste
 do cadastro e executados pelos gates. As skills da pasta apontam para eles. Próxima fase:
@@ -3701,6 +3715,12 @@ atual; `[]` remove todas) e `test_env_values` traz só valores novos ou trocados
 (`{"NOME": "valor"}`, somente escrita); um nome listado sem valor mantém o atual. As
 consultas devolvem `test_env` (nomes) e `test_env_id` (referência no cofre). As
 variáveis valem do cadastro atual também para demandas existentes.
+Catálogo de bases: `database_profiles` contém `id`, `name`, `aliases`, `env` (nomes das
+variáveis) e `revision`. Omitir preserva o catálogo; enviar `[]` remove as bases. O campo
+somente de escrita `database_profile_values` associa identificador da base a um objeto
+nome → novo valor. A revisão devolvida permite detectar edição desatualizada; a referência
+interna do cofre não é aceita nem devolvida pela API. Nomes e identificadores são públicos,
+nunca derivados de segredos. Remover uma base apaga seus valores na mesma transação.
 Avisos do produto: `notify_webhook` (somente escrita; vazio mantém), `notify_webhook_remove`
 (true apaga; não junto com um webhook novo) e `notify_states` (lista de estados; `[]` ou
 ausente: todos). As consultas devolvem `notify_webhook_id` (referência no cofre, presente só

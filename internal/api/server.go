@@ -62,9 +62,13 @@ type Server struct {
 type authKey struct{}
 
 func respond(w http.ResponseWriter, status int, v any) {
+	b, err := publicResponseJSON(v)
+	if err != nil {
+		status, b = http.StatusInternalServerError, []byte(`{"error":"resposta indisponível"}`)
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+	w.Write(append(b, '\n'))
 }
 func problem(w http.ResponseWriter, status int, err error) {
 	respond(w, status, map[string]string{"error": security.Redact(err.Error())})
@@ -345,8 +349,9 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		core.Product
-		Credential    string            `json:"credential"`
-		TestEnvValues map[string]string `json:"test_env_values"` // write-only; see prepareTestEnv
+		Credential            string                       `json:"credential"`
+		TestEnvValues         map[string]string            `json:"test_env_values"` // write-only; see prepareTestEnv
+		DatabaseProfileValues map[string]map[string]string `json:"database_profile_values"`
 		// The webhook for notices is write-only too: empty keeps the current one, remove clears it.
 		NotifyWebhook       string `json:"notify_webhook"`
 		NotifyWebhookRemove bool   `json:"notify_webhook_remove"`
@@ -461,6 +466,14 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		if secretWrites == nil {
 			secretWrites = map[string]string{}
+		}
+		profileWrites, status, err := s.prepareDatabaseProfiles(&p, old, in.DatabaseProfileValues)
+		if err != nil {
+			failureStatus = status
+			return err
+		}
+		for key, value := range profileWrites {
+			secretWrites[key] = value
 		}
 		if in.Credential != "" {
 			if p.CredentialID == "" {

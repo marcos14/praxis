@@ -103,6 +103,9 @@ type Product struct {
 	TestEnv                 []string `json:"test_env"`
 	TestEnvID               string   `json:"test_env_id,omitempty"`
 	TestEnvironmentRevision string   `json:"test_environment_revision,omitempty"`
+	// DatabaseProfiles is the authorized catalog; values remain in the vault. A
+	// profile does not select an execution environment by itself.
+	DatabaseProfiles []DatabaseProfile `json:"database_profiles,omitempty"`
 	// NotifyWebhookID is the vault ID of the product's webhook for notices (the URL holds the
 	// key of the space and is never returned); empty: the installation default, if any.
 	NotifyWebhookID string `json:"notify_webhook_id,omitempty"`
@@ -835,6 +838,9 @@ func ValidateProduct(p *Product) error {
 		return err
 	}
 	if err := ValidateHealth(p.Health); err != nil {
+		return err
+	}
+	if err := ValidateDatabaseProfiles(p.DatabaseProfiles); err != nil {
 		return err
 	}
 	names := map[string]bool{}

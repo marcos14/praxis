@@ -51,6 +51,9 @@ func GateReuseIneligible(p Product) string {
 	if len(p.TestEnv) != 0 || p.TestEnvID != "" {
 		return "ambiente de teste do cofre sem identidade segura para reuso"
 	}
+	if len(p.DatabaseProfiles) != 0 {
+		return "catálogo de bases autorizadas sem identidade segura para reuso"
+	}
 	if len(p.SharedResources) != 0 {
 		return "recurso compartilhado mutável impede reuso"
 	}

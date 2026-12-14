@@ -4241,6 +4241,22 @@ const noticeStates=[['decision_review','Revisão de decisão aguardando resposta
 function envRow(name=''){
   return `<div class="env-row"><div class="form-grid"><label class="field"><span>Nome da variável</span><input name="env_name" value="${esc(name)}" placeholder="Ex.: ERP_SENHA_BANCO" ${name?'readonly':''} autocomplete="off"></label><label class="field"><span>${name?'Novo valor (vazio mantém o atual)':'Valor'}</span><input type="password" name="env_value" autocomplete="new-password" placeholder="${name?'••••••••':'Valor secreto'}"></label></div><div class="check-row-footer"><span class="small muted">${name?'Valor guardado no cofre':''}</span><button type="button" class="btn text small" data-remove-env>Remover</button></div></div>`;
 }
+function databaseProfileRow(p={}){
+  return `<div class="database-profile-row check-row" data-revision="${esc(p.revision||'')}"><div class="form-grid"><label class="field"><span>Identificador estável da base</span><input name="db_profile_id" value="${esc(p.id||'')}" placeholder="Ex.: homologacao-erp" ${p.id?'readonly':''} autocomplete="off" required></label>${field('Nome público da base','db_profile_name',p.name||'','Ex.: ERP_HOMOLOGACAO.FDB')}</div>`+
+    area('Apelidos públicos (um por linha)','db_profile_aliases',(p.aliases||[]).join('\n'),'Ex.: ERP_TESTE')+
+    `<div class="database-profile-env">${(p.env||[]).map(n=>envRow(n)).join('')}</div><div class="check-row-footer"><button type="button" class="btn small" data-add-profile-env>${icon('plus')}Adicionar variável desta base</button><button type="button" class="btn text small" data-remove-profile>Remover base autorizada</button></div></div>`;
+}
+function databaseProfilesData(form){
+  const profiles=[],values={};
+  for(const row of $$('.database-profile-row',form)){
+    const p={id:$('[name=db_profile_id]',row).value.trim(),name:$('[name=db_profile_name]',row).value.trim(),aliases:$('[name=db_profile_aliases]',row).value.split('\n').map(x=>x.trim()).filter(Boolean),env:[]};
+    if(row.dataset.revision)p.revision=row.dataset.revision;
+    const env={};
+    for(const variable of $$('.env-row',row)){const name=$('[name=env_name]',variable).value.trim(),value=$('[name=env_value]',variable).value;if(!name)continue;p.env.push(name);if(value)env[name]=value;}
+    profiles.push(p);if(Object.keys(env).length)values[p.id]=env;
+  }
+  return {database_profiles:profiles,database_profile_values:values};
+}
 // Source of consultation (decision 31): another registered product the stages read, read-only.
 // The branch is optional (empty: the target branch of the source); the folders limit the copy.
 // A source of compilation (phase 4) is always delivered, also to the gates, at the path the project
@@ -4357,6 +4373,8 @@ function productForm(p={}){
     productHealthFields(p)+
     '<div class="form-section"><h3>Ambiente de teste (segredos)</h3></div><div class="form-hint">Variáveis entregues às etapas e às verificações deste produto, como senhas de bancos e sistemas de teste. Os valores ficam no cofre e nunca são exibidos; os agentes recebem só os nomes e a descrição do arquivo <code>.praxis/ambiente-teste.env</code> do repositório. Valores com até 4 caracteres não são mascarados nos registros.</div>'+
     `<div id="env-rows">${(p.test_env||[]).map(n=>envRow(n)).join('')}</div><button type="button" id="add-env" class="btn small">${icon('plus')}Adicionar variável</button>`+
+    '<div class="form-section"><h3>Bases autorizadas</h3></div><div class="form-hint">Cadastre os nomes públicos das bases e os apelidos usados nos pedidos. Nome e apelidos aceitam letras, números, hífen e sublinhado, com extensão .FDB opcional; maiúsculas e a extensão não diferenciam bases. Endereço, caminho, usuário e senha ficam apenas nas variáveis de cada base, guardadas no cofre. Valores vazios mantêm os atuais. Este catálogo ainda não seleciona a base das execuções.</div>'+
+    `<div id="database-profiles">${(p.database_profiles||[]).map(databaseProfileRow).join('')}</div><button type="button" id="add-database-profile" class="btn small">${icon('plus')}Adicionar base autorizada</button>`+
     triageFields(p)+
     '<div class="form-section"><h3>Quem responde</h3></div><div id="answerers-fields"><p class="form-hint">Carregando as pessoas…</p></div>'+
     field('Prazo de espera por uma pessoa (dias úteis; 0 desliga)','wait_deadline_days',p.wait_deadline_days||0,'0','number')+
@@ -4386,14 +4404,15 @@ function productForm(p={}){
     data.sources=$$('.source-row',form).map(row=>{const use=$('[name=source_use]',row).value;return {product_id:$('[name=source_product]',row).value,use,mode:$('[name=source_mode]',row).value,path:use==='build'?$('[name=source_path]',row).value.trim():'',branch:$('[name=source_branch]',row).value.trim(),purpose:$('[name=source_purpose]',row).value.trim(),paths:$('[name=source_paths]',row).value.split(',').map(x=>x.trim()).filter(Boolean)}}).filter(s=>s.product_id||s.purpose);
     data.shared_resources=$$('.resource-row',form).map(row=>({name:$('[name=res_name]',row).value.trim(),capacity:Number($('[name=res_capacity]',row).value)})).filter(r=>r.name);
     Object.assign(data,escalationData(form));
-    for(const k of Object.keys(data))if(k.startsWith('rung_')||k.startsWith('esc_')||k.startsWith('route_')||k.startsWith('check_')||k.startsWith('env_')||k.startsWith('source_')||k.startsWith('crit_')||k.startsWith('triage_')||k.startsWith('res_'))delete data[k];
+    for(const k of Object.keys(data))if(k.startsWith('rung_')||k.startsWith('esc_')||k.startsWith('route_')||k.startsWith('check_')||k.startsWith('env_')||k.startsWith('source_')||k.startsWith('crit_')||k.startsWith('triage_')||k.startsWith('res_')||k.startsWith('db_profile_'))delete data[k];
     const triage=triageData(fd,form);if(triage)data.triage=triage;
     // Who answers goes only when its fields loaded: otherwise the product keeps the ones it had.
     if($('[name=owner]',form)){data.answerers=true;data.ladder=ladderData(form);}
     for(const k of Object.keys(data))if(k.startsWith('lad_'))delete data[k];
     // The complete list of names goes every time; values only when typed (write-only).
     data.test_env=[];data.test_env_values={};
-    for(const row of $$('.env-row',form)){const name=$('[name=env_name]',row).value.trim(),value=$('[name=env_value]',row).value;if(!name)continue;data.test_env.push(name);if(value)data.test_env_values[name]=value;}
+    for(const row of $$('#env-rows .env-row',form)){const name=$('[name=env_name]',row).value.trim(),value=$('[name=env_value]',row).value;if(!name)continue;data.test_env.push(name);if(value)data.test_env_values[name]=value;}
+    Object.assign(data,databaseProfilesData(form));
     // Webhook: write-only, empty keeps the current one. All states checked go as none (= all).
     const states=fd.getAll('notify_state');delete data.notify_state;
     if(!states.length)throw new Error('Marque ao menos um estado que avisa.');
@@ -4406,6 +4425,8 @@ function productForm(p={}){
   $('#add-check').onclick=()=>{$('#checks').insertAdjacentHTML('beforeend',checkRow());bind()};bind();
   const bindEnv=()=>$$('[data-remove-env]',modal).forEach(b=>b.onclick=()=>b.closest('.env-row').remove());
   $('#add-env').onclick=()=>{$('#env-rows').insertAdjacentHTML('beforeend',envRow());bindEnv()};bindEnv();
+  const bindProfiles=()=>{$$('[data-remove-profile]',modal).forEach(b=>b.onclick=()=>b.closest('.database-profile-row').remove());$$('[data-add-profile-env]',modal).forEach(b=>b.onclick=()=>{$('.database-profile-env',b.closest('.database-profile-row')).insertAdjacentHTML('beforeend',envRow());bindEnv()});bindEnv()};
+  $('#add-database-profile').onclick=()=>{$('#database-profiles').insertAdjacentHTML('beforeend',databaseProfileRow());bindProfiles()};bindProfiles();
   const bindResources=()=>$$('[data-remove-resource]',modal).forEach(b=>b.onclick=()=>b.closest('.resource-row').remove());
   $('#add-resource').onclick=()=>{$('#resources').insertAdjacentHTML('beforeend',resourceRow({},p.id));bindResources()};bindResources();
   const bindRungs=()=>$$('[data-remove-rung]',modal).forEach(b=>b.onclick=()=>b.closest('.rung-row').remove());

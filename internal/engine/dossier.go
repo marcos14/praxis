@@ -207,6 +207,7 @@ func dossierDemand(d core.Demand) core.Demand {
 // environment, webhook): the names of the variables of the test environment stay, never values.
 func dossierProduct(p core.Product) core.Product {
 	p.CredentialID, p.TestEnvID, p.NotifyWebhookID = "", "", ""
+	p.DatabaseProfiles = core.PublicDatabaseProfiles(p.DatabaseProfiles)
 	return p
 }
 

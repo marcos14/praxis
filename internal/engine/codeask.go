@@ -465,6 +465,7 @@ func (e *Engine) runCode(ctx context.Context, ask *codeAsk, d core.Demand, a cor
 	reader := d
 	reader.Product.Platform, reader.Product.VMImage, reader.Product.SetupCommand, reader.Product.Checks = "linux", "", "", nil
 	reader.Product.TestEnv, reader.Product.TestEnvID, reader.Product.SharedResources, reader.Product.Health = nil, "", nil, nil
+	reader.Product.DatabaseProfiles = nil
 	reader.Attachment, reader.Workspace = nil, ""
 	prompt := runner.CodeQuestionPrompt(d, ask.question, copies)
 	if ask.turnID != "" {

@@ -2562,3 +2562,19 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       vínculo imutável exigem novo preparo, sem executar o caminho antigo de pergunta.
     Validações e limites estão em docs/VALIDACAO.md. Nenhuma conversa, produto ou demanda
     de produção foi alterada pela implementação local.
+72. 2026-12-14: catálogo de bases autorizadas por produto, primeira parte dos pré-requisitos
+    solicitados pelo proprietário após a análise de casos reais. `DatabaseProfiles` tem
+    identificador estável, nome e apelidos públicos, nomes das variáveis e revisão aleatória.
+    Valores ficam em um segredo por perfil; referências do cofre não saem nas respostas ou
+    dossiês. Nome corresponde exatamente, ignorando caixa e o sufixo `.FDB`; aliases
+    ambíguos, endpoints e caminhos nesses campos são recusados.
+    - Cadastro e valores são persistidos atomicamente com o produto. Omissão preserva o
+      catálogo; lista vazia o remove. Remoção limpa valores na mesma transação; rotação
+      muda revisão individual e geral, sem modificar valores do ambiente padrão.
+    - Identidades legadas permanecem idênticas sem catálogo. Catálogo com ambiente mutável
+      impede equivalência/reuso hermético; mudança ou remoção não ressuscita prova antiga.
+      Consulta de código continua sem acesso aos perfis.
+    - Nesta primeira parte, o cadastro não seleciona ambiente de execução nem declara
+      conectividade ou testabilidade. Perfis sem variáveis ainda são incompletos. O fluxo
+      de seleção e conferência da demanda é a parte seguinte.
+    Validação e limites são registrados em docs/VALIDACAO.md antes de avançar de fase.
