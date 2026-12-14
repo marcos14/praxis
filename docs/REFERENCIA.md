@@ -2223,6 +2223,46 @@ de uma base no catálogo, por si só, não prova conectividade, empresa, dados n
 critérios. Perfis incompletos ainda precisam das variáveis necessárias no cofre. A seleção
 para uma demanda e a conferência de pré-requisitos são tratadas no fluxo da demanda.
 
+**Pré-requisitos da demanda.** A análise confere bases citadas no pedido e arquivos de
+entrada mencionados ou indispensáveis ao teste, como o XML específico de uma reprodução.
+As etapas posteriores também podem identificar uma falta. A declaração `prerequisites`
+associa cada necessidade ao critério e à origem; o controlador confere o catálogo, os
+valores disponíveis no cofre e a existência dos arquivos na origem registrada. Um arquivo
+criado pelo agente durante a execução não passa por fixture que já existia no snapshot
+de origem da demanda, mesmo que tenha sido preservado em um commit intermediário.
+Arquivo produzido pela própria rotina, como uma exportação, não é entrada faltante.
+
+Uma seleção inicial válida da base provoca nova execução da mesma etapa, no mesmo ciclo,
+agora com aquele perfil. Variáveis do perfil prevalecem sobre as comuns do produto; a
+captura é única para a etapa e seus gates. O agente deve acessar a base realmente indicada
+e registrar a comprovação: `available` falso depois da seleção também gera pendência.
+Configurar variáveis não altera configurações fixas no código do produto: o kit de testes
+precisa consumi-las. Cadastro e leitura de código não comprovam conexão nem reprodução.
+Esta entrega admite **uma base por demanda**. Duas bases diferentes realmente necessárias
+geram pendência explícita, sem escolha arbitrária ou substituição pela base padrão.
+
+Falta de base ou arquivo para em `prerequisites_pending`, com pergunta/aviso e o bloco
+**Pré-requisitos** no card. Não vira mudança de regra de negócio nem falha funcional.
+Nesse bloco, quem pode criar demandas envia um ZIP complementar associado aos itens;
+quem pode administrar produtos cadastra a base; quem pode operar demandas pede
+**Conferir novamente**. Um esclarecimento novo também permite reconferir uma falta
+equivocada, como um arquivo já presente no material original. O esclarecimento não
+comprova disponibilidade nem elimina itens pendentes por si só.
+
+Suplementos são registros separados do anexo original: não o substituem, não mudam o
+pedido e não podem ser sobrescritos. Têm autoria, data, inventário e SHA-256, com revisão
+concorrente da pendência. Chegam às etapas em `input/anexos-complementares/<id>`, como
+dados de consulta, fora da entrega. Enviar material ou pedir reconferência não aprova a
+demanda: os itens permanecem até a etapa conferir suas origens; omiti-los não os resolve.
+O painel distingue a falta apontada na última conferência do material já enviado.
+
+O trabalho existente é preservado ao parar. Uma mudança de ambiente/material que afete
+a prova exige nova validação no candidato; ao retomar da homologação, os testes são
+refeitos antes de uma nova aprovação. Publicação reconfere o contexto validado. Ações
+genéricas não contornam a pendência, e uma falha operacional durante a reconferência
+continua recuperável. Demandas antigas não são reabertas em lote: a conferência entra
+nas novas execuções, e um vínculo de ambiente já selecionado continua sendo validado.
+
 **Kit de testes do produto.** Suítes, palavras-chave e recursos de teste do produto são
 código comum do repositório (por exemplo `testes/robo/`), cobertos pelos padrões de teste
 do cadastro e executados pelos gates. As skills da pasta apontam para eles. Próxima fase:
@@ -3721,6 +3761,16 @@ somente de escrita `database_profile_values` associa identificador da base a um 
 nome → novo valor. A revisão devolvida permite detectar edição desatualizada; a referência
 interna do cofre não é aceita nem devolvida pela API. Nomes e identificadores são públicos,
 nunca derivados de segredos. Remover uma base apaga seus valores na mesma transação.
+
+Pré-requisitos: `GET /demands/{id}/prerequisites` retorna pendência, seleção, catálogo
+público atual, suplementos e prontidão das entradas. `ready` não é aprovação da etapa.
+`POST /demands/{id}/prerequisites/supplements` exige `demands.create`, multipart com
+`attachment` (ZIP), `revision` e `item_ids` (lista JSON). Download autenticado em
+`GET /demands/{id}/prerequisites/supplements/{supplementID}`.
+`POST /demands/{id}/prerequisites/recheck` exige `demands.operate` e JSON
+`{"revision": 1, "text": "orientação opcional"}`. Estado ou revisão desatualizados
+retornam conflito; o serviço reconfere estado e revisão depois da recepção do ZIP.
+
 Avisos do produto: `notify_webhook` (somente escrita; vazio mantém), `notify_webhook_remove`
 (true apaga; não junto com um webhook novo) e `notify_states` (lista de estados; `[]` ou
 ausente: todos). As consultas devolvem `notify_webhook_id` (referência no cofre, presente só

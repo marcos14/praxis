@@ -308,6 +308,9 @@ func (q QuestionDoc) Holder() QuestionNotice {
 // the preexisting problems are decided (demands.decide); the other stops are conducted
 // (demands.operate: resume, more cycles, limits).
 func QuestionPerm(s Situation) string {
+	if s == SitPrerequisites {
+		return PermDemandsOperate
+	}
 	if s.HumanOnly() || s == SitPreexisting || s == SitUnverifiable {
 		return PermDemandsDecide
 	}

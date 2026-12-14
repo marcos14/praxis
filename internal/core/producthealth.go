@@ -59,18 +59,19 @@ func ValidateHealth(p *HealthPolicy) error {
 // is provenance, excluded from Identity: application changes may be compared.
 // Mutable environments remain indeterminate, even with the same image tag/ID.
 type ObservationEnvironment struct {
-	EnvironmentRevision string `json:"environment_revision,omitempty"`
-	Version             string `json:"version"`
-	Identity            string `json:"identity,omitempty"`
-	Runtime             string `json:"runtime,omitempty"`
-	Image               string `json:"image,omitempty"`
-	Configuration       string `json:"configuration,omitempty"`
-	Sources             string `json:"sources,omitempty"`
-	EnvironmentVersion  string `json:"environment_version,omitempty"`
-	CommitSHA           string `json:"commit_sha"`
-	ObservedAt          string `json:"observed_at"`
-	Comparable          bool   `json:"comparable"`
-	Reason              string `json:"reason,omitempty"`
+	InputBinding        *InputBinding `json:"input_binding,omitempty"`
+	EnvironmentRevision string        `json:"environment_revision,omitempty"`
+	Version             string        `json:"version"`
+	Identity            string        `json:"identity,omitempty"`
+	Runtime             string        `json:"runtime,omitempty"`
+	Image               string        `json:"image,omitempty"`
+	Configuration       string        `json:"configuration,omitempty"`
+	Sources             string        `json:"sources,omitempty"`
+	EnvironmentVersion  string        `json:"environment_version,omitempty"`
+	CommitSHA           string        `json:"commit_sha"`
+	ObservedAt          string        `json:"observed_at"`
+	Comparable          bool          `json:"comparable"`
+	Reason              string        `json:"reason,omitempty"`
 }
 
 func EquivalentEnvironment(a, b *ObservationEnvironment) bool {

@@ -1881,6 +1881,44 @@ Esta parte não seleciona base para uma execução, não acessou Firebird, não 
 Windows real, modelo pago ou PR remoto, e não alterou produção. Cadastro não é prova de
 conexão nem de critério de aceite; a integração com a demanda vem na parte seguinte.
 
+## Pré-requisitos de bases e arquivos — 14/12/2026
+
+Segunda parte concluída antes de iniciar o ajuste de foco das etapas. A suíte completa
+Linux em Go 1.26 passou (engine 194,94 s, runner 118,90 s, API 58,57 s), assim como vet
+e build. Passaram API/core/web/cmd e build nativos Windows, todos os `TestDocker` de
+engine/runner (173,17 s e 23,08 s), race dos casos de pré-requisitos e catálogo, Node,
+Compose e conferência do diff. Registros locais ignorados em
+`data/planos/prerequisitos-final-tests.jsonl`, `prerequisitos-docker-refeito.log` e
+`prerequisitos-race.log`.
+
+Os cenários conferem seleção exata de perfil, cofre incompleto ou alterado, ambiente
+capturado por execução, falta declarada mesmo em parecer aprovado, itens omitidos,
+preservação de código, reconferência sem gastar ciclo e retorno por testes quando o
+contexto muda. Também cobrem carimbos invalidados antes da publicação, material original
+removido, arquivo sintético que não pode se passar por original, restauração estrita de
+identificadores públicos mascarados e compatibilidade dos registros legados.
+
+API e interface conferem permissões, revisão concorrente, ZIP inválido, limites agregados,
+arquivo fora da pasta, rollback, cancelamento e retomada. Chromium percorreu a interface
+real com dados sintéticos: pendência, suplemento, download autenticado, cadastro de base,
+reconferência e estado checking. Upload e cadastro não encerraram a pendência nem
+alteraram o anexo original. Capturas desktop e 390 px foram inspecionadas, sem erro
+JavaScript ou rolagem horizontal. O servidor não tinha workers e o navegador rodou sem
+rede externa. Arquivos locais: `data/planos/_prereq-browser/`.
+
+A revisão independente levou a correções de recuperação da conferência, tentativas de
+saltar a pendência por ações genéricas, origem dos arquivos e isolamento dos suplementos
+das consultas de coordenação. Não restaram achados bloqueadores. A primeira integração
+Docker detectou a imagem antiga do harness falso; a imagem foi reconstruída e todos os
+casos passaram. A suíte ampla encontrou uma expectativa de prompt anterior ao contrato
+de pré-requisitos; a expectativa foi atualizada e a suíte completa repetida com sucesso.
+
+Não houve conexão Firebird real, VM Windows real, modelo pago, PR remoto ou mudança de
+produção. Uma base por demanda é suportada nesta entrega; múltiplas bases necessárias
+exigem intervenção. O kit do produto precisa consumir as variáveis selecionadas, e a
+etapa ainda deve comprovar acesso e conteúdo. Cadastro, upload ou reconferência solicitada
+não equivalem a teste aprovado nem demonstram a qualidade de interpretação do modelo.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

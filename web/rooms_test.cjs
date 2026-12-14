@@ -183,6 +183,13 @@ const submitValues=async values=>{const form=$('[data-room-decision-form]');form
   assert.ok(!structured.includes('<script>')&&!structured.includes('<img>'));
   assert.ok(!sharedRoomQuestionsHTML(makeView({questions:[q],audit:true})).includes('data-room-action="prepare-decision"'));
   assert.ok(!sharedRoomQuestionsHTML(makeView({questions:[question({actions:[{kind:'guidance',label:'Orientar',can_prepare:false,reason:'Sem permissão'}]})]})).includes('data-room-action="prepare-decision"'));
+  const prerequisiteQuestion=question({question:{situation:'prerequisites'},actions:[]});
+  const prerequisiteRoom=sharedRoomQuestionsHTML(makeView({questions:[prerequisiteQuestion]}));
+  assert.ok(prerequisiteRoom.includes('Completar pré-requisitos no card')&&prerequisiteRoom.includes('no bloco Pré-requisitos do card'));
+  assert.ok(!prerequisiteRoom.includes('data-room-action="prepare-decision"')&&!prerequisiteRoom.includes('recheck_prerequisites'));
+  state.demands=[{id:'demand',status:'prerequisites_pending'}];
+  assert.ok(sharedRoomQuestionsHTML(makeView({questions:[question({question:null,actions:[]})]})).includes('Completar pré-requisitos no card'));
+  state.demands=[];
   const recorded=sharedRoomDecisionsHTML(makeView({decisions:[decision({status:'succeeded',can_confirm:false,confirmed_by:'Bia',result:'Orientação registrada; outro bloqueio permanece.'})]}));
   assert.ok(recorded.includes('Confirmada por Bia')&&recorded.includes('outro bloqueio permanece')&&recorded.includes('&lt;script&gt;'));
   assert.ok(!recorded.includes('data-room-action="preview-decision"'));

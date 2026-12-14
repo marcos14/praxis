@@ -181,10 +181,10 @@ const (
 // NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman), the
 // ends of the triage of the cards of the board (decision 39) and, last, the notices of the accounts
 // and of the old stops (decision 41), in the order the panel shows them; each one can send a notice.
-var NoticeKinds = []string{AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending, "cycle_limit", "error", NoticeGivenUp, "pr_open", NoticeHumanCheck, NoticeTestDone, NoticeTriageReady, NoticeTriageFailed, NoticeAgentInvalid, NoticeStaleDigest, NoticeRoomReview}
+var NoticeKinds = []string{PrerequisitesPending, AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending, "cycle_limit", "error", NoticeGivenUp, "pr_open", NoticeHumanCheck, NoticeTestDone, NoticeTriageReady, NoticeTriageFailed, NoticeAgentInvalid, NoticeStaleDigest, NoticeRoomReview}
 
 // NoticeNames are the NoticeKinds in business language, in notices and in the panel.
-var NoticeNames = map[string]string{AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", UnverifiablePending: "Aguardando decisão sobre critério não verificável", NoticeHumanCheck: "PR/MR aberto: precisa de conferência e testes humanos", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", NoticeGivenUp: GivenUpName, "pr_open": "PR/MR aberto aguardando merge", NoticeTestDone: "Teste de card concluído", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas", NoticeCoordinatorLate: "Coordenador sem analisar paradas", NoticeRoomReview: "Revisão de decisão aguardando resposta"}
+var NoticeNames = map[string]string{PrerequisitesPending: "Pré-requisitos ausentes", AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", UnverifiablePending: "Aguardando decisão sobre critério não verificável", NoticeHumanCheck: "PR/MR aberto: precisa de conferência e testes humanos", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", NoticeGivenUp: GivenUpName, "pr_open": "PR/MR aberto aguardando merge", NoticeTestDone: "Teste de card concluído", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas", NoticeCoordinatorLate: "Coordenador sem analisar paradas", NoticeRoomReview: "Revisão de decisão aguardando resposta"}
 
 type Agent struct {
 	ID      string  `json:"id"`
@@ -213,6 +213,11 @@ type AgentQuarantine struct {
 	DemandID string `json:"demand_id,omitempty"` // the demand whose stage met the refusal; empty in a triage
 }
 type Demand struct {
+	TestedInputs      *InputBinding            `json:"tested_inputs,omitempty"`
+	ReviewedInputs    *InputBinding            `json:"reviewed_inputs,omitempty"`
+	DatabaseSelection *DatabaseSelection       `json:"database_selection,omitempty"`
+	Prerequisites     *PrerequisiteBlock       `json:"prerequisites,omitempty"`
+	Supplements       []PrerequisiteSupplement `json:"supplements,omitempty"`
 	// The canonical testing round whose exact exceptions/resolutions must remain valid.
 	DecisionValidationRunID string           `json:"decision_validation_run_id,omitempty"`
 	ID                      string           `json:"id"`
@@ -611,14 +616,15 @@ type TestEvidence struct {
 	Status      string   `json:"status"`
 }
 type Report struct {
-	Verdict        string         `json:"verdict"`
-	Summary        string         `json:"summary"`
-	Plan           []string       `json:"plan"`
-	Assumptions    []string       `json:"assumptions"`
-	Findings       []string       `json:"findings"`
-	FindingDetails []Finding      `json:"finding_details,omitempty"`
-	Evidence       []Evidence     `json:"evidence"`
-	Tests          []TestEvidence `json:"tests"`
+	Prerequisites  *PrerequisiteReport `json:"prerequisites,omitempty"`
+	Verdict        string              `json:"verdict"`
+	Summary        string              `json:"summary"`
+	Plan           []string            `json:"plan"`
+	Assumptions    []string            `json:"assumptions"`
+	Findings       []string            `json:"findings"`
+	FindingDetails []Finding           `json:"finding_details,omitempty"`
+	Evidence       []Evidence          `json:"evidence"`
+	Tests          []TestEvidence      `json:"tests"`
 	// Proposal is required in the approved analysis of an improvement; null elsewhere.
 	Proposal *Proposal `json:"proposal,omitempty"`
 	// BusinessRule is required in the approved analysis and review of a bug and optional in its
@@ -691,23 +697,25 @@ func (c CheckResult) HitLimit() bool {
 }
 
 type Run struct {
-	ID         string           `json:"id"`
-	DemandID   string           `json:"demand_id"`
-	Stage      Stage            `json:"stage"`
-	AgentID    string           `json:"agent_id"`
-	Harness    string           `json:"harness"`
-	Model      string           `json:"model,omitempty"` // the model that answered a coordination in the controller (Harness ModelHarness), or the model of a stage set by the escalation route (Demand.StageModel); empty otherwise: the account's
-	Iteration  int              `json:"iteration"`
-	Status     string           `json:"status"`
-	InputSHA   string           `json:"input_sha"`
-	OutputSHA  string           `json:"output_sha,omitempty"`
-	Report     *Report          `json:"report,omitempty"`
-	Checks     []CheckResult    `json:"checks"`
-	GateReuse  *GateReuseResult `json:"gate_reuse,omitempty"`
-	Error      string           `json:"error,omitempty"`
-	StartedAt  string           `json:"started_at"`
-	FinishedAt string           `json:"finished_at,omitempty"`
-	Times      PhaseTimes       `json:"times,omitempty"`
+	InputBinding   *InputBinding       `json:"input_binding,omitempty"`
+	VerifiedInputs []FileInputIdentity `json:"verified_inputs,omitempty"`
+	ID             string              `json:"id"`
+	DemandID       string              `json:"demand_id"`
+	Stage          Stage               `json:"stage"`
+	AgentID        string              `json:"agent_id"`
+	Harness        string              `json:"harness"`
+	Model          string              `json:"model,omitempty"` // the model that answered a coordination in the controller (Harness ModelHarness), or the model of a stage set by the escalation route (Demand.StageModel); empty otherwise: the account's
+	Iteration      int                 `json:"iteration"`
+	Status         string              `json:"status"`
+	InputSHA       string              `json:"input_sha"`
+	OutputSHA      string              `json:"output_sha,omitempty"`
+	Report         *Report             `json:"report,omitempty"`
+	Checks         []CheckResult       `json:"checks"`
+	GateReuse      *GateReuseResult    `json:"gate_reuse,omitempty"`
+	Error          string              `json:"error,omitempty"`
+	StartedAt      string              `json:"started_at"`
+	FinishedAt     string              `json:"finished_at,omitempty"`
+	Times          PhaseTimes          `json:"times,omitempty"`
 
 	CheckpointResult *CheckpointResult `json:"checkpoint_result,omitempty"`
 
@@ -971,6 +979,11 @@ func ValidateAgent(a Agent) error {
 
 // ValidateReport checks the report of a stage of a demand of the given kind.
 func ValidateReport(kind string, s Stage, r Report) error {
+	if IsStage(s) {
+		if err := ValidatePrerequisites(r.Prerequisites); err != nil {
+			return err
+		}
+	}
 	if err := ValidateFindings(r.FindingDetails); err != nil {
 		return err
 	}

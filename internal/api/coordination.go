@@ -146,7 +146,8 @@ var panelActs = map[string]string{core.ActMoreCycles: "cycles", core.ActGuide: "
 
 // actionNames name the actions an alternative may cite, for the person.
 var actionNames = map[string]string{
-	core.ActNone: "Não fazer nada agora", core.ActResume: "Retomar como está", core.ActPause: "Pausar", core.ActApplyLimits: "Aplicar os limites do cadastro",
+	core.ActRecheckPrerequisites: "Conferir novamente os pré-requisitos",
+	core.ActNone:                 "Não fazer nada agora", core.ActResume: "Retomar como está", core.ActPause: "Pausar", core.ActApplyLimits: "Aplicar os limites do cadastro",
 	core.ActMoreCycles: "Permitir mais ciclos", core.ActGuide: "Orientar e retomar", core.ActDecidePreexisting: "Decidir os problemas preexistentes",
 	core.ActProvePreexisting: "Provar que o problema já existia", core.ActRefreshSources: "Atualizar as fontes", core.ActIncludeSource: "Incluir uma fonte",
 	core.ActCancel: "Cancelar a demanda", core.ActMove: "Mover o card", core.ActApproveProposal: "Aprovar a proposta",
@@ -156,7 +157,8 @@ var actionNames = map[string]string{
 
 // decidedNames say what a person did, in the past.
 var decidedNames = map[string]string{
-	core.ActResume: "retomou", core.ActPause: "pausou", core.ActCancel: "cancelou a demanda", core.ActPrioritize: "priorizou", core.ActDeprioritize: "removeu a prioridade",
+	core.ActRecheckPrerequisites: "pediu nova conferência dos pré-requisitos",
+	core.ActResume:               "retomou", core.ActPause: "pausou", core.ActCancel: "cancelou a demanda", core.ActPrioritize: "priorizou", core.ActDeprioritize: "removeu a prioridade",
 	core.ActApplyLimits: "aplicou os limites do cadastro", core.ActMoreCycles: "permitiu mais ciclos", core.ActGuide: "orientou e retomou",
 	core.ActDecidePreexisting: "decidiu os problemas preexistentes", core.ActRefreshSources: "atualizou as fontes", core.ActIncludeSource: "incluiu uma fonte",
 	core.ActMove: "moveu o card", core.ActApproveProposal: "aprovou a proposta", core.ActReturnProposal: "devolveu a proposta",

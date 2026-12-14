@@ -120,6 +120,9 @@ func (e *Engine) Move(id, to, text, by string) (core.Demand, error) {
 	if !Movable(d) {
 		return d, errors.New("a demanda já saiu do fluxo ou está em execução")
 	}
+	if core.PrerequisitesOpen(d) && to != core.MoveDone {
+		return d, ErrPrerequisiteNotReady
+	}
 	if core.TestOnly(d) && to != core.MoveDone {
 		return d, errors.New("uma demanda de teste só tem a etapa de testes: retome-a para testar de novo, ou mova para Concluída para encerrar")
 	}

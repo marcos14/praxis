@@ -751,7 +751,7 @@ func (e *Engine) Tick(ctx context.Context) {
 				continue
 			}
 		}
-		runCtx, cancel := context.WithCancel(e.captureEnvironment(ctx, p))
+		runCtx, cancel := context.WithCancel(e.captureDemandEnvironment(ctx, p, d))
 		e.active[d.ID] = active{agent: agent.ID, product: d.ProductID, windows: d.Product.Windows(), resources: uses, resourceLimits: limits, cancel: cancel}
 		delete(e.held, d.ID)
 		delete(e.waits, d.ID)
@@ -806,7 +806,7 @@ func (e *Engine) Tick(ctx context.Context) {
 			if d.PRURL != "" {
 				d.Status = "pr_open"
 				d.Error = ""
-			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked && d.Status != core.LinkPending && d.Status != core.PreexistingPending && d.Status != core.UnverifiablePending)) {
+			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked && d.Status != core.LinkPending && d.Status != core.PreexistingPending && d.Status != core.UnverifiablePending && d.Status != core.PrerequisitesPending)) {
 				// A proposal, a business rule block, a linked demand, a preexisting problem or a criterion the platform cannot verify that reached a human keeps
 				// waiting for one: that already holds the demand, and pausing it would only repeat the stage.
 				d.Status = current.Status
@@ -1513,7 +1513,7 @@ func gateTimedOut(ctx context.Context, err error) bool {
 // discardCopies removes the repository copies of one run (stage and gates). A failure only
 // leaves disk in use: it is logged and the next start tries again (Recover).
 func discardCopies(run string) {
-	for _, name := range []string{"workspace", "gates", "checkpoint-base"} {
+	for _, name := range []string{"workspace", "gates", "checkpoint-base", filepath.Join("input", core.PrerequisiteSupplementsDir)} {
 		if err := os.RemoveAll(filepath.Join(run, name)); err != nil {
 			slog.Warn("cópia de trabalho não removida", "caminho", filepath.Join(run, name), "erro", err)
 		}
@@ -1645,6 +1645,14 @@ func earlier(a, b string) bool {
 var stageMinute = time.Minute
 
 func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (stepErr error) {
+	// Only the typed human reconference can reopen an unmet prerequisite.
+	if core.PrerequisitesOpen(*d) && d.Prerequisites.State != "checking" && !(core.Manual(*d) && d.Stage == core.Publish) {
+		d.Status = core.PrerequisitesPending
+		return nil
+	}
+	if _, captured := parent.Value(reservedEnvironmentKey{}).(reservedEnvironment); !captured {
+		parent = e.captureDemandEnvironment(parent, e.currentProduct(*d), *d)
+	}
 	if err := e.reserveAttempt(d); err != nil {
 		return err
 	}
@@ -1758,6 +1766,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return err
 		}
 	}
+	if (d.Stage == core.Review || d.Stage == core.Publish) && !core.Manual(*d) {
+		if err := e.validateInputPublication(d); err != nil {
+			return nil
+		}
+	}
 	if core.TestOnly(*d) {
 		// The branch of the person is read again, and an approved test ends here (testkind.go).
 		if done, err := e.testStep(ctx, d, token, fresh); done || err != nil {
@@ -1826,6 +1839,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			barrier := e.decisionBarrier(d.ProductID)
 			barrier.RLock()
 			defer barrier.RUnlock()
+			if err := e.validateInputPublication(d); err != nil {
+				return err
+			}
 			if err := e.validateDecisionPublication(d); err != nil {
 				invalidateDecisionValidation(d)
 				return err
@@ -1846,6 +1862,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return err
 		}()
 		if err != nil {
+			if errors.Is(err, errPrerequisiteInputsChanged) {
+				return nil
+			}
 			return err
 		}
 		d.Status = "pr_open"
@@ -1949,7 +1968,16 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	e.Store.Put("run", r.ID, r)
 	env, err := e.executionEnvironment(ctx, d)
 	if err != nil {
+		if d.DatabaseSelection != nil {
+			r.Status = "blocked"
+			e.holdPrerequisites(d, r, []core.PrerequisiteItem{prerequisiteItem("database", d.DatabaseSelection.Reference, "Usar a base indicada na demanda.", err.Error(), d.DatabaseSelection.ProfileID)})
+			return nil
+		}
 		return err
+	}
+	if captured, ok := ctx.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
+		b := captured.binding
+		r.InputBinding = &b
 	}
 	// The sources go to the four stages; the gates receive only the ones of compilation.
 	sources, err := e.sourceCopies(ctx, d)
@@ -1983,6 +2011,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		return err
 	}
 	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.PreexistingSection(*d, d.Stage) + runner.PreexistingDecisionsSection(*d, decisions) + runner.UnverifiableSection(*d, d.Stage) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
+	if captured, ok := ctx.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
+		prompt += runner.PrerequisiteSection(*d, captured.profiles)
+	}
 	if checkpointBase != nil && r.CheckpointResult != nil {
 		prompt += "\n\nRECUPERAÇÃO DE TRABALHO\n" + r.CheckpointResult.Detail + "\n"
 	}
@@ -1991,6 +2022,17 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		runAgent.Model = r.Model
 	}
 	req := runner.Request{Demand: *d, Run: r, Agent: runAgent, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
+	req.RequirePrerequisites = true
+	req.Supplements = map[string]string{}
+	for _, s := range d.Supplements {
+		file := core.PrerequisiteSupplementPath(e.Root, d.ID, s)
+		if _, checkErr := e.inspectedZip(file, s.Attachment); checkErr != nil {
+			r.Status = "blocked"
+			e.holdPrerequisites(d, r, []core.PrerequisiteItem{prerequisiteItem("file", s.Attachment.Name, "Receber o material complementar íntegro.", checkErr.Error(), "")})
+			return nil
+		}
+		req.Supplements[s.Attachment.ID] = file
+	}
 	req.Demand.HumanNotes = core.HumanNotesForStage(d.HumanNotes, r.Stage, time.Now())
 	req.Screens = e.proposalScreens(*d)
 	if len(d.ProposalReturns) > 0 {
@@ -2046,7 +2088,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		// Only this error says something of the account: its credential, its use left (accounts.go).
 		return &agentError{err}
 	}
-	if d.Stage == core.Analysis && res.Report.Verdict == "blocked" && len(res.Report.Preexisting) > 0 {
+	missingPrerequisites, selectedDatabase := e.evaluatePrerequisites(ctx, *d, &r, res.Report)
+	prerequisiteHold := len(missingPrerequisites) > 0 || selectedDatabase != nil
+	if !prerequisiteHold && d.Stage == core.Analysis && res.Report.Verdict == "blocked" && len(res.Report.Preexisting) > 0 {
 		// An analysis that stopped only for problems older than the demand, with everything an
 		// approval needs, goes on as approved: the problems wait for a human (decision 35).
 		passed := res.Report
@@ -2111,7 +2155,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	r.Report = &res.Report
 	r.Status = res.Report.Verdict
-	if d.Stage == core.Development && res.Report.Verdict == "blocked" && !held && len(unverifiable) == 0 {
+	if d.Stage == core.Development && res.Report.Verdict == "blocked" && !held && len(unverifiable) == 0 && !prerequisiteHold {
 		// Ordinary blocked development has no canonical delivery. Recovery uses
 		// the private pre-run Git base, never the .git returned by the harness.
 		return errors.New("agente não conseguiu comprovar a entrega: " + res.Report.Summary)
@@ -2140,6 +2184,36 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 				return fmt.Errorf("testador alterou arquivo fora dos padrões de teste: %s", f)
 			}
 		}
+	}
+	if prerequisiteHold {
+		if (d.Stage == core.Development || d.Stage == core.Testing) && len(files) > 0 {
+			if err = e.Git.Apply(ctx, d, patch, fmt.Sprintf("%s: trabalho preservado enquanto aguarda pré-requisitos", d.Stage)); err != nil {
+				return err
+			}
+			r.OutputSHA = d.CandidateSHA
+		}
+		r.Status = "blocked"
+		if len(missingPrerequisites) > 0 {
+			e.holdPrerequisites(d, r, missingPrerequisites)
+			return nil
+		}
+		d.DatabaseSelection = selectedDatabase
+		d.TestedSHA, d.ReviewedSHA, d.DecisionValidationRunID = "", "", ""
+		d.Status, d.Error = "queued", ""
+		if d.Stage == core.Review {
+			d.Stage = core.Testing
+		}
+		if k, ok := e.Runner.(runner.Keeper); ok {
+			k.Release(d.ID)
+		}
+		e.Store.Event(d.ID, "database_selected", "Base autorizada selecionada: "+selectedDatabase.ProfileID+". A etapa será executada novamente com esse ambiente antes de qualquer aprovação.")
+		return nil
+	}
+	if core.PrerequisitesOpen(*d) && res.Report.Verdict != "blocked" {
+		d.Prerequisites.State = "resolved"
+		d.Prerequisites.ResolvedAt = core.Now()
+		d.Prerequisites.Revision++
+		e.Store.Event(d.ID, "prerequisites_checked", "A etapa conferiu os pré-requisitos no ambiente e nos arquivos recebidos; as verificações e decisões restantes continuam obrigatórias.")
 	}
 	if held {
 		// The stage stopped only for problems older than the demand: a human ignores or resolves
@@ -2519,6 +2593,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			r.GateReuse.Reason = "rodada executada; resultado ou evidência não atende ao contrato de reuso"
 		}
 		d.TestedSHA = d.CandidateSHA
+		d.TestedInputs = r.InputBinding
 		d.Stage = core.Review
 		if core.TestOnly(*d) {
 			// A test has no review: its tests are pushed and the demand ends (finishTest).
@@ -2534,6 +2609,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return errors.New("testes não correspondem ao commit revisado")
 		}
 		d.ReviewedSHA = d.CandidateSHA
+		d.ReviewedInputs = r.InputBinding
 		if bug && rule.Blocks() {
 			// Reviewed, but not published: a human accepts the rule change (the same commit is
 			// published) or converts the demand.

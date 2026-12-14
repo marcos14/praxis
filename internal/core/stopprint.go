@@ -79,6 +79,8 @@ func stopCause(sit Situation, f StopFacts) (string, string) {
 	lower := strings.ToLower(f.Message)
 	failed, timed := checkNames(f.Failed), checkNames(f.TimedOut)
 	switch sit {
+	case SitPrerequisites:
+		return "pré-requisitos", SituationNames[sit]
 	case SitStageTimeout:
 		return "limite da etapa", "Tempo da etapa esgotado"
 	case SitCheckTimeout:

@@ -173,3 +173,11 @@ dialog.px-dialog{margin:auto;padding:0;width:min(var(--dialog),calc(100% - 2*var
 #modal:has([data-room-log]) [hidden]{display:none!important}
 #modal:has([data-room-log]) [data-room-form]{display:flex;flex-direction:column;flex:none;gap:var(--space-2);padding:var(--space-3) var(--space-5)}
 #modal:has([data-room-log]) .px-dialog__body>:empty{display:none}
+.prerequisite-items{padding-left:1.25rem;margin:1rem 0}
+.prerequisite-items li{margin-bottom:1rem;overflow-wrap:anywhere}
+.prerequisite-items p{margin:.35rem 0}
+.prerequisite-supplement{margin:.75rem 0}
+.prerequisite-supplement p{overflow-wrap:anywhere}
+#prerequisite-upload,#prerequisite-recheck{border-top:1px solid var(--line);margin-top:1.5rem;padding-top:1rem}
+#prerequisite-upload fieldset{border:0;padding:0;margin:1rem 0}
+#prerequisite-upload .check{display:flex;align-items:start;gap:.5rem;margin:.5rem 0;overflow-wrap:anywhere}

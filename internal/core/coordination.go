@@ -632,7 +632,8 @@ func Agrees(recommended, taken CoordAction) bool {
 
 // SituationNames name each situation for a person.
 var SituationNames = map[Situation]string{
-	SitUsageLimit: "Conta sem cota", SitCredential: "Credencial recusada", SitInfra: "Falha de infraestrutura repetida",
+	SitPrerequisites: "Pré-requisitos ausentes",
+	SitUsageLimit:    "Conta sem cota", SitCredential: "Credencial recusada", SitInfra: "Falha de infraestrutura repetida",
 	SitStageTimeout: "Tempo da etapa esgotado", SitCheckTimeout: "Tempo de uma verificação esgotado", SitCycleLimit: "Limite de ciclos ou impasse",
 	SitPreexisting: "Problema preexistente", SitUnverifiable: "Critério não verificável na plataforma", SitReportRejected: "Parecer recusado", SitNotProven: "Entrega não comprovada",
 	SitTargetConflict: "Conflito com a branch de destino", SitAwaitingApproval: "Proposta aguardando aprovação",

@@ -163,7 +163,7 @@ func TestProductWithoutConfigurationKeepsThePrompt(t *testing.T) {
 	}
 	s := g.last(core.Analysis)
 	// Without the folder the prompt has only what the platform itself writes.
-	if s.config == nil || s.config.Found || s.prompt != runner.Prompt(*d, core.Analysis, nil)+runner.ProgressSection(*d, core.Analysis) || len(s.env) != 0 {
+	if s.config == nil || s.config.Found || s.prompt != runner.Prompt(*d, core.Analysis, nil)+runner.ProgressSection(*d, core.Analysis)+runner.PrerequisiteSection(*d, nil) || len(s.env) != 0 {
 		t.Fatalf("%+v", s)
 	}
 }

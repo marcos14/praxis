@@ -48,6 +48,9 @@ var reuseSHA = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 func reuseHash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
 func (e *Engine) prepareGateReuse(ctx context.Context, d core.Demand, r *core.Run) (context.Context, *gateRoundReuse) {
+	if d.DatabaseSelection != nil || len(d.Supplements) > 0 {
+		return ctx, nil
+	}
 	if d.Product.GateReuse == nil || !d.Product.GateReuse.Hermetic {
 		return ctx, nil
 	}

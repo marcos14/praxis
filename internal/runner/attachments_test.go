@@ -157,7 +157,7 @@ func TestPromptListsAttachmentAsDataNotInstructions(t *testing.T) {
 	gone.AttachmentRemoved = &core.AttachmentRemoval{Name: "material.zip", By: "Ana", At: core.Now()}
 	for _, stage := range core.AgentStages {
 		p := Prompt(gone, stage, nil)
-		for _, want := range []string{"ANEXOS DO SOLICITANTE", "material.zip", "o removeu depois que a demanda começou", "a pasta /input/anexos não existe", "não bloqueie por isso"} {
+		for _, want := range []string{"ANEXOS DO SOLICITANTE", "material.zip", "o removeu depois que a demanda começou", "a pasta /input/anexos não existe", "não o procure nem trate a remoção sozinha como defeito", "declare o pré-requisito"} {
 			if !strings.Contains(p, want) {
 				t.Fatal(stage, "missing", want)
 			}

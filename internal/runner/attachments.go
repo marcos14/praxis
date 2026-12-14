@@ -24,7 +24,7 @@ func attachmentSection(d core.Demand) string {
 		// Removed after the demand started: earlier stages saw it and may cite it.
 		if r := d.AttachmentRemoved; r != nil {
 			return fmt.Sprintf("\nANEXOS DO SOLICITANTE\nO solicitante tinha enviado material de apoio (%s), e uma pessoa (%s) o removeu depois que a demanda começou: ele pode ter sido enviado por engano. "+
-				"O material não está mais disponível e a pasta %s não existe. Pareceres de etapas anteriores podem citá-lo: não o procure, não trate a falta dele como falha da entrega e não bloqueie por isso. "+
+				"O material não está mais disponível e a pasta %s não existe. Pareceres de etapas anteriores podem citá-lo: não o procure nem trate a remoção sozinha como defeito da entrega. Se um arquivo de entrada realmente necessário à comprovação ficou ausente, declare o pré-requisito e peça novo material pelo fluxo de complementos. "+
 				"Se uma conclusão anterior se apoiar só nesse material, confira-a no pedido e no código antes de adotá-la.\n", r.Name, r.By, dir)
 		}
 		return ""

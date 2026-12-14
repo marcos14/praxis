@@ -35,6 +35,7 @@ const (
 	SitRuleBlocked      Situation = "rule_blocked"       // human only
 	SitLinkPending      Situation = "link_pending"       // human only
 	SitOther            Situation = "other"
+	SitPrerequisites    Situation = "prerequisites"
 )
 
 // Actions of the catalog (engine/actions.go). The coordinator recommends only those its
@@ -104,7 +105,8 @@ func RiskOf(action string) string {
 
 // ActionPerm is the permission a person needs for each action: the one of its route.
 var ActionPerm = map[string]string{
-	ActResume: PermDemandsOperate, ActPause: PermDemandsOperate, ActApplyLimits: PermDemandsOperate, ActMoreCycles: PermDemandsOperate,
+	ActRecheckPrerequisites: PermDemandsOperate,
+	ActResume:               PermDemandsOperate, ActPause: PermDemandsOperate, ActApplyLimits: PermDemandsOperate, ActMoreCycles: PermDemandsOperate,
 	ActProvePreexisting: PermDemandsOperate, ActRefreshSources: PermDemandsOperate, ActIncludeSource: PermDemandsOperate,
 	ActPrioritize: PermDemandsOperate, ActDeprioritize: PermDemandsOperate, ActCancel: PermDemandsOperate,
 	ActGuide: PermDemandsDecide, ActDecidePreexisting: PermDemandsDecide, ActMove: PermDemandsDecide,
@@ -158,7 +160,7 @@ func SituationActions(s Situation) []string {
 
 // HumanOnly reports a situation in which the coordinator only summarizes: a person decides.
 func (s Situation) HumanOnly() bool {
-	return s == SitAwaitingApproval || s == SitRuleBlocked || s == SitLinkPending
+	return s == SitAwaitingApproval || s == SitRuleBlocked || s == SitLinkPending || s == SitPrerequisites
 }
 
 // Coordinated reports whether a stop in s calls the coordinator: phase 0 already settles an
@@ -169,6 +171,9 @@ func (s Situation) Coordinated() bool { return s != SitUsageLimit && s != SitCre
 // it (lastErr, or the error of lastRun when empty). It reads the texts the engine and the runner
 // write (runner/limit.go, engine.go); a stop it cannot tell is other.
 func Classify(d Demand, lastErr string, lastRun *Run) Situation {
+	if d.Status == PrerequisitesPending {
+		return SitPrerequisites
+	}
 	switch d.Status {
 	case AwaitingApproval:
 		return SitAwaitingApproval
@@ -237,10 +242,10 @@ func accountText(lower string, words []string) bool {
 
 // StopKinds are the kinds of the events of a stop that calls the coordinator (docs/COORDENADOR.md
 // 7.2): a failure, the cycle limit, the impasse and the waits of a person.
-var StopKinds = []string{"error", "cycle_limit", "impasse", AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending}
+var StopKinds = []string{PrerequisitesPending, "error", "cycle_limit", "impasse", AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending}
 
 // StoppedStatuses are the statuses a stop event leaves (Stopped).
-var StoppedStatuses = []string{"failed", AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending}
+var StoppedStatuses = []string{PrerequisitesPending, "failed", AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending}
 
 // Stopped reports a demand in a stop the coordinator diagnoses: the status a stop event leaves.
 func Stopped(d Demand) bool {

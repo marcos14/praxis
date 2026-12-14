@@ -60,6 +60,13 @@ A sequência desta retomada é independente da 4A e será validada uma parte por
 Não há mudança automática nos cadastros ou nas demandas de produção nesta implementação.
 O alcance comprovado de cada parte e suas limitações serão registrados após a validação.
 
+Parte 1 concluída e validada no commit `b2da3d3`: catálogo, cofre, painel e preservação
+de identidades legadas. Passaram suíte completa Linux, vet/build, Windows, integrações
+Docker, navegador e revisão independente. Parte 2 concluída e validada: pendência,
+seleção, suplementos e reconferência, com suíte Linux completa, vet/build, Windows,
+Docker, race, navegador e revisão independente. Parte 3 ainda não iniciada. A separação de foco das etapas
+não mudará por conta própria quais gates administrativos são obrigatórios.
+
 ### Ponto de interrupção e retomada — 13/12/2026
 
 Por solicitação do proprietário, o trabalho para no fechamento da **fase 3C**. O último

@@ -298,6 +298,8 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsCreate, "PUT", "/demands/nao-existe", "{}"},
 	{core.PermDemandsCreate, "PUT", "/demands/nao-existe/attachment", ""},
 	{core.PermDemandsCreate, "DELETE", "/demands/nao-existe/attachment", ""},
+	{core.PermDemandsCreate, "POST", "/demands/nao-existe/prerequisites/supplements", ""},
+	{core.PermDemandsOperate, "POST", "/demands/nao-existe/prerequisites/recheck", `{"revision":1}`},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/cycles", `{"additional":1}`},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/limits", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/sources", ""},

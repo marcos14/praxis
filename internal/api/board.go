@@ -327,6 +327,8 @@ func quarantined(agents []core.Agent) bool {
 func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boardAttention {
 	waiting := d.Status == "queued" || d.Status == "waiting_agent"
 	switch {
+	case d.Status == core.PrerequisitesPending:
+		return &boardAttention{core.PrerequisitesPending, "Faltam arquivos solicitados ou uma base autorizada pronta no cadastro. Envie o material ou ajuste o cadastro e peça uma nova conferência. O envio não aprova nem libera a demanda."}
 	case d.Status == core.AwaitingApproval:
 		return &boardAttention{"awaiting_approval", "A análise propôs como atender a melhoria. Um humano aprova a proposta para o desenvolvimento começar ou a devolve dizendo o que faltou."}
 	case d.Status == core.RuleBlocked && d.Stage == core.Review:
@@ -372,9 +374,9 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 // does not reach the screen: the test of the families fails first. A sixth, them, is not derived
 // here: a stop whose question is with another person (board, questions.go).
 var (
-	attentionFamily = map[string]string{core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you", core.UnverifiablePending: "you", "impasse": "you",
+	attentionFamily = map[string]string{core.PrerequisitesPending: "you", core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you", core.UnverifiablePending: "you", "impasse": "you",
 		"cycle_limit": "fail", "publish_failed": "fail", "failed": "fail", "no_agent": "fail", "product_disabled": "fail"}
-	statusFamily = map[string]string{core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you", core.UnverifiablePending: "you",
+	statusFamily = map[string]string{core.PrerequisitesPending: "you", core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you", core.UnverifiablePending: "you",
 		"running": "run", "queued": "idle", "waiting_agent": "idle", "paused": "idle", "cancelled": "idle", core.Closed: "idle", core.GivenUp: "idle", "failed": "fail", "pr_open": "done"}
 )
 
@@ -446,6 +448,9 @@ func actions(d core.Demand, active bool) []string {
 	}
 	if !active && d.Status == core.UnverifiablePending && core.UnverifiableUndecided(d) {
 		out = append(out, "decide_unverifiable")
+	}
+	if !active && d.Status == core.PrerequisitesPending && d.Prerequisites != nil && d.Prerequisites.State == "pending" {
+		out = append(out, core.ActRecheckPrerequisites)
 	}
 	// Refresh the sources of consultation (engine.RefreshSources): after the backlog, with no
 	// stage running.

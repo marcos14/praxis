@@ -82,6 +82,9 @@ func LimitChanges(snapshot, current Product) []string {
 // runs without an agent right after the final review, so it stays in the review column
 // until the PR/MR exists.
 func Column(d Demand) string {
+	if d.Status == PrerequisitesPending {
+		return map[Stage]string{Analysis: "analysis", Development: "development", Testing: "testing", Review: "review"}[d.Stage]
+	}
 	switch {
 	case d.Status == "cancelled":
 		return "cancelled"

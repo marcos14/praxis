@@ -61,7 +61,7 @@ func (e *Engine) notice(d core.Demand, kind, reason string) {
 // before them gets them through the one they replace (an open PR/MR that needs a human check, a
 // stop for an unverifiable criterion that used to be a failure, a demand given up at a stop that was
 // a failure).
-var noticeHeirs = map[string]string{core.NoticeHumanCheck: "pr_open", core.UnverifiablePending: "error", core.NoticeGivenUp: "error"}
+var noticeHeirs = map[string]string{core.PrerequisitesPending: "error", core.NoticeHumanCheck: "pr_open", core.UnverifiablePending: "error", core.NoticeGivenUp: "error"}
 
 // noticeWith sends the notice of a stop with one more line under its reason: the recommendation of
 // the coordinator (coordinator.go), when there is one.

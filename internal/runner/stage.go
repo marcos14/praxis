@@ -45,6 +45,9 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	if err = stageAttachment(in, r); err != nil {
 		return
 	}
+	if err = stageSupplements(in, r); err != nil {
+		return
+	}
 	if err = stageScreens(in, r); err != nil {
 		return
 	}
@@ -87,6 +90,7 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	var result Result
 	// The extracted attachment is a copy: the zip stays in the data directory.
 	os.RemoveAll(filepath.Join(root, "input", core.AttachmentsDir))
+	os.RemoveAll(filepath.Join(root, "input", core.PrerequisiteSupplementsDir))
 	// So are the screens of the proposal and the images of the returns.
 	os.RemoveAll(filepath.Join(root, "input", core.VisualDir))
 	os.RemoveAll(filepath.Join(root, "input", core.ReturnsDir))
@@ -190,6 +194,9 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	// Only development, testing and review declare criteria the platform cannot verify.
 	if !core.DeclaresUnverifiable(r.Run.Stage) {
 		result.Report.Unverifiable = nil
+	}
+	if r.RequirePrerequisites && core.IsStage(r.Run.Stage) && result.Report.Prerequisites == nil {
+		return result, errors.New("parecer sem conferência estruturada dos pré-requisitos")
 	}
 	if err = core.ValidateReport(r.Demand.Kind, r.Run.Stage, result.Report); err != nil || result.Report.Verdict != "passed" {
 		return result, err

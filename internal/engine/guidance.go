@@ -46,7 +46,8 @@ func (e *Engine) testEnv(d *core.Demand) (runner.TestEnv, error) {
 	if e.Store.Get("product", d.ProductID, &current) == nil {
 		p = current
 	}
-	return e.envFromProduct(p)
+	env, _, err := e.profileEnvironment(p, d.DatabaseSelection)
+	return env, err
 }
 
 func (e *Engine) envFromProduct(p core.Product) (runner.TestEnv, error) {
@@ -70,6 +71,8 @@ type reservedEnvironment struct {
 	env      runner.TestEnv
 	err      error
 	revision string
+	binding  core.InputBinding
+	profiles []core.DatabaseProfile
 }
 
 // Called under the scheduler lock shared with registration and vault updates.

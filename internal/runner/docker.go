@@ -18,16 +18,18 @@ import (
 )
 
 type Request struct {
-	Demand     core.Demand
-	Run        core.Run
-	Agent      core.Agent
-	Credential string
-	Workspace  string
-	Prompt     string
-	Patch      []byte
+	RequirePrerequisites bool
+	Demand               core.Demand
+	Run                  core.Run
+	Agent                core.Agent
+	Credential           string
+	Workspace            string
+	Prompt               string
+	Patch                []byte
 	// Attachment is the demand's support zip (core.AttachmentPath), extracted read-only
 	// into input/anexos; empty when the demand has none.
-	Attachment string
+	Attachment  string
+	Supplements map[string]string
 	// Config is the repository guidance (core.ConfigDir) of the commit this stage follows,
 	// copied read-only into input/configuracao; nil or empty when there is none.
 	Config *repoconfig.Config
@@ -225,6 +227,7 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 		r.Prompt += navegadorNote
 	}
 	root := filepath.Join(d.Root, "runs", r.Run.ID)
+	defer os.RemoveAll(filepath.Join(root, "input", core.PrerequisiteSupplementsDir))
 	in, out, auth, err := stage(root, r)
 	defer os.RemoveAll(auth)
 	if err != nil {
@@ -366,6 +369,9 @@ func cleanupAuth(dataRoot string) error {
 			return errors.New("caminho inválido na limpeza de credenciais")
 		}
 		if err := os.RemoveAll(target); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(filepath.Join(root, entry.Name(), "input", core.PrerequisiteSupplementsDir)); err != nil {
 			return err
 		}
 	}

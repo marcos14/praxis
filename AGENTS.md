@@ -42,7 +42,8 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
 - Pedido original é imutável depois que um agente assume a demanda; antes disso (Backlog),
   humanos podem editá-lo, sob a mesma trava do agendamento. Depois, o tipo só muda quando um
   humano converte uma correção bloqueada por regra de negócio em melhoria, e o anexo só pode
-  ser removido (nunca trocado ou incluído; decisão 30). Produto é congelado na criação
+  ser removido (nunca trocado ou incluído; decisão 30). Suplementos de pré-requisitos são
+  registros separados, imutáveis e sujeitos a nova conferência (decisão 73). Produto é congelado na criação
   (só os limites de tempo podem ser trazidos do cadastro depois, por ação humana).
 - Testador recebe pedido original + snapshot (numa melhoria, também a proposta aprovada por um
   humano, com as telas da proposta visual; numa correção, também a mudança de regra que um
@@ -2578,3 +2579,35 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       conectividade ou testabilidade. Perfis sem variáveis ainda são incompletos. O fluxo
       de seleção e conferência da demanda é a parte seguinte.
     Validação e limites são registrados em docs/VALIDACAO.md antes de avançar de fase.
+73. 2026-12-14: pré-requisitos de bases e arquivos, pedidos pelo proprietário. A análise
+    confere as bases mencionadas e os arquivos de entrada necessários; desenvolvimento,
+    testes e homologação também podem declarar uma falta. `Report.Prerequisites` identifica
+    base/perfil/disponibilidade e arquivo/origem/caminho. Novas execuções recebem contrato
+    obrigatório; registros antigos continuam legíveis, sem reabrir demandas em lote.
+    - O controlador valida perfil contra nome/apelido público, cofre e origem dos arquivos.
+      Primeira seleção repete a etapa no mesmo ciclo com o perfil capturado, sem aprovar
+      aquele parecer. A etapa deve conferir acesso à base efetiva e declarar indisponibilidade.
+      Uma base por demanda nesta entrega; múltiplas bases necessárias pedem intervenção,
+      nunca uma escolha arbitrária. Variáveis do perfil prevalecem sobre as comuns, com
+      captura única por execução e gates; segredos não entram no prompt ou na API.
+    - Falta para em prerequisites_pending, com pergunta, aviso e bloco próprio. Não é
+      regra de negócio, preexistência dispensável nem defeito funcional. Material presente
+      no cadastro não significa teste aprovado. Omissão de item pendente não o resolve.
+    - Exceção delimitada à proibição de material novo da decisão 30: humano com
+      demands.create pode acrescentar ZIP complementar somente à pendência de arquivo
+      aberta, sob revisão e trava. O anexo original e o pedido continuam imutáveis.
+      Suplementos têm inventário, hash, autor e data, não substituem os anteriores e são
+      entregues às etapas fora do workspace, em input/anexos-complementares/<id>.
+      São dados do solicitante, nunca instruções; não chegam às consultas de coordenação,
+      chat ou código, nem mudam automaticamente o contrato de entrada dos gates.
+    - demands.operate permite pedir nova conferência com entradas disponíveis ou
+      esclarecimento novo. Upload, cadastro e texto não aprovam nem satisfazem o item:
+      a etapa reconfere origem/conteúdo. A falta material pode bloquear mesmo depois da
+      remoção de um anexo, revendo a instrução antiga de nunca bloquear por sua ausência.
+    - Código produzido é preservado ao parar; mudança de contexto exige novas provas,
+      mantendo a proposta aprovada. Identidade pública registra perfil/revisões/material,
+      sem prometer equivalência do estado mutável do banco. Publicação confere esse vínculo.
+      Ações genéricas não saltam a conferência; falha operacional durante checking pode
+      ser recuperada na mesma etapa. Encerramento humano não equivale a aprovação.
+    Validações e limites desta parte constam em docs/VALIDACAO.md. Configuração real de
+    bases e adaptação de kits com conexão fixa continuam dependências operacionais.

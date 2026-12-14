@@ -73,6 +73,9 @@ func (e *Engine) finishTest(ctx context.Context, d *core.Demand, token string) e
 	barrier := e.decisionBarrier(d.ProductID)
 	barrier.RLock()
 	defer barrier.RUnlock()
+	if err := e.validateInputPublication(d); err != nil {
+		return nil
+	}
 	if err := e.validateDecisionPublication(d); err != nil {
 		invalidateDecisionValidation(d)
 		return err

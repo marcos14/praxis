@@ -792,6 +792,7 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 	r.testEnv = TestEnvFrom(ctx)
 	r.Prompt += windowsSessionNote(w.Channel == ChannelSession)
 	root := filepath.Join(w.Root, "runs", r.Run.ID)
+	defer os.RemoveAll(filepath.Join(root, "input", core.PrerequisiteSupplementsDir))
 	in, out, auth, err := stage(root, r)
 	defer os.RemoveAll(auth)
 	if err != nil {

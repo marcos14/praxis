@@ -178,6 +178,11 @@ func (e *Engine) Reopen(id, text, by string) (core.Demand, error) {
 	}
 	// The limit of cycles or the impasse that stopped it is decided by the guidance of the reopening.
 	d.Status, d.Error, d.CycleLimit, d.Impasse = "queued", "", false, false
+	if core.PrerequisitesOpen(d) {
+		d.Status = core.PrerequisitesPending
+		d.Prerequisites.State = "pending"
+		d.Prerequisites.Revision++
+	}
 	// An explicit reopening re-evaluates the concrete scope at publication. It
 	// does not carry a stale hold into a queue that cannot run, nor grant acceptance.
 	d.ScopeHold = false
@@ -189,6 +194,9 @@ func (e *Engine) Reopen(id, text, by string) (core.Demand, error) {
 	d.UpdatedAt = now
 	if err := e.Store.Put("demand", id, d); err != nil {
 		return d, err
+	}
+	if d.Status == core.PrerequisitesPending {
+		e.waitHuman(d, core.PrerequisitesPending, core.PrerequisiteMessage(d))
 	}
 	return d, e.Store.Event(id, "reopened", fmt.Sprintf("%s reabriu a demanda encerrada sem conclusão, na etapa de %s, ciclo %d. Orientação: %s", by, stageName(d.Stage), d.Iteration, text))
 }

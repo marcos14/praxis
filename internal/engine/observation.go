@@ -55,6 +55,8 @@ func (e *Engine) observeEnvironment(ctx context.Context, d core.Demand, sha, sou
 	o.EnvironmentRevision = d.Product.TestEnvironmentRevision
 	if frozen, ok := ctx.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
 		o.EnvironmentRevision = frozen.revision
+		binding := frozen.binding
+		o.InputBinding = &binding
 	}
 	if o.Configuration == "" {
 		o.Reason = "configuração contém conteúdo reservado; identidade indisponível"
@@ -64,6 +66,9 @@ func (e *Engine) observeEnvironment(ctx context.Context, d core.Demand, sha, sou
 		o.EnvironmentVersion = d.Product.Health.EnvironmentVersion
 	}
 	o.Reason = mutableObservation(d.Product)
+	if d.DatabaseSelection != nil || len(d.Supplements) > 0 {
+		o.Reason = "base ou material específico da demanda; equivalência externa não comprovada"
+	}
 	var current core.Product
 	if e.Store.Get("product", d.ProductID, &current) != nil || healthConfiguration(current) != o.Configuration || current.TestEnvID != "" {
 		o.Reason = "cadastro ou ambiente atual difere da configuração congelada"

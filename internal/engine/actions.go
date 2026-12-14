@@ -18,11 +18,12 @@ import (
 
 // Action is one action of the catalog on one demand, with its parameters.
 type Action struct {
-	Kind    string   `json:"action"`
-	Demand  string   `json:"demand_id"`
-	N       int      `json:"n,omitempty"`
-	Text    string   `json:"text,omitempty"`
-	Choices []string `json:"choices,omitempty"`
+	Revision int64    `json:"revision,omitempty"`
+	Kind     string   `json:"action"`
+	Demand   string   `json:"demand_id"`
+	N        int      `json:"n,omitempty"`
+	Text     string   `json:"text,omitempty"`
+	Choices  []string `json:"choices,omitempty"`
 	// Product is the source to include (include_source); To, the column of a move.
 	Product string `json:"product_id,omitempty"`
 	To      string `json:"to,omitempty"`
@@ -102,8 +103,9 @@ var (
 
 // actionEvents are the kinds of the events each action writes, which get the actor and the way.
 var actionEvents = map[string][]string{
-	"accept_scope": {"scope_accepted"},
-	core.ActResume: {"control"}, core.ActPause: {"control"}, core.ActCancel: {"control"},
+	core.ActRecheckPrerequisites: {"prerequisites_recheck"},
+	"accept_scope":               {"scope_accepted"},
+	core.ActResume:               {"control"}, core.ActPause: {"control"}, core.ActCancel: {"control"},
 	core.ActPrioritize: {"priority"}, core.ActDeprioritize: {"priority"},
 	core.ActApplyLimits: {"limits"}, core.ActMoreCycles: {"cycles"}, core.ActGuide: {"guided"},
 	core.ActDecidePreexisting: {"preexisting_decided"}, core.ActRefreshSources: {"sources"}, core.ActIncludeSource: {"source_included"},
@@ -232,6 +234,12 @@ func (e *Engine) Execute(ctx context.Context, a Action, actor Actor) (core.Deman
 // run runs action a as actor, the result in d.
 func (e *Engine) run(ctx context.Context, a Action, actor Actor, d *core.Demand) error {
 	var current core.Demand
+	if e.Store.Get("demand", a.Demand, &current) == nil && core.PrerequisitesOpen(current) && a.Kind == core.ActMoreCycles {
+		return ErrPrerequisiteNotReady
+	}
+	if e.Store.Get("demand", a.Demand, &current) == nil && core.PrerequisitesOpen(current) && current.Prerequisites.State != "checking" && !core.Contains([]string{core.ActRecheckPrerequisites, core.ActReopen, core.ActCancel, core.ActGiveUp, core.ActPrioritize, core.ActDeprioritize, core.ActMove}, a.Kind) {
+		return ErrNoPrerequisites
+	}
 	if e.Store.Get("demand", a.Demand, &current) == nil && current.ScopeHold && !core.Manual(current) && !core.Contains([]string{core.ActCancel, core.ActMove, core.ActGiveUp, core.ActReopen, core.ActAskPerson, core.ActPrioritize, core.ActDeprioritize}, a.Kind) {
 		return ErrScopeDecision
 	}
@@ -239,6 +247,8 @@ func (e *Engine) run(ctx context.Context, a Action, actor Actor, d *core.Demand)
 		var err error
 		by := actor.By()
 		switch a.Kind {
+		case core.ActRecheckPrerequisites:
+			*d, err = e.RecheckPrerequisites(a.Demand, a.Revision, a.Text, by)
 		case core.ActResume, core.ActPause, core.ActCancel, core.ActPrioritize, core.ActDeprioritize:
 			if err = e.Control(a.Demand, controlActions[a.Kind], by); err == nil {
 				err = e.Store.Get("demand", a.Demand, d)

@@ -166,7 +166,7 @@ func (e *Engine) proofTick(ctx context.Context) {
 			continue
 		}
 		e.markProof(d, doc, core.ProofRunning)
-		runCtx, cancel := context.WithTimeout(e.captureEnvironment(ctx, p), time.Duration(charge)*time.Second)
+		runCtx, cancel := context.WithTimeout(e.captureDemandEnvironment(ctx, p, d), time.Duration(charge)*time.Second)
 		e.active[doc.ID] = active{product: d.ProductID, resources: resourceKeys(limits), resourceLimits: limits, proof: true, cancel: cancel}
 		e.wg.Add(1)
 		go func(doc core.ProofDoc, d core.Demand) {
