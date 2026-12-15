@@ -6,6 +6,7 @@ import (
 	"github.com/marcos14/praxis/internal/repoconfig"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -13,9 +14,15 @@ import (
 // Claude Code's native skills; deploy/adapter.mjs copies it into CLAUDE_CONFIG_DIR/skills.
 const claudeSkillsDir = "skills-claude"
 
-// promptInstructions bounds the repository instructions quoted in the prompt; the complete
+// promptInstructionsLimit bounds only the bytes quoted in the prompt. The complete
 // file stays in the input folder.
-const promptInstructions = 24 << 10
+func promptInstructionsLimit() int {
+	kib, err := strconv.Atoi(strings.TrimSpace(os.Getenv("PRAXIS_PROMPT_INSTRUCTIONS_KIB")))
+	if err != nil || kib < 1 || kib > repoconfig.MaxFileSize>>10 {
+		return 64 << 10
+	}
+	return kib << 10
+}
 
 // stageConfig writes the repository guidance into the stage input, outside the workspace:
 // input/configuracao mirrors core.ConfigDir of the commit the stage follows. For Claude
@@ -95,8 +102,7 @@ func GuidanceSection(d core.Demand, stage core.Stage, c *repoconfig.Config, env 
 		}
 		if c.Instructions != "" {
 			text := c.Instructions
-			if len(text) > promptInstructions {
-				cut := promptInstructions
+			if cut := promptInstructionsLimit(); len(text) > cut {
 				for cut > 0 && (text[cut]&0xC0) == 0x80 {
 					cut--
 				}

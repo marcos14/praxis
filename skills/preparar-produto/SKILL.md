@@ -196,8 +196,9 @@ Use as seções 3, 8 e 9 da referência.
 
 ## Passo 7. Escrever `.praxis/`
 
-1. `instrucoes.md` a partir de `<skill>/modelos/instrucoes.md`: curto (bem abaixo de
-   24 KB), só fatos conferidos, com escopo, comandos, regra de codificação e fim de linha,
+1. Escreva `instrucoes.md` a partir de `<skill>/modelos/instrucoes.md`. Mantenha o texto
+   bem abaixo do limite do prompt (64 KiB por padrão, ajustável por `PRAXIS_PROMPT_INSTRUCTIONS_KIB`).
+   Inclua só fatos conferidos, com escopo, comandos, regra de codificação e fim de linha,
    regras do build com a fonte, suítes de navegação e a seção "O que é regra de negócio
    neste produto" marcada como RASCUNHO. Cite a orientação existente pelo caminho a partir
    da raiz e diga o que ler; o harness não a carrega sozinho (seção 1 da referência).

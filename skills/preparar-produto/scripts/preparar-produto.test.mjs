@@ -7,7 +7,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const model = name => fs.readFileSync(new URL('../modelos/' + name, import.meta.url), 'utf8');
-function repo(t) {
+function repo(t, env = process.env) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-skill-'));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   const git = (...args) => execFileSync('git', ['-C', root, ...args], {encoding: 'utf8'});
@@ -15,7 +15,7 @@ function repo(t) {
   const write = (file, data) => fs.writeFileSync(path.join(root, file), data);
   function run(script, ...args) {
     const file = fileURLToPath(new URL(script + '.mjs', import.meta.url));
-    const {status, stdout, stderr} = spawnSync(process.execPath, [file, root, ...args], {encoding: 'utf8'});
+    const {status, stdout, stderr} = spawnSync(process.execPath, [file, root, ...args], {encoding: 'utf8', env});
     assert.equal(stderr, '');
     return {status, stdout};
   }
@@ -44,6 +44,28 @@ test('reconhece uma .praxis removida do histórico sem restaurar arquivos', t =>
   commit();
   assert.match(run('levantar').stdout, /Modo sugerido: atualizar/);
   assert.equal(fs.existsSync(path.join(root, '.praxis')), false);
+});
+
+test('confere o limite de instruções em bytes com o mesmo padrão do controlador', t => {
+  const env = {...process.env};
+  delete env.PRAXIS_PROMPT_INSTRUCTIONS_KIB;
+  const {root, write, run} = repo(t, env);
+  fs.mkdirSync(path.join(root, '.praxis'));
+  const check = text => {
+    write('.praxis/instrucoes.md', text);
+    const r = run('conferir');
+    assert.equal(r.status, 0, r.stdout);
+    return r.stdout;
+  };
+  const full = 'é'.repeat(32 * 1024);
+  assert.doesNotMatch(check(full), /instrucoes.md passa de/);
+  assert.match(check(full + 'a'), /instrucoes.md passa de 64 KiB/);
+  env.PRAXIS_PROMPT_INSTRUCTIONS_KIB = '32';
+  assert.match(check(full), /instrucoes.md passa de 32 KiB/);
+  env.PRAXIS_PROMPT_INSTRUCTIONS_KIB = '256';
+  assert.doesNotMatch(check(full + 'a'), /instrucoes.md passa de/);
+  env.PRAXIS_PROMPT_INSTRUCTIONS_KIB = '257';
+  assert.match(check(full + 'a'), /instrucoes.md passa de 64 KiB/);
 });
 
 test('os dois modelos de criação passam e dados do cofre não entram no JSON', t => {

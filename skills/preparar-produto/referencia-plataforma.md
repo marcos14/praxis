@@ -365,13 +365,18 @@ Arquivos que a plataforma interpreta, relativos a `.praxis/`:
 
 | Arquivo | Uso |
 |---|---|
-| `instrucoes.md` | Vai para o prompt de todas as etapas (até 24 KB; acima disso, o começo e um aviso apontando para o arquivo completo) |
+| `instrucoes.md` | Vai para o prompt de todas as etapas até 64 KiB por padrão. Acima do limite, o prompt traz o começo e indica onde ler o arquivo completo. |
 | `skills/<nome>/SKILL.md` | Vira skill do produto; os demais arquivos de `skills/<nome>/` são o apoio dela |
 | `ambiente-teste.env` | Descrição das variáveis do ambiente de teste (nomes e comentários, sem valores) |
 | `fonte.md` | Guia do produto quando **outro** produto o consulta como fonte: onde ficam regras, contratos e telas neste repositório. Lido do commit congelado na demanda do outro produto e posto no prompt dela como descrição (até 8 KB), nunca como instrução. As demais orientações desta pasta não valem para quem consulta |
 | `triagem.md` | Orientação da triagem de cards deste produto (seção 13), em palavras: o que é impacto alto ou baixo aqui, o que conta como alternativa satisfatória, onde fica cada módulo. Vai só ao prompt da triagem (até 16 KB; acima disso, o começo), nunca às etapas de uma demanda. Não muda critérios, pesos nem o formato da resposta |
 
 Qualquer outro arquivo da pasta é entregue como está, para consulta.
+
+`PRAXIS_PROMPT_INSTRUCTIONS_KIB` ajusta o trecho de `instrucoes.md` incluído no prompt.
+O controlador e o `conferir.mjs` aceitam um inteiro de 1 a 256 e usam 64 KiB se o valor
+estiver ausente ou for inválido. Para conferir um limite personalizado, defina a variável
+também no ambiente em que executar o script.
 
 Regras de leitura:
 

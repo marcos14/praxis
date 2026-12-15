@@ -13,6 +13,7 @@ services:
       PRAXIS_DATA_DIR: /data
       PRAXIS_HOST_DATA_DIR: ${PRAXIS_HOST_DATA_DIR:?Defina PRAXIS_HOST_DATA_DIR com o caminho absoluto de data}
       PRAXIS_PUBLIC_URL: ${PRAXIS_PUBLIC_URL:-http://localhost:8095}
+      PRAXIS_PROMPT_INSTRUCTIONS_KIB: ${PRAXIS_PROMPT_INSTRUCTIONS_KIB:-64}
       # Produtos Windows: pasta das imagens prontas de VM, no host. Vazio desativa.
       PRAXIS_VM_IMAGES_DIR: ${PRAXIS_VM_IMAGES_DIR:-}
       PRAXIS_VM_NETWORK: praxis-vms

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func sampleConfig(target bool) *repoconfig.Config {
@@ -56,10 +57,33 @@ func TestGuidanceSectionWithAndWithoutConfiguration(t *testing.T) {
 	if s := GuidanceSection(d, core.Review, nil, []string{"ERP_SENHA"}); !strings.Contains(s, "AMBIENTE DE TESTE") || strings.Contains(s, "ORIENTAÇÃO") {
 		t.Fatal(s)
 	}
-	long := sampleConfig(false)
-	long.Instructions = strings.Repeat("é", promptInstructions)
-	if s := GuidanceSection(core.Demand{}, core.Analysis, long, nil); !strings.Contains(s, "instruções truncadas") || !strings.Contains(s, "/input/configuracao/instrucoes.md") || len(s) > promptInstructions+3000 {
-		t.Fatal(len(s))
+}
+
+func TestGuidanceInstructionsLimit(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		kib   int
+	}{
+		{"", 64}, {"1", 1}, {" 128 ", 128}, {"256", 256},
+		{"0", 64}, {"-1", 64}, {"1.5", 64}, {"abc", 64}, {"257", 64}, {"99999999999999999999", 64},
+	} {
+		t.Setenv("PRAXIS_PROMPT_INSTRUCTIONS_KIB", tc.value)
+		cfg := sampleConfig(false)
+		cfg.Instructions = strings.Repeat("a", tc.kib<<10)
+		s := GuidanceSection(core.Demand{}, core.Analysis, cfg, nil)
+		if !strings.Contains(s, cfg.Instructions) || strings.Contains(s, "instruções truncadas") {
+			t.Fatalf("value %q: expected all %d KiB in the prompt", tc.value, tc.kib)
+		}
+		if len(cfg.Instructions) == repoconfig.MaxFileSize {
+			continue
+		}
+		// The first byte of é fits at the boundary, but the second does not.
+		prefix := cfg.Instructions[:len(cfg.Instructions)-1]
+		cfg.Instructions = prefix + "é"
+		s = GuidanceSection(core.Demand{}, core.Analysis, cfg, nil)
+		if !utf8.ValidString(s) || !strings.Contains(s, prefix+"\n[… instruções truncadas") || !strings.Contains(s, "/input/configuracao/instrucoes.md") {
+			t.Fatalf("value %q: expected a UTF-8 prefix and a link to the full file", tc.value)
+		}
 	}
 }
 

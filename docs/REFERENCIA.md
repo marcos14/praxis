@@ -2203,13 +2203,21 @@ homologador da mesma demanda, poderia influenciar quem deve fiscalizá-lo. Por i
 do workspace), e a copia para `input/configuracao` (`/input/configuracao` no container,
 `C:\w\input\configuracao` na VM), fora do workspace e somente para consulta. O prompt
 ganha a seção "ORIENTAÇÃO DO REPOSITÓRIO": o commit de origem (e, em testes e homologação,
-que é a versão da branch de destino), as instruções (até 24 KB; o arquivo completo fica na
-pasta) e a lista de skills com descrição e caminho do SKILL.md. No Claude Code, as skills
-também são instaladas como skills pessoais da sessão (em `CLAUDE_CONFIG_DIR/skills`, com
-a ferramenta `Skill` liberada); o cabeçalho é reduzido a `name` e `description`, então uma
-skill não concede ferramentas, hooks ou permissões. No Codex, só arquivos e prompt.
-Limites: 200 arquivos, 256 KB por arquivo, 2 MB no total; links, nomes que o Windows não
-aceita e o que passar do limite ficam de fora com aviso (no prompt e na linha do tempo),
+que é a versão da branch de destino), as instruções e a lista de skills com descrição e
+caminho do SKILL.md. No Claude Code, as skills também são instaladas como skills pessoais
+da sessão em `CLAUDE_CONFIG_DIR/skills`, com a ferramenta `Skill` liberada. O cabeçalho é
+reduzido a `name` e `description`, então uma skill não concede ferramentas, hooks ou
+permissões. No Codex, só arquivos e prompt.
+
+Por padrão, o prompt de cada etapa inclui até **64 KiB** de `.praxis/instrucoes.md`.
+Se o texto ultrapassar o limite, o prompt traz o início e orienta o agente a ler o arquivo
+completo em `input/configuracao`. Para ajustar o limite de todos os produtos, defina
+`PRAXIS_PROMPT_INSTRUCTIONS_KIB` no ambiente do controlador ou no `.env` do Compose.
+Use um inteiro de 1 a 256. Por exemplo, `PRAXIS_PROMPT_INSTRUCTIONS_KIB=128` inclui até
+128 KiB. Se a variável estiver ausente, vazia ou com valor inválido, vale o padrão de 64 KiB.
+
+A pasta pode ter até 200 arquivos, 256 KiB por arquivo e 2 MiB no total. Links, nomes que
+o Windows não aceita e o que passar do limite ficam de fora com aviso no prompt e na linha do tempo,
 sem impedir a etapa. Sem a pasta, nada muda. O detalhe da demanda mostra, em cada
 execução, de qual commit veio a orientação.
 

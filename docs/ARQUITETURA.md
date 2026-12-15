@@ -350,8 +350,9 @@ flowchart LR
   A execução registra a origem (core.Run.Guidance) e a linha do tempo recebe um evento.
 - **Entrega independente de harness:** runner.stageConfig copia a pasta para
   input/configuracao (montagem somente leitura no container; cópia local na VM, como os
-  anexos) e runner.GuidanceSection acrescenta ao prompt instruções (até 24 KB), skills
-  (nome, descrição do cabeçalho, caminho) e o ambiente de teste (só nomes). Para Claude
+  anexos) e runner.GuidanceSection acrescenta ao prompt instruções (64 KiB por padrão,
+  de 1 a 256 KiB com `PRAXIS_PROMPT_INSTRUCTIONS_KIB`), skills (nome, descrição do
+  cabeçalho, caminho) e o ambiente de teste (só nomes). Para Claude
   Code, as skills vão também para input/skills-claude, com o cabeçalho reduzido a name e
   description (repoconfig.NativeSkill: nada de allowed-tools, hooks ou model), e o
   adaptador as copia para CLAUDE_CONFIG_DIR/skills (skills pessoais; a documentação do

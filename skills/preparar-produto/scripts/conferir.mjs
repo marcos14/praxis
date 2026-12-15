@@ -39,8 +39,11 @@ function regularFile(file) {
   return st?.isFile();
 }
 
-// ---- Regras copiadas da plataforma (internal/core e internal/repoconfig) ----
-const MAX_FILES = 200, MAX_FILE = 256 << 10, MAX_TOTAL = 2 << 20, MAX_PATH = 150, PROMPT_INSTR = 24 << 10, PROMPT_TRIAGE = 16 << 10;
+// ---- Regras copiadas da plataforma (internal/core, internal/repoconfig e internal/runner) ----
+const MAX_FILES = 200, MAX_FILE = 256 << 10, MAX_TOTAL = 2 << 20, MAX_PATH = 150, PROMPT_TRIAGE = 16 << 10;
+const rawLimit = (process.env.PRAXIS_PROMPT_INSTRUCTIONS_KIB || '').trim();
+const limitKiB = /^\+?\d+$/.test(rawLimit) ? Number(rawLimit) : 0;
+const PROMPT_INSTR = limitKiB >= 1 && limitKiB <= MAX_FILE / 1024 ? limitKiB * 1024 : 64 * 1024;
 const skillName = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const reservedName = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 const envName = /^[A-Z_][A-Z0-9_]{0,63}$/;
@@ -157,7 +160,7 @@ if (cfgStat && !cfgStat.isDirectory()) {
     const t = asText(fs.readFileSync(instr.full));
     if (t === null) err('instrucoes.md não é texto UTF-8 (a plataforma ignora).');
     else {
-      if (Buffer.byteLength(t.trim()) > PROMPT_INSTR) warn(`instrucoes.md passa de ${PROMPT_INSTR >> 10} KB: o prompt leva só o começo e aponta para o arquivo.`);
+      if (Buffer.byteLength(t.trim()) > PROMPT_INSTR) warn(`instrucoes.md passa de ${PROMPT_INSTR >> 10} KiB. O prompt leva só o começo e aponta para o arquivo completo.`);
       if (!/regra de neg[oó]cio/i.test(t)) warn('instrucoes.md não tem a seção sobre o que é regra de negócio neste produto.');
     }
   }
