@@ -2266,6 +2266,10 @@ valores disponíveis no cofre e a existência dos arquivos na origem registrada.
 criado pelo agente durante a execução não passa por fixture que já existia no snapshot
 de origem da demanda, mesmo que tenha sido preservado em um commit intermediário.
 Arquivo produzido pela própria rotina, como uma exportação, não é entrada faltante.
+O que a plataforma entrega ou deixa de entregar também não é: o diff consolidado
+(`input/change.patch`) só existe na homologação e na análise de uma correção convertida
+com as alterações mantidas. Análise, desenvolvimento e testes não recebem esse arquivo
+(nem vazio) e o prompt avisa que a ausência dele e do commit de destino é esperada.
 
 Uma seleção inicial válida da base provoca nova execução da mesma etapa, no mesmo ciclo,
 agora com aquele perfil. Variáveis do perfil prevalecem sobre as comuns do produto; a

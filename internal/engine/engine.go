@@ -1950,7 +1950,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 	}
 	var diff []byte
-	if d.Stage == core.Review || (drafting && conversion.Keep) {
+	if runner.DiffDelivered(*d, d.Stage) {
 		diff, err = e.Git.ReviewDiff(ctx, *d)
 		if err != nil {
 			return err

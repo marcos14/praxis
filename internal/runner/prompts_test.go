@@ -3,6 +3,8 @@ package runner
 import (
 	"encoding/json"
 	"github.com/marcos14/praxis/internal/core"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -487,5 +489,50 @@ func TestTestOnlyPromptCoversTheChangesOfTheCard(t *testing.T) {
 	bug := core.Demand{Kind: core.Bug, Title: "T", Description: "D", Feedback: []string{"developer correction context"}}
 	if p = Prompt(bug, core.Testing, nil); strings.Contains(p, "DEMANDA DE TESTE") || strings.Contains(p, "developer correction context") {
 		t.Fatal("test-only note in a demand that develops")
+	}
+}
+
+// Only the review, and the analysis of a converted bug whose changes were kept, receive the
+// diff: the other stages get no change.patch (an empty one was read as a missing input and
+// became a file prerequisite) and are told that its absence is expected.
+func TestDiffGoesOnlyToTheStagesThatReceiveIt(t *testing.T) {
+	d := core.Demand{Title: "t", Description: "d", Kind: core.Improvement}
+	kept := d
+	kept.RuleDecisions = []core.RuleDecision{{Action: core.RuleConverted, Stage: core.Review, Keep: true, By: "Bruno", At: "2026-11-22T12:00:00Z", Text: "fica o cálculo"}}
+	for _, c := range []struct {
+		name  string
+		d     core.Demand
+		stage core.Stage
+		want  bool
+	}{{"analysis", d, core.Analysis, false}, {"development", d, core.Development, false}, {"testing", d, core.Testing, false}, {"review", d, core.Review, true}, {"kept changes", kept, core.Analysis, true}, {"kept changes in tests", kept, core.Testing, false}} {
+		if got := DiffDelivered(c.d, c.stage); got != c.want {
+			t.Fatal(c.name, got)
+		}
+		p := Prompt(c.d, c.stage, nil)
+		if note := strings.Contains(p, "não recebe o diff consolidado"); note == c.want {
+			t.Fatal(c.name, "note:", note, p)
+		}
+		if strings.Contains(p, "change.patch") != c.want {
+			t.Fatal(c.name, "the prompt and the delivery of the diff disagree:", p)
+		}
+		root := filepath.Join(t.TempDir(), "runs", "r1")
+		in, _, _, err := stage(root, Request{Demand: c.d, Run: core.Run{ID: "r1", Stage: c.stage}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "segredo", Prompt: p})
+		if err != nil {
+			t.Fatal(c.name, err)
+		}
+		if _, err = os.Stat(filepath.Join(in, "change.patch")); (err == nil) != c.want {
+			t.Fatal(c.name, "change.patch:", err)
+		}
+	}
+	// What is not a stage (coordination, conversation, question about the code) keeps the file.
+	in, _, _, err := stage(filepath.Join(t.TempDir(), "runs", "r2"), Request{Demand: d, Run: core.Run{ID: "r2", Stage: core.Chat}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "segredo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(in, "change.patch")); err != nil {
+		t.Fatal(err)
+	}
+	if s := PrerequisiteSection(d, nil); !strings.Contains(s, "nunca é pré-requisito de arquivo") || strings.Contains(s, "confira o diff recebido quando necessário") {
+		t.Fatal(s)
 	}
 }

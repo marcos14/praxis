@@ -1954,6 +1954,23 @@ problema novo ainda depende da evidência e do julgamento do agente; estes teste
 demonstram qualidade do raciocínio de um modelo em produção. Não houve modelo pago,
 PR remoto, VM Windows real, acesso Firebird real ou alteração de produção nesta parte.
 
+## Diff só para quem o recebe — 14/12/2026
+
+Correção da decisão 75. `TestDiffGoesOnlyToTheStagesThatReceiveIt` confere, para análise,
+desenvolvimento, testes, homologação e análise de correção convertida com alterações
+mantidas, que a regra `runner.DiffDelivered`, a menção ao arquivo no prompt e a existência
+de `input/change.patch` coincidem; que execução fora das etapas mantém o arquivo; e que a
+seção de pré-requisitos exclui entregas da plataforma. Passaram `go build ./...`,
+`go vet ./...` e `go test ./...` em Go 1.26 (container `golang:1.26-bookworm`, repositório
+montado somente leitura): runner 126,11 s, API 116,47 s e engine 705,15 s. O engine rodou
+separado com `-timeout 40m`, porque na máquina com carga de produção passou do prazo
+padrão de 10 min do Go. Os testes que exigem Docker, VM Windows real, modelo pago ou PR
+remoto não rodaram nesse container.
+
+Não validado: comportamento de um modelo real diante do novo texto, VM Windows real e a
+demanda de produção que motivou a correção, cuja pendência já aberta não é resolvida por
+esta mudança.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

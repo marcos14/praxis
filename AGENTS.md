@@ -2632,3 +2632,17 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       sem aceitar o próprio report.json como evidência da resolução.
     Validação e limites constam em docs/VALIDACAO.md. Nenhum cadastro ou produto de produção
     é alterado por esta orientação; kits e bases reais continuam exigindo configuração.
+75. 2026-12-14: diff só para quem o recebe, pedido pelo proprietário depois de uma demanda
+    real parar em testes com o pré-requisito de arquivo "diff integral". O controlador gravava
+    `input/change.patch` vazio nas etapas que não recebem o diff; o testador leu o arquivo
+    de zero bytes como material faltante e abriu uma pendência que ninguém podia enviar.
+    - `runner.DiffDelivered` é a regra única: homologação e análise de correção convertida
+      com alterações mantidas. Motor, pasta de entrada e prompt seguem essa função. As
+      demais etapas não recebem o arquivo e o prompt diz que isso é esperado. Execuções
+      que não são etapa (coordenação, conversa, pergunta sobre o código) não mudam.
+    - A seção de pré-requisitos declara que entregas da plataforma (diff, histórico e
+      commits do Git, pareceres e evidências de outras etapas) nunca são pré-requisito de
+      arquivo. É regra de prompt: nada no motor recusa um item assim.
+    - Não muda quem recebe o diff nem a regra de que omitir item pendente não o resolve:
+      uma pendência de arquivo já aberta por esse motivo continua exigindo ação humana.
+    Validação em docs/VALIDACAO.md. Nenhuma demanda de produção foi alterada.

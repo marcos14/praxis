@@ -25,9 +25,14 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	files := map[string][]byte{
 		filepath.Join(in, "prompt.txt"):   []byte(r.Prompt),
 		filepath.Join(in, "schema.json"):  []byte(r.schema()),
-		filepath.Join(in, "change.patch"): r.Patch,
 		filepath.Join(in, "mcp.json"):     []byte(`{"mcpServers":{}}`),
 		filepath.Join(in, "request.json"): []byte(core.JSON(map[string]string{"harness": r.Agent.Harness, "model": r.Agent.Model, "auth_mode": r.Agent.AuthMode, "stage": string(r.Run.Stage)})),
+	}
+	// A stage that does not receive the diff gets no file: an empty change.patch read as "the
+	// diff is missing" and became a file prerequisite nobody could send. Whoever receives it
+	// (and every run that is not a stage) keeps the file, also when the change is empty.
+	if !core.IsStage(r.Run.Stage) || DiffDelivered(r.Demand, r.Run.Stage) {
+		files[filepath.Join(in, "change.patch")] = r.Patch
 	}
 	if r.Agent.AuthMode == "codex_auth_json" {
 		if err = os.MkdirAll(filepath.Join(auth, "codex"), 0700); err != nil {
