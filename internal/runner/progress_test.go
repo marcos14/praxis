@@ -38,6 +38,16 @@ func TestProgressKeepsOnlyMaskedNotes(t *testing.T) {
 			t.Fatal("non-development patch instruction")
 		}
 	}
+	// On Windows git writes the patch itself: PowerShell 5.1 has no "&&" and writes what a
+	// native command prints as UTF-16, and a redirected patch never applied.
+	windows := ProgressSection(core.Demand{Product: core.Product{Platform: "windows"}}, core.Development)
+	if !strings.Contains(windows, `git add -A -N . ; git diff --binary --output="`) || !strings.Contains(windows, `\progress\parcial.patch"`) ||
+		strings.Contains(windows, "&&") || strings.Contains(windows, `--binary >`) {
+		t.Fatal("Windows save command redirects the patch or uses &&:", windows)
+	}
+	if linux := ProgressSection(core.Demand{}, core.Development); !strings.Contains(linux, "git add -A -N . && git diff --binary > /progress/parcial.patch") || strings.Contains(linux, "PowerShell") {
+		t.Fatal("Linux save command changed:", linux)
+	}
 	if strings.Contains(ProgressSection(core.Demand{}, core.Development), "git apply") {
 		t.Fatal("agent instructed to restore patch")
 	}

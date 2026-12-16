@@ -2757,3 +2757,17 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - `maxDeliveryFile` e `maxDeliveryBytes` viraram variáveis só para o teste alcançá-las
       sem gravar gigabytes; os valores não mudaram.
     Validação em docs/VALIDACAO.md. Não validado em VM Windows real.
+80. 2026-12-16: comando de salvar o andamento no Windows sem redirecionamento, aprovado
+    pelo proprietário depois de a análise mostrar que nenhum ponto de recuperação do
+    produto Windows foi guardado (22 tentativas; no produto Linux, 16 guardados e 6
+    recuperados no mesmo período).
+    - Quando o workspace não volta da VM, o controlador depende do `parcial.patch` gravado
+      pelo agente. O prompt mandava `git add -A -N . && git diff --binary > arquivo`: o
+      Windows PowerShell 5.1 não tem `&&` e grava em UTF-16 o que um comando nativo imprime,
+      e o patch regravado não é aceito pelo `git apply`.
+    - No Windows o comando passa a ser `git add -A -N . ; git diff --binary
+      --output="...\parcial.patch"`: o Git grava o arquivo, byte a byte. O prompt avisa para
+      não redirecionar. O comando do Linux não muda.
+    - Fora desta decisão: em 2 execuções o workspace voltou e o rascunho não foi validado
+      mesmo assim; a causa não foi identificada, porque exige ler os dados de produção.
+    Validação em docs/VALIDACAO.md. Não validado em VM Windows real nem com modelo real.

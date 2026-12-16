@@ -2094,6 +2094,20 @@ arquivo e 400 no total:
 Os testes que já existiam de entrega, checkpoint, VM mantida e gates continuam passando.
 Não validado: tar real do Windows numa VM, que só aparece se o script de entrega falhar.
 
+### Comando de salvar o andamento no Windows (decisão 80)
+
+- Num repositório de teste com um arquivo em CRLF alterado e um arquivo novo, o patch
+  gravado por `git diff --binary --output=` passa em `git apply --check`; o mesmo patch
+  convertido para UTF-16 com BOM, como o `>` do Windows PowerShell 5.1 grava, é recusado.
+  Git 2.39.5 em container Linux.
+- `TestProgressKeepsOnlyMaskedNotes` em `internal/runner/progress_test.go` exige, no produto
+  Windows, o comando com `--output`, sem `&&` e sem redirecionamento, e o comando do Linux
+  como era.
+
+Não validado: o PowerShell da VM real e um modelo real seguindo o comando novo. O arquivo
+`parcial.patch` de produção não foi lido; a codificação vem do comportamento documentado
+do Windows PowerShell 5.1 e do formato das mensagens de erro vistas na atividade.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
