@@ -225,6 +225,10 @@ var causeBriefs = map[string]string{
 	CauseMultiple:    "mais de uma base pedida",
 }
 
+// briefReference is how much of a reference the board shows: a stage may write a whole
+// sentence where a name was asked, and the full text stays in the item.
+const briefReference = 60
+
 // PrerequisiteBrief names what the demand waits for, item by item, in one short line.
 func PrerequisiteBrief(d Demand) string {
 	if d.Prerequisites == nil || len(d.Prerequisites.Items) == 0 {
@@ -237,14 +241,14 @@ func PrerequisiteBrief(d Demand) string {
 			break
 		}
 		if it.Kind == "file" {
-			names = append(names, "arquivo "+it.Reference+": a enviar")
+			names = append(names, "arquivo "+clipRunes(it.Reference, briefReference)+": a enviar")
 			continue
 		}
 		brief := causeBriefs[it.Cause]
 		if brief == "" {
 			brief = "a conferir"
 		}
-		names = append(names, "base "+it.Reference+": "+brief)
+		names = append(names, "base "+clipRunes(it.Reference, briefReference)+": "+brief)
 	}
 	return "Falta " + strings.Join(names, "; ") + "."
 }

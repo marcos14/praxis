@@ -2032,6 +2032,13 @@ pendências abertas antes desta mudança não têm causa registrada e continuam 
 o caminho de produtos com a base citada no pedido ou com base padrão marcada, o que
 depende do cadastro real.
 
+Depois da implantação de 16/12/2026, o quadro de produção mostrou uma pendência antiga cujo
+"nome da base" era uma frase inteira escrita pela etapa. `core.PrerequisiteBrief` passou a
+cortar a referência em 60 caracteres (o texto completo continua no item), com o caso em
+`TestPrerequisiteBriefNamesEachItemAndItsCause`. Passaram `go build ./...`, `go vet` e os
+testes de core, os de quadro e pré-requisitos da API e os de pré-requisitos do engine; a
+suíte completa não foi repetida para essa mudança de uma função pura.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

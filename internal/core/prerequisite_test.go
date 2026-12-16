@@ -84,4 +84,9 @@ func TestPrerequisiteBriefNamesEachItemAndItsCause(t *testing.T) {
 	if strings.Contains(got, "x.xml") || PrerequisiteBrief(Demand{}) == "" {
 		t.Fatal(got)
 	}
+	// A stage that wrote a sentence where the name goes does not fill the card.
+	long := Demand{Prerequisites: &PrerequisiteBlock{Items: []PrerequisiteItem{{Kind: "database", Reference: "Cenário do card com " + strings.Repeat("descrição longa ", 20), Cause: CauseUncataloged}}}}
+	if got = PrerequisiteBrief(long); len([]rune(got)) > 110 || !strings.Contains(got, "Cenário do card") || !strings.HasSuffix(got, ": não cadastrada.") {
+		t.Fatal(got)
+	}
 }
