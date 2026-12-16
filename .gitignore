@@ -10,6 +10,8 @@
 *.db-shm
 *.db-wal
 auth.json
+__pycache__/
+*.pyc
 
 # VMs Windows: discos, imagens e pasta compartilhada ficam fora do Git
 /deploy/windows/instances/
