@@ -270,7 +270,7 @@ func (e *Engine) dossierAccounts(agents []core.Agent) []map[string]any {
 		if a.Quarantine != nil {
 			quarantine = a.Quarantine.Reason
 		}
-		out = append(out, map[string]any{"name": a.Name, "harness": a.Harness, "model": a.Model, "roles": a.Roles, "enabled": a.Enabled,
+		out = append(out, map[string]any{"name": a.Name, "harness": a.Harness, "model": a.ModelFor(""), "roles": a.Roles, "enabled": a.Enabled,
 			"paused_until": a.CooldownUntil, "quarantine": quarantine, "last_error": a.LastError, "busy": busy[a.ID]})
 	}
 	return out

@@ -274,7 +274,9 @@ func (s *Server) Handler() http.Handler {
 			// The ladder of the strategy (core/ladder.go): the strategies of a guidance, the fields of an
 			// authorization template, the attempts per cause and the stages with an escalation route.
 			"strategies": strategyChoices(), "template_fields": templateFieldChoices(),
-			"attempts": map[string]int{"min": core.MinAttempts, "max": core.MaxAttempts, "default": core.DefaultAttempts}, "route_stages": core.RouteStages, "route_rungs": core.MaxRouteRungs})
+			"attempts": map[string]int{"min": core.MinAttempts, "max": core.MaxAttempts, "default": core.DefaultAttempts}, "route_stages": core.RouteStages, "route_rungs": core.MaxRouteRungs,
+			// What an account without a model runs with (core/model.go).
+			"default_models": core.DefaultModels, "default_effort": core.DefaultEffort})
 	})))
 	// The drain for a deployment (settings.go, engine/drain.go).
 	m.Handle("POST /api/v1/system/drain", s.auth(core.PermSettings, http.HandlerFunc(s.drain)))

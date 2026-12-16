@@ -1295,11 +1295,28 @@ Na API: `GET /api/v1/questions?mine=1`, `GET /questions/{id}`, `POST /questions/
 
 ## Modelo por função
 
-Uma conta de agente tem um modelo ("Modelo", opcional; vazio usa o padrão do harness) e pode ter
+Uma conta de agente tem um modelo ("Modelo", opcional; vazio usa o padrão abaixo) e pode ter
 um modelo diferente para cada função, em Agentes, "Modelo por função" (decisão 50). O uso típico é
 a coordenação, que analisa as paradas e recomenda, rodar num modelo mais forte que o das etapas,
 na mesma conta: preencha "Modelo em Coordenação" com o nome que o harness aceita (no Claude Code,
 o mesmo valor de `--model`).
+
+Conta sem modelo usa o padrão da plataforma, com modelos de nível parecido nos dois harnesses
+(decisão 76):
+
+| Harness | Modelo padrão | Esforço |
+|---|---|---|
+| Claude Code | `claude-opus-5-5` | alto (`high`) |
+| Codex | `gpt-6.2-sol` | alto (`high`) |
+
+O esforço alto vale para toda execução, também quando a conta, a função ou a rota do produto
+indica outro modelo; não há campo para mudá-lo. Os padrões ficam em `internal/core/model.go`
+(`DefaultModels` e `DefaultEffort`) e saem em `GET /api/v1/system` (`default_models` e
+`default_effort`). O esforço é aplicado pelo adaptador, que faz parte da imagem dos containers:
+depois de atualizar o Praxis, reconstrua `praxis-runner:local` e as imagens próprias baseadas
+nela. Numa imagem antiga o modelo padrão já vale, mas o esforço continua o do harness. Nas VMs
+Windows o adaptador é entregue a cada etapa, e basta a imagem ter versões do Claude Code e do
+Codex que conheçam os modelos (as de `deploy/runner.Dockerfile` ou mais novas).
 
 - Vazio: a função usa o modelo da conta.
 - Só vale para função marcada na conta.

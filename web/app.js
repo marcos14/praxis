@@ -756,6 +756,9 @@ function drawDemands(){
 // Who answers for a product (state.owners, GET /products/owners): the owner and the backup, or none,
 // and then every wait is of whoever has the permission, as before. A product left without its owner
 // (user disabled or removed) says so on its card.
+// The model an account runs with: its own or the default of the platform for its harness.
+const defaultModel=harness=>state.system?.default_models?.[harness]||'';
+const accountModel=a=>a.model||(defaultModel(a.harness)?defaultModel(a.harness)+' (padrão)':'modelo padrão');
 // The escalation routes of a product in its card: "Desenvolvimento: claude · modelo da conta → codex · gpt-5".
 const rungText=r=>`${r.harness} · ${r.model||'modelo da conta'}`;
 function routesFact(p){
@@ -848,7 +851,7 @@ function productsView(){
 function agentsView(){
   $('#content').innerHTML=head('Agentes','Contas independentes, escolhidas conforme a função e a disponibilidade.',`<button class="btn primary" id="new-agent">${icon('plus')}Cadastrar agente</button>`)+
   `<div class="form-hint">Cadastre pelo menos três identidades para separar desenvolvimento, testes e revisão. O padrão sorteia primeiro o harness elegível e depois uma conta disponível. Cada conta executa uma etapa por vez.</div>`+
-  (state.agents.length?`<div class="cards">${state.agents.map(a=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('bot')}</span><div><h3>${esc(a.name)}</h3><span class="small muted">${a.harness==='claude'?'Claude Code':'Codex'} · ${esc(a.model||'Modelo padrão')}${roleModelsText(a)}</span></div><button class="btn small" data-edit-agent="${a.id}" ${a.busy?'disabled':''}>Editar</button></div><div class="chips">${a.roles.map(r=>`<span class="chip">${roleNames[r]||esc(r)}</span>`).join('')}</div><div class="resource-data"><div><span>Disponibilidade</span><strong>${a.quota_check?.running?'Validando a franquia…':a.busy?'Em execução':!a.enabled?'Inativo':a.quarantine?'Credencial inválida':a.wait?esc(a.wait):'Disponível'}</strong></div><div><span>Credencial</span><strong>${a.credential_id?'Cadastrada no cofre':'Pendente'}</strong></div></div>${a.last_error?`<p>${esc(a.last_error)}</p>`:''}${a.enabled&&!a.quarantine&&a.wait?quotaAction(a):''}</article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('bot')}</div><h3>Monte seu time de execução.</h3><p>Conecte suas contas Claude Code e Codex. As credenciais ficam no cofre e são entregues apenas ao executor escolhido.</p></div></section>`);
+  (state.agents.length?`<div class="cards">${state.agents.map(a=>`<article class="resource-card"><div class="resource-top"><span class="resource-icon">${icon('bot')}</span><div><h3>${esc(a.name)}</h3><span class="small muted">${a.harness==='claude'?'Claude Code':'Codex'} · ${esc(accountModel(a))}${roleModelsText(a)}</span></div><button class="btn small" data-edit-agent="${a.id}" ${a.busy?'disabled':''}>Editar</button></div><div class="chips">${a.roles.map(r=>`<span class="chip">${roleNames[r]||esc(r)}</span>`).join('')}</div><div class="resource-data"><div><span>Disponibilidade</span><strong>${a.quota_check?.running?'Validando a franquia…':a.busy?'Em execução':!a.enabled?'Inativo':a.quarantine?'Credencial inválida':a.wait?esc(a.wait):'Disponível'}</strong></div><div><span>Credencial</span><strong>${a.credential_id?'Cadastrada no cofre':'Pendente'}</strong></div></div>${a.last_error?`<p>${esc(a.last_error)}</p>`:''}${a.enabled&&!a.quarantine&&a.wait?quotaAction(a):''}</article>`).join('')}</div>`:`<section class="panel"><div class="empty"><div class="empty-icon">${icon('bot')}</div><h3>Monte seu time de execução.</h3><p>Conecte suas contas Claude Code e Codex. As credenciais ficam no cofre e são entregues apenas ao executor escolhido.</p></div></section>`);
   $('#new-agent').onclick=()=>agentForm();$$('[data-edit-agent]').forEach(b=>b.onclick=()=>agentForm(state.agents.find(a=>a.id===b.dataset.editAgent)));
   $$('[data-agent-quota]').forEach(b=>b.onclick=()=>checkQuota(b.dataset.agentQuota));
 }
@@ -4454,7 +4457,7 @@ function agentForm(a={}){
   const roleKeys=Object.keys(roleNames).filter(s=>s!=='publish');
   formDialog(a.id?'Configurar agente':'Cadastrar agente','Cada cadastro representa uma conta independente do seu time.',
     field('Nome da conta','name',a.name,'Ex.: Claude · Conta 2')+
-    '<div class="form-grid">'+select('Harness','harness',[['claude','Claude Code'],['codex','Codex']],a.harness||'claude')+field('Modelo (opcional)','model',a.model,'Padrão do harness')+'</div>'+
+    '<div class="form-grid">'+select('Harness','harness',[['claude','Claude Code'],['codex','Codex']],a.harness||'claude')+field('Modelo (opcional)','model',a.model)+'</div>'+
     '<label class="field"><span>Funções disponíveis</span></label><div class="role-checks">'+Object.keys(roleNames).filter(s=>s!=='publish').map(s=>`<label class="checkbox-label"><input type="checkbox" name="role" value="${s}" ${(a.roles?a.roles.includes(s):s!=='coordination'&&s!=='chat')?'checked':''}>${roleNames[s]}</label>`).join('')+'</div>'+
     '<p class="form-hint">Coordenação: a conta lê as paradas das demandas e recomenda o que fazer, sem mudar nada. Só trabalha com o coordenador ligado (tela Coordenador).</p>'+
     '<div class="form-section"><h3>Modelo por função (opcional)</h3></div><div class="form-grid">'+roleKeys.map(s=>field('Modelo em '+roleNames[s],'role_model_'+s,a.role_models?.[s]||'','O modelo da conta')).join('')+'</div>'+
@@ -4470,7 +4473,8 @@ function agentForm(a={}){
       (h==='codex'?'<label class="field"><span>Importar auth.json do computador</span><input id="auth-file" type="file" accept=".json,application/json"><small>O arquivo será enviado ao cofre. O conteúdo não será exibido nas consultas.</small></label>':'');
     if($('#auth-file'))$('#auth-file').onchange=async e=>{const f=e.target.files[0];if(f&&f.size<=100000)$('[name=credential]',modal).value=await f.text();else toast('Selecione um JSON com até 100 KB.')};
   };
-  $('[name=harness]',modal).onchange=authFields;authFields();
+  const harnessFields=()=>{$('[name=model]',modal).placeholder=defaultModel($('[name=harness]',modal).value)||'Padrão da plataforma';authFields()};
+  $('[name=harness]',modal).onchange=harnessFields;harnessFields();
 }
 function integrationsView(){
   $('#content').innerHTML=head('Integrações e acessos','Receba demandas dos seus sistemas pela API, com chaves de acesso.')+
@@ -5404,7 +5408,7 @@ function agentCard(a){
   // An account without use left waits (a.wait, from the server); a refused credential is a failure: the
   // card itself says why and holds what solves it, for whoever scrolls straight to it.
   const rest=a.state==='paused'?`${esc(a.wait||'Sem cota')}. Volta ao sorteio sozinha${can('agents.manage')?'; se a franquia já foi renovada, valide para ela voltar agora':''}.`:a.state==='quarantined'?quarantineText(a):a.state==='disabled'?'Conta inativa no cadastro.':`Pronto para: ${(a.roles||[]).map(r=>roleNames[r]||r).join(', ')}.`;
-  return `<article class="team-card ${esc(a.state)}" id="agent-${esc(a.id)}"${open}><div class="team-top"><span class="team-avatar ${esc(a.harness)}">${esc(initials(a.name))}</span><div class="team-who"><strong>${esc(a.name)}</strong><span>${esc(harnessNames[a.harness]||a.harness)} · ${esc(a.model||'modelo padrão')}${roleModelsText(a)}</span></div><span class="team-state"><i class="live-dot"></i>${label}</span></div>`+
+  return `<article class="team-card ${esc(a.state)}" id="agent-${esc(a.id)}"${open}><div class="team-top"><span class="team-avatar ${esc(a.harness)}">${esc(initials(a.name))}</span><div class="team-who"><strong>${esc(a.name)}</strong><span>${esc(harnessNames[a.harness]||a.harness)} · ${esc(accountModel(a))}${roleModelsText(a)}</span></div><span class="team-state"><i class="live-dot"></i>${label}</span></div>`+
     (busy?`<div class="team-demand">${esc(a.demand?.title||'Demanda')}</div><div class="team-meta">${esc(stageLabel(a.stage))} · ${esc(a.demand?.product||'')} · há <span data-since="${esc(a.started_at)}"></span></div>${subs}<div class="team-action ${esc(last?.kind||'')} ${last?.state==='started'?'running':''}"><span class="act-icon">${icon(last?.name==='Agent'?'team':kindIcons[last?.kind]||'clock')}</span><p>${esc(action)}</p>${a.last&&!gate?`<time data-ago="${esc(a.last.ts)}"></time>`:''}</div>${screenButton(a.screen,`${a.name} · ${gate?`verificação “${gate.name}”`:stageLabel(a.stage)} · ${a.demand?.title||''}`)}${a.run_id?'<span class="team-open">Acompanhar ao vivo →</span>':''}`
       :`<p class="team-rest">${rest}</p>${a.state==='quarantined'?quarantineActions(a):a.state==='paused'?quotaAction(a):''}${a.note&&!['idle','paused','quarantined'].includes(a.state)?`<p class="team-rest muted">${esc(a.note)}</p>`:''}`)+`</article>`;
 }

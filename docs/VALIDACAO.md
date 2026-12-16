@@ -1971,6 +1971,22 @@ Não validado: comportamento de um modelo real diante do novo texto, VM Windows 
 demanda de produção que motivou a correção, cuja pendência já aberta não é resolvida por
 esta mudança.
 
+## Modelo e esforço padrão dos harnesses — 16/12/2026
+
+Decisão 76. Os testes conferem o padrão por harness e a precedência da função e da conta
+(`TestAgentModelByRole`) e o que o adaptador passa a cada harness
+(`TestAdapterPassesModelAndEffort`). Passaram `go vet ./...` e `go test ./...` na
+`praxis-runner:local` (repositório montado somente leitura): engine 217,45 s, runner 125,19 s
+e API 47,20 s; `node --check` de web/app.js e deploy/adapter.mjs.
+
+Com os CLIs reais da imagem (Claude Code 2.1.330 e Codex 0.171.0), o adaptador rodou num
+container sem rede contra um servidor falso local, que leu os pedidos: `claude-opus-5-5` com
+esforço `high` em `/v1/messages` e `gpt-6.2-sol` com esforço `high` em `/v1/responses`.
+
+Não validado: execução paga com contas reais, se a assinatura de cada conta inclui o modelo
+padrão, VM Windows real e o painel aberto num navegador. Os testes que exigem Docker não
+rodaram nesse container.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

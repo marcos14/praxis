@@ -164,7 +164,7 @@ func quotaModels(a core.Agent) []string {
 		}
 	}
 	if len(out) == 0 {
-		out = append(out, a.Model)
+		out = append(out, a.ModelFor(""))
 	}
 	return out
 }

@@ -43,7 +43,7 @@ func TestAdapterClaudeSubagentActivity(t *testing.T) {
 	}
 	// Foreground subagents (a print run drops a background one after 10 idle minutes), no
 	// forks of this conversation, no nesting, and their text in the stream.
-	if env := mustRead(t, envFile); env != `{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1","CLAUDE_CODE_FORK_SUBAGENT":"0","CLAUDE_CODE_FORWARD_SUBAGENT_TEXT":"1","CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH":"1"}` {
+	if env := mustRead(t, envFile); env != `{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1","CLAUDE_CODE_EFFORT_LEVEL":"high","CLAUDE_CODE_FORK_SUBAGENT":"0","CLAUDE_CODE_FORWARD_SUBAGENT_TEXT":"1","CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH":"1"}` {
 		t.Fatal(env)
 	}
 	// The Agent tool is allowed in dontAsk mode next to the tools the subagents need.

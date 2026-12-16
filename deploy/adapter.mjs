@@ -59,6 +59,10 @@ if (req.harness === 'claude') {
     '--output-schema', path.join(dir.input, 'schema.json'), '-o', report, '-'];
 } else { throw new Error('Harness não suportado'); }
 if (req.model) args.splice(args.length - (req.harness === 'codex' ? 1 : 0), 0, '--model', req.model);
+// The environment variable, not --effort: an older Claude Code in a VM image ignores it instead of
+// refusing to start, and it also reaches the subagents.
+if (req.effort && req.harness === 'claude') env.CLAUDE_CODE_EFFORT_LEVEL = req.effort;
+if (req.effort && req.harness === 'codex') args.splice(args.length - 1, 0, '-c', `model_reasoning_effort="${req.effort}"`);
 // npm installs .cmd shims on Windows, which Node refuses to spawn without a shell;
 // a shell would mangle the JSON schema argument. Run the shim's target directly.
 function command(name) {

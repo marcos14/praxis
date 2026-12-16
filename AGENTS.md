@@ -1535,8 +1535,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Modelo por função: a conta de agente aceita um modelo para cada função (role_models), além
       do modelo da conta. Serve para a coordenação (analisar e decidir) usar um modelo mais forte
       que o das etapas, na mesma conta. Função sem modelo próprio usa o da conta; conta sem
-      modelo usa o padrão do harness. O nome vai para a linha de comando do harness (--model),
-      então é uma palavra só, sem espaços e sem começar por hífen, e só de função marcada na
+      modelo usa o padrão da plataforma (decisão 76). O nome vai para a linha de comando do
+      harness (--model), então é uma palavra só, sem espaços e sem começar por hífen, e só de função marcada na
       conta. O controlador não confere se o harness ou a assinatura aceitam o modelo: um nome
       errado aparece como falha da execução.
     Validado por teste (núcleo, API e motor) e no ambiente local. Não validado: nenhuma execução
@@ -2646,3 +2646,25 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não muda quem recebe o diff nem a regra de que omitir item pendente não o resolve:
       uma pendência de arquivo já aberta por esse motivo continua exigindo ação humana.
     Validação em docs/VALIDACAO.md. Nenhuma demanda de produção foi alterada.
+76. 2026-12-16: modelo e esforço padrão dos dois harnesses, pedidos pelo proprietário: algo
+    similar ao Opus 5.5 com esforço alto em ambos. Antes, conta sem modelo usava o padrão de
+    cada harness, que muda com a versão dele e com a conta, e o esforço era o padrão do modelo.
+    - Padrões (core.DefaultModels, core.DefaultEffort): `claude-opus-5-5` no Claude Code e
+      `gpt-6.2-sol` no Codex, com esforço `high`. O modelo da função, o da conta e o da rota
+      continuam valendo antes do padrão; o cadastro da conta continua vazio.
+    - Por que o Sol e não o Astra: ele é o modelo de trabalho principal do Codex, como o
+      Opus 5.5 é o do Claude Code, e está no catálogo do Codex fixado na imagem. O Astra custa
+      cerca do dobro do Opus 5.5 por token, e a página da OpenAI dá o Astra 6.3 no plano Plus só
+      com os esforços leve e médio. Equivalência exata não existe: comparações publicadas por
+      terceiros dão vantagem ao Opus 5.5 em programação.
+    - O esforço vale para toda execução, com qualquer modelo, e não tem campo no cadastro. Se
+      valesse só para o modelo padrão, um degrau de escalonamento para um modelo mais forte
+      rodaria com esforço menor que o do degrau anterior.
+    - No Claude Code o esforço vai pela variável CLAUDE_CODE_EFFORT_LEVEL, não por --effort: uma
+      versão antiga numa imagem de VM ignora a variável, mas recusaria a opção. No Codex vai
+      por model_reasoning_effort.
+    - Ao trocar um padrão, confira se as versões de deploy/runner.Dockerfile e das imagens de VM
+      conhecem o modelo. O adaptador faz parte da imagem do container: mudança nele exige
+      reconstruir praxis-runner:local e as imagens derivadas.
+    Validação em docs/VALIDACAO.md. Não validado: execução paga com contas reais, e se a
+    assinatura de cada conta inclui o modelo padrão.

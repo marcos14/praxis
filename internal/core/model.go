@@ -918,13 +918,26 @@ func (a Agent) hasRole(role Stage) bool {
 	return false
 }
 
+// DefaultModels is the model of each harness for an account without one of its own. The platform
+// names it, instead of leaving it to the harness, so that an update of the harness does not change
+// it, and picks models of a similar level, because the draw treats the harnesses as equals. The
+// versions of deploy/runner.Dockerfile must know these names.
+var DefaultModels = map[string]string{"claude": "claude-opus-5-5", "codex": "gpt-6.2-sol"}
+
+// DefaultEffort is the reasoning effort of every run of a harness, whatever its model: the defaults
+// of the harnesses are lower (medium in Claude Code, low in Codex). Both accept this name.
+const DefaultEffort = "high"
+
 // ModelFor is the model the account uses in a role: the one of the role or, without it, the one of
-// the account (empty: the default of the harness).
+// the account or, without it, the default of the platform for its harness.
 func (a Agent) ModelFor(role Stage) string {
 	if m := a.RoleModels[role]; m != "" {
 		return m
 	}
-	return a.Model
+	if a.Model != "" {
+		return a.Model
+	}
+	return DefaultModels[a.Harness]
 }
 
 // ForRole is the account as a run of the role sees it: Model is the model of that role.

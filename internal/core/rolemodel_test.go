@@ -16,9 +16,17 @@ func TestAgentModelByRole(t *testing.T) {
 	if err := ValidateAgent(a); err != nil {
 		t.Fatal(err)
 	}
-	// Without a model of its own the account uses the default of the harness, and so does the role.
-	if (Agent{}).ModelFor(Coordination) != "" {
-		t.Fatal("empty expected")
+	// Without a model of its own the account uses the default of the platform for its harness, and so
+	// does the role; the account itself stays without one.
+	for harness, want := range map[string]string{"claude": "claude-opus-5-5", "codex": "gpt-6.2-sol"} {
+		b := Agent{Harness: harness}
+		if b.ModelFor(Coordination) != want || b.ForRole(Development).Model != want || b.Model != "" || !modelName.MatchString(want) {
+			t.Fatal(harness, b.ModelFor(Coordination))
+		}
+		b.RoleModels = map[Stage]string{Coordination: "modelo-forte"}
+		if b.ModelFor(Coordination) != "modelo-forte" || b.ModelFor(Development) != want {
+			t.Fatal(harness, b.ModelFor(Coordination), b.ModelFor(Development))
+		}
 	}
 
 	// The form sends every field: the empty ones and the ones of a role not taken are dropped.

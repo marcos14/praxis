@@ -26,7 +26,7 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 		filepath.Join(in, "prompt.txt"):   []byte(r.Prompt),
 		filepath.Join(in, "schema.json"):  []byte(r.schema()),
 		filepath.Join(in, "mcp.json"):     []byte(`{"mcpServers":{}}`),
-		filepath.Join(in, "request.json"): []byte(core.JSON(map[string]string{"harness": r.Agent.Harness, "model": r.Agent.Model, "auth_mode": r.Agent.AuthMode, "stage": string(r.Run.Stage)})),
+		filepath.Join(in, "request.json"): []byte(core.JSON(map[string]string{"harness": r.Agent.Harness, "model": r.Agent.Model, "effort": core.DefaultEffort, "auth_mode": r.Agent.AuthMode, "stage": string(r.Run.Stage)})),
 	}
 	// A stage that does not receive the diff gets no file: an empty change.patch read as "the
 	// diff is missing" and became a file prerequisite nobody could send. Whoever receives it

@@ -38,7 +38,7 @@ func runAdapter(t *testing.T, harness, fixture string, extra ...string) adapterR
 	}
 	mode := map[string]string{"claude": "claude_oauth", "codex": "codex_auth_json"}[harness]
 	files := map[string]string{
-		filepath.Join(dirs["input"], "request.json"):   fmt.Sprintf(`{"harness":%q,"model":"","auth_mode":%q,"stage":"testing"}`, harness, mode),
+		filepath.Join(dirs["input"], "request.json"):   fmt.Sprintf(`{"harness":%q,"model":"modelo-x","effort":"high","auth_mode":%q,"stage":"testing"}`, harness, mode),
 		filepath.Join(dirs["input"], "schema.json"):    ReportSchema,
 		filepath.Join(dirs["input"], "prompt.txt"):     "Teste o pedido.",
 		filepath.Join(dirs["input"], "mcp.json"):       `{"mcpServers":{}}`,
@@ -215,6 +215,20 @@ func TestAdapterCodexProducesActivity(t *testing.T) {
 		"tool/done//Plano plano: 1 de 2 itens concluídos",
 		"result//passed/ Compilou e os testes passaram.",
 	}, run.stdout)
+}
+
+// The model and the effort of the request reach each harness the way it takes them; in Codex both
+// come before the "-" of the prompt.
+func TestAdapterPassesModelAndEffort(t *testing.T) {
+	envFile := filepath.Join(t.TempDir(), "env.json")
+	run := runAdapter(t, "claude", "claude-stream.jsonl", "PRAXIS_FAKE_ENV="+envFile)
+	if args := strings.Join(run.args, " "); run.code != 0 || !strings.HasSuffix(args, "--model modelo-x") || !strings.Contains(mustRead(t, envFile), `"CLAUDE_CODE_EFFORT_LEVEL":"high"`) {
+		t.Fatal(run.code, args, mustRead(t, envFile))
+	}
+	run = runAdapter(t, "codex", "codex-exec.jsonl")
+	if args := strings.Join(run.args, " "); run.code != 0 || !strings.HasSuffix(args, `--model modelo-x -c model_reasoning_effort="high" -`) {
+		t.Fatal(run.code, args)
+	}
 }
 
 func TestAdapterReportsHarnessFailures(t *testing.T) {
