@@ -218,6 +218,8 @@ type Demand struct {
 	DatabaseSelection *DatabaseSelection       `json:"database_selection,omitempty"`
 	Prerequisites     *PrerequisiteBlock       `json:"prerequisites,omitempty"`
 	Supplements       []PrerequisiteSupplement `json:"supplements,omitempty"`
+	// Items a person dismissed; they never come back as missing (decision of a person).
+	DismissedPrerequisites []DismissedPrerequisite `json:"dismissed_prerequisites,omitempty"`
 	// The canonical testing round whose exact exceptions/resolutions must remain valid.
 	DecisionValidationRunID string           `json:"decision_validation_run_id,omitempty"`
 	ID                      string           `json:"id"`

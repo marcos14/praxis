@@ -187,6 +187,38 @@ func (s *Server) recheckPrerequisites(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, d)
 }
 
+// dismissPrerequisites: a person decides that items nobody can provide stop being
+// asked for. The text is required; the coordinator never reaches this route.
+func (s *Server) dismissPrerequisites(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Revision int64    `json:"revision"`
+		ItemIDs  []string `json:"item_ids"`
+		Text     string   `json:"text"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Revision <= 0 {
+		problem(w, 400, errors.New("informe a revisão atual da pendência"))
+		return
+	}
+	if len(in.ItemIDs) == 0 {
+		problem(w, 400, errors.New("informe em item_ids os itens dispensados"))
+		return
+	}
+	text, err := core.CleanDecisionText(in.Text, true)
+	if err != nil {
+		problem(w, 400, err)
+		return
+	}
+	d, err := s.Engine.DismissPrerequisites(r.PathValue("id"), in.Revision, in.ItemIDs, text, actor(r))
+	if err != nil {
+		prerequisiteProblem(w, err)
+		return
+	}
+	respond(w, http.StatusOK, d)
+}
+
 func (s *Server) downloadPrerequisiteSupplement(w http.ResponseWriter, r *http.Request) {
 	var d core.Demand
 	if err := s.Store.Get("demand", r.PathValue("id"), &d); err != nil {

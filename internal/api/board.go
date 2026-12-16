@@ -328,7 +328,7 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 	waiting := d.Status == "queued" || d.Status == "waiting_agent"
 	switch {
 	case d.Status == core.PrerequisitesPending:
-		return &boardAttention{core.PrerequisitesPending, "Faltam arquivos solicitados ou uma base autorizada pronta no cadastro. Envie o material ou ajuste o cadastro e peça uma nova conferência. O envio não aprova nem libera a demanda."}
+		return &boardAttention{core.PrerequisitesPending, core.PrerequisiteBrief(d) + " Abra as pendências: cada item diz o que fazer. Depois peça uma nova conferência; nada aqui aprova nem libera a demanda."}
 	case d.Status == core.AwaitingApproval:
 		return &boardAttention{"awaiting_approval", "A análise propôs como atender a melhoria. Um humano aprova a proposta para o desenvolvimento começar ou a devolve dizendo o que faltou."}
 	case d.Status == core.RuleBlocked && d.Stage == core.Review:

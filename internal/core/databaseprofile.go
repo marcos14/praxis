@@ -20,6 +20,9 @@ type DatabaseProfile struct {
 	Env      []string `json:"env"`
 	EnvID    string   `json:"env_id,omitempty"`
 	Revision string   `json:"revision,omitempty"`
+	// Default is the product's database for a request that names none of the catalog.
+	// It is a preference, not part of the environment: it never rotates a revision.
+	Default bool `json:"default,omitempty"`
 }
 
 var databaseProfileID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
@@ -41,7 +44,13 @@ func ValidateDatabaseProfiles(profiles []DatabaseProfile) error {
 		return fmt.Errorf("cadastre no máximo %d bases autorizadas", MaxDatabaseProfiles)
 	}
 	ids, aliases := map[string]bool{}, map[string]bool{}
+	defaults := 0
 	for _, p := range profiles {
+		if p.Default {
+			if defaults++; defaults > 1 {
+				return errors.New("marque no máximo uma base padrão por produto")
+			}
+		}
 		if !databaseProfileID.MatchString(p.ID) || ids[p.ID] {
 			return errors.New("identificador de base inválido ou repetido: use 1 a 64 letras minúsculas, números e hífen")
 		}
@@ -103,4 +112,25 @@ func PublicDatabaseProfiles(profiles []DatabaseProfile) []DatabaseProfile {
 		out[i].Env = slices.Clone(out[i].Env)
 	}
 	return out
+}
+
+// DatabaseCatalogIdentity is the public catalog without the default mark: what an
+// environment, a binding or an observation depends on. Marking another default changes
+// only which database a new demand starts with.
+func DatabaseCatalogIdentity(profiles []DatabaseProfile) []DatabaseProfile {
+	out := PublicDatabaseProfiles(profiles)
+	for i := range out {
+		out[i].Default = false
+	}
+	return out
+}
+
+// DefaultDatabaseProfile is the profile marked as the product's default, if any.
+func (p Product) DefaultDatabaseProfile() (DatabaseProfile, bool) {
+	for _, profile := range p.DatabaseProfiles {
+		if profile.Default {
+			return profile, true
+		}
+	}
+	return DatabaseProfile{}, false
 }

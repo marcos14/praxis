@@ -751,6 +751,10 @@ func (e *Engine) Tick(ctx context.Context) {
 				continue
 			}
 		}
+		// The database a plain request names (or the product's default) is selected before
+		// the environment is captured, so the first run already has its profile; the demand
+		// is persisted below, before the event (preselectDatabase).
+		selected := e.preselectDatabase(p, &d)
 		runCtx, cancel := context.WithCancel(e.captureDemandEnvironment(ctx, p, d))
 		e.active[d.ID] = active{agent: agent.ID, product: d.ProductID, windows: d.Product.Windows(), resources: uses, resourceLimits: limits, cancel: cancel}
 		delete(e.held, d.ID)
@@ -781,6 +785,9 @@ func (e *Engine) Tick(ctx context.Context) {
 		}
 		if routed {
 			e.Store.Event(d.ID, "route_started", routeStartedMessage(d))
+		}
+		if selected != "" {
+			e.Store.Event(d.ID, "database_selected", selected)
 		}
 		e.Store.Event(d.ID, "stage_started", string(d.Stage)+" · "+agent.Name)
 		e.wg.Add(1)
@@ -1651,7 +1658,19 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		return nil
 	}
 	if _, captured := parent.Value(reservedEnvironmentKey{}).(reservedEnvironment); !captured {
-		parent = e.captureDemandEnvironment(parent, e.currentProduct(*d), *d)
+		// A direct call (the scheduler captures in Tick): the same selection before the
+		// capture, under the scheduler lock, persisted before its event.
+		e.mu.Lock()
+		p := e.currentProduct(*d)
+		if selected := e.preselectDatabase(p, d); selected != "" {
+			if err := e.Store.Put("demand", d.ID, d); err != nil {
+				e.mu.Unlock()
+				return err
+			}
+			e.Store.Event(d.ID, "database_selected", selected)
+		}
+		parent = e.captureDemandEnvironment(parent, p, *d)
+		e.mu.Unlock()
 	}
 	if err := e.reserveAttempt(d); err != nil {
 		return err
@@ -1970,7 +1989,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		if d.DatabaseSelection != nil {
 			r.Status = "blocked"
-			e.holdPrerequisites(d, r, []core.PrerequisiteItem{prerequisiteItem("database", d.DatabaseSelection.Reference, "Usar a base indicada na demanda.", err.Error(), d.DatabaseSelection.ProfileID)})
+			e.holdPrerequisites(d, r, []core.PrerequisiteItem{databaseItem(d.DatabaseSelection.Reference, "Usar a base indicada na demanda.", "cadastro da base: "+err.Error(), d.DatabaseSelection.ProfileID, core.CauseVault)})
 			return nil
 		}
 		return err
@@ -2194,8 +2213,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		r.Status = "blocked"
 		if len(missingPrerequisites) > 0 {
-			e.holdPrerequisites(d, r, missingPrerequisites)
+			e.holdEvaluated(d, r, missingPrerequisites)
 			return nil
+		}
+		message := "Base autorizada selecionada: " + selectedDatabase.ProfileID + ". A etapa será executada novamente com esse ambiente antes de qualquer aprovação."
+		if previous := d.DatabaseSelection; previous.Automatic() {
+			message = "A etapa pediu a base " + selectedDatabase.Reference + " (perfil " + selectedDatabase.ProfileID + ") no lugar da selecionada automaticamente antes da execução (" + previous.Reference + "). A etapa será executada novamente com esse ambiente antes de qualquer aprovação; outra troca depende de uma pessoa."
 		}
 		d.DatabaseSelection = selectedDatabase
 		d.TestedSHA, d.ReviewedSHA, d.DecisionValidationRunID = "", "", ""
@@ -2206,7 +2229,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if k, ok := e.Runner.(runner.Keeper); ok {
 			k.Release(d.ID)
 		}
-		e.Store.Event(d.ID, "database_selected", "Base autorizada selecionada: "+selectedDatabase.ProfileID+". A etapa será executada novamente com esse ambiente antes de qualquer aprovação.")
+		e.Store.Event(d.ID, "database_selected", message)
 		return nil
 	}
 	if core.PrerequisitesOpen(*d) && res.Report.Verdict != "blocked" {

@@ -300,6 +300,7 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsCreate, "DELETE", "/demands/nao-existe/attachment", ""},
 	{core.PermDemandsCreate, "POST", "/demands/nao-existe/prerequisites/supplements", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/prerequisites/recheck", `{"revision":1}`},
+	{core.PermDemandsDecide, "POST", "/demands/nao-existe/prerequisites/dismiss", `{"revision":1,"item_ids":["x"],"text":"ninguém pode enviar"}`},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/cycles", `{"additional":1}`},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/limits", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/sources", ""},

@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"path"
 	"path/filepath"
 	"sort"
@@ -11,6 +12,10 @@ import (
 // PrerequisitesPending is the status of a demand waiting for required inputs.
 const PrerequisitesPending = "prerequisites_pending"
 const ActRecheckPrerequisites = "recheck_prerequisites"
+
+// ActDismissPrerequisites names a person's dismissal of items (never the coordinator's). It is
+// not in the catalog of actions: its route is the only way.
+const ActDismissPrerequisites = "dismiss_prerequisites"
 const PrerequisiteSupplementsDir = "anexos-complementares"
 const MaxPrerequisites = 20
 const MaxPrerequisiteSupplements = 10
@@ -21,11 +26,40 @@ type PrerequisiteReport struct {
 	Files     []FileNeed     `json:"files"`
 }
 type DatabaseNeed struct {
-	Available bool   `json:"available"`
 	Reference string `json:"reference"`
 	ProfileID string `json:"profile_id"`
 	Reason    string `json:"reason"`
+	// Status is what the run did with the database; the check proves verified in the item.
+	Status       string `json:"status,omitempty"`
+	CheckCommand string `json:"check_command,omitempty"`
+	CheckResult  string `json:"check_result,omitempty"`
+	// Available is read only from reports recorded before Status existed.
+	Available bool `json:"available,omitempty"`
 }
+
+// States of a declared database.
+const (
+	DatabaseVerified    = "verified"
+	DatabaseUnavailable = "unavailable"
+	DatabaseNotNeeded   = "not_needed"
+)
+
+// State is the effective state: Status, or the legacy boolean of an older report.
+func (n DatabaseNeed) State() string {
+	if n.Status != "" {
+		return n.Status
+	}
+	if n.Available {
+		return DatabaseVerified
+	}
+	return DatabaseUnavailable
+}
+
+// Proven says the item itself records the command and the result of the check.
+func (n DatabaseNeed) Proven() bool {
+	return n.State() == DatabaseVerified && strings.TrimSpace(n.CheckCommand) != "" && strings.TrimSpace(n.CheckResult) != ""
+}
+
 type FileNeed struct {
 	Reference    string `json:"reference"`
 	Reason       string `json:"reason"`
@@ -38,7 +72,23 @@ type DatabaseSelection struct {
 	Reference  string `json:"reference"`
 	RunID      string `json:"run_id"`
 	SelectedAt string `json:"selected_at"`
+	// Origin says how the controller chose it before the first run; empty is a selection
+	// declared by a stage or made by a person.
+	Origin string `json:"origin,omitempty"`
 }
+
+// Origins of a selection the controller made before the run. Such a selection is
+// provisional: the stage may replace it once by another catalog database it declares.
+const (
+	SelectionFromRequest = "request"
+	SelectionFromDefault = "default"
+)
+
+// Automatic says the controller chose the database before any stage declared it.
+func (s *DatabaseSelection) Automatic() bool {
+	return s != nil && (s.Origin == SelectionFromRequest || s.Origin == SelectionFromDefault)
+}
+
 type PrerequisiteItem struct {
 	ID        string `json:"id"`
 	Kind      string `json:"kind"`
@@ -46,7 +96,39 @@ type PrerequisiteItem struct {
 	Reason    string `json:"reason"`
 	Detail    string `json:"detail"`
 	ProfileID string `json:"profile_id,omitempty"`
+	// Cause says what a person has to do; empty in items recorded before it existed.
+	Cause string `json:"cause,omitempty"`
 }
+
+// Causes of a missing item.
+const (
+	CauseUncataloged = "uncataloged"
+	CauseVault       = "vault"
+	CauseUnavailable = "unavailable"
+	CauseUnproven    = "unproven"
+	CauseSelection   = "selection"
+	CauseChanged     = "changed"
+	CauseMultiple    = "multiple"
+)
+
+// DismissedPrerequisite records a person's dismissal. It neither verifies a database nor
+// approves anything: it only stops asking for the item.
+type DismissedPrerequisite struct {
+	Item PrerequisiteItem `json:"item"`
+	By   string           `json:"by"`
+	At   string           `json:"at"`
+	Text string           `json:"text"`
+}
+
+func PrerequisiteDismissed(d Demand, id string) bool {
+	for _, x := range d.DismissedPrerequisites {
+		if x.Item.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 type PrerequisiteBlock struct {
 	ID          string             `json:"id"`
 	Revision    int64              `json:"revision"`
@@ -115,10 +197,56 @@ func PrerequisiteMessage(d Demand) string {
 		return "Há pré-requisitos a conferir antes de continuar."
 	}
 	var names []string
+	var files, bases bool
 	for _, it := range d.Prerequisites.Items {
 		names = append(names, it.Reference+": "+it.Detail)
+		files, bases = files || it.Kind == "file", bases || it.Kind != "file"
 	}
-	return "Aguardando pré-requisitos: " + strings.Join(names, "; ") + ". Cadastre a base ou envie o material solicitado e peça uma nova conferência."
+	next := "Peça uma nova conferência quando houver um fato novo."
+	switch {
+	case files && bases:
+		next = "Envie o material solicitado, resolva o que cada base indica (cadastro, cofre ou acesso) e peça uma nova conferência."
+	case files:
+		next = "Envie o material solicitado e peça uma nova conferência."
+	case bases:
+		next = "Resolva o que cada base indica (cadastro, cofre ou acesso) e peça uma nova conferência, com uma orientação quando o cadastro não mudou."
+	}
+	return "Aguardando pré-requisitos: " + strings.Join(names, "; ") + ". " + next
+}
+
+// causeBriefs say in a few words what holds a database item, for the board.
+var causeBriefs = map[string]string{
+	CauseUncataloged: "não cadastrada",
+	CauseVault:       "cadastro ou cofre a corrigir",
+	CauseUnavailable: "não respondeu à etapa",
+	CauseUnproven:    "conferência não registrada pela etapa",
+	CauseSelection:   "diferente da base já selecionada",
+	CauseChanged:     "cadastro mudou durante a execução",
+	CauseMultiple:    "mais de uma base pedida",
+}
+
+// PrerequisiteBrief names what the demand waits for, item by item, in one short line.
+func PrerequisiteBrief(d Demand) string {
+	if d.Prerequisites == nil || len(d.Prerequisites.Items) == 0 {
+		return "Há pré-requisitos a conferir."
+	}
+	var names []string
+	for i, it := range d.Prerequisites.Items {
+		if i == 3 {
+			names = append(names, fmt.Sprintf("e mais %d", len(d.Prerequisites.Items)-i))
+			break
+		}
+		if it.Kind == "file" {
+			names = append(names, "arquivo "+it.Reference+": a enviar")
+			continue
+		}
+		brief := causeBriefs[it.Cause]
+		if brief == "" {
+			brief = "a conferir"
+		}
+		names = append(names, "base "+it.Reference+": "+brief)
+	}
+	return "Falta " + strings.Join(names, "; ") + "."
 }
 
 func ValidatePrerequisites(p *PrerequisiteReport) error {
@@ -132,6 +260,13 @@ func ValidatePrerequisites(p *PrerequisiteReport) error {
 	for _, n := range p.Databases {
 		if !text(n.Reference) || !text(n.Reason) || len(n.ProfileID) > 64 {
 			return errors.New("pré-requisito de base incompleto")
+		}
+		// An empty status is a report recorded before it existed.
+		if n.Status != "" && !Contains([]string{DatabaseVerified, DatabaseUnavailable, DatabaseNotNeeded}, n.Status) {
+			return errors.New("estado inválido no pré-requisito de base")
+		}
+		if len(n.CheckCommand) > 4000 || len(n.CheckResult) > 4000 {
+			return errors.New("conferência de base longa demais no pré-requisito")
 		}
 	}
 	seen := map[string]bool{}

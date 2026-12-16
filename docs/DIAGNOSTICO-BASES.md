@@ -2,8 +2,13 @@
 
 Levantamento feito em 16/12/2026 sobre o commit `9e771bc` da branch `praxis_v2`, a pedido do
 proprietário, que relatou problemas de acesso à base de dados nas demandas havia alguns dias.
-O plano abaixo é uma **proposta**: nada foi decidido nem implementado, e nenhuma demanda,
-cadastro ou produto foi alterado.
+O plano abaixo foi escrito como **proposta**, sem alterar demanda, cadastro ou produto.
+
+**Situação em 16/12/2026:** os itens 1, 2, 3, 4 e 6 do plano do Praxis (seção 4) foram
+implementados e estão registrados na decisão 77 do `AGENTS.md`, com a validação em
+`docs/VALIDACAO.md`. O item 5 (conferência feita pelo controlador) e o plano dos produtos
+(seção 5) continuam em aberto. O texto abaixo descreve o comportamento anterior à
+decisão 77.
 
 Este documento fica num repositório público. Por isso não traz nomes de pessoas, de clientes
 ou da empresa parceira, endereços internos, nomes de variáveis dos produtos nem trechos de

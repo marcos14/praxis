@@ -1987,6 +1987,51 @@ Não validado: execução paga com contas reais, se a assinatura de cada conta i
 padrão, VM Windows real e o painel aberto num navegador. Os testes que exigem Docker não
 rodaram nesse container.
 
+## Conferência de base que não segura por engano — 16/12/2026
+
+Decisão 77. Implementação feita por dois agentes em sequência e revisada linha a linha
+antes de cada execução da suíte; a revisão trocou a dispensa para `Engine.Decide`, fez o
+item reaberto dizer o motivo atual, deu causa às pendências criadas antes da publicação e
+trocou o aviso genérico do quadro pelo resumo por item.
+
+Os três casos reais do diagnóstico viraram regressão em
+`internal/engine/prerequisites_test.go`: análise que registra a conferência no item sem
+nenhum teste (`TestPrerequisiteVerifiedItemNeedsNoPassedTest`), testador que reprova e
+volta ao desenvolvimento (`TestPrerequisiteChangesRequestedFollowsReworkWithVerifiedDatabase`)
+e rodada que não usa a base ou não a menciona
+(`TestPrerequisiteNotNeededAndOmittedSelectionDoNotHold`). Os demais conferem: base
+indisponível com o motivo declarado; `verified` sem comando e resultado segurando só o
+parecer aprovado; item resolvido que não volta e item reaberto com o motivo atual;
+dispensa (recusa ao coordenador, à conversa e a quem só opera, texto obrigatório, revisão
+concorrente, item que não retorna, pergunta respondida só quando a pendência fecha);
+produto sem catálogo com um único aviso; parecer legado; seleção antes da execução com uma
+única execução e um único evento, pelo `Tick` e pela chamada direta; padrão usado só sem
+menção; duas bases citadas ou cofre incompleto sem seleção; troca única da seleção
+automática e pendência quando a seleção é de etapa ou pessoa; orientação humana citando a
+base. Core, runner, API e painel cobrem o esquema estrito sem `available`, a recusa de
+execução nova sem `status`, o prompt com e sem catálogo, a rota nova na matriz de
+permissões, o padrão único que não gira revisão e o formulário.
+
+Passaram `gofmt -l` nos arquivos tocados, `go build ./...`, `go vet ./...` e
+`go test -timeout 40m ./...` em Go 1.26 (container `golang:1.26-bookworm`, cópia congelada
+da árvore montada somente leitura): engine 786,87 s e API 212,27 s na execução final; os
+pacotes sem mudança desde a execução anterior do mesmo dia vieram do cache do Go (runner
+123,40 s, store 45,54 s, gitops 12,18 s e notify 11,65 s nela). Os testes do painel que
+precisam de Node são pulados nessa imagem; rodaram em `praxis-runner:local` (Go 1.26.11 e
+Node 24), 17 de 17 aprovados, com `node --check web/app.js`. O engine continua passando do
+prazo padrão de 10 min do Go nesta máquina com carga de produção, como já ocorria.
+
+Não validado: comportamento de um modelo real diante do novo contrato (se registra a
+conferência no item e usa `not_needed`), aceitação do esquema pelos serviços reais do
+Claude Code e do Codex, conexão Firebird real, VM Windows real, o painel aberto num
+navegador (o aviso de produto sem bases e a marca única de padrão dependem de eventos da
+página) e os `TestDocker`, que exigem `PRAXIS_DOCKER_TEST`. Nenhuma demanda, cadastro ou
+produto de produção foi alterado, e o controlador em produção não foi reconstruído: as
+pendências abertas antes desta mudança não têm causa registrada e continuam exigindo
+"Conferir novamente" com orientação ou a dispensa. A seleção antes da execução só encurta
+o caminho de produtos com a base citada no pedido ou com base padrão marcada, o que
+depende do cadastro real.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

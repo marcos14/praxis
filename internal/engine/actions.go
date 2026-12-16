@@ -104,6 +104,7 @@ var (
 // actionEvents are the kinds of the events each action writes, which get the actor and the way.
 var actionEvents = map[string][]string{
 	core.ActRecheckPrerequisites: {"prerequisites_recheck"},
+	core.ActDismissPrerequisites: {"prerequisite_dismissed"},
 	"accept_scope":               {"scope_accepted"},
 	core.ActResume:               {"control"}, core.ActPause: {"control"}, core.ActCancel: {"control"},
 	core.ActPrioritize: {"priority"}, core.ActDeprioritize: {"priority"},

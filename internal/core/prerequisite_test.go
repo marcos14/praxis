@@ -1,6 +1,9 @@
 package core
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPrerequisiteMaterialIdentityIncludesOriginalAndSupplement(t *testing.T) {
 	d := Demand{Attachment: &Attachment{ID: "a", SHA256: "original"}}
@@ -25,5 +28,60 @@ func TestPrerequisiteReportRejectsInventedOriginsAndUnsafePaths(t *testing.T) {
 		if ValidatePrerequisites(&PrerequisiteReport{Files: []FileNeed{n}}) == nil {
 			t.Fatal("invalid prerequisite accepted", n)
 		}
+	}
+}
+
+func TestPrerequisiteDatabaseStateIsValidated(t *testing.T) {
+	ok := DatabaseNeed{Reference: "CENARIO50", Reason: "Consulta", Status: DatabaseVerified, CheckCommand: "isql -q", CheckResult: "CENARIO50"}
+	if ValidatePrerequisites(&PrerequisiteReport{Databases: []DatabaseNeed{ok}}) != nil || !ok.Proven() {
+		t.Fatal("valid check refused")
+	}
+	for _, n := range []DatabaseNeed{
+		{Reference: "CENARIO50", Reason: "Consulta", Status: "available"},
+		{Reference: "CENARIO50", Reason: "Consulta", Status: DatabaseVerified, CheckResult: strings.Repeat("x", 4001)},
+	} {
+		if ValidatePrerequisites(&PrerequisiteReport{Databases: []DatabaseNeed{n}}) == nil {
+			t.Fatal("invalid database item accepted", n.Status)
+		}
+	}
+	if (DatabaseNeed{Status: DatabaseVerified, CheckCommand: "isql"}).Proven() {
+		t.Fatal("check without result proved the database")
+	}
+}
+
+func TestPrerequisiteMessageEndsByKindOfItem(t *testing.T) {
+	file := PrerequisiteItem{Kind: "file", Reference: "x.xml", Detail: "ausente"}
+	base := PrerequisiteItem{Kind: "database", Reference: "CENARIO50", Detail: "indisponível"}
+	for _, tc := range []struct {
+		items []PrerequisiteItem
+		want  string
+	}{
+		{[]PrerequisiteItem{file}, "Envie o material solicitado e peça"},
+		{[]PrerequisiteItem{base}, "Resolva o que cada base indica"},
+		{[]PrerequisiteItem{file, base}, "Envie o material solicitado, resolva"},
+	} {
+		msg := PrerequisiteMessage(Demand{Prerequisites: &PrerequisiteBlock{Items: tc.items}})
+		if !strings.Contains(msg, tc.want) || strings.Contains(msg, "Cadastre a base ou envie") {
+			t.Fatal(msg)
+		}
+	}
+}
+
+func TestPrerequisiteBriefNamesEachItemAndItsCause(t *testing.T) {
+	d := Demand{Prerequisites: &PrerequisiteBlock{Items: []PrerequisiteItem{
+		{Kind: "database", Reference: "CENARIO50", Cause: CauseUnproven},
+		{Kind: "database", Reference: "OUTRA", Cause: CauseUncataloged},
+		{Kind: "database", Reference: "ANTIGA"},
+		{Kind: "file", Reference: "x.xml"},
+		{Kind: "file", Reference: "y.xml"},
+	}}}
+	got := PrerequisiteBrief(d)
+	for _, want := range []string{"base CENARIO50: conferência não registrada pela etapa", "base OUTRA: não cadastrada", "base ANTIGA: a conferir", "e mais 2"} {
+		if !strings.Contains(got, want) {
+			t.Fatal(got)
+		}
+	}
+	if strings.Contains(got, "x.xml") || PrerequisiteBrief(Demand{}) == "" {
+		t.Fatal(got)
 	}
 }

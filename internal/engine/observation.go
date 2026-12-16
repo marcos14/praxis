@@ -15,7 +15,7 @@ import (
 func healthConfiguration(p core.Product) string {
 	configuration := []any{p.ID, p.RepoURL, p.BaseBranch, p.TargetBranch, p.Platform, p.RunnerImage, p.VMImage, p.SetupCommand, p.Checks, p.Health, p.TestEnv, p.TestEnvironmentRevision, p.SharedResources, p.Sources}
 	if len(p.DatabaseProfiles) != 0 {
-		configuration = append(configuration, "database-profiles-v1", core.PublicDatabaseProfiles(p.DatabaseProfiles))
+		configuration = append(configuration, "database-profiles-v1", core.DatabaseCatalogIdentity(p.DatabaseProfiles))
 	}
 	b, _ := json.Marshal(configuration)
 	if security.Redact(string(b)) != string(b) {

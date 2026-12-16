@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,6 +35,7 @@ type PrerequisiteContext struct {
 	Selection     *core.DatabaseSelection       `json:"selection,omitempty"`
 	Profiles      []core.DatabaseProfile        `json:"profiles"`
 	Supplements   []core.PrerequisiteSupplement `json:"supplements"`
+	Dismissed     []core.DismissedPrerequisite  `json:"dismissed"`
 	Ready         bool                          `json:"ready"`
 	Problems      []string                      `json:"problems"`
 }
@@ -116,7 +118,10 @@ func (e *Engine) supplementReady(d core.Demand, item string) bool {
 
 func (e *Engine) prerequisiteContext(d core.Demand) PrerequisiteContext {
 	p := e.currentProduct(d)
-	out := PrerequisiteContext{Prerequisites: d.Prerequisites, Selection: d.DatabaseSelection, Profiles: core.PublicDatabaseProfiles(p.DatabaseProfiles), Supplements: d.Supplements, Ready: true, Problems: []string{}}
+	out := PrerequisiteContext{Prerequisites: d.Prerequisites, Selection: d.DatabaseSelection, Profiles: core.PublicDatabaseProfiles(p.DatabaseProfiles), Supplements: d.Supplements, Dismissed: d.DismissedPrerequisites, Ready: true, Problems: []string{}}
+	if out.Dismissed == nil {
+		out.Dismissed = []core.DismissedPrerequisite{}
+	}
 	out.Status = d.Status
 	profiles := map[string]bool{}
 	if core.PrerequisitesOpen(d) {
@@ -128,11 +133,24 @@ func (e *Engine) prerequisiteContext(d core.Demand) PrerequisiteContext {
 				continue
 			}
 			profile, ok := p.DatabaseProfileForAlias(it.Reference)
+			if !ok && len(p.DatabaseProfiles) == 0 {
+				out.Problems = append(out.Problems, it.Reference+": o produto não tem bases autorizadas cadastradas. Cadastre a base, ou peça uma nova conferência com uma orientação: sem cadastro, a etapa segue com o ambiente comum do produto.")
+				continue
+			}
 			if !ok {
-				out.Problems = append(out.Problems, "Cadastre a base solicitada: "+it.Reference+".")
+				out.Problems = append(out.Problems, "Cadastre a base solicitada, ou corrija o nome para uma base ou apelido cadastrado: "+it.Reference+".")
 				continue
 			}
 			profiles[profile.ID] = true
+			// The registration may be ready while the stage still could not prove access.
+			switch it.Cause {
+			case core.CauseUnavailable:
+				out.Problems = append(out.Problems, it.Reference+": a etapa declarou a base indisponível. Confira se a base responde (rede, servidor e credenciais do cadastro) e peça uma nova conferência dizendo o que foi verificado.")
+				continue
+			case core.CauseUnproven:
+				out.Problems = append(out.Problems, it.Reference+": a etapa não registrou o comando e o resultado da conferência da base. Peça uma nova conferência com uma orientação para registrar, no próprio item da base, a consulta que identifica a base conectada.")
+				continue
+			}
 			_, _, err := e.profileEnvironment(p, &core.DatabaseSelection{ProfileID: profile.ID, Reference: it.Reference})
 			if err != nil {
 				out.Problems = append(out.Problems, it.Reference+": "+err.Error()+".")
@@ -301,7 +319,112 @@ func (e *Engine) RecheckPrerequisites(id string, revision int64, text, by string
 	return d, e.Store.Event(id, "prerequisites_recheck", by+" pediu nova conferência dos pré-requisitos na etapa de "+stageLabels[d.Stage]+". A disponibilidade ainda precisa ser comprovada.")
 }
 
+// DismissPrerequisites is a person's decision that items nobody can provide stop
+// being asked for. It never verifies a database, supplies material or approves:
+// without remaining items the demand goes back to the stage that stopped.
+func (e *Engine) DismissPrerequisites(id string, revision int64, itemIDs []string, text string, actor Actor) (core.Demand, error) {
+	if actor.Kind != ActorHuman || actor.Conversation || !core.Contains(actor.Permissions, core.PermDemandsDecide) {
+		return core.Demand{}, ErrForbidden
+	}
+	text, err := core.CleanDecisionText(text, true)
+	if err != nil {
+		return core.Demand{}, err
+	}
+	// Decide records who decided and by which way, the attempt against the stop and the answer to
+	// its question; the question stays open while items remain (the demand is at the same stop).
+	var d core.Demand
+	err = e.Decide(id, actor, core.Decision(core.ActDismissPrerequisites, id, 0, text, nil), func() error {
+		var err error
+		d, _, err = e.dismissPrerequisites(id, revision, itemIDs, text, actor)
+		return err
+	})
+	return d, err
+}
+
+func (e *Engine) dismissPrerequisites(id string, revision int64, itemIDs []string, text string, actor Actor) (core.Demand, bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var d core.Demand
+	if err := e.Store.Get("demand", id, &d); err != nil {
+		return d, false, err
+	}
+	if _, busy := e.active[id]; busy {
+		return d, false, ErrPrerequisiteInUse
+	}
+	if d.Status != core.PrerequisitesPending || !core.PrerequisitesOpen(d) || d.Prerequisites.State != "pending" {
+		return d, false, ErrNoPrerequisites
+	}
+	b := d.Prerequisites
+	if b.Revision != revision {
+		return d, false, ErrPrerequisiteRevision
+	}
+	if len(itemIDs) == 0 || len(itemIDs) > core.MaxPrerequisites {
+		return d, false, ErrPrerequisiteItem
+	}
+	chosen := map[string]bool{}
+	for _, it := range itemIDs {
+		if chosen[it] {
+			return d, false, ErrPrerequisiteItem
+		}
+		chosen[it] = true
+	}
+	now, by := core.Now(), actor.By()
+	var remaining []core.PrerequisiteItem
+	var names []string
+	for _, it := range b.Items {
+		if !chosen[it.ID] {
+			remaining = append(remaining, it)
+			continue
+		}
+		delete(chosen, it.ID)
+		names = append(names, it.Reference)
+		d.DismissedPrerequisites = append(d.DismissedPrerequisites, core.DismissedPrerequisite{Item: it, By: by, At: now, Text: text})
+	}
+	if len(chosen) > 0 {
+		return d, false, ErrPrerequisiteItem
+	}
+	b.Items, b.Revision, b.UpdatedAt = remaining, b.Revision+1, now
+	d.HumanNotes = append(d.HumanNotes, core.HumanNote{By: by, At: now, Text: text})
+	closed := len(remaining) == 0
+	msg := by + " dispensou " + map[bool]string{true: "o pré-requisito ", false: "os pré-requisitos "}[len(names) == 1] + strings.Join(names, ", ") + ": " + text + ". A dispensa não confere a base, não fornece material nem aprova a demanda."
+	if closed {
+		b.State, b.ResolvedAt = "resolved", now
+		d.Stage = b.Stage
+		if d.Stage == core.Review {
+			d.Stage = core.Testing
+		}
+		b.ResumeStage = d.Stage
+		d.Status, d.Error = "queued", ""
+		d.TestedSHA, d.ReviewedSHA, d.DecisionValidationRunID = "", "", ""
+		grantAttempt(&d)
+		msg += " Sem outros itens, a demanda volta à fila na etapa de " + stageLabels[d.Stage] + "."
+	}
+	d.UpdatedAt = now
+	if err := e.Store.Put("demand", id, d); err != nil {
+		return d, false, err
+	}
+	if closed {
+		if k, ok := e.Runner.(runner.Keeper); ok {
+			k.Release(id)
+		}
+	}
+	return d, closed, e.Store.Event(id, "prerequisite_dismissed", msg)
+}
+
+// holdPrerequisites stops the demand for items found outside an evaluated report;
+// the older unanswered items are kept.
 func (e *Engine) holdPrerequisites(d *core.Demand, r core.Run, items []core.PrerequisiteItem) {
+	e.holdItems(d, r, items, true)
+}
+
+// holdEvaluated stops the demand for what evaluatePrerequisites returned: that list
+// already carries the older items still unresolved, so a resolved one leaves the
+// block instead of coming back with its old text.
+func (e *Engine) holdEvaluated(d *core.Demand, r core.Run, items []core.PrerequisiteItem) {
+	e.holdItems(d, r, items, false)
+}
+
+func (e *Engine) holdItems(d *core.Demand, r core.Run, items []core.PrerequisiteItem, keep bool) {
 	now := core.Now()
 	b := d.Prerequisites
 	if b == nil || b.State == "resolved" {
@@ -314,7 +437,7 @@ func (e *Engine) holdPrerequisites(d *core.Demand, r core.Run, items []core.Prer
 			known[it.ID] = true
 		}
 		for _, it := range b.Items {
-			if !known[it.ID] {
+			if keep && !known[it.ID] {
 				items = append(items, it)
 				known[it.ID] = true
 			}
@@ -423,61 +546,96 @@ func (e *Engine) fileInput(ctx context.Context, d core.Demand, n core.FileNeed) 
 }
 
 // evaluatePrerequisites returns missing inputs, or a first selection requiring
-// another run. A nil legacy report cannot discharge an existing hold/binding.
+// another run (also the replacement of a selection the controller made before the
+// run). A nil legacy report cannot discharge an existing hold/binding.
+// Only an unavailable database, a registration/vault problem, or a passed report
+// without the check recorded in the item hold the demand; otherwise the verdict
+// follows its normal path. The list includes the open items still unresolved.
 func (e *Engine) evaluatePrerequisites(ctx context.Context, d core.Demand, r *core.Run, report core.Report) ([]core.PrerequisiteItem, *core.DatabaseSelection) {
 	p := e.currentProduct(d)
 	var missing []core.PrerequisiteItem
 	var selection *core.DatabaseSelection
 	if d.DatabaseSelection != nil {
 		if _, _, err := e.profileEnvironment(p, d.DatabaseSelection); err != nil {
-			missing = append(missing, prerequisiteItem("database", d.DatabaseSelection.Reference, "A demanda deve usar a base selecionada.", err.Error(), d.DatabaseSelection.ProfileID))
+			missing = append(missing, databaseItem(d.DatabaseSelection.Reference, "A demanda deve usar a base selecionada.", "cadastro da base: "+err.Error(), d.DatabaseSelection.ProfileID, core.CauseVault))
 		}
 	}
 	declared := report.Prerequisites
 	if declared == nil {
 		if core.PrerequisitesOpen(d) {
-			return append(missing, d.Prerequisites.Items...), nil
+			missing = append(missing, d.Prerequisites.Items...)
 		}
-		return missing, nil
+		return undismissed(d, missing), nil
 	}
+	catalog := len(p.DatabaseProfiles) > 0
 	profiles := map[string]bool{}
-	normalizedDatabases := append([]core.DatabaseNeed{}, declared.Databases...)
-	for i, need := range declared.Databases {
+	provenRefs, provenProfiles := map[string]bool{}, map[string]bool{}
+	var needed []core.DatabaseNeed
+	uncataloged := false
+	for _, need := range declared.Databases {
 		need = restorePublicDatabaseNeed(d, p, *r, need, runner.TestEnvFrom(ctx))
-		normalizedDatabases[i] = need
-		ref := need.Reference
+		ref, state := need.Reference, need.State()
+		if state == core.DatabaseNotNeeded {
+			// A round that does not use the database never holds nor selects.
+			continue
+		}
+		needed = append(needed, need)
+		if !catalog {
+			// Without a catalog the stage uses the common environment (decision of the
+			// rollout): nothing to register, so nothing to wait for.
+			uncataloged = true
+			if need.Proven() {
+				provenRefs[ref] = true
+			}
+			continue
+		}
 		profile, ok := p.DatabaseProfileForAlias(ref)
 		if !ok || need.ProfileID != "" && profile.ID != need.ProfileID {
-			missing = append(missing, prerequisiteItem("database", ref, need.Reason, "base ausente, ambígua ou diferente do nome solicitado; corrija o cadastro", need.ProfileID))
+			missing = append(missing, databaseItem(ref, need.Reason, "base não cadastrada: o nome não corresponde a nenhuma base autorizada do produto nem a um apelido, ou o perfil indicado é outro; cadastre a base ou corrija o nome", need.ProfileID, core.CauseUncataloged))
 			continue
 		}
 		profiles[profile.ID] = true
 		next := &core.DatabaseSelection{ProfileID: profile.ID, Reference: ref, RunID: r.ID, SelectedAt: core.Now()}
 		if _, _, err := e.profileEnvironment(p, next); err != nil {
-			missing = append(missing, prerequisiteItem("database", ref, need.Reason, err.Error(), profile.ID))
+			missing = append(missing, databaseItem(ref, need.Reason, "cadastro da base: "+err.Error()+"; complete as variáveis e os valores da base no cadastro", profile.ID, core.CauseVault))
 			continue
 		}
 		if d.DatabaseSelection != nil && d.DatabaseSelection.ProfileID != profile.ID {
-			missing = append(missing, prerequisiteItem("database", ref, need.Reason, "a seleção difere da base já usada; uma pessoa deve conferir antes de mudar", profile.ID))
+			if d.DatabaseSelection.Automatic() {
+				// The controller's choice before the run is provisional: the stage replaces it
+				// once, like a first selection, and the run is repeated with that profile.
+				selection = next
+				continue
+			}
+			missing = append(missing, databaseItem(ref, need.Reason, "a etapa pediu uma base diferente da já selecionada nesta demanda; uma pessoa deve conferir antes de mudar", profile.ID, core.CauseSelection))
 			continue
 		}
-		if d.DatabaseSelection == nil || r.InputBinding == nil || r.InputBinding.ProfileID != profile.ID {
+		switch {
+		case d.DatabaseSelection == nil || r.InputBinding == nil || r.InputBinding.ProfileID != profile.ID:
 			selection = next
-		} else if r.InputBinding.ProfileRevision != profile.Revision || r.InputBinding.CommonRevision != p.TestEnvironmentRevision {
-			missing = append(missing, prerequisiteItem("database", ref, need.Reason, "o cadastro mudou durante a execução; confira novamente com o ambiente atual", profile.ID))
-		} else if !need.Available || !prerequisiteQueryRecorded(report) {
-			missing = append(missing, prerequisiteItem("database", ref, need.Reason, "a etapa não comprovou acesso à base solicitada; confira o cadastro e a disponibilidade", profile.ID))
+		case r.InputBinding.ProfileRevision != profile.Revision || r.InputBinding.CommonRevision != p.TestEnvironmentRevision:
+			missing = append(missing, databaseItem(ref, need.Reason, "o cadastro da base mudou durante a execução; peça uma nova conferência com o ambiente atual", profile.ID, core.CauseChanged))
+		case state == core.DatabaseUnavailable:
+			said := need.CheckResult
+			if strings.TrimSpace(said) == "" {
+				said = need.Reason
+			}
+			missing = append(missing, databaseItem(ref, need.Reason, "a etapa declarou a base indisponível: "+clip(said, 300)+"; confira o acesso à base e peça uma nova conferência", profile.ID, core.CauseUnavailable))
+		case need.Proven():
+			provenRefs[ref], provenProfiles[profile.ID] = true, true
+		case report.Verdict == "passed":
+			missing = append(missing, databaseItem(ref, need.Reason, "o parecer declarou a base conferida sem registrar o comando e o resultado da conferência", profile.ID, core.CauseUnproven))
 		}
-	}
-	if d.DatabaseSelection != nil && !profiles[d.DatabaseSelection.ProfileID] {
-		missing = append(missing, prerequisiteItem("database", d.DatabaseSelection.Reference, "Conferir a base já selecionada.", "o parecer não conferiu a base selecionada nesta execução", d.DatabaseSelection.ProfileID))
 	}
 	if len(profiles) > 1 {
 		missing = nil
-		for _, n := range declared.Databases {
-			missing = append(missing, prerequisiteItem("database", n.Reference, n.Reason, "múltiplas bases são necessárias; esta versão executa uma única base por demanda", n.ProfileID))
+		for _, n := range needed {
+			missing = append(missing, databaseItem(n.Reference, n.Reason, "múltiplas bases são necessárias; esta versão executa uma única base por demanda", n.ProfileID, core.CauseMultiple))
 		}
 		selection = nil
+	}
+	if uncataloged {
+		e.uncatalogedNotice(d)
 	}
 	for _, need := range declared.Files {
 		if hash, err := e.fileInput(ctx, d, need); err != nil {
@@ -487,6 +645,12 @@ func (e *Engine) evaluatePrerequisites(ctx context.Context, d core.Demand, r *co
 		}
 	}
 	if core.PrerequisitesOpen(d) {
+		// Omission never resolves an open item: a database needs its check recorded,
+		// a file its origin verified. A product without a catalog has nothing to wait for.
+		known := map[string]bool{}
+		for _, it := range missing {
+			known[it.ID] = true
+		}
 		for _, it := range d.Prerequisites.Items {
 			found := false
 			if it.Kind == "file" {
@@ -496,30 +660,54 @@ func (e *Engine) evaluatePrerequisites(ctx context.Context, d core.Demand, r *co
 					}
 				}
 			} else {
-				for _, n := range normalizedDatabases {
-					if n.Reference == it.Reference || d.DatabaseSelection != nil && n.ProfileID == d.DatabaseSelection.ProfileID {
-						found = true
+				found = !catalog || provenRefs[it.Reference] || it.ProfileID != "" && provenProfiles[it.ProfileID] || d.DatabaseSelection != nil && provenProfiles[d.DatabaseSelection.ProfileID]
+			}
+			if !found && !known[it.ID] {
+				if it.Kind != "file" {
+					// The registration may have been fixed since the item was written: say what is
+					// missing now, not the old reason (the panel would read "ready" and still wait).
+					if profile, ok := p.DatabaseProfileForAlias(it.Reference); ok {
+						if _, _, err := e.profileEnvironment(p, &core.DatabaseSelection{ProfileID: profile.ID, Reference: it.Reference}); err == nil {
+							it = databaseItem(it.Reference, it.Reason, "a nova conferência não registrou o comando e o resultado da consulta que identifica a base; o item continua aberto", profile.ID, core.CauseUnproven)
+						}
 					}
 				}
-			}
-			if !found {
 				missing = append(missing, it)
+				known[it.ID] = true
 			}
 		}
 	}
+	missing = undismissed(d, missing)
 	if len(missing) > 0 {
 		selection = nil
 	}
 	return missing, selection
 }
 
-func prerequisiteQueryRecorded(r core.Report) bool {
-	for _, test := range r.Tests {
-		if strings.TrimSpace(test.Command) != "" && test.Status == "passed" {
-			return true
+func databaseItem(reference, reason, detail, profile, cause string) core.PrerequisiteItem {
+	it := prerequisiteItem("database", reference, reason, detail, profile)
+	it.Cause = cause
+	return it
+}
+
+// undismissed drops what a person dismissed: such an item never comes back.
+func undismissed(d core.Demand, items []core.PrerequisiteItem) []core.PrerequisiteItem {
+	var out []core.PrerequisiteItem
+	for _, it := range items {
+		if !core.PrerequisiteDismissed(d, it.ID) {
+			out = append(out, it)
 		}
 	}
-	return false
+	return out
+}
+
+// uncatalogedNotice records once per demand that a database was declared in a
+// product without authorized databases, and that the stage went on.
+func (e *Engine) uncatalogedNotice(d core.Demand) {
+	if _, found, err := e.Store.LastEventBefore(d.ID, "prerequisites_uncataloged", math.MaxInt64); err != nil || found {
+		return
+	}
+	e.Store.Event(d.ID, "prerequisites_uncataloged", "O produto não tem bases autorizadas cadastradas: a etapa declarou uma base e seguiu com o ambiente comum do produto, sem seleção nem conferência pelo cadastro. Cadastre as bases do produto para que a demanda use um perfil próprio.")
 }
 
 // Masking never exposes a value again. Only public catalog identifiers already
@@ -528,10 +716,7 @@ func restorePublicDatabaseNeed(d core.Demand, p core.Product, r core.Run, n core
 	if !strings.Contains(n.Reference, "[REDACTED]") && !strings.Contains(n.ProfileID, "[REDACTED]") {
 		return n
 	}
-	text := d.Title + " " + d.Description + " " + d.Acceptance
-	if d.Proposal != nil && d.Approved() {
-		text += " " + core.JSON(d.Proposal.Proposal)
-	}
+	text := requestText(d)
 	if d.Prerequisites != nil {
 		for _, it := range d.Prerequisites.Items {
 			text += " " + it.Reference
@@ -540,16 +725,7 @@ func restorePublicDatabaseNeed(d core.Demand, p core.Product, r core.Run, n core
 	if d.DatabaseSelection != nil && r.InputBinding != nil && r.InputBinding.ProfileID == d.DatabaseSelection.ProfileID {
 		text += " " + d.DatabaseSelection.Reference
 	}
-	tokens := map[string]bool{}
-	originalTokens := map[string]string{}
-	for _, word := range strings.FieldsFunc(text, func(c rune) bool {
-		return !unicode.IsLetter(c) && !unicode.IsDigit(c) && c != '_' && c != '-' && c != '.'
-	}) {
-		if normalized, err := core.NormalizeDatabaseAlias(strings.Trim(word, ".")); err == nil {
-			tokens[normalized] = true
-			originalTokens[normalized] = strings.Trim(word, ".")
-		}
-	}
+	tokens, originalTokens := databaseTokens(text)
 	var match *core.DatabaseNeed
 	for _, profile := range p.DatabaseProfiles {
 		if n.ProfileID != profile.ID && security.Redact(profile.ID, env.Values()...) != n.ProfileID {
@@ -581,6 +757,90 @@ func restorePublicDatabaseNeed(d core.Demand, p core.Product, r core.Run, n core
 	return n
 }
 
+// requestText is the request as the stages read it: title, description, acceptance
+// criteria and the proposal a person approved.
+func requestText(d core.Demand) string {
+	text := d.Title + " " + d.Description + " " + d.Acceptance
+	if d.Proposal != nil && d.Approved() {
+		text += " " + core.JSON(d.Proposal.Proposal)
+	}
+	return text
+}
+
+// databaseTokens are the whole words of text that could name a catalog database, by
+// their normalized key, with the spelling found in the text.
+func databaseTokens(text string) (map[string]bool, map[string]string) {
+	tokens, original := map[string]bool{}, map[string]string{}
+	for _, word := range strings.FieldsFunc(text, func(c rune) bool {
+		return !unicode.IsLetter(c) && !unicode.IsDigit(c) && c != '_' && c != '-' && c != '.'
+	}) {
+		if normalized, err := core.NormalizeDatabaseAlias(strings.Trim(word, ".")); err == nil {
+			tokens[normalized] = true
+			original[normalized] = strings.Trim(word, ".")
+		}
+	}
+	return tokens, original
+}
+
+// preselectStage says the run about to start is a stage that checks its prerequisites
+// (Step reaches the stage run). Review is left out: a new selection there sends the
+// demand back to testing (validateInputPublication), a run that did not happen before.
+func preselectStage(d core.Demand) bool {
+	if core.PrerequisitesOpen(d) && d.Prerequisites.State != "checking" {
+		return false
+	}
+	return d.Stage == core.Analysis || d.Stage == core.Development || d.Stage == core.Testing
+}
+
+// preselectDatabase selects the demand's database before its environment is captured,
+// when the choice is plain: the only catalog database the request or a person's notes
+// name, or, when they name none, the product's default. Two named databases, none named
+// without a default, or a profile incomplete in the vault select nothing: the stage
+// declares, as before. The selection is provisional (evaluatePrerequisites). Returns the
+// message of the database_selected event, recorded by the caller once the demand persists.
+func (e *Engine) preselectDatabase(p core.Product, d *core.Demand) string {
+	if d.DatabaseSelection != nil || len(p.DatabaseProfiles) == 0 || !preselectStage(*d) {
+		return ""
+	}
+	text := requestText(*d)
+	for _, n := range d.HumanNotes {
+		text += " " + n.Text
+	}
+	tokens, _ := databaseTokens(text)
+	var selection *core.DatabaseSelection
+	for _, profile := range p.DatabaseProfiles {
+		for _, alias := range append([]string{profile.Name}, profile.Aliases...) {
+			key, err := core.NormalizeDatabaseAlias(alias)
+			if err != nil || !tokens[key] {
+				continue
+			}
+			if selection != nil && selection.ProfileID != profile.ID {
+				return ""
+			}
+			if selection == nil {
+				selection = &core.DatabaseSelection{ProfileID: profile.ID, Reference: alias, Origin: core.SelectionFromRequest}
+			}
+		}
+	}
+	if selection == nil {
+		profile, ok := p.DefaultDatabaseProfile()
+		if !ok {
+			return ""
+		}
+		selection = &core.DatabaseSelection{ProfileID: profile.ID, Reference: profile.Name, Origin: core.SelectionFromDefault}
+	}
+	if _, _, err := e.profileEnvironment(p, selection); err != nil {
+		return ""
+	}
+	selection.SelectedAt = core.Now()
+	d.DatabaseSelection = selection
+	why := "citada no pedido"
+	if selection.Origin == core.SelectionFromDefault {
+		why = "base padrão do produto; o pedido não cita nenhuma base cadastrada"
+	}
+	return "Base autorizada selecionada automaticamente antes da execução: " + selection.Reference + " (perfil " + selection.ProfileID + "), " + why + ". A seleção é provisória: a etapa confere a base e pode trocá-la uma vez por outra base cadastrada que o pedido exija."
+}
+
 var errPrerequisiteInputsChanged = errors.New("o ambiente ou material da demanda exige nova validação")
 
 // Called before review/publication, and again under the product registration
@@ -605,7 +865,7 @@ func (e *Engine) validateInputPublication(d *core.Demand) error {
 		if d.Stage == core.Publish {
 			d.Stage = core.Testing
 		}
-		e.holdPrerequisites(d, core.Run{Stage: d.Stage}, []core.PrerequisiteItem{prerequisiteItem("database", ref, "Conservar o ambiente validado para a entrega.", err.Error(), id)})
+		e.holdPrerequisites(d, core.Run{Stage: d.Stage}, []core.PrerequisiteItem{databaseItem(ref, "Conservar o ambiente validado para a entrega.", "cadastro da base: "+err.Error(), id, core.CauseVault)})
 		return errPrerequisiteInputsChanged
 	}
 	for _, s := range d.Supplements {

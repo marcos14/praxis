@@ -345,3 +345,41 @@ func TestPrerequisiteNewClarificationQueuesConferenceWithoutResolving(t *testing
 		t.Fatal("repeated clarification accepted without new material", code, out)
 	}
 }
+
+func TestPrerequisiteDismissNeedsDecisionAndTextAndQueuesWhenEmpty(t *testing.T) {
+	ts, s, _, d := prerequisiteAPIFixture(t)
+	path := "/demands/" + d.ID + "/prerequisites/dismiss"
+	body := core.JSON(map[string]any{"revision": 1, "item_ids": []string{"xml"}, "text": "O cliente não tem o arquivo; comprove com o exemplo do repositório."})
+	if code, _ := req(t, ts, "POST", path, "viewer", body, nil); code != 403 {
+		t.Fatal("viewer dismissed", code)
+	}
+	operator := addKey(t, s, "operador", addRole(t, s, "operador", core.PermDemandsOperate, core.PermDemandsCreate))
+	if code, _ := call(t, ts, "POST", path, operator, nil, body); code != 403 {
+		t.Fatal("operator dismissed", code)
+	}
+	for _, bad := range []string{`{"revision":1,"item_ids":["xml"],"text":" "}`, `{"revision":1,"item_ids":[],"text":"motivo"}`, `{"revision":0,"item_ids":["xml"],"text":"motivo"}`, `{"revision":1,"item_ids":["xml"],"text":"motivo","approve":true}`} {
+		if code, out := req(t, ts, "POST", path, "requester", bad, nil); code != 400 {
+			t.Fatal(bad, code, out)
+		}
+	}
+	if code, _ := req(t, ts, "POST", path, "requester", `{"revision":1,"item_ids":["outro"],"text":"motivo"}`, nil); code != 400 {
+		t.Fatal("unknown item", code)
+	}
+	if code, _ := req(t, ts, "POST", path, "requester", `{"revision":7,"item_ids":["xml"],"text":"motivo"}`, nil); code != 409 {
+		t.Fatal("stale revision", code)
+	}
+	code, out := req(t, ts, "POST", path, "requester", body, nil)
+	if code != 200 {
+		t.Fatal(code, out)
+	}
+	got := demandOf(t, out)
+	if got.Status != "queued" || got.Stage != core.Analysis || got.Prerequisites.State != "resolved" || len(got.DismissedPrerequisites) != 1 || got.DismissedPrerequisites[0].By != "requester" {
+		t.Fatalf("dismissal did not close the hold: %+v", got)
+	}
+	if code, out = req(t, ts, "GET", "/demands/"+d.ID+"/prerequisites", "viewer", "", nil); code != 200 || !strings.Contains(out, `"dismissed":[{`) || !strings.Contains(out, "exemplo do repositório") {
+		t.Fatal("context hides the dismissal", code, out)
+	}
+	if code, _ := req(t, ts, "POST", path, "requester", body, nil); code != 409 {
+		t.Fatal("dismissed twice", code)
+	}
+}

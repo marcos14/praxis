@@ -158,6 +158,7 @@ var actionNames = map[string]string{
 // decidedNames say what a person did, in the past.
 var decidedNames = map[string]string{
 	core.ActRecheckPrerequisites: "pediu nova conferência dos pré-requisitos",
+	core.ActDismissPrerequisites: "dispensou itens dos pré-requisitos",
 	core.ActResume:               "retomou", core.ActPause: "pausou", core.ActCancel: "cancelou a demanda", core.ActPrioritize: "priorizou", core.ActDeprioritize: "removeu a prioridade",
 	core.ActApplyLimits: "aplicou os limites do cadastro", core.ActMoreCycles: "permitiu mais ciclos", core.ActGuide: "orientou e retomou",
 	core.ActDecidePreexisting: "decidiu os problemas preexistentes", core.ActRefreshSources: "atualizou as fontes", core.ActIncludeSource: "incluiu uma fonte",

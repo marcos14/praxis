@@ -172,7 +172,7 @@ func (e *Engine) healthTick(ctx context.Context) {
 			e.closeHealth(&j, "unavailable", "autorização de saúde revogada ou alterada; o snapshot do trabalho não é reescrito")
 			continue
 		}
-		if p.TestEnvironmentRevision != j.Product.TestEnvironmentRevision || core.CaseDigest(core.PublicDatabaseProfiles(p.DatabaseProfiles)) != core.CaseDigest(core.PublicDatabaseProfiles(j.Product.DatabaseProfiles)) {
+		if p.TestEnvironmentRevision != j.Product.TestEnvironmentRevision || core.CaseDigest(core.DatabaseCatalogIdentity(p.DatabaseProfiles)) != core.CaseDigest(core.DatabaseCatalogIdentity(j.Product.DatabaseProfiles)) {
 			e.closeHealth(&j, "unavailable", "ambiente rotacionado depois do enfileiramento; nova observação requer a revisão atual")
 			continue
 		}

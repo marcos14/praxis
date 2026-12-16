@@ -49,7 +49,9 @@ func (s *Server) prepareDatabaseProfiles(p *core.Product, old core.Product, valu
 		if len(profile.Aliases) == 0 {
 			profile.Aliases = nil
 		}
-		before, after := core.PublicDatabaseProfiles([]core.DatabaseProfile{prior})[0], core.PublicDatabaseProfiles([]core.DatabaseProfile{*profile})[0]
+		// The default mark is not part of the environment: toggling it keeps the revision,
+		// so a demand running on this profile keeps its binding.
+		before, after := core.DatabaseCatalogIdentity([]core.DatabaseProfile{prior})[0], core.DatabaseCatalogIdentity([]core.DatabaseProfile{*profile})[0]
 		if prior.ID == "" || len(changes) != 0 || !reflect.DeepEqual(before, after) {
 			profile.Revision = core.ID()
 		}
@@ -71,7 +73,7 @@ func (s *Server) prepareDatabaseProfiles(p *core.Product, old core.Product, valu
 		}
 	}
 	sort.Slice(p.DatabaseProfiles, func(i, j int) bool { return p.DatabaseProfiles[i].ID < p.DatabaseProfiles[j].ID })
-	if core.JSON(core.PublicDatabaseProfiles(p.DatabaseProfiles)) != core.JSON(core.PublicDatabaseProfiles(old.DatabaseProfiles)) && (len(p.DatabaseProfiles) != 0 || len(old.DatabaseProfiles) != 0) {
+	if core.JSON(core.DatabaseCatalogIdentity(p.DatabaseProfiles)) != core.JSON(core.DatabaseCatalogIdentity(old.DatabaseProfiles)) && (len(p.DatabaseProfiles) != 0 || len(old.DatabaseProfiles) != 0) {
 		// The catalog's removal must not resurrect pre-catalog observations (ABA).
 		// This rotates only the public revision, never the default environment values.
 		p.TestEnvironmentRevision = core.ID()

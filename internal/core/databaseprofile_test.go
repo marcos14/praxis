@@ -51,3 +51,34 @@ func TestDatabaseCatalogDisablesHermeticReuse(t *testing.T) {
 		t.Fatal("catalog allowed reuse")
 	}
 }
+
+func TestDatabaseProfilesAcceptOneDefaultOutsideTheIdentity(t *testing.T) {
+	one := []DatabaseProfile{{ID: "cenario", Name: "CENARIO50", Default: true}, {ID: "outra", Name: "OUTRA"}}
+	if err := ValidateDatabaseProfiles(one); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := (Product{DatabaseProfiles: one}).DefaultDatabaseProfile(); !ok || got.ID != "cenario" {
+		t.Fatal("default profile not found", got)
+	}
+	if _, ok := (Product{DatabaseProfiles: one[1:]}).DefaultDatabaseProfile(); ok {
+		t.Fatal("default found without a mark")
+	}
+	two := []DatabaseProfile{{ID: "cenario", Name: "CENARIO50", Default: true}, {ID: "outra", Name: "OUTRA", Default: true}}
+	if err := ValidateDatabaseProfiles(two); err == nil || err.Error() != "marque no máximo uma base padrão por produto" {
+		t.Fatal("two defaults accepted", err)
+	}
+	unmarked := []DatabaseProfile{{ID: "cenario", Name: "CENARIO50"}, {ID: "outra", Name: "OUTRA"}}
+	if JSON(DatabaseCatalogIdentity(one)) != JSON(DatabaseCatalogIdentity(unmarked)) || JSON(PublicDatabaseProfiles(one)) == JSON(PublicDatabaseProfiles(unmarked)) {
+		t.Fatal("default mark is part of the identity or missing from the public catalog")
+	}
+	if !one[0].Default {
+		t.Fatal("identity changed the stored catalog")
+	}
+}
+
+func TestDatabaseSelectionOriginIsAutomaticOnlyForTheController(t *testing.T) {
+	var none *DatabaseSelection
+	if none.Automatic() || (&DatabaseSelection{}).Automatic() || !(&DatabaseSelection{Origin: SelectionFromRequest}).Automatic() || !(&DatabaseSelection{Origin: SelectionFromDefault}).Automatic() {
+		t.Fatal("origin misread")
+	}
+}

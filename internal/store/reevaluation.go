@@ -158,7 +158,7 @@ func factProjection(kind string, b []byte) (any, core.Reevaluation) {
 		r.ProductID, r.SourceID, r.Event = p.ID, p.ID, core.ReevalRegistry
 		projection := []any{p.StageTimeoutMinutes, p.Checks, p.SharedResources, p.TestEnvironmentRevision, p.TestEnv, p.Health, p.Trust, p.TrustCeilings, p.RepoURL, p.Owner, p.RunnerImage, p.VMImage, p.Platform, p.SetupCommand, p.Sources, p.BaseBranch, p.TargetBranch, p.StageHarness, p.Routes, p.AttemptsPerCause}
 		if len(p.DatabaseProfiles) != 0 {
-			projection = append(projection, "database-profiles-v1", core.PublicDatabaseProfiles(p.DatabaseProfiles))
+			projection = append(projection, "database-profiles-v1", core.DatabaseCatalogIdentity(p.DatabaseProfiles))
 		}
 		return projection, r
 	case core.PolicyKind:

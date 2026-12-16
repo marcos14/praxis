@@ -2668,3 +2668,51 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       reconstruir praxis-runner:local e as imagens derivadas.
     Validação em docs/VALIDACAO.md. Não validado: execução paga com contas reais, e se a
     assinatura de cada conta inclui o modelo padrão.
+77. 2026-12-16: conferência de base que não segura por engano, pedida pelo proprietário
+    depois do diagnóstico em docs/DIAGNOSTICO-BASES.md: desde a decisão 73, 19 paradas em
+    "Aguardando pré-requisitos" em 15 demandas, nenhuma por falha real de conexão. Itens 1,
+    2, 3, 4 e 6 daquele plano. As escolhas de desenho abaixo foram decididas pelo agente; o
+    proprietário pediu a implementação do plano, não cada detalhe.
+    - A prova de acesso fica no próprio item da base. `databases[]` troca `available` por
+      `status` (`verified`, `unavailable`, `not_needed`), `check_command` e `check_result`.
+      A regra antiga exigia `available=true` e algum item de `tests` aprovado com comando:
+      análise que registrou a consulta em `evidence`, testador que reprovou o único teste e
+      rodada que não usou a base eram seguradas com a base acessível. Parecer antigo é lido
+      pelo booleano; execução nova sem `status` é recusada na coleta.
+    - Só seguram: base indisponível, base fora do cadastro em produto com catálogo, cofre ou
+      cadastro incompleto, cadastro alterado na execução, base diferente da selecionada,
+      mais de uma base, e parecer `passed` com `verified` sem comando e resultado. Fora
+      disso o veredito segue seu caminho: `changes_requested` volta ao desenvolvimento.
+      `not_needed` e a omissão da base já selecionada não seguram. A aprovação continua
+      dependendo dos gates e das evidências da etapa; nada aqui dispensa prova.
+    - Item de base de pendência aberta só se resolve com `verified`, comando e resultado. O
+      que a execução resolveu sai da lista (`holdEvaluated`); o que ficou aberto com o
+      cadastro já corrigido passa a dizer que falta a conferência, não o motivo antigo.
+    - Cada item tem `cause`, e as mensagens do item, do diálogo e do quadro dizem o que
+      fazer (`core.PrerequisiteBrief`). `ready` deixa de ser verdadeiro para base
+      indisponível ou sem conferência registrada: pede-se nova conferência com orientação.
+    - Dispensar item: `POST /demands/{id}/prerequisites/dismiss`, `demands.decide`, motivo
+      obrigatório, só pessoa pela tela ou API (nunca coordenador nem conversa), fora do
+      catálogo de ações, por `Engine.Decide` como o aceite de escopo. O item dispensado não
+      volta naquela demanda, qualquer que seja a causa declarada depois, e o motivo vira
+      orientação. Não confere base, não fornece arquivo e não aprova; cofre incompleto
+      continua impedindo a execução porque o ambiente não é montado.
+    - Produto sem bases autorizadas não para por base: usa o ambiente comum, e a demanda
+      recebe uma vez o evento `prerequisites_uncataloged`. O contrato da decisão 73 valeu
+      antes de existir cadastro, e 15 das 19 paradas foram "base ausente".
+    - Seleção antes da execução: `preselectDatabase` roda no `Tick`, sob a trava do
+      agendador, antes da captura do ambiente, em análise, desenvolvimento e testes. Escolhe
+      a única base cadastrada citada no pedido ou nas orientações humanas, ou a base padrão
+      do produto (`default` no perfil, no máximo uma) quando nenhuma é citada. Homologação
+      fica de fora: uma seleção nova ali devolve a demanda a testes. A seleção automática
+      (`origin` `request` ou `default`) é provisória: a etapa pode trocá-la uma vez por
+      outra base cadastrada; a de etapa ou de pessoa só muda com uma pessoa, como antes.
+    - A marca de padrão não faz parte da identidade do ambiente
+      (`core.DatabaseCatalogIdentity`): não gira revisão do perfil nem do ambiente, não
+      fecha observação de saúde e não dispara reavaliação.
+    - Fora desta decisão: a conferência da base feita pelo próprio controlador (item 5 do
+      plano), que mexe em reservas, orçamentos e VMs e pede escolhas do proprietário, e as
+      mudanças nos produtos e nos cadastros reais.
+    Validação e limites em docs/VALIDACAO.md. Nenhuma demanda, cadastro ou produto de
+    produção foi alterado; pendências já abertas continuam exigindo "Conferir novamente" ou
+    a dispensa. Não validado: modelo real diante do novo contrato, Firebird e VM reais.

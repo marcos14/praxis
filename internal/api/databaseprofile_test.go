@@ -168,3 +168,46 @@ func TestDatabaseProfilesEmptyCatalogPreservesLegacyRevision(t *testing.T) {
 		}
 	}
 }
+
+// The default mark is a preference: toggling it keeps the profile and environment revisions,
+// so a demand already bound to the profile keeps its binding. Two defaults are refused.
+func TestDatabaseProfilesDefaultMarkKeepsRevisions(t *testing.T) {
+	ts, s, _ := envFixture(t)
+	profiles := append(profileFixture(), core.DatabaseProfile{ID: "cenario", Name: "CENARIO50", Env: []string{"DB_PASSWORD"}})
+	values := map[string]map[string]string{"erp-hml": {"DB_PASSWORD": "profile-private-password", "DB_ADDRESS": "private-address"}, "cenario": {"DB_PASSWORD": "second-private-password"}}
+	code, out := req(t, ts, "POST", "/products", "admin", productWith(t, map[string]any{"database_profiles": profiles, "database_profile_values": values}), nil)
+	var public core.Product
+	if code != 200 || json.Unmarshal([]byte(out), &public) != nil || len(public.DatabaseProfiles) != 2 {
+		t.Fatal(code, out)
+	}
+	var before core.Product
+	_ = s.Get("product", public.ID, &before)
+	path := "/products/" + public.ID
+	for _, chosen := range []string{"cenario", "erp-hml", ""} {
+		edited := core.PublicDatabaseProfiles(before.DatabaseProfiles)
+		for i := range edited {
+			edited[i].Default = edited[i].ID == chosen
+		}
+		if code, out = req(t, ts, "PUT", path, "admin", productWith(t, map[string]any{"credential": "", "database_profiles": edited}), nil); code != 200 {
+			t.Fatal(code, out)
+		}
+		var after core.Product
+		_ = s.Get("product", public.ID, &after)
+		if after.TestEnvironmentRevision != before.TestEnvironmentRevision {
+			t.Fatal("default mark rotated the environment revision")
+		}
+		for i, p := range after.DatabaseProfiles {
+			if p.Revision != before.DatabaseProfiles[i].Revision || p.Default != (p.ID == chosen) {
+				t.Fatal("default mark rotated a profile or was not saved", p)
+			}
+		}
+		if code, out = req(t, ts, "GET", "/products", "admin", "", nil); code != 200 || chosen != "" && !strings.Contains(out, `"default":true`) {
+			t.Fatal("default mark missing from the public catalog", out)
+		}
+	}
+	both := core.PublicDatabaseProfiles(before.DatabaseProfiles)
+	both[0].Default, both[1].Default = true, true
+	if code, out = req(t, ts, "PUT", path, "admin", productWith(t, map[string]any{"credential": "", "database_profiles": both}), nil); code != 400 || !strings.Contains(out, "no máximo uma base padrão") {
+		t.Fatal("two defaults accepted", code, out)
+	}
+}

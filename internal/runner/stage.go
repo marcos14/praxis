@@ -203,6 +203,14 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if r.RequirePrerequisites && core.IsStage(r.Run.Stage) && result.Report.Prerequisites == nil {
 		return result, errors.New("parecer sem conferência estruturada dos pré-requisitos")
 	}
+	if r.RequirePrerequisites && core.IsStage(r.Run.Stage) {
+		// A new execution says what it did with each database; only older reports go without.
+		for _, n := range result.Report.Prerequisites.Databases {
+			if n.Status == "" {
+				return result, errors.New("parecer sem o estado da conferência de uma base nos pré-requisitos")
+			}
+		}
+	}
 	if err = findingArtifacts(out, result.Report); err != nil {
 		return result, err
 	}

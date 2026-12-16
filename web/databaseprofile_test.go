@@ -23,7 +23,7 @@ const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const icon=()=>'';
 const field=(label,name,value,placeholder)=>'<label>'+esc(label)+'<input name="'+name+'" value="'+esc(value)+'" placeholder="'+esc(placeholder)+'"></label>';
 const area=(label,name,value)=>'<label>'+esc(label)+'<textarea name="'+name+'">'+esc(value)+'</textarea></label>';
-const $=(selector,row)=>({value:row.fields[selector.slice(6,-1)]});
+const $=(selector,row)=>({value:row.fields[selector.slice(6,-1)],checked:row.fields[selector.slice(6,-1)]===true});
 const $$=(selector,row)=>selector==='.database-profile-row'?row.profiles:row.variables;
 const profile={id:'erp',name:'ERP.FDB',aliases:['ERP_TESTE'],env:['DB_PASSWORD'],env_id:'never-render-vault-id',revision:'public-v1'};
 const html=databaseProfileRow(profile);
@@ -38,6 +38,15 @@ const changed=databaseProfilesData({profiles:[row]});
 assert.deepEqual(changed.database_profile_values,{erp:{DB_PASSWORD:'new-private-value'}});
 assert.ok(!JSON.stringify(changed.database_profiles).includes('new-private-value'));
 assert.deepEqual(databaseProfilesData({profiles:[]}),{database_profiles:[],database_profile_values:{}});
+assert.ok(html.includes('name="db_profile_default"')&&!html.includes('name="db_profile_default" checked')&&html.includes('Base padrão do produto')&&html.includes('não cita nenhuma base cadastrada'));
+assert.ok(databaseProfileRow({...profile,default:true}).includes('name="db_profile_default" checked'));
+row.fields.db_profile_default=true;
+assert.equal(databaseProfilesData({profiles:[row]}).database_profiles[0].default,true);
+const boxes=[{checked:true},{checked:false},{checked:true}];
+boxes[1].checked=true;exclusiveDatabaseDefault(boxes,boxes[1]);
+assert.deepEqual(boxes.map(b=>b.checked),[false,true,false]);
+boxes[1].checked=false;exclusiveDatabaseDefault(boxes,boxes[1]);
+assert.deepEqual(boxes.map(b=>b.checked),[false,false,false]);
 `
 	if out, err := exec.Command(node, "-e", js[start:end]+check).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)

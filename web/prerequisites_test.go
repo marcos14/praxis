@@ -42,6 +42,10 @@ assert.ok(modal.innerHTML.includes('id="prerequisite-upload"')&&!modal.innerHTML
 assert.ok(modal.innerHTML.includes('Envie um ZIP com os arquivos solicitados'));
 permissions=['demands.operate'];await prerequisitesDialog(d);
 assert.ok(!modal.innerHTML.includes('id="prerequisite-upload"')&&modal.innerHTML.includes('id="prerequisite-recheck"'));
+assert.ok(!modal.innerHTML.includes('id="prerequisite-dismiss"'));
+permissions=['demands.decide'];await prerequisitesDialog(d);
+assert.ok(modal.innerHTML.includes('id="prerequisite-dismiss"')&&modal.innerHTML.includes('value="xml"')&&modal.innerHTML.includes('não aprova a demanda'));
+permissions=['demands.operate'];await prerequisitesDialog(d);
 assert.ok(modal.innerHTML.includes('disabled>Conferir novamente'));
 assert.equal(prerequisiteRecheckReady(ctx,''),false);
 assert.equal(prerequisiteRecheckReady(ctx,'O XML está em exemplos/entrada.xml'),true);
@@ -54,6 +58,14 @@ assert.ok(!modal.innerHTML.includes('id="prerequisite-upload"')&&!modal.innerHTM
 assert.ok(modal.innerHTML.includes('Nova conferência solicitada'));
 ctx.prerequisites=d.prerequisites;ctx.status='cancelled';await prerequisitesDialog(d);
 assert.ok(!modal.innerHTML.includes('id="prerequisite-upload"')&&!modal.innerHTML.includes('id="prerequisite-recheck"'));
+html=prerequisiteContextHTML(d,{...ctx,dismissed:[{item:{kind:'file',reference:'diff integral'},by:'Ana',at:'hoje',text:'<b>entrega da plataforma</b>'}]});
+assert.ok(html.includes('Itens dispensados')&&html.includes('Dispensado por Ana')&&html.includes('&lt;b&gt;entrega')&&!html.includes('<b>entrega'));
+html=prerequisiteContextHTML(d,{...ctx,selection:{...d.database_selection,origin:'request'},profiles:[{...ctx.profiles[0],default:true}]});
+assert.ok(html.includes('selecionada automaticamente: citada no pedido')&&html.includes('base padrão do produto'));
+html=prerequisitesHTML({...d,database_selection:{...d.database_selection,origin:'default'}});
+assert.ok(html.includes('selecionada automaticamente: padrão do produto'));
+html=prerequisitesHTML(d);
+assert.ok(!html.includes('automaticamente')&&!prerequisiteContextHTML(d,ctx).includes('base padrão do produto'));
 html=prerequisitesHTML({...d,prerequisites:{...d.prerequisites,state:'resolved'}});
 assert.ok(html.includes('CONFERIDO')&&html.includes('não substitui os testes'));
 })().catch(err=>{console.error(err);process.exitCode=1});

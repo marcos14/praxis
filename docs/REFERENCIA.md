@@ -2275,6 +2275,12 @@ de uma base no catálogo, por si só, não prova conectividade, empresa, dados n
 critérios. Perfis incompletos ainda precisam das variáveis necessárias no cofre. A seleção
 para uma demanda e a conferência de pré-requisitos são tratadas no fluxo da demanda.
 
+Uma base do produto pode ser marcada como **base padrão** (`default` no cadastro; no máximo
+uma). Ela é usada quando o pedido não cita nenhuma base cadastrada. A marca é uma
+preferência, não faz parte do ambiente: marcar ou desmarcar não muda a revisão do perfil
+nem a do ambiente, não invalida provas, não reabre observações de saúde e não dispara
+reavaliação de cadastro.
+
 **Pré-requisitos da demanda.** A análise confere bases citadas no pedido e arquivos de
 entrada mencionados ou indispensáveis ao teste, como o XML específico de uma reprodução.
 As etapas posteriores também podem identificar uma falta. A declaração `prerequisites`
@@ -2288,14 +2294,48 @@ O que a plataforma entrega ou deixa de entregar também não é: o diff consolid
 com as alterações mantidas. Análise, desenvolvimento e testes não recebem esse arquivo
 (nem vazio) e o prompt avisa que a ausência dele e do commit de destino é esperada.
 
-Uma seleção inicial válida da base provoca nova execução da mesma etapa, no mesmo ciclo,
+Antes de a etapa começar, o controlador seleciona a base quando a escolha é evidente
+(decisão 77): a única base cadastrada citada pelo nome ou apelido no título, na descrição,
+nos critérios de aceite, na proposta aprovada ou nas orientações humanas (origem
+`request`); ou, se nenhuma é citada, a base padrão do produto (origem `default`). Duas
+bases citadas, nenhuma citada sem padrão, ou perfil incompleto no cofre não selecionam
+nada. Isso vale para análise, desenvolvimento e testes, e só quando a demanda ainda não
+tem base. O evento `database_selected` registra a base e a origem. A primeira execução já
+roda com o perfil, sem a execução extra da seleção. Essa seleção automática é provisória:
+se a etapa declarar outra base cadastrada, o controlador troca uma vez e executa a etapa
+de novo; a seleção feita por uma etapa ou por uma pessoa só muda com uma pessoa.
+
+Sem seleção automática, uma seleção inicial válida da base, declarada pela etapa, provoca
+nova execução da mesma etapa, no mesmo ciclo,
 agora com aquele perfil. Variáveis do perfil prevalecem sobre as comuns do produto; a
-captura é única para a etapa e seus gates. O agente deve acessar a base realmente indicada
-e registrar a comprovação: `available` falso depois da seleção também gera pendência.
-Configurar variáveis não altera configurações fixas no código do produto: o kit de testes
-precisa consumi-las. Cadastro e leitura de código não comprovam conexão nem reprodução.
-Esta entrega admite **uma base por demanda**. Duas bases diferentes realmente necessárias
-geram pendência explícita, sem escolha arbitrária ou substituição pela base padrão.
+captura é única para a etapa e seus gates. Configurar variáveis não altera configurações
+fixas no código do produto: o kit de testes precisa consumi-las. Cadastro e leitura de
+código não comprovam conexão nem reprodução. Esta entrega admite **uma base por demanda**.
+Duas bases diferentes realmente necessárias geram pendência explícita, sem escolha
+arbitrária.
+
+Cada base declarada pela etapa traz um estado e a própria conferência (decisão 77):
+
+| `status` | Significado | Efeito |
+| --- | --- | --- |
+| `verified` | A etapa executou uma consulta que identifica a base que respondeu. `check_command` e `check_result` registram o comando e o resultado no próprio item. | Aceita sem depender de `tests`. Sem comando ou resultado, só segura um parecer `passed`. |
+| `unavailable` | A etapa tentou e não acessou a base, ou a base que respondeu não é a pedida. `check_result` traz o erro. | Pendência com o motivo declarado. |
+| `not_needed` | Esta rodada não usa a base. | Não segura nem seleciona. Omitir a base já selecionada tem o mesmo efeito. |
+
+Só seguram a demanda: base indisponível, base fora do cadastro (em produto que tem
+catálogo), perfil incompleto no cofre, cadastro alterado durante a execução, base
+diferente da já selecionada, mais de uma base, e parecer `passed` sem a conferência
+registrada no item. Nos demais casos o veredito da etapa segue o caminho normal: um
+defeito apontado pelo testador volta ao desenvolvimento mesmo que a conferência da base
+esteja incompleta. Registrar a consulta apenas em `tests` ou `evidence` não comprova a
+base. Um item de base de uma pendência aberta só é resolvido por `verified` com comando e
+resultado; se a nova conferência não os registra, o item continua aberto com esse motivo.
+Parecer gravado antes do campo `status` é lido pelo booleano antigo `available`; uma
+execução nova sem `status` tem o parecer recusado.
+
+**Produto sem bases autorizadas** não para por base: a etapa usa o ambiente comum do
+produto, o controlador não seleciona nem confere perfil, e a demanda recebe uma única vez
+o evento `prerequisites_uncataloged`. Arquivos continuam sendo conferidos.
 
 Falta de base ou arquivo para em `prerequisites_pending`, com pergunta/aviso e o bloco
 **Pré-requisitos** no card. Não vira mudança de regra de negócio nem falha funcional.
@@ -2304,6 +2344,17 @@ quem pode administrar produtos cadastra a base; quem pode operar demandas pede
 **Conferir novamente**. Um esclarecimento novo também permite reconferir uma falta
 equivocada, como um arquivo já presente no material original. O esclarecimento não
 comprova disponibilidade nem elimina itens pendentes por si só.
+
+Cada item diz o que o segura, e o quadro resume isso por item ("base X: conferência não
+registrada pela etapa", "arquivo Y: a enviar"). Base indisponível ou sem conferência
+registrada não se resolve no cadastro: o diálogo pede uma nova conferência com orientação.
+Quem pode decidir demandas (`demands.decide`) pode **Dispensar** itens que ninguém
+consegue atender, com motivo obrigatório. O item sai da pendência, fica registrado com
+autor, data e motivo, e não volta a ser pedido naquela demanda, qualquer que seja a causa
+declarada depois. O motivo vira orientação para as etapas. Sem itens restantes, a demanda
+volta à fila na etapa que parou (homologação volta a testes). Dispensar não confere a
+base, não fornece o material e não aprova nada; perfil incompleto no cofre continua
+impedindo a execução. O coordenador e a conversa nunca dispensam.
 
 Suplementos são registros separados do anexo original: não o substituem, não mudam o
 pedido e não podem ser sobrescritos. Têm autoria, data, inventário e SHA-256, com revisão
@@ -3839,6 +3890,11 @@ público atual, suplementos e prontidão das entradas. `ready` não é aprovaç�
 `POST /demands/{id}/prerequisites/recheck` exige `demands.operate` e JSON
 `{"revision": 1, "text": "orientação opcional"}`. Estado ou revisão desatualizados
 retornam conflito; o serviço reconfere estado e revisão depois da recepção do ZIP.
+`POST /demands/{id}/prerequisites/dismiss` exige `demands.decide` e JSON
+`{"revision": 1, "item_ids": ["..."], "text": "motivo obrigatório"}`; item desconhecido
+ou texto vazio retornam 400. A consulta devolve os dispensados em `dismissed`, e cada item
+pendente traz `cause` (`uncataloged`, `vault`, `unavailable`, `unproven`, `selection`,
+`changed` ou `multiple`; vazio em itens gravados antes da decisão 77).
 
 Avisos do produto: `notify_webhook` (somente escrita; vazio mantém), `notify_webhook_remove`
 (true apaga; não junto com um webhook novo) e `notify_states` (lista de estados; `[]` ou
