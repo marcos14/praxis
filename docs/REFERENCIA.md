@@ -483,6 +483,10 @@ uma única janela de até 45 s, compartilhada entre devolução da VM e captura;
 orçamento, não troca o erro original e aparece como tempo de recuperação separado. Entregas
 normais mantêm os prazos configurados. A transferência VM tem ainda limites de 1 GiB por
 arquivo, 4 GiB agregados, 200.000 entradas e 32 MiB para a lista de alterações.
+Uma recusa nomeia a entrada e a regra que ela quebrou. O script da VM não devolve um pack
+do Git (`.git/objects/pack/pack-*`) que só mudou de data: o Git renova a data do pack ao
+regravar um objeto que ele já tem, como faz o comando de salvar o andamento, e o pack de um
+snapshot é o produto inteiro num arquivo.
 
 Os fluxos existentes de problema preexistente e critério não verificável continuam
 preservando a entrega canônica validada antes da decisão humana, sem aprovação automática.

@@ -415,6 +415,22 @@ func unpackWorkspace(ctx context.Context, archive, dir string) error {
 	return err
 }
 
+// refusedEntry says why an entry of a partial delivery is not accepted ("" when it is): the
+// refusal names the entry and the rule, or nobody can tell which file to look at. The name
+// comes from the VM, so it goes quoted and cut.
+func refusedEntry(f *zip.File, repeated bool) string {
+	name := fmt.Sprintf("%.200q", f.Name)
+	switch {
+	case !f.Mode().IsRegular():
+		return name + " não é um arquivo comum"
+	case f.UncompressedSize64 > uint64(maxDeliveryFile):
+		return fmt.Sprintf("%s tem %d bytes, acima do limite de 1 GB por arquivo", name, f.UncompressedSize64)
+	case repeated:
+		return name + " aparece mais de uma vez"
+	}
+	return ""
+}
+
 // applyDelta applies a partial delivery: the files in the zip that the list names as changed
 // are written, the ones it names as removed are deleted, and the rest of the workspace stays.
 // Everything is checked before the first change, so a bad delivery changes nothing.
@@ -430,8 +446,8 @@ func applyDelta(ctx context.Context, archive, list, dir string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !f.Mode().IsRegular() || f.UncompressedSize64 > uint64(maxDeliveryFile) || entries[f.Name] != nil {
-			return errors.New("arquivo inválido no workspace devolvido pela VM")
+		if why := refusedEntry(f, entries[f.Name] != nil); why != "" {
+			return fmt.Errorf("arquivo inválido no workspace devolvido pela VM (%s)", why)
 		}
 		total += int64(f.UncompressedSize64)
 		if total > maxDeliveryBytes || len(entries) >= maxDeliveryEntries {

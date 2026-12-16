@@ -2716,3 +2716,24 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Validação e limites em docs/VALIDACAO.md. Nenhuma demanda, cadastro ou produto de
     produção foi alterado; pendências já abertas continuam exigindo "Conferir novamente" ou
     a dispensa. Não validado: modelo real diante do novo contrato, Firebird e VM reais.
+78. 2026-12-16: entrega da VM Windows que não devolve o pack do Git por causa da data,
+    pedida pelo proprietário depois da análise de uma demanda parada em produção.
+    - Causa: o repositório de um snapshot tem um pack só, sem compressão (produto de 2 GB:
+      pack de cerca de 2 GB). O comando de salvar o andamento do desenvolvimento
+      (`git add -A -N .`) grava o blob vazio; quando o produto tem arquivo vazio, o blob já
+      está no pack e o Git só renova a data do pack. O script da VM compara tamanho e data,
+      tomava o pack por alterado e o devolvia inteiro, e a devolução recusa arquivo acima de
+      1 GiB (limite da decisão dos checkpoints, de 13/12). De 14 a 16/12, 19 etapas de
+      desenvolvimento do produto Windows terminaram com parecer e perderam a entrega; as 20
+      execuções do período que não salvaram andamento não tiveram recusa.
+    - `workspace.ps1` deixa fora da entrega o arquivo `.git/objects/pack/pack-*` que tem o
+      nome e o tamanho da lista do controlador: o nome de um pack vem do conteúdo. Pack novo
+      ou de outro tamanho continua entregue, e continua sujeito ao limite.
+    - A recusa de `applyDelta` passa a nomear a entrada e a regra (não é arquivo comum,
+      acima de 1 GB com o tamanho, repetida), com o nome citado e cortado em 200 caracteres.
+      O texto "arquivo inválido no workspace devolvido pela VM" continua no início.
+    - Fora desta decisão: a entrega completa em tar, usada quando o script falha, continua
+      inviável para um produto cujo pack passa de 1 GiB; e o ponto de recuperação desses
+      produtos segue "indisponível" por causa não investigada.
+    Validação em docs/VALIDACAO.md. Não validado em VM Windows real: a regra foi exercitada
+    com o script em PowerShell 7 num container Linux, não em Windows PowerShell 5.1.

@@ -2039,6 +2039,43 @@ cortar a referência em 60 caracteres (o texto completo continua no item), com o
 testes de core, os de quadro e pré-requisitos da API e os de pré-requisitos do engine; a
 suíte completa não foi repetida para essa mudança de uma função pura.
 
+## Entrega da VM sem o pack que só mudou de data — 16/12/2026
+
+Decisão 78. Origem: uma demanda do produto Windows terminou o desenvolvimento com parecer
+aprovado e parou em "arquivo inválido no workspace devolvido pela VM".
+
+Diagnóstico, só com leituras da API de produção e do código:
+
+- Desde 14/12, 19 etapas de desenvolvimento do produto Windows tiveram a entrega recusada.
+  Em 18 a atividade mostra `git add -A -N .`, e na outra a gravação de `parcial.patch`. As
+  20 execuções do período sem esse comando não tiveram recusa.
+- A VM levou 12 s para montar a entrega da análise e 1 min 17 s para a do desenvolvimento
+  da mesma demanda.
+- Num repositório montado como o snapshot (um arquivo vazio, `repack -a -d` sem
+  compressão), `git status` não muda a data do pack e `git add -A -N .` muda. Git 2.39.5.
+- O produto tem 85 arquivos vazios em 32.797.
+- O tamanho do pack em produção não foi medido; os cerca de 2 GB vêm do snapshot sem
+  compressão e da cópia de trabalho de 2,1 GB.
+
+Testes novos em `internal/runner/workspace_test.go`:
+
+- `TestPartialDeliveryNamesTheRefusedEntry`: a recusa cita a entrada e a regra nos três
+  casos (acima de 1 GB, repetida, não é arquivo comum), não altera o workspace e corta um
+  nome de 5.000 caracteres.
+- `TestDeliveryScriptLeavesOutAPackThatOnlyChangedItsTime`: a regra do pack está dentro da
+  comparação com a lista do controlador, e o script continua ASCII.
+
+O script real, com os caminhos trocados, rodou em PowerShell 7 num container Linux sobre um
+workspace de teste: zero erro de sintaxe; o pack e o índice do pack com o mesmo tamanho e
+data nova ficaram fora; o pack de outro tamanho, o pack novo, o `.git/index`, o arquivo
+alterado e a remoção foram entregues.
+
+`go build ./...`, `go vet ./...` e os pacotes `internal/runner` e `internal/gitops`
+passam. A suíte do motor não foi repetida: a mudança não sai do pacote `runner`.
+
+Não validado: Windows PowerShell 5.1 e VM real. A primeira etapa de desenvolvimento do
+produto Windows depois da implantação é a prova.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

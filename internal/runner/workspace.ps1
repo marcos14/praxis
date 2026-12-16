@@ -95,6 +95,11 @@ try {
             [void]$known.Remove($rel)
             $p = $before.Split($tab)
             if ([long]$p[0] -eq $file.Length -and [Math]::Abs($seconds - [long]$p[1]) -lt 2) { continue }
+            # A pack of git is named after its content, and git renews its time, not its bytes,
+            # when an object it already holds is written again (git add -N writes the empty
+            # blob). With the name and the size it had it is the same file: delivering it
+            # would send the whole repository back (seen in a real VM: a pack of 2 GB).
+            if ([long]$p[0] -eq $file.Length -and $rel.StartsWith('.git/objects/pack/pack-', [StringComparison]::Ordinal)) { continue }
         }
         $changed.Add($rel)
         $list.Add('C' + $tab + $file.Length + $tab + $seconds + $tab + $rel)

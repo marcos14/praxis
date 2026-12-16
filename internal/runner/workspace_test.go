@@ -381,3 +381,82 @@ func TestPartialDeliveryDistrustsTheVM(t *testing.T) {
 		t.Fatal("cut zip changed the workspace")
 	}
 }
+
+// A refused entry is named with the rule it broke: in production the refusal said only
+// "arquivo inválido" and the cause (a git pack of 2 GB whose time git add had renewed) took
+// 19 lost stages to find.
+func TestPartialDeliveryNamesTheRefusedEntry(t *testing.T) {
+	ws := filepath.Join(t.TempDir(), "ws")
+	put(t, ws, "fica.txt", "fica")
+	apply := func(headers ...zip.FileHeader) error {
+		control := t.TempDir()
+		f, err := os.Create(filepath.Join(control, workspaceDelta))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := zip.NewWriter(f)
+		for i := range headers {
+			// Raw: the header says the size, no content of that size is written.
+			if _, err = w.CreateRaw(&headers[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err = w.Close(); err == nil {
+			err = f.Close()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(control, workspaceChange), []byte("D\tfica.txt\n"), 0666)
+		return returnWorkspace(control, ws)
+	}
+	pack := ".git/objects/pack/pack-0123456789abcdef0123456789abcdef01234567.pack"
+	folder := zip.FileHeader{Name: "pasta"}
+	folder.SetMode(os.ModeDir | 0755)
+	for _, c := range []struct {
+		headers []zip.FileHeader
+		want    []string
+	}{
+		{[]zip.FileHeader{{Name: "ok.txt"}, {Name: pack, UncompressedSize64: 2 << 30}}, []string{pack, "2147483648 bytes", "limite de 1 GB"}},
+		{[]zip.FileHeader{{Name: "a/b.txt"}, {Name: "a/b.txt"}}, []string{`"a/b.txt"`, "mais de uma vez"}},
+		{[]zip.FileHeader{folder}, []string{`"pasta"`, "não é um arquivo comum"}},
+	} {
+		err := apply(c.headers...)
+		if err == nil {
+			t.Fatalf("delivery accepted: %v", c.want)
+		}
+		for _, want := range append(c.want, "arquivo inválido no workspace devolvido pela VM") {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("refusal %q does not say %q", err, want)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(ws, "fica.txt")); err != nil {
+			t.Fatal("refused delivery changed the workspace")
+		}
+	}
+	// A name of the VM is cut: the refusal goes to the history of the demand.
+	if err := apply(zip.FileHeader{Name: strings.Repeat("n", 5000), UncompressedSize64: 2 << 30}); err == nil || len(err.Error()) > 500 {
+		t.Fatalf("long name not cut: %d", len(fmt.Sprint(err)))
+	}
+}
+
+// The delivery script of the VM leaves out a git pack that only changed its time: git renews
+// the time of a pack when an object it holds is written again, as the save command of the
+// development stage does (git add -A -N writes the empty blob). The pack of a snapshot is one
+// file with the whole product, so delivering it broke the limit of 1 GB per file.
+func TestDeliveryScriptLeavesOutAPackThatOnlyChangedItsTime(t *testing.T) {
+	rule := `if ([long]$p[0] -eq $file.Length -and $rel.StartsWith('.git/objects/pack/pack-', [StringComparison]::Ordinal)) { continue }`
+	at := strings.Index(workspacePS1, rule)
+	if at < 0 {
+		t.Fatal("workspace.ps1 delivers a pack whose time changed")
+	}
+	// Inside the comparison with the list of the controller, before the file is taken as changed.
+	if known, changed := strings.Index(workspacePS1, "$known.TryGetValue($rel, [ref]$before)"), strings.Index(workspacePS1, "$changed.Add($rel)"); known < 0 || known > at || changed < at {
+		t.Fatal("the rule of the pack is outside the comparison with the list")
+	}
+	for i, r := range workspacePS1 {
+		if r > 127 {
+			t.Fatalf("workspace.ps1 must be ASCII (Windows PowerShell reads it as ANSI): %q at %d", r, i)
+		}
+	}
+}
