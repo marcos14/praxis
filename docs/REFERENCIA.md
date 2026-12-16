@@ -487,6 +487,9 @@ Uma recusa nomeia a entrada e a regra que ela quebrou. O script da VM não devol
 do Git (`.git/objects/pack/pack-*`) que só mudou de data: o Git renova a data do pack ao
 regravar um objeto que ele já tem, como faz o comando de salvar o andamento, e o pack de um
 snapshot é o produto inteiro num arquivo.
+Os limites de tamanho contam só o que é novo ou mudou: um arquivo que o controlador já tem
+com o mesmo tamanho e a mesma data (para um pack do Git, o mesmo nome e tamanho) não é
+gravado de novo nem contado, tanto na entrega parcial quanto na entrega completa em tar.
 
 Os fluxos existentes de problema preexistente e critério não verificável continuam
 preservando a entrega canônica validada antes da decisão humana, sem aprovação automática.

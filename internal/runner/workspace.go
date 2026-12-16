@@ -44,9 +44,14 @@ const (
 	workspaceMark      = "workspace.ready"   // written by the VM once the workspace is in place
 	workspaceDone      = "workspace.done"    // written by the VM when the job itself ended
 	fileWeight         = 64 << 10            // cost of creating one file, as if it were bytes
-	maxDeliveryBytes   = int64(4 << 30)
-	maxDeliveryFile    = int64(1 << 30)
 	maxDeliveryEntries = 200000
+)
+
+// What a VM can make the controller store in one delivery. Variables only so a test can
+// reach them without writing gigabytes.
+var (
+	maxDeliveryBytes = int64(4 << 30)
+	maxDeliveryFile  = int64(1 << 30)
 )
 
 //go:embed workspace.ps1
@@ -268,20 +273,63 @@ func (d *delivery) folder(rel string) bool {
 	return ok
 }
 
-// file writes one delivered file, unless the workspace already has it with this size and time.
+// gitPack reports whether name is a pack of the repository, or one of its indexes. Its name
+// comes from its content, and git renews its time without changing a byte when an object it
+// holds is written again: with the same name and size it is the same file.
+func gitPack(name string) bool {
+	return strings.HasPrefix(name, ".git/objects/pack/pack-")
+}
+
+// same reports whether info is the delivered file: a regular file of this size and time, or
+// of this size alone when it is a git pack.
+func same(info os.FileInfo, name string, size int64, when time.Time) bool {
+	return info.Mode().IsRegular() && info.Size() == size && (gitPack(name) || info.ModTime().Sub(when).Abs() < 2*time.Second)
+}
+
+// held reports whether the workspace already has this file, below real folders. Such a file
+// is not written again and does not count in the limits of a delivery: the limits bound what
+// a VM can make the controller store, and this the controller already stores (the pack of a
+// snapshot is the whole product in one file, over the limit of one file by itself). It only
+// reads: a delivery is checked before anything changes.
+func (d *delivery) held(name string, size int64, when time.Time) bool {
+	parts := strings.Split(name, "/")
+	full := d.dir
+	for i, part := range parts {
+		full = filepath.Join(full, part)
+		info, err := os.Lstat(full)
+		if err != nil {
+			return false
+		}
+		if i == len(parts)-1 {
+			return same(info, name, size, when)
+		}
+		// A link in the way is not a folder of the workspace.
+		if !info.IsDir() {
+			return false
+		}
+	}
+	return false
+}
+
+// file writes one delivered file, unless the workspace already has it (same).
 func (d *delivery) file(name string, size int64, when time.Time, content io.Reader) error {
-	if size < 0 || size > maxDeliveryFile {
-		return errors.New("arquivo devolvido pela VM excede limite de 1 GB")
+	if size < 0 {
+		return errors.New("arquivo devolvido pela VM com tamanho inválido")
 	}
 	if !d.folder(strings.TrimSuffix(path.Dir(name), ".")) {
 		return fmt.Errorf("pasta do workspace não pôde ser criada para %s", name)
 	}
 	d.keep[name] = true
 	full := filepath.Join(d.dir, filepath.FromSlash(name))
-	if info, err := os.Lstat(full); err == nil {
-		if info.Mode().IsRegular() && info.Size() == size && info.ModTime().Sub(when).Abs() < 2*time.Second {
-			return nil
-		}
+	info, err := os.Lstat(full)
+	if err == nil && same(info, name, size, when) {
+		return nil
+	}
+	// After the comparison: a file the workspace has is not written, whatever its size.
+	if size > maxDeliveryFile {
+		return fmt.Errorf("arquivo devolvido pela VM excede limite de 1 GB: %.200q tem %d bytes", name, size)
+	}
+	if err == nil {
 		// A folder or a link in the place of the file goes away first.
 		if err = os.RemoveAll(full); err != nil {
 			return err
@@ -369,8 +417,7 @@ func unpackWorkspace(ctx context.Context, archive, dir string) error {
 			return err
 		}
 		entries++
-		total += h.Size
-		if h.Size < 0 || h.Size > maxDeliveryFile || total > maxDeliveryBytes || entries > maxDeliveryEntries {
+		if h.Size < 0 || entries > maxDeliveryEntries {
 			return errors.New("workspace devolvido pela VM excede limite")
 		}
 		name, err := d.name(h.Name)
@@ -379,6 +426,17 @@ func unpackWorkspace(ctx context.Context, archive, dir string) error {
 		}
 		if name == "" {
 			continue
+		}
+		// The whole workspace comes back in this archive: what the controller already has is
+		// neither written nor counted, or a large product would never fit (held).
+		if h.Typeflag != tar.TypeReg || !d.held(name, h.Size, h.ModTime) {
+			total += h.Size
+			if h.Size > maxDeliveryFile {
+				return fmt.Errorf("arquivo devolvido pela VM excede limite de 1 GB: %.200q tem %d bytes", name, h.Size)
+			}
+			if total > maxDeliveryBytes {
+				return errors.New("workspace devolvido pela VM excede limite")
+			}
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
@@ -418,12 +476,12 @@ func unpackWorkspace(ctx context.Context, archive, dir string) error {
 // refusedEntry says why an entry of a partial delivery is not accepted ("" when it is): the
 // refusal names the entry and the rule, or nobody can tell which file to look at. The name
 // comes from the VM, so it goes quoted and cut.
-func refusedEntry(f *zip.File, repeated bool) string {
+func refusedEntry(f *zip.File, repeated, held bool) string {
 	name := fmt.Sprintf("%.200q", f.Name)
 	switch {
 	case !f.Mode().IsRegular():
 		return name + " não é um arquivo comum"
-	case f.UncompressedSize64 > uint64(maxDeliveryFile):
+	case f.UncompressedSize64 > uint64(maxDeliveryFile) && !held:
 		return fmt.Sprintf("%s tem %d bytes, acima do limite de 1 GB por arquivo", name, f.UncompressedSize64)
 	case repeated:
 		return name + " aparece mais de uma vez"
@@ -441,15 +499,25 @@ func applyDelta(ctx context.Context, archive, list, dir string) error {
 	}
 	defer z.Close()
 	entries := map[string]*zip.File{}
+	d := newDelivery(dir)
 	var total int64
 	for _, f := range z.File {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if why := refusedEntry(f, entries[f.Name] != nil); why != "" {
+		// The time of an entry is in the list, read below: here only a git pack the workspace
+		// has with this size is taken as held (the script of the VM leaves it out; one that
+		// comes anyway is the same file, not a reason to lose the stage).
+		held := false
+		if name, e := d.name(f.Name); e == nil && gitPack(name) {
+			held = d.held(name, int64(f.UncompressedSize64), time.Time{})
+		}
+		if why := refusedEntry(f, entries[f.Name] != nil, held); why != "" {
 			return fmt.Errorf("arquivo inválido no workspace devolvido pela VM (%s)", why)
 		}
-		total += int64(f.UncompressedSize64)
+		if !held {
+			total += int64(f.UncompressedSize64)
+		}
 		if total > maxDeliveryBytes || len(entries) >= maxDeliveryEntries {
 			return errors.New("workspace devolvido pela VM excede limite")
 		}
@@ -465,7 +533,6 @@ func applyDelta(ctx context.Context, archive, list, dir string) error {
 		when time.Time
 		file *zip.File
 	}
-	d := newDelivery(dir)
 	var changes []change
 	var removed []string
 	for _, line := range strings.Split(strings.TrimPrefix(string(raw), "\xef\xbb\xbf"), "\n") {

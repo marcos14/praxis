@@ -440,6 +440,115 @@ func TestPartialDeliveryNamesTheRefusedEntry(t *testing.T) {
 	}
 }
 
+// What the controller already holds is neither written again nor counted in the limits of a
+// delivery: the whole workspace comes back in the tar of the fallback, and the pack of a
+// snapshot alone is over the limit of one file. A git pack is the same file with its name
+// and size, whatever its time; any other file also needs the time it had.
+func TestDeliveryDoesNotCountWhatTheControllerHolds(t *testing.T) {
+	file, all := maxDeliveryFile, maxDeliveryBytes
+	maxDeliveryFile, maxDeliveryBytes = 100, 400
+	t.Cleanup(func() { maxDeliveryFile, maxDeliveryBytes = file, all })
+	sent := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	renewed := sent.Add(6 * time.Hour)
+	pack := ".git/objects/pack/pack-0123456789abcdef0123456789abcdef01234567.pack"
+	ours, theirs := strings.Repeat("P", 300), strings.Repeat("X", 300)
+	workspace := func() string {
+		ws := filepath.Join(t.TempDir(), "ws")
+		put(t, ws, pack, ours)
+		put(t, ws, "dist/grande.bin", ours)
+		put(t, ws, "muda.pas", "antes")
+		for _, name := range []string{pack, "dist/grande.bin", "muda.pas"} {
+			os.Chtimes(filepath.Join(ws, filepath.FromSlash(name)), sent, sent)
+		}
+		return ws
+	}
+	read := func(ws, name string) string {
+		b, _ := os.ReadFile(filepath.Join(ws, filepath.FromSlash(name)))
+		return string(b)
+	}
+	unpack := func(ws string, entries ...entry) error {
+		out := filepath.Join(t.TempDir(), workspaceOut)
+		archive(t, out, append([]entry{{"./", "", tar.TypeDir, sent}}, entries...))
+		return unpackWorkspace(context.Background(), out, ws)
+	}
+
+	// The tar of everything: 600 bytes the controller holds (over both limits) and one change.
+	ws := workspace()
+	if err := unpack(ws,
+		entry{"./" + pack, theirs, tar.TypeReg, renewed},
+		entry{"./dist/grande.bin", theirs, tar.TypeReg, sent},
+		entry{"./muda.pas", "depois", tar.TypeReg, renewed},
+	); err != nil {
+		t.Fatal("delivery of what the controller holds refused:", err)
+	}
+	if read(ws, pack) != ours || read(ws, "dist/grande.bin") != ours || read(ws, "muda.pas") != "depois" {
+		t.Fatal("held files rewritten or the change lost")
+	}
+	if info, err := os.Stat(filepath.Join(ws, filepath.FromSlash(pack))); err != nil || !info.ModTime().Equal(sent) {
+		t.Fatal("the pack the controller holds was touched")
+	}
+	// Not held, so the limit of one file applies and the refusal names the file.
+	for name, entries := range map[string][]entry{
+		"dist/grande.bin": {{"./dist/grande.bin", theirs, tar.TypeReg, renewed}},                                    // same size, another time
+		pack:              {{"./" + pack, theirs + "X", tar.TypeReg, sent}},                                         // a pack of another size
+		"novo.bin":        {{"./" + pack, theirs, tar.TypeReg, renewed}, {"./novo.bin", theirs, tar.TypeReg, sent}}, // new
+	} {
+		ws := workspace()
+		err := unpack(ws, entries...)
+		if err == nil || !strings.Contains(err.Error(), "excede limite de 1 GB") || !strings.Contains(err.Error(), name) {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+		if read(ws, pack) != ours {
+			t.Fatalf("%s: the pack changed", name)
+		}
+	}
+	// The total still bounds what is new: five files of 90 bytes are 450.
+	var many []entry
+	for i := 0; i < 5; i++ {
+		many = append(many, entry{fmt.Sprintf("./n%d.bin", i), strings.Repeat("n", 90), tar.TypeReg, sent})
+	}
+	if err := unpack(workspace(), many...); err == nil || !strings.Contains(err.Error(), "excede limite") {
+		t.Fatal("total of new files not bounded:", err)
+	}
+	// A pack reached through a link is not a file of the workspace.
+	ws, outside := workspace(), t.TempDir()
+	put(t, outside, filepath.Base(pack), ours)
+	os.RemoveAll(filepath.Join(ws, ".git/objects/pack"))
+	if os.Symlink(outside, filepath.Join(ws, ".git/objects/pack")) == nil {
+		if err := unpack(ws, entry{"./" + pack, theirs, tar.TypeReg, sent}); err == nil {
+			t.Fatal("a pack behind a link taken as held")
+		}
+		if read(outside, filepath.Base(pack)) != ours {
+			t.Fatal("file outside the workspace changed")
+		}
+	}
+
+	// The partial delivery: a pack the VM sent anyway is the same file, not a lost stage.
+	apply := func(ws string, files map[string]string, list string) error {
+		control := t.TempDir()
+		delta(t, control, files, list)
+		return returnWorkspace(control, ws)
+	}
+	ws = workspace()
+	if err := apply(ws, map[string]string{pack: theirs, "muda.pas": "depois"},
+		fmt.Sprintf("C\t300\t%d\t%s\nC\t6\t%d\tmuda.pas\n", renewed.Unix(), pack, renewed.Unix())); err != nil {
+		t.Fatal("partial delivery with a held pack refused:", err)
+	}
+	if read(ws, pack) != ours || read(ws, "muda.pas") != "depois" {
+		t.Fatal("held pack rewritten or the change lost")
+	}
+	for name, size := range map[string]int{"dist/grande.bin": 300, pack: 301} {
+		ws := workspace()
+		err := apply(ws, map[string]string{name: strings.Repeat("X", size)}, fmt.Sprintf("C\t%d\t%d\t%s\n", size, renewed.Unix(), name))
+		if err == nil || !strings.Contains(err.Error(), "limite de 1 GB") || !strings.Contains(err.Error(), name) {
+			t.Fatalf("partial %s: err = %v", name, err)
+		}
+		if read(ws, name) != ours {
+			t.Fatalf("partial %s: refused delivery changed the workspace", name)
+		}
+	}
+}
+
 // The delivery script of the VM leaves out a git pack that only changed its time: git renews
 // the time of a pack when an object it holds is written again, as the save command of the
 // development stage does (git add -A -N writes the empty blob). The pack of a snapshot is one

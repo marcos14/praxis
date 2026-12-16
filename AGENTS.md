@@ -2737,3 +2737,23 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       produtos segue "indisponível" por causa não investigada.
     Validação em docs/VALIDACAO.md. Não validado em VM Windows real: a regra foi exercitada
     com o script em PowerShell 7 num container Linux, não em Windows PowerShell 5.1.
+79. 2026-12-16: a devolução da VM não conta nos limites o que o controlador já tem,
+    aprovada pelo proprietário no lugar de aumentar o limite de 1 GiB por arquivo. Fecha o
+    primeiro item deixado fora da decisão 78.
+    - Os limites da decisão 61 existem para a VM não fazer o controlador guardar dados sem
+      medida. Um arquivo que o workspace do controlador já tem não é gravado de novo e não
+      entra na conta de 1 GiB por arquivo nem na de 4 GiB (`delivery.held`); o limite de
+      200.000 entradas continua contando tudo.
+    - "Já tem" é arquivo comum, sob pastas reais, com o mesmo tamanho e a mesma data
+      (tolerância de 2 s, a regra que já decidia não regravar). Para um pack do Git
+      (`.git/objects/pack/pack-*`) bastam nome e tamanho. Tamanho igual sozinho não vale
+      para os demais: uma edição pode manter o tamanho.
+    - Entrega completa em tar (`unpackWorkspace`): era recusada para qualquer produto cujo
+      pack passa de 1 GiB ou cuja cópia de trabalho com o pack passa de 4 GiB. Agora só
+      conta o que mudou ou é novo.
+    - Entrega parcial em zip (`applyDelta`): um pack acima do limite que o workspace já tem
+      com aquele tamanho é aceito e ignorado, caso o script da VM o mande mesmo assim.
+    - A recusa por arquivo grande passa a citar o nome e o tamanho também no tar.
+    - `maxDeliveryFile` e `maxDeliveryBytes` viraram variáveis só para o teste alcançá-las
+      sem gravar gigabytes; os valores não mudaram.
+    Validação em docs/VALIDACAO.md. Não validado em VM Windows real.

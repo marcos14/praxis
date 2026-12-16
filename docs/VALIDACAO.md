@@ -2076,6 +2076,24 @@ passam. A suíte do motor não foi repetida: a mudança não sai do pacote `runn
 Não validado: Windows PowerShell 5.1 e VM real. A primeira etapa de desenvolvimento do
 produto Windows depois da implantação é a prova.
 
+### Limites que não contam o que o controlador já tem (decisão 79)
+
+`TestDeliveryDoesNotCountWhatTheControllerHolds`, com os limites reduzidos a 100 bytes por
+arquivo e 400 no total:
+
+- tar com o pack de data renovada e um arquivo igual, 600 bytes ao todo, mais uma
+  alteração: aceito, os dois arquivos ficam como estavam e a alteração é gravada;
+- arquivo de mesmo tamanho e outra data, pack de outro tamanho e arquivo novo acima do
+  limite: recusados, com o nome na mensagem;
+- cinco arquivos novos de 90 bytes: recusados pelo total;
+- pack alcançado por um link: não é tido como do workspace, e o arquivo de fora não muda;
+- zip com o pack acima do limite e uma alteração: aceito, o pack fica como estava;
+- zip com arquivo comum ou pack de outro tamanho acima do limite: recusado, sem alterar o
+  workspace.
+
+Os testes que já existiam de entrega, checkpoint, VM mantida e gates continuam passando.
+Não validado: tar real do Windows numa VM, que só aparece se o script de entrega falhar.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
