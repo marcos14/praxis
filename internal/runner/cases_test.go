@@ -86,8 +86,75 @@ func TestCaseResultsRejectInvalidContract(t *testing.T) {
 	}
 }
 
+// Values of up to 4 characters are not masked (as in security.Redact): a company code of the
+// test environment is part of file and case names, and of the numbers in a message.
+func TestCaseResultsLeaveShortTestEnvironmentValuesAlone(t *testing.T) {
+	for _, secret := range []string{"1", "3", "true", "1234"} {
+		t.Run(secret, func(t *testing.T) {
+			raw := caseFixture()
+			for i := range raw.Cases {
+				raw.Cases[i].File = "tests/navegacao/MFA001.robot"
+				raw.Cases[i].Suite = []string{"MFA001 & RNF020", "true 1234"}
+			}
+			raw.Cases[0].Name = "F3 rejeita veículo da O.S. inexistente 1234 true"
+			config, _ := json.Marshal([]string{"tests\\navegacao\\MFA001.robot", "true", "1234"})
+			raw.Configuration = string(config)
+			raw.Cases[1].Attempts[0].Message = "expected 12, received 13 (true, 1234)"
+			cr, _, root := normalizeFixture(t, raw, []string{secret, "usuario-de-teste"}, false, nil)
+			if cr.CaseResults.ReportState != "valid" || !cr.CaseResults.Comparable || len(cr.CaseResults.Cases) != 3 {
+				t.Fatalf("%+v", cr.CaseResults)
+			}
+			if got := cr.CaseResults.Cases[1].Message; got != "expected 12, received 13 (true, 1234)" {
+				t.Fatal(got)
+			}
+			b, _ := os.ReadFile(filepath.Join(root, "gates", "01-ui", CaseManifest))
+			if strings.Contains(string(b), "[REDACTED]") {
+				t.Fatal("short value masked in the saved report")
+			}
+		})
+	}
+	if got := MaskCaseText("MFA001 abcd abcde 12345", []string{"1", "abcd", "abcde", "12345", ""}); got != "MFA001 abcd [REDACTED] [REDACTED]" {
+		t.Fatal(got)
+	}
+}
+
+// An identity the mask would rewrite is refused, and the refusal says which rule and which
+// case, without repeating text of the report.
+func TestCaseResultsRefusalNamesTheRule(t *testing.T) {
+	secret := "segredo-longo-de-teste"
+	for name, tc := range map[string]struct {
+		change func(*GuestCaseReport)
+		rule   string
+	}{
+		"file":     {func(r *GuestCaseReport) { r.Cases[1].File = "testes/" + secret + ".spec.js" }, "caso 2: o arquivo do caso contém um valor que a plataforma mascara"},
+		"name":     {func(r *GuestCaseReport) { r.Cases[2].Name = "entra com " + secret }, "caso 3: o nome do caso contém um valor que a plataforma mascara"},
+		"suite":    {func(r *GuestCaseReport) { r.Cases[0].Suite = []string{secret} }, "caso 1: o nome da suíte contém um valor que a plataforma mascara"},
+		"count":    {func(r *GuestCaseReport) { r.Expected++ }, "o relatório anuncia 4 casos e traz 3"},
+		"source":   {func(r *GuestCaseReport) { r.Cases[0].SourceDigest = strings.Repeat("b", 64) }, "caso 1: o arquivo do caso na máquina da verificação não é o do commit verificado"},
+		"evidence": {func(r *GuestCaseReport) { r.Cases[1].Attempts[0].Evidence = []string{"missing.png"} }, "caso 2: tentativa 1: cita uma evidência que não foi coletada"},
+		"status":   {func(r *GuestCaseReport) { r.Cases[1].Status = "passed" }, "caso 2: a situação do caso não é a da última tentativa"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := caseFixture()
+			tc.change(&raw)
+			cr, err, _ := normalizeFixture(t, raw, []string{secret}, false, nil)
+			var refused *CaseReportError
+			var infrastructure *InfrastructureError
+			if !errors.As(err, &refused) || !errors.As(err, &infrastructure) || cr.Passed || cr.CaseResults.ReportState != "invalid" {
+				t.Fatalf("%+v %v", cr.CaseResults, err)
+			}
+			if !strings.HasPrefix(refused.Rule, tc.rule) || cr.CaseResults.Reason != "relatório por caso recusado: "+refused.Rule {
+				t.Fatalf("rule %q, reason %q", refused.Rule, cr.CaseResults.Reason)
+			}
+			if strings.Contains(err.Error()+cr.CaseResults.Reason, secret) {
+				t.Fatal("the refusal repeats text of the report")
+			}
+		})
+	}
+}
+
 func TestCaseResultsMaskSemanticallyBeforeSignatures(t *testing.T) {
-	for _, secret := range []string{"1", "true", `p\"ass-word`, "1234", "abcd-secret"} {
+	for _, secret := range []string{`p\"ass-word`, "12345", "abcd-secret"} {
 		t.Run(secret, func(t *testing.T) {
 			raw := caseFixture()
 			config, _ := json.Marshal(map[string]any{"credential": secret, "number": 1, "flag": true})

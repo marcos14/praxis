@@ -196,6 +196,13 @@ func checkFailure(r core.CheckResult, err error, runID string) *core.CheckFailur
 		reason, message = "timeout", "Execução interrompida pelo limite de tempo; duração completa desconhecida"
 	} else if operationalError(err) == "infrastructure" {
 		reason, message = "infrastructure", "Ambiente de execução indisponível"
+		// The command ran to the end and the controller refused what the tool reported: it
+		// stays operational (no rework, no waiver), but it is not an unavailable environment.
+		// The rule is controller text (runner.CaseReportError), safe outside the output.
+		var refused *runner.CaseReportError
+		if errors.As(err, &refused) {
+			message = "O controlador recusou o relatório por caso da ferramenta (" + refused.Rule + "); o comando da verificação terminou e o resultado dele está na saída"
+		}
 	}
 	// Raw diagnostics belong only in the separately redacted output. They may contain
 	// arbitrary guest text and values of the test environment, not just credential patterns.

@@ -114,6 +114,25 @@ func TestInfrastructureGateCannotBeWaivedOrSpendFunctionalCycle(t *testing.T) {
 	}
 }
 
+// A report by case that the controller refused is operational, but it is not an unavailable
+// environment: the feedback names the rule, also when the error is joined to another.
+func TestRefusedCaseReportNamesTheRuleInsteadOfTheEnvironment(t *testing.T) {
+	refused := &runner.InfrastructureError{Err: &runner.CaseReportError{Rule: "caso 3: o nome do caso contém um valor que a plataforma mascara"}}
+	for name, err := range map[string]error{"alone": refused, "joined": caseCheckError(nil, refused, nil, nil), "with exit status": caseCheckError(errors.New("exit status 1"), refused, nil, nil)} {
+		f := checkFailure(core.CheckResult{Name: "Navegação"}, err, "run")
+		if f.Reason != "infrastructure" || operationalError(err) != "infrastructure" {
+			t.Fatal(name, "a refused report must stay operational", f)
+		}
+		if strings.Contains(f.Message, "indisponível") || !strings.Contains(f.Message, "recusou o relatório por caso") || !strings.Contains(f.Message, "caso 3: o nome do caso") {
+			t.Fatal(name, f.Message)
+		}
+	}
+	// Any other infrastructure failure keeps its message.
+	if f := checkFailure(core.CheckResult{Name: "build"}, &runner.InfrastructureError{Err: errors.New("Docker indisponível")}, "run"); f.Message != "Ambiente de execução indisponível" {
+		t.Fatal(f.Message)
+	}
+}
+
 func TestTickHonorsOperationalCapWithoutRestartingDevelopment(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
 	e.Runner = &accountRunner{fakeRunner: f, fail: []string{"read ECONNRESET"}}

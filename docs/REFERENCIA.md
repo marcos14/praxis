@@ -581,6 +581,21 @@ resultado do comando. Relatório presente e inválido, contraditório ou incompl
 aprova um gate. Um caso reprovado impede aprovação mesmo com código de saída zero; JSON
 de aprovação também não supera erro do comando oficial.
 
+Quando o controlador recusa o relatório, o resultado diz qual regra recusou, por exemplo
+"relatório por caso recusado: caso 3: o nome do caso contém um valor que a plataforma
+mascara". A frase é do controlador e traz, no máximo, a posição do caso e da tentativa no
+relatório; nunca repete texto dele. Ela aparece nos resultados por caso da verificação, na
+mensagem da falha e no evento da parada. A recusa é operacional: não devolve a demanda ao
+desenvolvimento, não pode ser dispensada e conta no limite de interrupções. O painel a
+mostra como "resultado não aceito pelo controlador", e não como ambiente indisponível: o
+comando da verificação terminou, e o resultado dele continua na saída. O `casos.json`
+recusado é apagado das evidências.
+
+O texto dos casos é mascarado com as credenciais e com os valores do ambiente de teste de
+mais de 4 caracteres, a mesma regra do restante das evidências. Um arquivo, suíte, projeto,
+nome, variante ou caminho de evidência que contenha um desses valores é recusado, em vez de
+mascarado, porque dois casos poderiam ficar com a mesma identidade.
+
 Assinaturas derivam do tipo e mensagem mascarada da falha, preservando valores de
 asserções. A configuração, seleção, inventário e versão da ferramenta acompanham a
 observação. Revisão da fonte do teste é conferida contra o blob do commit canônico,

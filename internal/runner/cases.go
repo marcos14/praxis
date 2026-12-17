@@ -132,6 +132,26 @@ func uniqueJSON(d *json.Decoder, depth int) error {
 	return err
 }
 
+// CaseReportError says which rule of the contract refused the report by case of a tool. The
+// command of the product ran to the end: the controller is the one that did not accept what
+// the tool wrote, which is neither a functional defect nor an unavailable environment.
+type CaseReportError struct{ Rule string }
+
+func (e *CaseReportError) Error() string { return "relatório por caso recusado: " + e.Rule }
+
+// identityRule says why a text cannot identify a case (file, suite, project, name, variant,
+// evidence path), or "" when it can. An identity that the mask would rewrite is refused
+// instead of masked: two cases could end with the same identity.
+func identityRule(s string, mask func(string) string) string {
+	switch {
+	case !caseText(s, 1024) || strings.ContainsAny(s, "\r\n"):
+		return "está fora do formato aceito (mais de 1.024 bytes, quebra de linha ou texto inválido)"
+	case mask(s) != s:
+		return "contém um valor que a plataforma mascara (credencial ou valor do ambiente de teste com mais de 4 caracteres)"
+	}
+	return ""
+}
+
 // NormalizeCases runs after evidence collection. It reads only safe files that
 // were collected, masks fields before signatures, and writes the masked manifest
 // back so authenticated downloads cannot disclose its original strings.
@@ -169,60 +189,82 @@ func NormalizeCases(cr *core.CheckResult, product, output string, secrets []stri
 			}
 		}
 	}()
-	bad := func() error {
+	// The rule is a phrase of the controller and, at most, the position of a case: text of
+	// the report never goes into it, because it may carry a value of the test environment.
+	bad := func(rule string) error {
+		refused := &CaseReportError{Rule: rule}
 		cr.Passed = false
-		cr.CaseResults = &core.CaseResults{Version: core.CaseContract, State: "indeterminate", ReportState: "invalid", Reason: "relatório por caso inválido ou evidência ausente"}
-		return &InfrastructureError{Err: errors.New("relatório por caso inválido ou evidência ausente")}
+		cr.CaseResults = &core.CaseResults{Version: core.CaseContract, State: "indeterminate", ReportState: "invalid", Reason: refused.Error()}
+		return &InfrastructureError{Err: refused}
 	}
 	// Multiple invocations need their own administered checks. Merging them would
 	// silently alias test identities or lose selection and completion information.
 	if len(manifests) != 1 {
-		return bad()
+		return bad(fmt.Sprintf("a verificação entregou %d relatórios por caso; o contrato aceita um por verificação", len(manifests)))
 	}
 	manifest := manifests[0]
 	if !casePath(manifest) {
-		return bad()
+		return bad("o caminho do relatório está fora do formato aceito")
 	}
 	file, err := security.SafeFile(output, manifest)
 	if err != nil {
-		return bad()
+		return bad("o relatório não é um arquivo comum dentro das evidências coletadas")
 	}
 	info, err := os.Stat(file)
-	if err != nil || info.Size() > maxCaseManifest {
-		return bad()
+	if err != nil {
+		return bad("o relatório coletado não pôde ser lido")
+	}
+	if info.Size() > maxCaseManifest {
+		return bad("o relatório passa do tamanho máximo")
 	}
 	b, err := os.ReadFile(file)
-	if err != nil || !utf8.Valid(b) {
-		return bad()
+	if err != nil {
+		return bad("o relatório coletado não pôde ser lido")
+	}
+	if !utf8.Valid(b) {
+		return bad("o relatório não é texto UTF-8 válido")
 	}
 	// Mask before parsing as a second protection for malformed/unknown fields.
 	// Preserve JSON escaping by decoding valid reports below; invalid files are
 	// removed because a text substitution can miss escaped representations.
 	u := json.NewDecoder(bytes.NewReader(b))
 	if uniqueJSON(u, 0) != nil {
-		return bad()
+		return bad("o relatório não é JSON válido, repete uma chave ou tem chave fora do formato")
 	}
 	if _, err = u.Token(); err != io.EOF {
-		return bad()
+		return bad("o relatório tem conteúdo depois do JSON")
 	}
 	var raw GuestCaseReport
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
-	if d.Decode(&raw) != nil || raw.Version != core.CaseContract || (raw.Adapter != "playwright" && raw.Adapter != "robot") ||
-		!(caseToolVersion.MatchString(raw.ToolVersion) || raw.ToolVersion == "" && !raw.Complete && raw.Expected == 0) || !caseText(raw.ToolVersion, 64) || !caseText(raw.Configuration, 64<<10) || raw.Configuration == "" ||
-		!caseText(raw.Reason, 2000) || len(raw.Selection) > 200 || raw.Expected < 0 || raw.Expected > 10000 ||
-		len(raw.Cases) > 10000 || raw.Expected != len(raw.Cases) {
-		return bad()
+	switch {
+	case d.Decode(&raw) != nil:
+		return bad("o relatório tem campo desconhecido ou de tipo errado")
+	case raw.Version != core.CaseContract:
+		return bad("a versão do contrato não é " + core.CaseContract)
+	case raw.Adapter != "playwright" && raw.Adapter != "robot":
+		return bad("o adaptador não é playwright nem robot")
+	case !(caseToolVersion.MatchString(raw.ToolVersion) || raw.ToolVersion == "" && !raw.Complete && raw.Expected == 0) || !caseText(raw.ToolVersion, 64):
+		return bad("a versão da ferramenta está fora do formato aceito")
+	case !caseText(raw.Configuration, 64<<10) || raw.Configuration == "":
+		return bad("a configuração da execução está vazia ou fora do formato aceito")
+	case !caseText(raw.Reason, 2000):
+		return bad("o motivo do relatório está fora do formato aceito")
+	case len(raw.Selection) > 200:
+		return bad("a seleção tem mais de 200 itens")
+	case raw.Expected < 0 || raw.Expected > 10000 || len(raw.Cases) > 10000:
+		return bad("o número de casos passa do limite")
+	case raw.Expected != len(raw.Cases):
+		return bad(fmt.Sprintf("o relatório anuncia %d casos e traz %d", raw.Expected, len(raw.Cases)))
 	}
 	mask := func(s string) string { return MaskCaseText(s, secrets) }
 	if security.Redact(raw.ToolVersion, secrets...) != raw.ToolVersion {
-		return bad()
+		return bad("a versão da ferramenta contém um valor que a plataforma mascara")
 	}
-	identity := func(s string) bool { return caseText(s, 1024) && mask(s) == s && !strings.ContainsAny(s, "\r\n") }
 	// These identifiers are controller-owned, and version numbers are protocol
 	// metadata, not free test text. A short test flag must not corrupt them.
 	if !caseText(product, 1024) || product == "" || !caseText(cr.Name, 1024) {
-		return bad()
+		return bad("o produto ou o nome da verificação está fora do formato aceito")
 	}
 	result.Adapter, result.ToolVersion = raw.Adapter, raw.ToolVersion
 	result.State, result.ReportState, result.Reason, result.Comparable = "complete", "valid", "", true
@@ -233,7 +275,7 @@ func NormalizeCases(cr *core.CheckResult, product, output string, secrets []stri
 	// masking so escaped quotes/backslashes cannot hide a credential.
 	var cfg any
 	if json.Unmarshal([]byte(raw.Configuration), &cfg) != nil {
-		return bad()
+		return bad("a configuração da execução não é JSON válido")
 	}
 	var maskConfig func(any) any
 	maskConfig = func(v any) any {
@@ -268,7 +310,7 @@ func NormalizeCases(cr *core.CheckResult, product, output string, secrets []stri
 	raw.Reason = mask(raw.Reason)
 	for i, s := range raw.Selection {
 		if !caseText(s, 2048) {
-			return bad()
+			return bad(fmt.Sprintf("o item %d da seleção está fora do formato aceito", i+1))
 		}
 		raw.Selection[i] = mask(s)
 		if raw.Selection[i] != s {
@@ -292,21 +334,27 @@ func NormalizeCases(cr *core.CheckResult, product, output string, secrets []stri
 	}
 	evidence := func(paths []string) ([]string, error) {
 		if len(paths) > 50 {
-			return nil, errors.New("limite")
+			return nil, errors.New("cita mais de 50 evidências")
 		}
 		var refs []string
 		seen := map[string]bool{}
 		for _, p := range paths {
-			if !casePath(p) || !identity(p) || seen[p] {
-				return nil, errors.New("caminho")
+			if !casePath(p) {
+				return nil, errors.New("cita uma evidência com caminho fora do formato aceito")
+			}
+			if rule := identityRule(p, mask); rule != "" {
+				return nil, errors.New("cita uma evidência cujo caminho " + rule)
+			}
+			if seen[p] {
+				return nil, errors.New("cita a mesma evidência duas vezes")
 			}
 			seen[p] = true
 			rel := path.Join(path.Dir(manifest), p)
 			if !listed[rel] {
-				return nil, errors.New("não coletado")
+				return nil, errors.New("cita uma evidência que não foi coletada")
 			}
 			if _, err := security.SafeFile(output, rel); err != nil {
-				return nil, err
+				return nil, errors.New("cita uma evidência que não é um arquivo comum dentro das evidências coletadas")
 			}
 			refs = append(refs, rel)
 		}
@@ -316,15 +364,36 @@ func NormalizeCases(cr *core.CheckResult, product, output string, secrets []stri
 	var inventory []string
 	for i := range raw.Cases {
 		c := &raw.Cases[i]
-		if !casePath(c.File) || !identity(c.File) || c.Name == "" || !identity(c.Name) || !identity(c.Project) || !identity(c.Variant) || len(c.Suite) > 30 || !hexDigest(c.SourceDigest) || len(c.Attempts) > 100 || !caseText(c.Reason, 2000) {
-			return bad()
+		// The position is of the report as the tool wrote it, starting at 1.
+		refuse := func(rule string) error { return bad(fmt.Sprintf("caso %d: %s", i+1, rule)) }
+		if !casePath(c.File) {
+			return refuse("o arquivo do caso tem caminho fora do formato aceito")
 		}
-		if security.Redact(c.SourceDigest, secrets...) != c.SourceDigest {
-			return bad()
+		for _, field := range []struct{ name, value string }{{"o arquivo", c.File}, {"o nome", c.Name}, {"o projeto", c.Project}, {"a variante", c.Variant}} {
+			if rule := identityRule(field.value, mask); rule != "" {
+				return refuse(field.name + " do caso " + rule)
+			}
+		}
+		switch {
+		case c.Name == "":
+			return refuse("o caso não tem nome")
+		case len(c.Suite) > 30:
+			return refuse("a suíte tem mais de 30 níveis")
+		case !hexDigest(c.SourceDigest):
+			return refuse("a impressão do arquivo do caso não é um SHA-256 em hexadecimal")
+		case len(c.Attempts) > 100:
+			return refuse("o caso tem mais de 100 tentativas")
+		case !caseText(c.Reason, 2000):
+			return refuse("o motivo do caso está fora do formato aceito")
+		case security.Redact(c.SourceDigest, secrets...) != c.SourceDigest:
+			return refuse("a impressão do arquivo do caso contém um valor que a plataforma mascara")
 		}
 		for _, part := range c.Suite {
-			if part == "" || !identity(part) {
-				return bad()
+			if part == "" {
+				return refuse("a suíte tem um nível sem nome")
+			}
+			if rule := identityRule(part, mask); rule != "" {
+				return refuse("o nome da suíte " + rule)
 			}
 		}
 		id := core.StableCaseID(product, cr.Name, raw.Adapter, c.File, c.Project, c.Suite, c.Name, c.Variant)
@@ -333,48 +402,52 @@ func NormalizeCases(cr *core.CheckResult, product, output string, secrets []stri
 		} else if digest := sourceDigest(c.File); digest == "" {
 			result.Comparable = false
 		} else if digest != c.SourceDigest {
-			return bad()
+			return refuse("o arquivo do caso na máquina da verificação não é o do commit verificado (impressão diferente)")
 		}
 		if seen[id] {
-			return bad()
+			return refuse("repete a identidade de um caso anterior (mesmo arquivo, suíte, projeto, nome e variante)")
 		}
 		seen[id] = true
 		inventory = append(inventory, id+":"+c.SourceDigest)
 		c.Reason = mask(c.Reason)
 		n := core.CaseResult{CaseID: id, File: c.File, Suite: c.Suite, Project: c.Project, Variant: c.Variant, Name: c.Name, SourceDigest: c.SourceDigest, Status: c.Status, Reason: c.Reason, DurationComplete: true, ExpectedFailure: c.ExpectedFailure}
 		if n.Evidence, err = evidence(c.Evidence); err != nil {
-			return bad()
+			return refuse(err.Error())
 		}
 		n.Evidence = append(n.Evidence, manifest)
 		for j := range c.Attempts {
 			a := &c.Attempts[j]
-			if a.DurationMS < 0 || a.DurationMS > 7*24*60*60*1000 || !caseText(a.Message, 16000) || !caseText(a.Reason, 2000) {
-				return bad()
+			try := func(rule string) error { return refuse(fmt.Sprintf("tentativa %d: %s", j+1, rule)) }
+			if a.DurationMS < 0 || a.DurationMS > 7*24*60*60*1000 {
+				return try("duração negativa ou acima de 7 dias")
+			}
+			if !caseText(a.Message, 16000) || !caseText(a.Reason, 2000) {
+				return try("mensagem ou motivo fora do formato aceito")
 			}
 			if a.Status != "passed" && a.Status != "failed" && a.Status != "not_run" {
-				return bad()
+				return try("situação desconhecida")
 			}
 			if a.Status == "failed" {
 				if a.FailureType != "assertion" && a.FailureType != "test_error" && a.FailureType != "timeout" && a.FailureType != "infrastructure" {
-					return bad()
+					return try("falha com tipo desconhecido")
 				}
 				if a.Message == "" {
-					return bad()
+					return try("falha sem mensagem")
 				}
 			} else if a.FailureType != "" {
-				return bad()
+				return try("tipo de falha numa tentativa que não falhou")
 			}
 			old := a.Message
 			a.Message, a.Reason = mask(a.Message), mask(a.Reason)
 			if len(a.Message) > 16000 || len(a.Reason) > 2000 {
-				return bad()
+				return try("mensagem ou motivo acima do limite depois de mascarados")
 			}
 			if old != a.Message {
 				result.Comparable = false
 			}
 			attempt := core.CaseAttempt{Status: a.Status, Reason: a.Reason, FailureType: a.FailureType, Message: a.Message, DurationMS: a.DurationMS, DurationComplete: a.DurationComplete}
 			if attempt.Evidence, err = evidence(a.Evidence); err != nil {
-				return bad()
+				return try(err.Error())
 			}
 			attempt.Evidence = append(attempt.Evidence, manifest)
 			if a.Status == "failed" {
@@ -388,31 +461,31 @@ func NormalizeCases(cr *core.CheckResult, product, output string, secrets []stri
 			}
 		}
 		if c.Status != "passed" && c.Status != "failed" && c.Status != "not_run" {
-			return bad()
+			return refuse("situação desconhecida")
 		}
 		if len(n.Attempts) == 0 {
 			if c.Status != "not_run" || c.ExpectedFailure {
-				return bad()
+				return refuse("caso executado ou de falha esperada sem nenhuma tentativa")
 			}
 			n.DurationComplete = false
 		} else {
 			last := n.Attempts[len(n.Attempts)-1]
 			if last.Status != c.Status {
-				return bad()
+				return refuse("a situação do caso não é a da última tentativa")
 			}
 			n.FailureType, n.Signature, n.Message = last.FailureType, last.Signature, last.Message
 			if c.ExpectedFailure && (c.Status != "failed" || last.FailureType != "assertion" && last.FailureType != "test_error") {
-				return bad()
+				return refuse("falha esperada que não terminou em falha do próprio teste")
 			}
 		}
 		if n.Flaky || n.ExpectedFailure || !n.DurationComplete {
 			result.Comparable = false
 		}
 		if raw.Complete && c.Status == "not_run" && c.Reason != "skipped" {
-			return bad()
+			return refuse("relatório completo com caso não executado que não foi pulado")
 		}
 		if raw.Complete && len(n.Attempts) > 0 && !n.DurationComplete && c.Status != "not_run" && n.FailureType != "timeout" {
-			return bad()
+			return refuse("relatório completo com duração interrompida fora de um limite de tempo")
 		}
 		result.Cases = append(result.Cases, n)
 		switch n.Status {
@@ -436,12 +509,12 @@ func NormalizeCases(cr *core.CheckResult, product, output string, secrets []stri
 	result.Inventory = core.CaseDigest(inventory)
 	masked, err := json.Marshal(raw)
 	if err != nil || len(masked) > maxCaseManifest || os.WriteFile(file, masked, 0600) != nil {
-		return bad()
+		return bad("o relatório mascarado não pôde ser gravado ou passa do tamanho máximo")
 	}
 	removeInvalid = false
 	full, err := json.Marshal(result)
 	if err != nil || os.WriteFile(filepath.Join(output, filepath.FromSlash(normalized)), full, 0600) != nil {
-		return bad()
+		return bad("o resultado normalizado não pôde ser gravado")
 	}
 	cr.Artifacts = append(cr.Artifacts, normalized)
 	if result.State != "complete" {

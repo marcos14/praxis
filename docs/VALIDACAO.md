@@ -2108,6 +2108,35 @@ Não validado: o PowerShell da VM real e um modelo real seguindo o comando novo.
 `parcial.patch` de produção não foi lido; a codificação vem do comportamento documentado
 do Windows PowerShell 5.1 e do formato das mensagens de erro vistas na atividade.
 
+## Relatório por caso e valor curto do ambiente de teste — 17/12/2026
+
+Decisão 81.
+
+- Reprodução antes da correção: um `casos.json` real do robô (3 casos, Robot Framework
+  7.5.1), passado por `NormalizeCases` numa cópia da árvore, era aceito sem valores de
+  ambiente e com valores longos, e recusado ao acrescentar um valor de 1 caractere.
+- `TestCaseResultsLeaveShortTestEnvironmentValuesAlone`: com um valor de 1 a 4 caracteres
+  no ambiente, um relatório com arquivo `tests/navegacao/MFA001.robot`, suíte, nome,
+  configuração e mensagem que contêm esse valor é aceito, continua comparável e não ganha
+  `[REDACTED]`; `MaskCaseText` mascara só os valores de mais de 4 caracteres.
+- `TestCaseResultsRefusalNamesTheRule`: arquivo, nome e suíte com valor longo, contagem,
+  impressão do arquivo, evidência não coletada e situação contraditória são recusados com a
+  regra e a posição do caso, pelo tipo `CaseReportError` dentro de `InfrastructureError`, sem
+  repetir o texto do relatório.
+- `TestCaseResultsMaskSemanticallyBeforeSignatures` continua valendo para valores longos.
+- `TestRefusedCaseReportNamesTheRuleInsteadOfTheEnvironment` (motor): a falha continua
+  operacional e a mensagem traz a regra, sozinha ou junto do erro do comando; outra falha de
+  infraestrutura mantém "Ambiente de execução indisponível".
+- Suíte: `go build ./...`, `go vet ./...` e `go test -timeout 40m ./...` em container
+  `golang:1.26-bookworm`, todos os pacotes aprovados (motor em 799 s, executor em 128 s, API
+  em 265 s). `go test ./web/` com Node na imagem `praxis-runner:local`, aprovado.
+
+Não validado: o robô numa VM Windows real entregando o relatório ao controlador, a leitura
+da mensagem nova pelo coordenador com modelo real, e o rótulo do painel num navegador (a
+mudança é uma condição a mais na linha da verificação; `node --check web/app.js` passa). A
+impressão do arquivo da suíte calculada na VM contra o blob do commit não foi exercitada
+com o produto real: se ela divergir, a recusa agora diz isso.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

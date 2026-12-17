@@ -2771,3 +2771,33 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Fora desta decisão: em 2 execuções o workspace voltou e o rascunho não foi validado
       mesmo assim; a causa não foi identificada, porque exige ler os dados de produção.
     Validação em docs/VALIDACAO.md. Não validado em VM Windows real nem com modelo real.
+81. 2026-12-17: relatório por caso recusado por valor curto do ambiente de teste, aprovado
+    pelo proprietário depois da análise do card 2106, parado três vezes em testes com o robô
+    aprovando 14 de 14 casos.
+    - Causa: `runner.MaskCaseText` mascarava valores do ambiente de teste de qualquer tamanho,
+      e `NormalizeCases` recusa a identidade de caso que muda ao ser mascarada. O produto
+      Windows tem um valor de 1 caractere, que faz parte do nome de qualquer suíte
+      (`MFA001.robot`): todo relatório era recusado. Desde a decisão 64, as 6 rodadas de
+      navegação do produto falharam assim, e o card 1608 foi encerrado sem conclusão com 4 de
+      4 casos aprovados.
+    - `MaskCaseText` deixa de mascarar valores de até 4 caracteres, como `security.Redact` e
+      `RedactFiles`, e como a referência já dizia do ambiente de teste. Revê a decisão 64 neste
+      ponto: um valor curto passa a aparecer em mensagens, configuração e seleção dos casos, e
+      não tira mais a comparabilidade. Identidade que contém um valor longo continua recusada.
+    - A recusa diz a regra (`runner.CaseReportError`): uma frase do controlador e, no máximo,
+      a posição do caso e da tentativa, nunca texto do relatório. Vai para
+      `case_results.reason`, para a mensagem da falha e para o evento da parada.
+    - A recusa continua operacional (motivo `infrastructure`: sem retrabalho funcional, sem
+      dispensa, dentro do limite de interrupções), mas a mensagem deixa de ser "Ambiente de
+      execução indisponível", e o painel mostra "resultado não aceito pelo controlador". O
+      coordenador leu a mensagem antiga como perda do ambiente e retomou o card duas vezes.
+    - Decidido pelo agente: manter o motivo interno `infrastructure` em vez de criar outro,
+      porque orçamento, incidentes e prova tratam esse valor; o `casos.json` recusado continua
+      apagado, porque pode trazer valor não mascarado; `GateReuseContract` não muda, porque não
+      há reuso de rodada em produto com ambiente de teste.
+    - Fora desta decisão: o diagnóstico de erro de etapa (`runner/stage.go`) e as notas de
+      andamento (`runner/progress.go`) ainda mascaram valores curtos, o que só deforma o texto
+      ("MFA00[REDACTED]"); o resultado por caso incompleto continua com a mensagem de ambiente
+      indisponível; demanda parada por esta causa no limite de interrupções precisa de
+      orientação humana para ganhar outra tentativa.
+    Validação em docs/VALIDACAO.md. Não validado em VM Windows real nem em produção.

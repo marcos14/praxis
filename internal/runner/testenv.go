@@ -65,13 +65,16 @@ func TestEnvFrom(ctx context.Context) TestEnv {
 
 const maxRedactedFile = 32 << 20
 
-// Case observations cannot derive identities/signatures from short secrets either.
+// MaskCaseText masks the text of a case observation before identities and signatures are
+// derived from it. Values of up to 4 characters are left alone, as in security.Redact and
+// RedactFiles: a company code or a flag of the test environment is part of ordinary names
+// and numbers ("1" is in MFA001.robot), and masking it refused every report of the product.
 func MaskCaseText(text string, secrets []string) string {
 	values := append([]string(nil), secrets...)
 	sort.SliceStable(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
 	pairs := []string{}
 	for _, value := range values {
-		if value != "" {
+		if len(value) > 4 {
 			pairs = append(pairs, value, "[REDACTED]")
 		}
 	}
