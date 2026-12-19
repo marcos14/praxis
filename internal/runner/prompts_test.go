@@ -459,6 +459,21 @@ func TestFindingPromptRequiresExactEvidenceAndIndependentConfirmation(t *testing
 	}
 }
 
+// The controller refuses a report that repeats a known finding with another criterion
+// (core.ConsolidateFindings). The agent has to be told so, where it reads the findings and
+// where it learns how to register them (decision 82).
+func TestFindingPromptSaysTheCriterionOfAKnownFindingIsCopied(t *testing.T) {
+	d := core.Demand{FindingsLedger: []core.Finding{{ID: "D-01", Title: "total", Criterion: "o total 'soma' os itens", Kind: "observation", State: "open", Discovery: "observation"}}}
+	for _, stage := range []core.Stage{core.Development, core.Testing, core.Review} {
+		p := Prompt(d, stage, nil)
+		for _, want := range []string{"ACHADOS CONHECIDOS (preserve o identificador e o critério de cada um", "copie o campo criterion exatamente como está em ACHADOS CONHECIDOS", "recusar o parecer inteiro", "critério diferente é outro achado, com outro identificador"} {
+			if !strings.Contains(p, want) {
+				t.Fatalf("%s missing %q", stage, want)
+			}
+		}
+	}
+}
+
 // The testing of a demand of kind test (decision 54) is the whole demand: the tester maps what
 // the person changed on the branch, says what is covered, writes what is missing and runs
 // everything that applies. It knows there is no developer, and what the earlier round found.

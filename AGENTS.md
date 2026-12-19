@@ -2801,3 +2801,18 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       indisponível; demanda parada por esta causa no limite de interrupções precisa de
       orientação humana para ganhar outra tentativa.
     Validação em docs/VALIDACAO.md. Não validado em VM Windows real nem em produção.
+82. 2026-12-19: o prompt avisa que o critério de um achado conhecido não muda, pedido pelo
+    proprietário depois de o card 2106 perder duas rodadas de testes seguidas (85 e 130 min)
+    com "o critério do achado ... não pode ser trocado".
+    - Causa: `core.ConsolidateFindings` recusa o parecer que repete um achado conhecido com
+      outro `criterion`, comparando o texto inteiro, e o prompt só mandava preservar os
+      identificadores. O agente redigia o critério de novo (na segunda rodada, sem as aspas e
+      sem duas palavras) e o parecer inteiro era recusado.
+    - `runner.findingDetailsNote` e o título de ACHADOS CONHECIDOS (internal/runner/prompts.go)
+      passam a dizer a regra: copiar o `criterion` como está, entendimento novo vai em
+      `justification`, critério diferente é outro achado, com outro identificador.
+    - O validador não muda: a comparação continua exata e o controlador não reescreve o
+      critério pelo agente.
+    - Fora desta decisão: a mensagem da recusa continua sem dizer a regra, e o coordenador a
+      leu como decisão de escopo e perguntou a uma pessoa.
+    Validação em docs/VALIDACAO.md. Não validado com agente real.

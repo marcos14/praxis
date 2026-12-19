@@ -2137,6 +2137,20 @@ mudança é uma condição a mais na linha da verificação; `node --check web/a
 impressão do arquivo da suíte calculada na VM contra o blob do commit não foi exercitada
 com o produto real: se ela divergir, a recusa agora diz isso.
 
+## Critério de achado conhecido no prompt — 19/12/2026
+
+Decisão 82. O prompt das etapas de desenvolvimento, testes e homologação diz que o
+`criterion` de um achado conhecido é copiado como está.
+
+- `TestFindingPromptSaysTheCriterionOfAKnownFindingIsCopied` (executor): com um achado no
+  registro da demanda, o prompt das três etapas traz o título novo de ACHADOS CONHECIDOS e a
+  regra em ACHADOS ESTRUTURADOS.
+- `TestFindingPromptRequiresExactEvidenceAndIndependentConfirmation` continua valendo.
+- `gofmt`, `go build ./...`, `go vet` e `go test` de `internal/runner` e `internal/core`
+  (seleção de prompt, achados e esquema) em container `golang:1.26-bookworm`, aprovados.
+
+Não validado: um agente real seguindo a regra. O validador não mudou.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
