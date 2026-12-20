@@ -498,7 +498,10 @@ demanda:
   mesmo problema (o mesmo texto, ou metade das palavras em comum num lugar com palavras em
   comum), ele é citado e ganha a origem. Dentro da mesma demanda, a etapa que declara de novo um
   problema já separado (citando `problem_id`, como P1, ou com o problema parecido, em qualquer
-  lugar) só o confirma: nem problema nem card novos. No máximo 5 cards por demanda e
+  lugar) só o confirma: nem problema nem card novos. As etapas recebem os cards abertos do
+  produto em `input/acompanhamento.json` e citam em `open_card` a ref do que trata do mesmo
+  problema: card aberto do mesmo produto é citado sem olhar semelhança; outra ref é ignorada, sem
+  recusa (evento `follow_up_ref_ignored`). No máximo 5 cards por demanda e
   30 abertos por produto; acima disso, só o PR lista o problema.
 - **Critério com ressalva:** o critério que o problema impede de provar, nos testes ou na
   homologação que aprovam, fica com ressalva no ciclo: o livro de evidências não o exige, a

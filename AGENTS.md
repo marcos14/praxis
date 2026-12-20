@@ -3867,6 +3867,27 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       deixariam menos de 1.200 caracteres para o resto, as decisões vão sem a descrição de cada
       problema; o corte continua sendo do fim do texto (execuções, livro, fontes), nunca dessas
       duas seções. Registros gravados antes carregam e aparecem como estão (sem migração).
+    - Nota de 20/12/2026, segunda correção, depois da repetição do cenário real (dentro da demanda
+      certo; entre demandas, o card aberto para o mesmo defeito não foi citado e nasceu outro: os
+      dois textos, de execuções diferentes, não têm palavras bastantes em comum, e quem sabe dizer
+      que é o mesmo defeito é a etapa que o vê): (1) desenvolvimento, testes e homologação
+      recebem `input/acompanhamento.json` com os cards de acompanhamento abertos do produto (`ref`,
+      `problem`, `where`, `origin`, `origin_title`, `opened_at`), os mais novos primeiro, até 30,
+      sem os que a própria demanda abriu (estão na seção dela, pelo `P<n>`) e sem os de verificação
+      oficial; o card guarda agora `follow_up.problem` e `follow_up.where`, e um card de antes os
+      dá a partir da descrição. Sem cards abertos, nem arquivo, nem frase, nem campo no schema.
+      (2) No item de `preexisting`, o campo opcional `open_card` com a ref do card aberto do mesmo
+      problema (não é o `problem_id`, que é da própria demanda); a seção PROBLEMA ANTERIOR À
+      DEMANDA pede, numa frase, ler o arquivo antes de declarar e citar a ref. (3) O controlador
+      confere a ref: card de acompanhamento aberto do mesmo produto, que não seja de verificação
+      oficial, é citado sem olhar semelhança (`separate_cited`, `card_cited` no problema, "a etapa
+      citou o card" no PR/MR); de outro produto, encerrado, cancelado ou inexistente vale como
+      vazia, sem recusa, com o evento `follow_up_ref_ignored`, e segue a semelhança. A reprodução
+      sem a demanda (`base_evidence`) continua exigida igual. Dentro da demanda, `open_card` igual
+      ao card de um problema dela é confirmação desse problema. (4) A regra de semelhança fica como
+      estava. (5) A seção diz que o teste que só falha pelo problema declarado fica fora de `tests`,
+      com a saída num arquivo citado em `base_evidence` ou `evidence`, e a recusa da aprovação que
+      lista um teste que falhou diz o mesmo quando o parecer tem `preexisting`.
     - Não faz: rodada na base para as verificações que falharam (4a2), árbitro do achado
       contestado e teto de custo (4b), juntar as perguntas na análise (fases seguintes), escrever
       o card de acompanhamento no provedor.

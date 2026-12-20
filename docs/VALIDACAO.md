@@ -2810,6 +2810,31 @@ continua aberto no produto de teste e a próxima demanda tem de citá-lo); se Cl
 preenchem `problem_id`; quantos duplicados ainda escapam quando o problema é reescrito com menos de
 metade das palavras em comum.
 
+Nota de 20/12/2026, segunda correção, depois da repetição do cenário real (dentro da demanda,
+certo; entre demandas, o card aberto para o mesmo defeito não foi citado e nasceu outro, com os
+dois textos reais escritos por execuções diferentes). Executor falso no motor e containers reais
+com a imagem `praxis-runner:test` reconstruída (o `test/fake-cli.mjs` lê `/input/acompanhamento.json`
+e cita o card em `open_card`), nenhum agente real.
+
+| Verificação | Resultado |
+|---|---|
+| Os dois textos reais (`TestSeparateOtherDemandCitesTheOpenCardByItsRef`): a regra de semelhança não os junta | Confirmado (é o caso que a ref resolve) |
+| Motor, segunda demanda com os textos reais e a ref citada: cita o card aberto, `card_cited`, nenhum card novo, origem a mais, `separate_cited`, "a etapa citou o card" no PR/MR; o arquivo traz ref, problema e lugar como o card os guardou, a origem e quando abriu; o prompt tem a frase | Aprovado |
+| Motor, a mesma sem a ref: card próprio, como antes | Aprovado |
+| Motor, ref de card cancelado, de outro produto e inexistente: vale como vazia, sem recusa, card próprio e evento `follow_up_ref_ignored` | Aprovado |
+| Motor: a primeira demanda, sem cards abertos, não recebe arquivo nem frase; a demanda que abriu o card não o recebe entre os abertos | Aprovado |
+| Card de antes (`TestOpenFollowUpOfACardFromBefore`): problema e lugar tirados da descrição; sem descrição, do título | Aprovado |
+| Prompt (`TestPromptWithTheOpenFollowUpCards`): sem cards, nem `acompanhamento.json` nem `open_card` no prompt e no schema; com cards, o prompt é o de sem cards mais a frase (+220 bytes) e o schema ganha `open_card` (+179) | Aprovado |
+| Frase do teste que só falha pelo problema declarado (fora de `tests`, saída num arquivo citado em `base_evidence` ou `evidence`) na seção PROBLEMA ANTERIOR À DEMANDA: +161 bytes no prompt das três etapas com a regra ligada, com ou sem cards; a recusa da aprovação com teste que falhou diz o mesmo quando o parecer tem `preexisting` | Aprovado |
+| Container real (`TestDockerSeparatePreexisting`, os dois pares de harness): a segunda demanda lê `/input/acompanhamento.json`, escreve o problema com outras palavras e cita o card pela ref; um card só, duas origens | Aprovado (57 s) |
+| Todos os `TestDocker` do motor e do executor | Aprovados (motor 682 s, executor 30 s) |
+| Suíte completa (`v3suite.sh fase4a1c`) | Aprovado: rc=0 e nenhum `FAIL` no log; `gofmt -l` com só os dois arquivos de antes; motor 1.098 s, API 275 s, executor 214 s |
+
+Não validado: agentes reais (se Claude Code e Codex leem o arquivo e citam a ref certa, e se citam
+um card de outro problema; o controlador confere só que a ref é de card aberto do produto, não que
+o problema é o mesmo); produto com mais de 30 cards abertos (o mais antigo fica fora do arquivo e só
+a semelhança o encontra).
+
 ## Publicação da parte 4a1 e lote com agentes reais — 20/12/2026
 
 Decisão 95 na instalação em uso, com o produto de teste (serviço pequeno em container). Por ordem
