@@ -119,6 +119,14 @@ continuam disponíveis por serem convenções do projeto. A orientação da past
 `.praxis` segue o commit candidato em análise e desenvolvimento e o commit de
 destino em testes e homologação (veja "Configuração do produto no repositório").
 
+Conversa por papel (decisão 89): a análise e o desenvolvimento são uma conversa do papel
+`dev`; os testes, uma do papel `qa`; a homologação, uma do papel `review`. Cada papel tem a sua
+conta na demanda e retoma a própria conversa a cada volta, com um prompt de volta que traz só o
+que mudou (runner.ReturnPrompt). A tabela acima continua valendo: o que um papel recebe de
+outro chega pelo prompt (histórico, achados, diff), nunca pela conversa. A pasta da conversa
+(`benches/<demanda>/<papel>/session`) só é montada na máquina de uma etapa do mesmo papel, não
+guarda a credencial e não sai do controlador.
+
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.
 Gates e teste independente precisam desafiar as hipóteses da implementação.
@@ -156,6 +164,9 @@ Gates e teste independente precisam desafiar as hipóteses da implementação.
 | /home/agent e /tmp | tmpfs descartado ao encerrar |
 | /opt/praxis/navegador (leitura) | ferramenta `navegar` de testes de navegação web, entregue a cada execução (também nos gates) |
 | /opt/praxis/adapter.mjs (leitura) | o adaptador do controlador em execução (deploy.Adapter), entregue a cada trabalho de agente, sobre o que a imagem trouxer (decisão 87); os gates não o recebem |
+| /session | a conversa do harness: a do papel da etapa (`benches/<demanda>/<papel>/session`, decisão 89) ou, com as sessões por papel desligadas, a da rodada (decisão 84); a credencial só visita |
+| /progress | as notas do papel (`benches/<demanda>/<papel>/notas`) ou, desligadas, as da etapa |
+| /cache | o cache do papel (decisão 90), com as variáveis de cache dos gerenciadores de pacote apontadas para ele |
 
 Sem socket Docker, banco, credencial Git ou diretórios de outras contas.
 O CLI precisa acessar sua própria credencial; não há promessa de escondê-la do processo
@@ -689,7 +700,20 @@ flowchart LR
   core.LimitChanges apontar diferença. Tempo esgotado vira runner.LimitError (etapa ou
   verificação), que continua sendo context.DeadlineExceeded.
 - **Cópias do repositório:** runs/ID/workspace e runs/ID/gates existem só durante a
-  execução (engine.discardCopies ao fim da etapa e em Recover).
+  execução (engine.discardCopies ao fim da etapa e em Recover). Em produto Linux, com as
+  sessões por papel ligadas, o workspace da etapa é renomeado ao fim para
+  `benches/<demanda>/<papel>/workspace` e, na entrada seguinte do papel, o que o Git ignora
+  nele volta para o snapshot novo (decisão 90); os gates continuam em cópia limpa.
+- **Bancada da demanda (decisões 89 e 90, internal/engine/bench.go):** `benches/<demanda>/`
+  tem, por papel, `session`, `notas`, `cache`, `workspace` e `stamps.json`. Engine.openBench
+  decide no começo da etapa se a conversa do papel é retomada (core.SessionPlan) e
+  Engine.closeBench, no fim, limpa a credencial, mascara a conversa e conta a entrada. A
+  varredura (Engine.sweepBenches, ao subir e a cada 10 minutos) apaga a bancada de demanda
+  encerrada, sem uso há `bench_idle_days` ou que não existe mais.
+- **Conta do papel (decisão 89, internal/engine/roleaccount.go):** Engine.chooseFor dá à
+  etapa a conta do papel; se ela está ocupada ou numa espera curta de cota, a demanda espera
+  em `waiting_agent` com Demand.RoleWait (até `role_account_wait_minutes`); depois disso, o
+  sorteio de sempre.
 - **Passagens por etapa (decisão 88):** core.StagePasses conta quantas vezes a demanda entrou
   em cada etapa (rodadas de etapa com agente, ordenadas pelo início; rodadas seguidas da
   mesma etapa contam uma vez). GET /board manda `entries` em cada etapa do card e GET

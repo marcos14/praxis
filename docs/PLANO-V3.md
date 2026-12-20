@@ -5,7 +5,7 @@ fica como estava, para preservar o que existia.
 
 Este documento tem três partes: o plano como foi aprovado, o que já foi feito e o que ainda
 espera a revisão do proprietário. As decisões técnicas de cada fase entram no `AGENTS.md`
-quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 87 e 88).
+quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 87 e 88; a parte 2a da fase 2, as 89 e 90).
 
 ## Situação
 
@@ -13,7 +13,7 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 
 |---|---|---|---|
 | 0 | Base de comparação | pequena | Implementada (decisões 87 e 88): medição nas demandas em vez do replay |
 | 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) e em uso na instalação desde 20/12 |
-| 2 | Bancada e sessão persistentes | média | Espera revisão |
+| 2 | Bancada e sessão persistentes | média | Parte 2a implementada (decisões 89 e 90); 2b em andamento |
 | 3 | Livro de evidências e novos papéis das etapas | grande | Espera revisão |
 | 4 | Análise como contrato e autonomia | grande | Espera revisão |
 | 5 | Ambiente isolado | média | Espera revisão |
@@ -115,6 +115,18 @@ proprietário; o resto é implementação.
   tudo. No card 2106 a VM foi trocada três vezes num dia e cada troca recompilou o sistema.
 - **Risco:** sessão longa perde precisão; por isso o teto. Conta do papel sem cota: a sessão
   recomeça em outra conta, com as notas.
+- **Parte 2a, implementada (decisões 89 e 90):** três papéis por demanda (`dev` com análise e
+  desenvolvimento, `qa`, `review`), cada um com a sua conversa guardada no controlador e a sua
+  conta; cada volta retoma a conversa com um prompt de volta que diz só o que mudou; teto de 8
+  entradas ou 64 MiB, depois do qual a conversa recomeça com notas de passagem; espera de até
+  15 minutos pela conta do papel; em container, o workspace (o que o Git ignora) e o cache de
+  cada papel passam de uma entrada à seguinte; tudo apagado quando a demanda termina, depois de
+  7 dias sem uso ou pelo botão "Recomeçar sessões e bancada"; teto de 20 GB por demanda; a tela
+  Fluxo compara as rodadas que retomaram, as novas e as de antes da fase. Interruptor em
+  Recursos volta ao comportamento anterior.
+- **Parte 2b, em andamento:** a bancada da VM Windows (workspace com a compilação) sobrevivendo
+  à troca de VM, pela transferência que já existe (lista do workspace e `stamps.json`). Limite
+  conhecido: só o workspace; pastas de compilação fora dele não entram.
 
 ### Fase 3: livro de evidências e novos papéis das etapas
 

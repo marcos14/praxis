@@ -2349,6 +2349,73 @@ a partir da publicação.
 A tela "Fluxo", a marca do card e a linha da página da demanda num navegador (só
 `node --check` e o teste das funções de desenho em Node).
 
+## Publicação da fase 0 na instalação — 20/12/2026
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa (`gofmt -l`, `node --check`, `go build`, `go vet`, `go test ./...`) na árvore do commit | Aprovado (motor 756 s, API 224 s, executor 160 s) |
+| Testes com container de verdade: imagem com adaptador antigo, imagem sem adaptador, imagem sem `/opt`, e os três da fase 1 | Aprovado |
+| Backup do banco e da chave do cofre com o controlador parado, antes da troca | Feito |
+| Controlador no ar, cadastro preservado (4 produtos, 12 contas de agente), sem erro no log | Aprovado |
+| Etapa real em container depois da publicação: `docker inspect` do container da etapa mostra `runs/<rodada>/adapter/adapter.mjs` montado só leitura sobre `/opt/praxis/adapter.mjs`, pelo caminho do host, e o hash dentro do container é o do adaptador do controlador | Aprovado (quatro etapas de um card de teste concluídas) |
+| Imagens reais dos dois outros produtos Linux: o hash do adaptador da imagem é o antigo; com o arquivo do controlador montado por cima, o hash passa a ser o novo e `node --check` passa | Aprovado |
+| `GET /api/v1/metrics/flow` sobre os dados da instalação, por período e por produto | Aprovado |
+| Tela "Fluxo" num Chromium de verdade (Playwright), com dois períodos: seis tabelas, sem erro de página nem de console além do 401 anterior ao login | Aprovado |
+| Página da demanda no navegador: linha "Passagens por etapa" | Aprovado |
+| Quadro no navegador, com encerradas: marca de passagens nos cards que entraram mais de uma vez numa etapa | Aprovado |
+| Correção de parecer na sessão (decisão 84) com agente real, em container: duas rodadas tiveram o parecer recusado e corrigido na mesma sessão | Visto em produção (2 de 2) |
+
+Linha de base da fase 1 nos quatro cards do produto de teste (agentes reais, 20/12): dois
+abriram PR no primeiro ciclo, com 4 rodadas e 6 minutos de agente cada; dois não convergiram
+(testes e homologação apontaram defeitos novos a cada ciclo) e foram cancelados no quinto e
+no sexto ciclo, com 14 e 12 rodadas e cerca de uma hora de agente cada. No dia, o produto de
+teste teve 32 de 34 rodadas com resultado funcional; desenvolvimento iniciado em média 3,3
+vezes por demanda (máximo 6) e testes 2,8 (máximo 5).
+
+Não validado: a classe gravada pelo tipo do erro (`Run.Lost`) numa rodada real sem resultado
+(ainda não houve uma depois da publicação, fora cancelamentos); Docker com remapeamento de
+usuário.
+
+## Sessão e conta por papel, bancada em container — 20/12/2026
+
+Decisões 89 e 90 (fase 2, parte 2a), branch `praxis_v3_fase2`, no mesmo ambiente das seções
+anteriores: harnesses falsos, containers reais com `praxis-runner:test` reconstruída desta
+árvore, nenhuma VM real e nenhum agente real.
+
+| Verificação | Resultado |
+|---|---|
+| Regras puras (`TestSessionPlan`, `TestBenchSettings`, `TestRoleAccountWaitText`, `TestOldRecordsLoadWithoutBench`): ordem dos motivos de conversa nova (`removed`, `first`, `harness`, `account`, tetos, `lost`), troca de modelo no mesmo harness continua, padrões 8/64/15/20/7 e limites dos campos, texto da espera, demanda e rodada antigas carregam sem `bench`/`session` | Aprovado |
+| Adaptador com o harness falso nos dois harnesses (`TestAdapterContinuesTheConversationOfTheRole`, `TestAdapterStartsAnotherConversationWhenTheRoleOneIsLost`, `TestAdapterRestoresTheConversationWhenTheNewOneAlsoFails`, `TestAdapterDoesNotRetryAResumptionThatWorked`): a retomada usa `--resume`/`exec resume` com o prompt de volta; retomada sem trabalho põe a conversa de lado e roda uma nova com o prompt completo (`fallback: lost`); se a nova também falha, a conversa e o id antigos voltam e vale o erro original; retomada que trabalhou não é repetida | Aprovado |
+| Prompt de volta e passagem (`TestReturnPromptOfTheTester`, `TestReturnPromptOfTheDeveloperAfterTheAnalysis`, `TestHandoffSection`, `TestStablePromptIgnoresWhatChangesAtEveryEntry`): "RESPOSTA A CADA ACHADO QUE VOCÊ ABRIU" com a linha de não reabrir com outro nome, "FOCO DESTA ENTRADA" com a regra do diff e da regressão, lembrete do parecer, passagem da análise ao desenvolvimento, notas de passagem | Aprovado |
+| Conversa em repouso (`TestMaskSessionKeepsTheConversationValid`, `TestCleanSessionRemovesCredentials`, `TestReadSessionInfo`): máscara com `security.Redact` linha a linha, JSON continua válido; credenciais apagadas, inclusive na conversa posta de lado | Aprovado |
+| Motor com executor falso (`TestRoleSessionGoesFromTheAnalysisToTheDevelopment`, `TestRoleSessionOfADemandFromBeforeThePhase`, `TestRoleSessionOnAnotherAccountStartsAnother`, `TestRoleSessionCeilingOfEntries`, `TestRoleSessionResumesAnEntryThatDidNotDeliver`, `TestRoleNotesOutliveTheStage`): análise e desenvolvimento na mesma conversa; demanda sem `bench` no meio do ciclo começa com `first`, sem erro; conta trocada e teto começam outra com notas de passagem; entrada que trabalhou e não entregou é retomada; credencial mascarada na conversa guardada | Aprovado |
+| Interruptor (`TestRoleSessionsOffKeepsTheRunAsBefore`, e `TestProgressNotesOutliveAnInterruptedStage`, `TestCheckpointUsesCurrentBaseAfterIntegrationWithoutNewIteration`, `TestInfraFailureIsRetriedOncePerStageAndCycle` rodando desligado): sem bancada, sem `session`, notas da etapa, prompt completo e sorteio de antes | Aprovado |
+| Conta do papel (`TestChooseForKeepsTheAccountOfTheRole`, `TestChooseForPrefersADeveloperForTheAnalysis`, `TestTickWaitsForTheAccountOfTheRole`): o papel fica com a conta; ocupada ou em cota curta, espera até o prazo, sem reiniciar a contagem e sem regravar a demanda a cada volta da fila; cota longa ou conta desligada vão para outra na hora; quando volta, a etapa roda nela; a análise prefere conta que também desenvolve | Aprovado |
+| Varredura e reinício (`TestBenchSweepAndReset`): demanda encerrada, ociosa e inexistente perdem a bancada; o reinício é recusado com a etapa em execução | Aprovado |
+| VM mantida com `Launch` falso (`TestKeptVMCarriesTheConversationOfTheRole`): a conversa do papel entra no trabalho e volta ao controlador; o trabalho seguinte, de outro papel, na mesma VM, não a vê; cópia de volta que falha deixa a pasta do papel como estava | Aprovado |
+| Métricas (`TestFlowComparesTheSessionsOfTheRoles`): retomadas, novas e "sem registro" separadas; achados novos por entrada; motivos; bancada quente e fria; entradas por etapa até o PR; período só de antes da fase não vira zero | Aprovado |
+| API (`TestRoleSessionsInTheAPIAndTheirReset`, `TestEachPermissionOpensOnlyItsRoutes` com a rota nova): demanda e rodada sem caminho da bancada nem arquivo da conversa; reinício exige `demands.operate`, 409 em execução e sem nada, 404 sem demanda, evento `bench_reset` com quem pediu; quadro com `wait_kind: role_account` | Aprovado |
+| Containers reais, nos dois pareamentos de harness (`TestDockerRoleSessionsAcrossCycles`): análise, desenvolvimento, testes que pedem correção, desenvolvimento, testes que confirmam e homologação; o desenvolvimento e os testes retomam a conversa (mesmo id, "reaberta", o CLI falso lembra os turnos, contexto da primeira chamada maior), workspace quente com o que o Git ignora e cache de cada papel, o do desenvolvedor nunca chega ao testador; valor do ambiente de teste mascarado na conversa guardada; nenhuma credencial na bancada; nada da conversa nem caminho da bancada nas pastas, logs e registros das rodadas; bancada apagada pela varredura depois do PR | Aprovado |
+| Containers reais (`TestDockerRoleSessionLostAndRestored`, Claude Code e Codex): conta sem cota na retomada devolve a conversa intacta e o erro da conta; conversa sumida vira conversa nova `lost` na mesma rodada | Aprovado |
+| Containers reais (`TestDockerRoleSessionsOffRunAsBefore`) e os da fase 1 e 0 na árvore final (`TestDockerReportCorrectedInTheSession`, `TestDockerStageOutOfTimeDeliversAPartialReport`, `TestDockerEnvironmentCheckStartsNoAgentWhileItFails`, `TestDockerImageWith...`) | Aprovado |
+| Suíte completa na árvore final (`v3suite.sh fase2a`: `gofmt -l` com só os dois arquivos de antes, `node --check` do painel, do adaptador e do CLI falso, build, vet, `go test ./...`) | Aprovado, rc=0 (motor 777 s, API 232 s, executor 168 s) |
+| Remoção da bancada sem atropelar outro escritor (`TestBenchRemovalKeepsWhatOthersSaved`: varredura, botão e fim da etapa que encerra a demanda; quem salva a demanda durante a remoção não perde a mudança, porque depois dela só `bench` é gravado, sobre a demanda relida). O teste falha com a gravação anterior, da demanda inteira lida antes da remoção | Aprovado |
+| Restauração de checkpoint em container com o controlador como root (`TestCheckpointRestoresWorkTheStageCanEdit` e `TestDockerDevelopmentCheckpoint`): o `git apply` gravava o que voltava como root, 0644, e a etapa (uid 1000) não conseguia editar o próprio trabalho recuperado (EACCES); agora a restauração deixa o workspace gravável como o snapshot já fazia, sem seguir links | Aprovado |
+| Testes Docker que estavam vermelhos antes da fase: `TestDockerPipelineInputs` (desatualizado: esperava as skills em `.claude/skills`; desde a decisão 84 elas ficam em `/session/claude/skills`, conferido também no adaptador por `TestAdapterOffersRepositorySkillsInTheSession`) e `TestDockerBrowserGate` (desatualizado: copiava o produto de exemplo como root sem dar escrita ao uid 1000, o que o snapshot do motor faz em produção) | Aprovados |
+| Todos os `TestDocker` do motor na árvore final, e `TestDockerBrowserGate` do executor | Aprovados |
+
+Mascaramento: a conversa guardada usa a mesma função do log e dos artefatos,
+`security.Redact`, que só troca segredo literal com mais de 4 caracteres; da credencial JSON
+entram os campos com mais de 12 (`security.CredentialValues`). Não foi criada regra nova.
+
+Não validado: a retomada com o Claude Code e o Codex reais (só o CLI falso, que imita
+`--resume` e `exec resume`); a cópia da conversa de e para uma VM Windows real (só com `Launch`
+falso); o painel num navegador (só `node --check`); a espera pela conta do papel com várias
+demandas reais disputando contas; o ganho de tempo e de convergência, que só a medição na
+tela Fluxo com cards reais vai mostrar. Uma entrada cortada por reinício do controlador deixa
+a conversa sem máscara até a próxima entrada do papel (a varredura só apaga a credencial),
+porque os valores a mascarar são os da rodada.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

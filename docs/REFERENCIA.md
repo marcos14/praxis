@@ -289,6 +289,44 @@ No painel, cada etapa tem um nome só, em todas as telas: analysis é **Análise
    para 4.000 caracteres, o limite do provedor, mantendo o aviso final. Quando o provedor
    recusa a chamada, a falha da demanda traz a mensagem dele.
 
+### Sessão de cada papel e bancada
+
+Com as sessões por papel ligadas (Recursos; decisões 89 e 90), a demanda tem três papéis:
+Desenvolvimento (a análise e o desenvolvimento, numa só conversa), Testes e Homologação. Cada
+papel fica com a conta que começou e, a cada volta, retoma a própria conversa: o agente recebe
+um prompt de volta ("VOLTA À DEMANDA: Testes, 2ª entrada desta conversa") com só o que mudou
+desde a última vez que aquele papel viu a demanda (para os testes e a homologação, o commit
+novo, o diff desde o que examinaram, em `volta.patch`, e o que o desenvolvimento respondeu a
+cada achado deles). A conversa recomeça, com notas de passagem, na primeira entrada do papel,
+quando a conta ou o harness muda, depois de 8 entradas ou 64 MB (configuráveis) e quando a
+conversa não pode ser retomada. A conversa de um papel nunca vai para a máquina de outro.
+
+Em produto Linux o papel também reencontra o workspace que deixou: os arquivos versionados são
+sempre os do commit da etapa, e o que o Git ignora (dependências instaladas, saída de
+compilação) volta da entrada anterior, com uma pasta de cache em `/cache`. As verificações
+oficiais continuam numa cópia limpa.
+
+- **Detalhe da execução:** "Sessão: retomou a conversa do papel (testes): conversa 1, entrada
+  2." ou "Sessão: começou conversa nova do papel (testes): conversa 2, conta trocada.", seguido
+  de "sessão <8 primeiros caracteres do id da conversa>", do contexto da primeira chamada (só
+  Claude Code), dos resumos automáticos da conversa, do tamanho, e de "Bancada quente" ou
+  "Bancada fria (motivo)".
+- **Página da demanda:** a linha "Sessões dos papéis" e, para quem opera demandas, o botão
+  "Recomeçar sessões e bancada" (com confirmação), que apaga as conversas, as notas e as
+  bancadas; a próxima entrada de cada papel começa do zero.
+- **Histórico:** eventos `session_resumed` e `session_new` a cada etapa, `bench_trimmed`
+  quando a bancada passa do teto de disco, `bench_removed` quando fica sem uso e `bench_reset`
+  quando alguém a recomeça.
+- **Vida:** tudo é apagado quando a demanda termina (PR aberto, cancelada, concluída ou
+  encerrada sem conclusão) e depois de 7 dias sem uso. Passando de 20 GB, os workspaces e os
+  caches saem e as conversas ficam.
+- **API:** `GET /demands/{id}` traz `bench` na demanda (`roles`, por papel: `agent_id`, `harness`,
+  `number`, `entries`, `bytes`, `harness_id`, `last_stage`, `last_sha`, `updated_at`; e
+  `removed_at`, `removed_why`, `trimmed_at`) e `session` em cada execução (`role`, `mode`
+  `resumed` ou `new`, `reason`, `number`, `entry`, `bytes`, `harness_id`, `context_tokens`,
+  `compactions`, `bench` `warm` ou `cold`, `bench_reason`). Nenhum caminho da bancada e nada da
+  conversa sai pela API.
+
 ### Proposta visual
 
 Só quando pedida na criação da melhoria (ou numa devolução), porque consome tokens.
@@ -973,6 +1011,14 @@ com atualização a cada 5 segundos:
   ligada. Demanda que já tem a VM dela, ou que tem uma VM à espera, não depende da folga.
   Os limites de quantidade continuam valendo: a reserva protege o servidor quando o limite
   configurado é maior do que o hardware comporta naquele momento.
+- **Sessões por papel e bancada** (só para quem tem `settings.manage`; decisões 89 e 90):
+  ligadas por padrão. Ligadas, cada papel da demanda (Desenvolvimento, com a análise; Testes;
+  Homologação) retoma a sua conversa na mesma conta a cada volta, e em produto Linux também o
+  workspace e o cache que deixou. Os campos: teto de entradas de uma conversa (padrão 8, 1 a
+  100) e de tamanho dela (padrão 64 MB, 1 a 4096), espera pela conta do papel (padrão 15
+  minutos, 1 a 240), teto de disco da bancada por demanda (padrão 20 GB, 1 a 1000) e dias sem
+  uso até a bancada ser apagada (padrão 7, 1 a 90). Desligadas, cada rodada começa conversa
+  nova, como antes da fase 2.
 - **Última hora:** processador e memória, um ponto a cada 15 segundos. O histórico fica na
   memória do controlador e recomeça quando ele reinicia.
 - **Consumo por demanda:** containers e VMs de cada demanda em execução, com processador
@@ -1010,6 +1056,13 @@ demanda fica na família "na fila" e a tela diz o que ela espera e, quando se sa
   quem pediu. A validação gasta um pouco do uso da conta quando é aceita, por isso só roda a
   pedido. Enquanto roda, a conta não pode ser editada e a validação ocupa um lugar entre as
   execuções simultâneas. Durante um dreno ela é recusada.
+- **Conta do papel.** Com as sessões por papel ligadas (decisão 89), uma etapa de um papel que já
+  tem conversa espera pela conta desse papel quando ela está ocupada noutra demanda ou numa
+  pausa de cota que termina dentro da espera configurada: o card mostra "Aguardando a conta do
+  papel (Nome, ocupada noutra demanda) até 14:20" ou "(Nome, sem cota por pouco tempo)", e a
+  etapa começa sozinha quando a conta fica livre. Passada a espera, ou se a conta não pode rodar
+  (desligada, em quarentena, sem a função, pausa longa), a etapa vai para outra conta e o papel
+  começa uma conversa nova, com notas de passagem.
 - **Credencial recusada.** A conta sai do sorteio e não volta sozinha. Em Equipe ela aparece com o
   motivo e duas ações: "Editar credencial" (salvar uma credencial nova devolve a conta) e
   "Reativar" (devolve a conta sem testar a credencial). A etapa que encontrou a recusa volta à
@@ -1048,7 +1101,9 @@ espera por limite de uso (mesma permissão; responde 202 e a validação roda no
 se a conta não estiver em espera por limite de uso, se já houver uma validação dela em andamento
 ou se o controlador estiver em dreno), e `GET /agents` e `GET /team` trazem por conta
 `quota_check` (`running`, ou `outcome` `back`, `limited`, `refused` ou `failed`, com `at` e a
-frase em `text`) da última validação pedida desde que o controlador iniciou; `GET /system` conta
+frase em `text`) da última validação pedida desde que o controlador iniciou; a espera pela conta
+do papel vem em `GET /board` com `wait_kind` `role_account` e na demanda em `role_wait`
+(`role`, `agent_id`, `name`, `why` `busy` ou `cooldown`, `since`, `until`); `GET /system` conta
 em `drain.quota_checks` as validações em curso; o produto aceita `shared_resources` (`name`, `capacity`); as configurações aceitam
 `stale_days` e `timezone`.
 
@@ -3472,6 +3527,12 @@ os períodos mudam, não a cada poucos segundos.
 - **Paradas esperando uma pessoa:** quantas, por tipo, e quanto esperaram até a demanda
   voltar a andar; as ainda abertas são contadas à parte.
 - **Passagens por etapa:** média e máximo de vezes que uma demanda entrou em cada etapa.
+- **Sessões e bancada (decisão 89):** as rodadas que retomaram a conversa do papel, as que
+  começaram conversa nova e as de antes da fase ("sem registro", nunca contadas como zero):
+  terminadas, taxa funcional, mediana de minutos de agente, entradas de testes e de
+  homologação e achados novos por entrada (achado de defeito com identificador que a demanda
+  ainda não tinha); os motivos de conversa nova; bancada quente e fria, com a mediana do
+  preparo; e, das demandas que abriram PR no período, as entradas por etapa até o PR.
 
 A mesma medida está na API:
 
@@ -3487,7 +3548,11 @@ nome de cada causa, na ordem), `total` e `stages` (por etapa: `started`, `finish
 causa com `runs` e `hours`, e `saved`), `demands` (`with_runs`, `with_pr`,
 `pr_without_event`, `hours_per_pr`, `hours_per_pr_demand`, `lead_hours_median`,
 `lead_hours_max`), `stops` (`count`, `open`, `median_hours`, `max_hours`, `by_kind`),
-`passes` (por etapa: `demands`, `mean`, `max`) e `undated_runs`. Valores sem base (nenhuma
+`passes` (por etapa: `demands`, `mean`, `max`), `sessions` (`resumed`, `new` e `unrecorded`, cada
+um com `finished`, `considered`, `functional`, `functional_rate`, `agent_minutes_median`,
+`check_entries`, `new_findings` e `new_findings_per_entry`; `new_reasons`; `warm` e `cold` com
+`runs` e `preparation_seconds_median`; `cold_reasons`; `demands` com `with_pr` e
+`entries_per_stage` por classe) e `undated_runs`. Valores sem base (nenhuma
 rodada, nenhum PR) vêm `null`. A resposta não traz títulos, textos de erro nem identificadores
 de demanda ou de rodada.
 
@@ -3922,10 +3987,11 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
 | GET | /api/v1/resources | Uso do servidor (processador, memória, disco), histórico da última hora, consumo por demanda, por imagem e por container, e as demandas que aguardam recursos do servidor (`waiting`, com o motivo) |
-| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent` |
-| PUT | /api/v1/settings | Altera os três limites (1 a 64, 1 a 64 e 0 a 50); valem na hora. Exige `settings.manage` |
+| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão) |
+| PUT | /api/v1/settings | Altera os três limites (1 a 64, 1 a 64 e 0 a 50) e os campos das sessões por papel (omitidos ficam como estavam); valem na hora. Exige `settings.manage` |
 | GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
 | POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |
+| POST | /api/v1/demands/{id}/bench/reset | Recomeçar as sessões dos papéis e a bancada (decisões 89 e 90): apaga as conversas, as notas, os workspaces e os caches dos papéis; a próxima entrada de cada papel começa conversa nova (`removed`). 409 com a etapa em execução ou sem nada para recomeçar, 404 sem a demanda. Evento `bench_reset` com quem pediu. Exige `demands.operate` |
 | POST | /api/v1/demands/{id}/retry | Liberar demanda pausada ou retomar com nova sessão |
 | POST | /api/v1/demands/{id}/prioritize | Ligar a prioridade |
 | POST | /api/v1/demands/{id}/deprioritize | Desligar a prioridade |

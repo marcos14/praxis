@@ -28,7 +28,9 @@ ou pelo terminal que o iniciou.
 
 ## Objetivo
 Receber demandas de negócio pela web/API e conduzir análise, desenvolvimento, testes
-independentes e revisão final, em sessões novas, até abrir PR/MR. O humano decide o merge.
+independentes e revisão final até abrir PR/MR. O humano decide o merge. Cada papel
+(desenvolvimento, que inclui a análise; testes; homologação) tem a sua própria conversa e a sua
+conta na demanda, retomadas a cada volta (decisões 89 e 90).
 
 ## Arquitetura
 Go 1.26, SQLite com WAL, API HTTP e frontend sem build embutido no binário.
@@ -50,6 +52,10 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
   humano aceitou: ambas passam a fazer parte do pedido); não recebe plano, bandeira, as
   devoluções ou conversa de desenvolvimento.
 - Desenvolvedor, testador e revisor final têm identidades distintas por demanda.
+- A conversa de um papel nunca é montada na máquina de outro papel, nunca guarda a
+  credencial e nunca entra em artefato, log, evento ou resposta da API (decisão 89).
+- Resultado oficial não depende de bancada quente: as verificações do controlador rodam em
+  cópia limpa do commit (decisão 90).
 - Sorteio ocorre entre harnesses elegíveis e depois entre contas disponíveis.
 - Apenas o controlador cria commits na worktree canônica, faz push e abre PR/MR.
 - Nenhum merge automático. Publicação exige gates e pareceres sobre o mesmo commit. Demanda
@@ -84,6 +90,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
    só podem ser baixadas por acesso autenticado, sem seguir links do filesystem.
 8. O sorteio preserva uma atribuição viável de três identidades independentes;
    retrabalho prefere a identidade anterior para não esgotar o time sem necessidade.
+   Revisto na decisão 89: o papel fica com a conta que começou a conversa dele e espera
+   por ela; o sorteio só vale para a primeira entrada do papel e para a troca de conta.
 9. Links versionados e submódulos são recusados. Dependências ignoradas pelo Git,
    incluindo links em node_modules/.bin, podem existir no ambiente descartável.
    Após interrupção abrupta, a recuperação remove credenciais temporárias abandonadas.
@@ -91,6 +99,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     disco de sobreposição sobre uma imagem pronta. Uma VM fixa por produto foi descartada:
     não paraleliza e guardaria sessão e credencial entre etapas. A senha SSH é a do
     template, aceita enquanto as VMs só são alcançáveis a partir do host (POC).
+    Revisto na decisão 89: a conversa do papel passa de uma etapa à outra do mesmo papel,
+    guardada no controlador (fora da VM) e sem a credencial.
 11. Saída de compilação não versionada fica fora da entrega em produtos Windows por
     exclusão no snapshot (gitops.WindowsBuildOutput), sem depender do .gitignore do produto.
 12. Verificações de produtos Windows rodam pelo cmd; PowerShell é chamado pelo comando.
@@ -404,6 +414,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Registro de andamento (runner.ProgressDir, PRAXIS_PROGRESS): notas da etapa fora da
       máquina descartável, lidas pela execução seguinte da mesma etapa depois de uma
       interrupção. Quem escreve e lê é o agente; o controlador só guarda, mascara e apaga.
+      Substituído pela decisão 89 enquanto as sessões por papel estão ligadas: as notas são
+      do papel e valem para toda entrada dele até a demanda terminar.
     - Verificação condicional (core.Check.Paths, Applies): gate que não casa com os
       arquivos alterados não roda e entra no resultado como Skipped. A sessão de gates e
       o executor recebem só os gates que rodam.
@@ -421,6 +433,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       VM são igualados ao commit antes de cada trabalho; identidades, sorteio e pareceres.
     - O que passa de uma etapa à outra: só arquivos ignorados pelo git (saída de
       compilação) e o que está fora do workspace. Credencial e entradas não passam.
+      Revisto na decisão 89: a conversa do papel entra e sai da VM a cada trabalho e nunca
+      fica nela; o workspace da VM continua um só por demanda, para todos os papéis.
     - VM cujo trabalho não entregou o workspace é descartada: o estado dela é desconhecido.
     - A VM ligada só enxerga trabalho novo porque o Samba sobe sem lease de diretório
       (vmEntry); o laço, o lançador (job.ps1) e os scripts chegam a cada boot, sem imagem nova.
@@ -2226,8 +2240,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       links, caminhos, segredos em nomes e blobs, inclusive binários, são conferidos. Delta
       binário é recusado apenas no checkpoint. O Git privado também habilita longpaths.
     - /progress é gravável por UID 1000 sem seguir links no chown. Desenvolvimento inclui o
-      candidato no nome da pasta; notas são dados não confiáveis, limitadas a 1 MiB e
-      mascaradas. Só parcial.patch da execução atual pode servir à recuperação, sempre
+      candidato no nome da pasta (substituído pela decisão 89 com as sessões por papel
+      ligadas: uma pasta de notas por papel, que atravessa os commits); notas são dados não
+      confiáveis, limitadas a 1 MiB e mascaradas. Só parcial.patch da execução atual pode servir à recuperação, sempre
       validado pelo controlador; o agente nunca reaplica um patch. Arquivos brutos são
       removidos após a coleta e antes de remontar a pasta.
     - Recuperação tem uma janela lazy compartilhada de até 45 s, sem renovar prazo por
@@ -2236,6 +2251,10 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       e classificação da conta permanecem. RecoveryMS é mostrado separadamente. A devolução
       VM valida paths/links e limita 1 GiB por arquivo, 4 GiB total, 200.000 entradas e lista
       de 32 MiB; VM reutilizável e entrega válida são estados diferentes.
+    - Corrigido na fase 2 do pivot (2026-12-20): a restauração (`CheckpointBase.Restore`)
+      deixa o workspace gravável pela etapa (`gitops.StageWritable`, como o snapshot). Antes,
+      com o controlador como root, o `git apply` gravava o trabalho recuperado como root 0644
+      e a etapa (uid 1000) não conseguia editá-lo em container.
     - Reinício limpa checkpoint-base e nunca promove patch bruto depois de perder a máquina
       e as credenciais da execução: conserva só último artefato validado. Tick persiste o
       checkpoint sem sobrescrever pausa/cancelamento humano. UI informa resultado e base
@@ -2286,8 +2305,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       mascaramento alterarem a validade dos resultados (inclusive novas regras de resultado).
     - Somente rodada completa aprovada e conferida vira origem. Hit pula todos os gates,
       preservando dependências entre build e unit sem copiar binários/workspace antigo.
-      Testador tem sessão/parecer novo; testes/homologação/publicação continuam vinculados
-      ao candidato correto. Resultado mostra origem, commit, data e duração originais,
+      Testador tem sessão/parecer novo (revisto na decisão 89: o testador retoma a conversa do
+      papel, mas o parecer continua novo e do candidato); testes/homologação/publicação
+      continuam vinculados ao candidato correto. Resultado mostra origem, commit, data e duração originais,
       sem cobrar essa duração como execução nova; painel e PR distinguem reuso de execução.
     - Um manifesto por demanda, até 256 na instalação, 1 MiB cada e sete dias de validade,
       sem renovação por hit. Evidências de texto UTF-8 mascaradas: 500 arquivos, 8 MiB por
@@ -2645,6 +2665,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       arquivo. É regra de prompt: nada no motor recusa um item assim.
     - Não muda quem recebe o diff nem a regra de que omitir item pendente não o resolve:
       uma pendência de arquivo já aberta por esse motivo continua exigindo ação humana.
+    - Ampliado pela decisão 89: a entrada que retoma a conversa do papel (desenvolvimento,
+      testes ou homologação) recebe `input/volta.patch`, o diff desde o commit que aquele
+      papel viu por último. O `change.patch` continua com a regra desta decisão.
     Validação em docs/VALIDACAO.md. Nenhuma demanda de produção foi alterada.
 76. 2026-12-16: modelo e esforço padrão dos dois harnesses, pedidos pelo proprietário: algo
     similar ao Opus 5.5 com esforço alto em ambos. Antes, conta sem modelo usava o padrão de
@@ -2880,6 +2903,11 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Fora desta decisão: entrega parcial quando o tempo do agente acaba (decisão 85),
       sessão mantida entre rodadas e entre etapas do mesmo papel, e reaproveitamento de
       evidência.
+    - Revisto na decisão 89 (com as sessões por papel ligadas): a pasta de sessão é a do
+      papel, `benches/<demanda>/<papel>/session`, e dura enquanto a demanda dura; etapa nova
+      do papel retoma a conversa em vez de esvaziar a pasta. Em VM mantida a conversa entra
+      em `C:\w\session` no começo do trabalho e volta ao controlador no fim; não fica na VM.
+      A reabertura desta decisão e a entrega parcial da 85 continuam na mesma conversa.
     Validação em docs/VALIDACAO.md. Não validado: `codex exec resume` com o Codex real e
     conta real, a reabertura numa VM Windows real e um agente real corrigindo uma recusa
     real.
@@ -2961,6 +2989,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       o que a conferência disse, e aí segue o caminho normal de uma parada.
     - Qualquer etapa que passa da conferência zera a espera. Pausar ou retomar a demanda
       também: a liberação confere na hora.
+    - Ampliado pela decisão 89: a espera pela conta do papel usa o mesmo mecanismo do quadro,
+      com `wait_kind: role_account`. A entrada que retoma a conversa do papel confere o
+      ambiente como uma etapa nova; só a reabertura (84 e 85) não confere.
     - Painel: o quadro mostra "Aguardando o ambiente de teste até HH:MM" entre as esperas que
       se resolvem sozinhas (`wait_kind: environment`), a demanda mostra o que a última
       conferência disse, e o histórico tem os eventos `environment_wait`.
@@ -3083,3 +3114,147 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       exportação.
     Validação em docs/VALIDACAO.md. Não validado: a classificação pelo tipo do erro
     (`Run.Lost`) numa rodada real e a tela num navegador.
+89. 2026-12-20: cada papel da demanda tem a sua conversa e a sua conta, e cada volta retoma a
+    conversa em vez de começar outra. Fase 2 do pivot `praxis_v3`, parte 2a.
+    - Motivo: cada rodada começava do zero (conta sorteada, sessão nova). Na linha de base da
+      fase, com quatro cards pequenos, os dois que não convergiram foram assim: o testador e o
+      homologador, sem lembrar o que já tinham examinado, acharam defeitos novos a cada ciclo
+      (1, depois 3, depois 6), cada vez mais longe do pedido, e o desenvolvedor, também do zero,
+      corrigia um e abria outro. O proprietário pediu a mesma sessão por papel, com
+      desenvolvimento e testes separados.
+    - Papéis (`core.RoleOf`): `dev` (análise e desenvolvimento, na mesma conversa), `qa`
+      (testes) e `review` (homologação). Publicação, triagem, coordenação e chat não têm papel
+      e rodam como antes. A conversa de um papel nunca é montada na máquina de outro.
+    - Onde fica: `benches/<demanda>/<papel>/session` na pasta de dados do controlador, fora do
+      container e da VM; `PRAXIS_SESSION` aponta para ela como na decisão 84. Em container é
+      montada em `/session`; em VM mantida o trabalho copia a pasta para `C:\w\session` no
+      começo e de volta no fim (`robocopy /MIR`), e o controlador só troca a pasta do papel
+      quando a cópia voltou inteira (`session.failed` ausente); senão a pasta fica como estava
+      antes do trabalho. VM de uso único monta a pasta do papel no compartilhamento. A conversa
+      nunca fica na VM.
+    - Conta fixa por papel (internal/engine/roleaccount.go, `chooseFor`): a etapa de um papel
+      que já tem conversa pega a conta dele sempre que ela pode rodar e a independência entre
+      papéis (decisão 8, `teamPossible`) continua possível. Se a conta está ocupada noutra
+      demanda, ou numa espera de cota que termina dentro do prazo, a demanda espera por ela
+      até `role_account_wait_minutes` (15) desde o começo da espera: fica em
+      `waiting_agent` com `Demand.RoleWait` e o quadro mostra "Aguardando a conta do papel
+      (Nome, ocupada noutra demanda|sem cota por pouco tempo) até HH:MM"
+      (`wait_kind: role_account`, o mecanismo da decisão 86). Passado o prazo, ou se a conta
+      não pode rodar de jeito nenhum (desligada, em quarentena, sem a função, espera de cota
+      mais longa), o sorteio de sempre escolhe outra e o papel começa conversa nova com o
+      motivo `account`. Uma rota nova pedida por pessoa (`RouteFresh`) também sorteia. A
+      análise sem conversa prefere, sem obrigar, uma conta que também possa desenvolver.
+    - Quando a conversa recomeça (`core.SessionPlan`, nesta ordem): bancada removida
+      (`removed`), primeira entrada (`first`), harness trocado (`harness`), conta trocada
+      (`account`), teto de entradas (`ceiling_entries`, `session_max_entries`, 8), teto de
+      tamanho da pasta (`ceiling_size`, `session_max_mb`, 64 MiB) e pasta sem conversa
+      (`lost`). Troca de modelo no mesmo harness continua a conversa.
+    - Prompt de volta (internal/runner/volta.go, `ReturnPrompt`): começa com "VOLTA À
+      DEMANDA: <papel>, <n>ª entrada desta conversa" e traz só o que mudou desde a última
+      entrada daquele papel: o ambiente (quente ou refeito, e por quê), a passagem da análise
+      para o desenvolvimento, as partes do pedido e das regras que mudaram (por hash de cada
+      seção do prompt completo, `StablePrompt`), a recuperação de trabalho, e por papel: para
+      o desenvolvimento, as etapas que entregaram desde então, o diff, as orientações
+      humanas novas e as correções pedidas; para testes e homologação, o commit novo, o
+      `git diff --stat` e `input/volta.patch` desde o commit que aquele papel examinou por
+      último, "RESPOSTA A CADA ACHADO QUE VOCÊ ABRIU" com o estado e a resposta do
+      desenvolvimento a cada achado dele (e a regra de não reabrir com outro nome um achado
+      corrigido), os outros achados conhecidos, "FOCO DESTA ENTRADA" (defeito novo só conta se
+      reproduzido nesta entrada e no que o diff mudou, ou se for regressão do que o papel viu
+      funcionando; o resto vai como observação) e um lembrete do formato do parecer. É regra
+      de prompt: a validação dos pareceres não muda.
+    - Conversa nova (primeira entrada ou recomeço) recebe o prompt completo de sempre e, quando
+      o papel já teve conversa, "NOTAS DE PASSAGEM" (`HandoffSection`): o que o papel já
+      entregou, os achados abertos e confirmados e onde estão as notas dele. Não há turno
+      extra na conversa velha para resumir.
+    - Notas do papel: `benches/<demanda>/<papel>/notas`, montadas como `PRAXIS_PROGRESS`, lidas
+      e estendidas por toda entrada do papel até a demanda terminar ("NOTAS DO SEU PAPEL"). As
+      notas de andamento de antes (decisão 27) são copiadas uma vez para a pasta do papel. O
+      `parcial.patch` do checkpoint (decisão 61) continua só da execução atual: sai quando a
+      etapa entrega e na recuperação depois de um reinício.
+    - Retomada que falha (deploy/adapter.mjs): se a retomada termina com erro antes de qualquer
+      trabalho (nenhuma ferramenta usada, nenhum resultado), o adaptador põe a conversa de lado
+      (`.anterior`), avisa "A conversa do papel não pôde ser retomada; o agente tenta uma
+      conversa nova com o prompt completo" e roda uma conversa nova com `input/prompt-full.txt`.
+      Se a nova trabalha, a velha é apagada e a rodada fica como conversa nova com motivo
+      `lost`; se a nova também não trabalha, a velha volta e vale o erro original da retomada
+      ("A conversa nova também não começou: vale o erro da retomada da conversa do papel").
+      A segunda tentativa é parte da mesma rodada: não conta rodada nem passagem.
+    - O que o adaptador diz (`out/praxis-session.json`, lido e apagado pelo controlador):
+      `mode` (`new`/`resumed`), `fallback`, `harness_id` (8 primeiros caracteres do id da
+      conversa), `context_tokens` (o contexto da primeira chamada, só Claude Code),
+      `compactions` (resumos automáticos do Claude Code) e `worked`. Só uma entrada que
+      trabalhou (e, em VM, cuja conversa voltou) conta como entrada da conversa.
+    - Segurança da conversa: a credencial só visita a pasta, como na decisão 84
+      (`CleanSession` apaga `codex/auth.json` e `claude/.credentials.json` depois de cada
+      entrada e na varredura). Depois de cada entrada a conversa guardada é mascarada com a
+      mesma função do log e dos artefatos (`security.Redact`, linha a linha, com os valores da
+      credencial, da renovada e do ambiente de teste; JSON decodificado e regravado só nas
+      linhas que mudam). A pasta nunca é servida nem copiada para a rodada, e nenhum caminho
+      dela vai para evento, erro ou resposta da API.
+    - Registro: `Run.Session` (`role`, `mode` `resumed`/`new`, `reason`, `number`, `entry`,
+      `bytes`, `harness_id`, `context_tokens`, `compactions`, `bench`, `bench_reason`),
+      `Demand.Bench.Roles` (conta, harness, número da conversa, entradas, tamanho, último
+      commit e rodada do papel) e eventos `session_resumed`/`session_new` por rodada. O
+      detalhe da rodada mostra "Sessão: retomou a conversa do papel" ou "começou conversa
+      nova (motivo)", com o id curto, o contexto da primeira chamada e a bancada; a demanda
+      mostra "Sessões dos papéis" e o botão "Recomeçar sessões e bancada"
+      (`POST /demands/{id}/bench/reset`, `demands.operate`, recusado enquanto a etapa roda,
+      evento `bench_reset` com quem pediu).
+    - Medição (decisão 88): `sessions` em `GET /metrics/flow` e na tela Fluxo separa as
+      rodadas que retomaram, as que começaram conversa nova e as de antes da fase ("sem
+      registro"): taxa funcional, mediana de minutos de agente, achados novos por entrada de
+      testes e de homologação, motivos de conversa nova, bancada quente e fria com a mediana
+      do preparo, e por demanda com PR as entradas por etapa até o PR.
+    - Interruptor: `role_sessions: "off"` em Recursos volta exatamente ao comportamento de
+      antes (sessão da rodada, notas da etapa, prompt completo, sorteio). Ligado por padrão;
+      configurações salvas antes valem como ligado com os padrões.
+    - Compatibilidade: demanda em curso sem `bench` começa conversa nova com motivo `first`
+      na próxima etapa; registros antigos carregam como antes.
+    - O que esta decisão substitui: o "retrabalho prefere a identidade anterior" da decisão 8
+      (o papel fica com a sua conta); "guardaria sessão ... entre etapas" da decisão 10 (a
+      conversa do papel passa entre etapas, fora da VM, sem credencial); o registro de
+      andamento por etapa da decisão 27; a pasta de notas por candidato da decisão 61; "o
+      testador tem sessão nova" da decisão 63; a pasta de sessão que dura a rodada da decisão
+      84. Amplia a 75 (`volta.patch`) e a 86 (`wait_kind: role_account`).
+    - Fora desta decisão: limitar o que conta como defeito (fases 3 e 4 do plano) e a bancada
+      da VM Windows sobrevivendo à troca de VM (decisão 91, parte 2b).
+    Validação em docs/VALIDACAO.md. Não validado: a retomada com o Claude Code e o Codex reais
+    (`--resume` e `codex exec resume` numa entrada seguinte, conta real), a cópia da conversa
+    numa VM Windows real e a espera pela conta do papel numa instalação com várias demandas.
+90. 2026-12-20: em container, o workspace e o cache de cada papel passam de uma entrada do
+    papel à seguinte. Fase 2 do pivot `praxis_v3`, parte 2a.
+    - Motivo: cada entrada refazia o workspace do zero e reinstalava dependências e
+      recompilava. Com a conversa retomada (decisão 89), o agente espera achar o ambiente que
+      deixou.
+    - Onde fica: `benches/<demanda>/<papel>/workspace`, `cache` e `stamps.json`, só em produto
+      Linux. Em VM o workspace continua o da VM mantida da demanda, um só para todos os papéis
+      (decisão 28); fazer ele sobreviver à troca de VM é a parte 2b.
+    - Começo da entrada (internal/engine/bench.go, `restore`): o controlador faz o snapshot do
+      commit candidato como sempre, com os carimbos de data dos arquivos versionados que não
+      mudaram (`stamps.json`), e move para dentro dele, do workspace que o papel deixou, só o
+      que o Git ignora no snapshot novo (`git check-ignore --no-index`, por nível: uma pasta
+      ignorada vai inteira). O resto do workspace velho é descartado: os arquivos versionados
+      são sempre os do commit. A rodada registra bancada `warm` (`restored`) ou `cold`
+      (`first`, `interrupted`, `trimmed`, `discarded`).
+    - Cache: `cache` montada em `/cache`, com `PRAXIS_CACHE`, `XDG_CACHE_HOME` e as pastas de
+      cache de npm, yarn, Go, pip e NuGet apontadas para ela.
+    - Fim da entrada (`keepWorkspace`): o workspace da rodada é renomeado para a bancada do
+      papel (mesmo disco, sem cópia), também quando a etapa falhou. Entrada cortada por um
+      reinício do controlador não guarda o workspace: a seguinte vem fria (`interrupted`).
+    - As verificações oficiais do controlador continuam rodando em cópia limpa do commit, como
+      antes: resultado oficial não depende de bancada quente.
+    - Vida: a bancada inteira (conversas, notas, workspaces, caches) é apagada quando a demanda
+      termina (PR aberto, cancelada, concluída, desistida), depois de `bench_idle_days` (7)
+      sem entrada, pelo botão "Recomeçar sessões e bancada" e pela varredura (ao subir e a cada
+      10 minutos), que também apaga bancada de demanda que não existe mais. Demanda reaberta
+      depois disso começa conversa nova com o motivo `removed`. Evento `bench_removed` quando
+      não é o fim da demanda.
+    - Teto de disco: `bench_max_gb` (20) por demanda. Passou, o controlador apaga os workspaces,
+      caches e carimbos de todos os papéis da demanda (as conversas e as notas ficam), registra
+      `bench_trimmed` e a próxima entrada vem fria com o motivo `trimmed`.
+    - Fora desta decisão: VM Windows (parte 2b, decisão 91) e pastas de compilação fora do
+      workspace (`Product.BenchPaths`, não feito: a compilação do ERP fica numa pasta ignorada
+      dentro do workspace).
+    Validação em docs/VALIDACAO.md. Não validado: um produto Linux real com dependências
+    pesadas e o ganho de tempo medido com agentes reais.
