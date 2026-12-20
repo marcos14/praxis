@@ -1,0 +1,181 @@
+# Praxis 3: plano para ficar funcional, fluido, autônomo e confiável
+
+Plano do pivot pedido pelo proprietário em 19/12/2026, na branch `praxis_v3`. A `praxis_v2`
+fica como estava, para preservar o que existia.
+
+Este documento tem três partes: o plano como foi aprovado, o que já foi feito e o que ainda
+espera a revisão do proprietário. As decisões técnicas de cada fase entram no `AGENTS.md`
+quando a fase é implementada (a fase 1 são as decisões 83 a 86).
+
+## Situação
+
+| Fase | O que entrega | Tamanho | Situação em 20/12/2026 |
+|---|---|---|---|
+| 0 | Base de comparação | pequena | Não feita. Ver "O que falta revisar" |
+| 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) |
+| 2 | Bancada e sessão persistentes | média | Espera revisão |
+| 3 | Livro de evidências e novos papéis das etapas | grande | Espera revisão |
+| 4 | Análise como contrato e autonomia | grande | Espera revisão |
+| 5 | Ambiente isolado | média | Espera revisão |
+| 6 | Limpeza | média | Espera revisão |
+
+## O que os números de produção diziam em 19/12/2026
+
+- 123 demandas, 1.004 execuções, 517 horas de agente; 30 PRs abertos; 312 horas em demandas
+  canceladas.
+- Desde 14/12: 33 demandas tiveram execução e nenhuma chegou a PR. Nenhuma das 49 rodadas de
+  teste aprovou.
+- Rodadas que terminam com resultado funcional caíram: testes de 62% para 22%,
+  desenvolvimento de 38% para 19%.
+- Três causas: o controlador recusa a rodada inteira por forma do parecer; cada etapa recomeça
+  do zero; o ambiente quebrado só é descoberto pelo agente depois de horas.
+
+## Como o Praxis passa a funcionar
+
+- **Bancada por demanda.** Uma VM ou container com volume próprio, da análise ao PR:
+  workspace, sistema compilado, cache e a sessão de cada papel (sem a credencial).
+- **Sessão por papel, retomada a cada volta.** Dev faz análise e desenvolvimento na mesma
+  sessão; QA tem a sua, separada; o card continua andando entre as colunas.
+- **Prova por critério, uma vez por commit.** Um livro de evidências liga critério, prova,
+  commit e arquivos. Só se retesta o que o diff novo afeta.
+- **Cada etapa testa uma coisa diferente.** Dev prova os critérios e deixa os testes
+  automatizados. QA não repete o provado: confere o diff contra o pedido e ataca o que ficou
+  descoberto. Homologação lê diff, evidências e riscos; só executa se faltar prova.
+- **Verificações oficiais uma vez por commit**, rodadas pelo controlador e usadas por todas as
+  etapas.
+- **Controlador ajuda, não reprova forma.** Valida o parecer com a sessão viva e devolve o
+  erro para correção; preenche o que já sabe (o critério pelo ID). Recusa nunca encerra a
+  rodada.
+- **Perguntas só na análise.** A análise entrega um contrato: critérios verificáveis, base e
+  dados de teste, todas as perguntas de uma vez e o que o agente pode decidir sozinho.
+- **Análise prova que dá para testar.** Abre o sistema, acha o dado e faz a fumaça antes de o
+  desenvolvimento começar.
+- **Depois da análise, o agente se vira.** Pode reiniciar ou restaurar a base da demanda,
+  recompilar, trocar dado de teste por equivalente e separar defeito anterior em outro card.
+- **Parada humana vira exceção curta:** mudar o escopo, falta de acesso ou teto de custo. O
+  resto é decidido, registrado e mostrado no PR.
+- **Ambiente é do Praxis.** Conferência pelo controlador antes de cada etapa, base isolada por
+  demanda e recuperação automática.
+
+## O que não muda
+
+- Dev e QA independentes: quem escreveu o código não aprova o próprio trabalho.
+- Só o controlador faz commit, push e PR. Merge é humano.
+- Segredo fora do prompt.
+
+## Fase 1, feita: parar de perder rodadas
+
+| Decisão | O que mudou | Perda que ataca |
+|---|---|---|
+| 83 | O controlador guarda o critério registrado de um achado conhecido em vez de recusar o parecer que o reescreveu | Rodada inteira recusada por uma palavra trocada |
+| 84 | Parecer recusado por forma volta para a mesma sessão do agente corrigir, com a máquina ainda viva (até 2 correções de 20 minutos) | Trabalho feito e jogado fora no fechamento |
+| 85 | Quando o tempo do agente acaba, a sessão é reaberta e o agente entrega um parecer do que já comprovou | Horas de trabalho sem nenhum resultado |
+| 86 | O produto cadastra um comando curto de conferência do ambiente de teste. Se falhar, nenhum agente começa: a demanda espera e confere de novo sozinha depois de 2, 5, 10, 20 e 30 minutos, e só então chama uma pessoa | Agente gastando horas num ambiente quebrado |
+
+No card 2106, essas perdas foram 6 das 10 rodadas de testes medidas em 19/12: 12 das 15
+horas.
+
+O quinto item previsto, limite de tempo por comando no banco, foi ensaiado e não resolve: o
+limite do servidor não interrompeu a recursão sem fim do gatilho que travava a base. O que
+resolve é corrigir o gatilho, o que é do ambiente do produto e não do Praxis.
+
+O que foi verificado e o que não foi está em `docs/VALIDACAO.md`. Em resumo: suíte completa,
+containers de verdade com agentes falsos e a retomada de sessão com o Claude Code real
+passaram; nada foi verificado ainda numa VM Windows real nem com um agente real entregando
+parecer parcial dentro do Praxis.
+
+## O que falta revisar
+
+Cada fase abaixo troca uma regra que hoje vale. É isso que precisa do aceite do
+proprietário; o resto é implementação.
+
+### Fase 0: base de comparação
+
+- **Plano original:** repetir de 6 a 8 cards reais na branch nova e comparar as métricas.
+- **O que mudou:** o proprietário decidiu em 20/12 pôr a `praxis_v3` em uso direto na
+  instalação atual, que é de teste. A fase 1 entra sem comparação por replay.
+- **Proposta:** não fazer o replay (custa dezenas de horas de agente) e medir nas demandas
+  de teste que passarem a rodar, com as mesmas métricas: rodadas com resultado funcional,
+  horas por PR e demandas com PR.
+- **Pergunta:** aceita trocar o replay pela medição nas demandas novas?
+
+### Fase 2: bancada e sessão persistentes
+
+- **Entrega:** volume por demanda fora da VM (workspace, sistema compilado, cache e sessão de
+  cada papel, sem a credencial); a mesma conta de agente por papel dentro da demanda; cada
+  volta retoma a sessão em vez de começar outra; teto de tamanho, depois do qual a sessão
+  recomeça com notas de passagem.
+- **Regra que muda:** hoje cada rodada sorteia a conta e começa sessão nova de propósito.
+- **Ganho esperado:** a volta de uma etapa deixa de custar a recompilação e a releitura de
+  tudo. No card 2106 a VM foi trocada três vezes num dia e cada troca recompilou o sistema.
+- **Risco:** sessão longa perde precisão; por isso o teto. Conta do papel sem cota: a sessão
+  recomeça em outra conta, com as notas.
+
+### Fase 3: livro de evidências e novos papéis das etapas
+
+- **Entrega:** registro que liga critério, prova, commit e arquivos; uma prova vale enquanto
+  o diff novo não tocar o que ela cobre; verificações oficiais rodam uma vez por commit;
+  homologação decide por leitura do diff, das evidências e dos riscos, e só executa o que
+  não tiver prova.
+- **Regras que mudam:** hoje o parecer só aceita evidência produzida na própria rodada, e o
+  reteste parcial está registrado como não implementado de propósito. Hoje testes e
+  homologação reexecutam tudo.
+- **Ganho esperado:** acabar com o "testa tudo três vezes".
+- **Risco:** prova reaproveitada pode esconder regressão; a suíte oficial continua rodando a
+  cada commit e a prova cai quando o arquivo coberto muda.
+
+### Fase 4: análise como contrato e autonomia
+
+- **Entrega:** a análise faz todas as perguntas de uma vez e entrega o contrato (critérios
+  verificáveis, base e dados de teste, o que o agente pode decidir sozinho); ela mesma prova
+  que dá para testar antes de liberar o desenvolvimento; depois disso o coordenador decide
+  dentro do contrato; toda decisão tomada sem pessoa aparece no PR.
+- **Regra que muda:** hoje qualquer etapa pode parar e perguntar. Passam a parar só mudança
+  de escopo, falta de acesso e teto de custo.
+- **Exemplo:** um defeito anterior à demanda (telas que não abrem no ambiente de teste, sem
+  relação com a entrega) hoje para o card e espera uma pessoa. Passaria a ser separado em
+  outro card pelo próprio Praxis, com a demanda seguindo e o fato escrito no PR.
+- **Risco:** mais liberdade ao agente. A conferência do proprietário passa a ser no PR.
+
+### Fase 5: ambiente isolado
+
+- **Entrega:** base de teste por demanda, restaurada de uma cópia de referência; o agente
+  pode reiniciar ou restaurar a sua base; recuperação automática quando a conferência do
+  ambiente (decisão 86) falha.
+- **Regra que muda:** hoje as demandas dividem a mesma base, com fila por capacidade.
+- **Custo:** mais disco e o tempo de cópia. Já aceito pelo proprietário em 19/12.
+
+### Fase 6: limpeza
+
+- **Entrega:** remover as regras que param a demanda sem ganho medido; aumentar o limite de
+  ciclos (cada volta fica barata depois das fases 2 e 3); reescrever o `AGENTS.md` para o
+  desenho novo.
+- **Como decidir o que sai:** pelos números de cada regra (quantas vezes parou e quantas
+  dessas paradas evitaram um defeito).
+
+### Ordem proposta
+
+Fase 2, depois 3, depois 4. A fase 5 pode vir antes da 4 se o ambiente continuar sendo a
+maior causa de parada. A fase 6 fecha.
+
+## Decisões já tomadas pelo proprietário
+
+- 19/12: aceita base de teste por demanda.
+- 19/12: QA pode gravar testes automatizados no repositório do produto.
+- 19/12: começar pela fase 1 enquanto o resto é revisado.
+- 19/12: a instalação atual é de teste; pode ser resetada, preservando o cadastro de
+  produtos e de agentes.
+- 20/12: pôr a `praxis_v3` em uso na instalação atual.
+
+## Como saber se deu certo
+
+- Metas: 80% das rodadas com resultado funcional; o card 2106 da análise ao PR sem
+  intervenção depois da análise; horas por PR em queda; no fim, 80% das demandas com PR.
+- Cada fase é medida contra a anterior nas demandas que rodarem. Fase que piorar os números
+  volta.
+
+## Riscos aceitos e como são segurados
+
+- Reaproveitar prova pode deixar passar regressão: a suíte oficial roda a cada commit.
+- Sessão longa perde precisão: teto de tamanho e recomeço com notas.
+- Mais liberdade ao agente: toda decisão dele aparece no PR para conferência.
