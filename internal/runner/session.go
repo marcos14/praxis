@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -91,9 +92,21 @@ func MaskSession(dir string, secrets []string) error {
 	for _, s := range secrets {
 		if len(s) > 4 {
 			values = append(values, s)
-			// As it is written inside a string of JSON, when that differs.
-			if b, err := json.Marshal(s); err == nil && string(b[1:len(b)-1]) != s {
-				values = append(values, string(b[1:len(b)-1]))
+			// As it is written inside a string of JSON, when that differs: as Go writes it (<, > and &
+			// escaped) and as the harnesses write it (JSON.stringify escapes only quotes, backslashes
+			// and control characters).
+			for _, html := range []bool{true, false} {
+				var b bytes.Buffer
+				enc := json.NewEncoder(&b)
+				enc.SetEscapeHTML(html)
+				if enc.Encode(s) != nil {
+					continue
+				}
+				form := strings.TrimSuffix(b.String(), "\n")
+				form = form[1 : len(form)-1]
+				if form != s && !slices.Contains(values, form) {
+					values = append(values, form)
+				}
 			}
 		}
 	}

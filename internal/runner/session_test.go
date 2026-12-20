@@ -118,6 +118,25 @@ func TestMaskSessionKeepsWhatTheProviderVerifies(t *testing.T) {
 	}
 }
 
+// A secret with a character JSON escapes and one Go escapes and the harnesses do not (<, >, &) is
+// found as the harness wrote it: JSON.stringify leaves a"b<c&d\e as a\"b<c&d\\e.
+func TestMaskSessionFindsASecretAsTheHarnessEscapedIt(t *testing.T) {
+	dir := t.TempDir()
+	secret := `a"b<c&d\e`
+	conv := filepath.Join(dir, "codex", "sessions", "rollout.jsonl")
+	os.MkdirAll(filepath.Dir(conv), 0700)
+	line := `{"type":"response_item","payload":{"type":"message","content":[{"type":"output_text","text":"senha a\"b<c&d\\e aqui"}]}}`
+	os.WriteFile(conv, []byte(line+"\n"), 0600)
+	if err := MaskSession(dir, []string{secret}); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.TrimSuffix(mustRead(t, conv), "\n")
+	want := `{"type":"response_item","payload":{"type":"message","content":[{"type":"output_text","text":"senha [REDACTED] aqui"}]}}`
+	if got != want || !json.Valid([]byte(got)) {
+		t.Fatalf("\n%s\n%s", want, got)
+	}
+}
+
 // The size of a session is the size of its conversations: the caches Codex downloads into its home
 // (plugins, lists of tools) and the configuration of Claude Code do not count toward the ceiling.
 func TestSessionBytesCountsOnlyTheConversation(t *testing.T) {
