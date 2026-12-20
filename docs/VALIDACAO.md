@@ -3085,6 +3085,41 @@ novo na homologação; contrato com demanda ligada ou pré-requisito à espera; 
 de verdade. Um texto a corrigir: a pergunta de regra, quando a análise fica em dúvida, sai com a
 frase mal formada.
 
+## Falha do Praxis: nova tentativa automática — 20/12/2026
+
+Decisão 100 (fase 4, parte 4d), branch `praxis_v3_fase4`: executor falso no motor, containers reais
+com o adaptador da árvore e os harnesses falsos da imagem `praxis-runner:test` (reconstruída: o
+`test/fake-cli.mjs` ganhou `[harness-morto]`, `[harness-cai-sempre]`, `[parecer-sempre-recusado]` e
+a ação que mostra a nota da retomada depois do limite de tempo), nenhum agente real. Junto, os dois
+acertos da 4c: a pergunta de regra com a análise em dúvida e os blocos da proposta e do critério não
+verificável que apontam para o contrato enquanto ele espera.
+
+| Verificação | Resultado |
+|---|---|
+| Regras (`TestRecoveryRule`): interruptor; 3 tentativas para harness, container, VM e verificação interrompida, 1 para os dois tempos, 0 para o ambiente (as esperas são as da decisão 86); conferência sozinha só do ambiente (30 min) e do container (15 min); rota de uma pessoa fora; a espera vale até a hora e só na fila; texto da parada com a classe, a etapa, o ciclo, as tentativas, as esperas e o último erro; a causa é falha do Praxis mesmo quando o último erro fala em limite de tempo; o limite de integrações sem conflito é custo | Aprovado |
+| Classes (`TestAutoRetryUnclassifiedAndNever`): orçamento esgotado, parecer recusado, configuração de verificação, credencial recusada e publicação nunca voltam; harness morto, container sem imagem, VM travada, sessão de verificação perdida, tempo e ambiente têm classe; um erro de git sem classe para com a mesma mensagem de antes, vira `auto_retry_unclassified` e aparece com o texto na medição | Aprovado |
+| Harness que cai (`TestAutoRetryHarnessWaitsThenResolves`): a demanda volta à fila com a espera; o escalonador não a pega antes da hora; a nova tentativa roda do mesmo commit, sem ciclo, fica `resolved`, entra nas decisões sem pessoa e não entra na contagem operacional | Aprovado |
+| Esgotadas (`TestAutoRetryExhaustedStopsAsAFailureOfThePraxis`): três tentativas e a quarta falha para como "Falha do Praxis"; aviso só no webhook da instalação, com a linha para quem administra, nada para o dono nem para o coordenador; "Tentar de novo agora" zera as tentativas da classe | Aprovado |
+| Tempo esgotado (`TestAutoRetryTimeLimitOnceThenCost`): volta uma vez, na hora, e só a segunda entrada recebe "RETOMADA DEPOIS DO LIMITE DE TEMPO"; o segundo tempo para como antes, causa custo, linha `cost` | Aprovado |
+| Verificação interrompida (`TestAutoRetryChecksInterrupted`): VM das verificações travada duas vezes; testes voltam à fila sem contagem operacional e sem evento de erro; a próxima rodada passa | Aprovado |
+| Ambiente (`TestAutoRetryEnvironmentStopIsWatched`): depois das esperas da decisão 86, falha do Praxis com conferência a cada 30 min; a conferência que falha volta à parada em silêncio (sem erro, sem `stage_started`, sem execução gasta); a que passa segue sozinha (`auto_retry_resumed`); a medição conta a parada, a retomada e a classe | Aprovado |
+| Integração (`TestAutoRetryIntegrationLimitSaysTheConflict`): a parada do limite diz a branch, o commit novo, os arquivos e o commit do último conflito, causa custo | Aprovado |
+| Custo (`TestAutoRetryHoursCountInTheCost`): as horas de uma execução que falhou entram no teto da decisão 97 | Aprovado |
+| Desligado (`TestAutoRetryOffKeepsTheStopsOfBefore` e oito testes de antes com o interruptor desligado: nova tentativa única de infraestrutura, VM travada na etapa e na verificação, parada operacional, limite operacional no escalonador, verificação parcial, tempo da verificação, parada do ambiente): as paradas e os eventos de antes, sem `recovery` no registro e sem a nota no prompt | Aprovado |
+| API (`TestRecoveryInTheAPI`): interruptor em `PUT /settings`, guardado num salvamento sem ele, valor inválido recusado; o card que espera diz "Nova tentativa automática às HH:MM (2 de 3: …)" com `wait_kind: retry`; `recovery` na demanda; a novidade "Falha do Praxis" para quem tem configurações e não para quem só conduz; na rota de fluxo, contagens para todos e o texto do erro sem classe só para quem administra | Aprovado |
+| Container real, harness morto no meio (`TestDockerAutoRetryHarnessKilledMidStage`): o container da etapa é parado por fora (`docker kill`) com o harness trabalhando; a demanda volta à fila com a espera, a nova tentativa acha as notas da primeira e termina o desenvolvimento no ciclo 1, `resolved`, sem evento de erro | Aprovado |
+| Container real, verificação interrompida (`TestDockerAutoRetryCheckInterrupted`): a verificação oficial não consegue criar o container duas vezes; testes voltam à fila, a última tentativa passa e a demanda chega à homologação no ciclo 1 | Aprovado |
+| Container real, esgotadas (`TestDockerAutoRetryExhausted`): harness que sempre cai; três tentativas e a parada "Falha do Praxis … 3 tentativa(s) automática(s)" com o último erro; quatro execuções do desenvolvimento; nada roda sozinho depois | Aprovado |
+| Container real, classe que não volta (`TestDockerAutoRetryNeverForARefusedReport`): parecer de testes recusado depois das correções na sessão para como antes, sem `recovery` e sem `auto_retry` | Aprovado |
+| Todos os `TestDocker` do motor e do executor na árvore final (34, com os 4 novos) | Aprovados (motor 623 s, executor 27 s) |
+| Suíte completa (`v3suite.sh fase4d`) | Aprovado: rc=0 e nenhum `FAIL` no log; `gofmt -l` com só os dois arquivos de antes; motor 1007 s, API 232 s, executor 212 s. A primeira rodada pegou o teste da tela Fluxo (`TestFlowPageDrawsAnyPeriod`): os nomes das classes estavam fora do trecho da página que o teste carrega; corrigido e rodada de novo |
+
+Não validado: agentes reais (quantas falhas têm classe, se a espera de 2, 10 e 30 minutos basta
+para o que cai de verdade, se a retomada depois do tempo esgotado aproveita o parecer parcial); VM
+Windows de verdade (VM travada, sessão de verificação perdida, boot que não termina, liberação e
+nova VM na espera); a conferência sozinha do container com uma imagem que volta a existir; a tela
+num navegador (só `node --check`).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

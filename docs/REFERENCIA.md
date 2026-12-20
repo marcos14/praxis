@@ -631,6 +631,41 @@ análise)" (`analysis_contract`), ligado por padrão; a demanda de teste e a man
   `rule_contract`. `PUT /settings` aceita `analysis_contract` (`on` ou `off`); sem o campo, o
   valor salvo fica.
 
+### Falha do Praxis: nova tentativa automática
+
+Decisão 100 (fase 4, parte 4d). Interruptor em Recursos: "Nova tentativa automática depois de
+falha do Praxis" (`auto_retry`), ligado por padrão; a demanda de teste e a manual nunca o usam.
+
+- **O que volta sozinho:** a etapa que terminou por uma falha de classe conhecida volta para a
+  fila, do mesmo commit, sem ciclo: harness interrompido (container, rede ou provedor), container
+  ou VM que não iniciou, VM travada ou perdida e verificação oficial interrompida pela
+  infraestrutura, até 3 vezes por etapa e ciclo, depois de 2, 10 e 30 minutos; tempo da etapa ou
+  de uma verificação esgotado, uma vez, na hora, continuando de onde parou. A espera não ocupa vaga
+  nem VM. Cada tentativa é uma execução do orçamento e entra nas horas do teto de custo.
+- **O que nunca volta sozinho:** publicação, orçamento esgotado, parecer recusado depois das
+  correções, configuração do produto, credencial recusada ou conta sem uso (têm a espera própria),
+  escopo, rota escolhida por uma pessoa e erro sem classe (para como antes e é contado).
+- **Esgotadas:** a demanda para como "Falha do Praxis", com a classe, as tentativas, as esperas e
+  o último erro, para quem administra (webhook da instalação e novidades de quem tem a permissão
+  de configurações), com "Tentar de novo agora". Ambiente do produto (a cada 30 min) e container
+  ou imagem (a cada 15 min) são conferidos sozinhos, e a demanda volta quando a causa passa.
+- **Segundo tempo esgotado e limite de integrações:** custo, como antes; a parada do limite de
+  integrações diz a branch, os arquivos do último conflito e o commit com que conflitou.
+- **Painel:** o quadro mostra "Nova tentativa automática às HH:MM (k de n: classe)"; a demanda
+  mostra a parada, a próxima tentativa e as linhas do que foi tentado; a tela Fluxo, a tabela
+  "Falha do Praxis: tentativas automáticas".
+- **PR/MR:** cada nova tentativa entra em "Decisões tomadas sem uma pessoa".
+- **API:** `GET /demands/{id}` traz `recovery` (`pending` com `class`, `stage`, `iteration`,
+  `attempt`, `of`, `at`, `until`; `tries`; `lines` com `class`, `stage`, `iteration`, `attempt`,
+  `of`, `wait_minutes`, `error`, `at`, `since`, `result` `retried`, `resolved`, `exhausted` ou
+  `cost`, `ended_at`; `stop` com `class`, `stage`, `iteration`, `attempts`, `waits`, `error`, `at`,
+  `watch_minutes`, `next_check`, `probing`; `conflict` com `target`, `files`, `at`). O quadro dá
+  `wait_kind: retry` com `wait` e `wait_until`. O histórico registra `auto_retry`,
+  `auto_retry_resolved`, `auto_retry_resumed`, `auto_retry_unclassified` e `praxis_failure`; as
+  decisões sem pessoa, `auto_retry`. `POST /demands/{id}/retry` encerra a parada e zera as
+  tentativas da classe, ou roda na hora a tentativa que espera. `PUT /settings` aceita
+  `auto_retry` (`on` ou `off`); sem o campo, o valor salvo fica.
+
 ### Proposta visual
 
 Só quando pedida na criação da melhoria (ou numa devolução), porque consome tokens.
@@ -3903,9 +3938,13 @@ com `count`, `open`, `median_hours` e `max_hours`; `extensions`; `arbitrations` 
 resultado `upheld`, `overturned`, `failed` e `no_account`; `triggers` por gatilho; `arbiter_hours`),
 `contract` (decisão 99: `demands`, `with_questions`, `questions`, `by_kind`, `kept`, `changed`,
 `marked`, `pending`, `analysis_stops`, `analysis_stops_max`, `analysis_stops_per_demand`,
-`premises`, `scope_premises`) e `undated_runs`. Valores sem base (nenhuma
-rodada, nenhum PR) vêm `null`. A resposta não traz títulos, textos de erro nem identificadores
-de demanda ou de rodada.
+`premises`, `scope_premises`), `recovery` (decisão 100: `by_class` com `tried`, `resolved`,
+`exhausted` e `cost` por classe; os mesmos totais; `hours` e `median_hours` em nova tentativa;
+`stops` das paradas por falha do Praxis com `count`, `open`, `median_hours` e `max_hours`;
+`resumed`; `unclassified`; `texts`, os textos mascarados dos erros sem classe com `count`, até
+10, só para quem tem a permissão de configurações) e `undated_runs`. Valores sem base (nenhuma
+rodada, nenhum PR) vêm `null`. Fora `recovery.texts`, a resposta não traz títulos, textos de
+erro nem identificadores de demanda ou de rodada.
 
 As rodadas gravadas a partir desta versão guardam a causa (`lost`, nas execuções); nas
 antigas a causa é deduzida do texto do erro.
@@ -4338,12 +4377,12 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
 | GET | /api/v1/resources | Uso do servidor (processador, memória, disco), histórico da última hora, consumo por demanda, por imagem e por container, e as demandas que aguardam recursos do servidor (`waiting`, com o motivo) |
-| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92); e as verificações uma vez por commit: `commit_checks` (`on`/`off`; vazio é ligado; decisão 93); e o livro de evidências: `evidence_book` (`on`/`off`; vazio é ligado; decisão 94); e o problema anterior tratado separadamente: `preexisting_separate` (`on`/`off`; vazio é ligado; decisão 95); e o teto de custo e a arbitragem: `cost_ceiling` e `arbitration` (decisões 97 e 98); e o contrato da análise: `analysis_contract` (`on`/`off`; vazio é ligado; decisão 99) |
+| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92); e as verificações uma vez por commit: `commit_checks` (`on`/`off`; vazio é ligado; decisão 93); e o livro de evidências: `evidence_book` (`on`/`off`; vazio é ligado; decisão 94); e o problema anterior tratado separadamente: `preexisting_separate` (`on`/`off`; vazio é ligado; decisão 95); e o teto de custo e a arbitragem: `cost_ceiling` e `arbitration` (decisões 97 e 98); e o contrato da análise: `analysis_contract` (`on`/`off`; vazio é ligado; decisão 99); e a nova tentativa automática depois de falha do Praxis: `auto_retry` (`on`/`off`; vazio é ligada; decisão 100) |
 | PUT | /api/v1/settings | Altera os três limites (1 a 64, 1 a 64 e 0 a 50) e os campos das sessões por papel (omitidos ficam como estavam); valem na hora. Exige `settings.manage` |
 | GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
 | POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |
 | POST | /api/v1/demands/{id}/bench/reset | Recomeçar as sessões dos papéis e a bancada (decisões 89 e 90): apaga as conversas, as notas, os workspaces e os caches dos papéis; a próxima entrada de cada papel começa conversa nova (`removed`). 409 com a etapa em execução ou sem nada para recomeçar, 404 sem a demanda. Evento `bench_reset` com quem pediu. Exige `demands.operate` |
-| POST | /api/v1/demands/{id}/retry | Liberar demanda pausada ou retomar com nova sessão |
+| POST | /api/v1/demands/{id}/retry | Liberar demanda pausada ou retomar com nova sessão; numa parada por falha do Praxis, zera as tentativas da classe; numa demanda que espera uma nova tentativa automática, roda na hora (decisão 100) |
 | POST | /api/v1/demands/{id}/prioritize | Ligar a prioridade |
 | POST | /api/v1/demands/{id}/deprioritize | Desligar a prioridade |
 | POST | /api/v1/demands/{id}/cycles | Permitir mais ciclos após o limite ou decidir um impasse ({"additional": N, "text": "orientação"}); no teto de custo, ampliar ({"additional": N, "hours": H, "text": "orientação"}) |

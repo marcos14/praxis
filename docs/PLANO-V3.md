@@ -16,7 +16,7 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 
 | 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) e em uso na instalação desde 20/12 |
 | 2 | Bancada e sessão persistentes | média | Implementada (decisões 89, 90 e 91) |
 | 3 | Livro de evidências e novos papéis das etapas | grande | Desenho aprovado em três partes. 3a publicada e medida com agentes reais (decisão 92): 5 PRs em 5 demandas de teste, contra 4 em 5 antes, com metade do tempo de agente; 3b publicada e medida (decisão 93): as verificações rodaram depois do desenvolvimento nas 5 demandas de teste e o fim dos testes reaproveitou o resultado sempre que o testador não mudou arquivos; 3c publicada e medida (decisão 94): o desenvolvimento registra uma prova por critério e a homologação cita em média 9 provas por entrada em vez de refazer |
-| 4 | Análise como contrato e autonomia | grande | Desenho aprovado em partes (4a1, 4a2, 4b, depois 4c e 4d). 4a1 publicada e medida (decisão 95): num cenário com agentes reais em que o defeito chega pelo destino depois da análise, as três etapas declararam o problema e a demanda foi publicada sem uma pessoa, com a ressalva no PR; 4a2 publicada e medida (decisão 96): num cenário com agentes reais em que o destino recebe um teste que falha, a verificação foi comparada com o destino em segundos e a demanda foi publicada sem uma pessoa, com conferência humana no PR; 4b publicada (decisões 97 e 98): o lote de sempre passou sem regressão, mas o teto e a arbitragem não apareceram com agentes reais e seguem validados só por teste com container; 4c publicada e medida (decisão 99): com agentes reais, um card com dúvidas parou uma vez só na análise, com cinco perguntas, e chegou ao PR sem outra parada, sem custo a mais nos cards simples; falta a 4d |
+| 4 | Análise como contrato e autonomia | grande | Desenho aprovado em partes (4a1, 4a2, 4b, depois 4c e 4d). 4a1 publicada e medida (decisão 95): num cenário com agentes reais em que o defeito chega pelo destino depois da análise, as três etapas declararam o problema e a demanda foi publicada sem uma pessoa, com a ressalva no PR; 4a2 publicada e medida (decisão 96): num cenário com agentes reais em que o destino recebe um teste que falha, a verificação foi comparada com o destino em segundos e a demanda foi publicada sem uma pessoa, com conferência humana no PR; 4b publicada (decisões 97 e 98): o lote de sempre passou sem regressão, mas o teto e a arbitragem não apareceram com agentes reais e seguem validados só por teste com container; 4c publicada e medida (decisão 99): com agentes reais, um card com dúvidas parou uma vez só na análise, com cinco perguntas, e chegou ao PR sem outra parada, sem custo a mais nos cards simples; 4d implementada (decisão 100), validada só por testes, ainda não publicada |
 | 5 | Ambiente isolado | média | Espera revisão |
 | 6 | Limpeza | média | Espera revisão |
 
@@ -232,8 +232,15 @@ proprietário; o resto é implementação.
     vira ressalva, a regra aceita não para a homologação, e o desenvolvimento registra premissas
     (no PR; a que muda a entrega para por escopo). A análise que prova que dá para testar foi
     cortada no reescopo. Interruptor `analysis_contract`.
-  - **4d:** as paradas de falha do Praxis (tempo esgotado, container, verificação interrompida,
-    VM) reentram sozinhas; esgotadas, vão a quem administra. Em implementação.
+  - **4d, implementada (decisão 100):** a falha do Praxis com classe conhecida (harness
+    interrompido, container ou VM que não iniciou, VM travada, verificação interrompida) volta
+    sozinha para a fila até 3 vezes por etapa e ciclo, depois de 2, 10 e 30 minutos, sem vaga nem
+    VM; o tempo esgotado volta uma vez, na hora, continuando de onde parou, e o segundo é custo.
+    Esgotadas, a demanda para como "Falha do Praxis", para quem administra, com "Tentar de novo
+    agora"; ambiente e container são conferidos sozinhos (30 e 15 min) e a demanda volta quando a
+    causa passa. Erro sem classe para como antes e é contado. O limite de integrações diz o
+    conflito e é custo. Interruptor `auto_retry`. Validada só por testes, com containers de
+    verdade; falta o lote com agentes reais.
 
 ### Fase 5: ambiente isolado
 

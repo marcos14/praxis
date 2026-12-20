@@ -4219,3 +4219,88 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Validação em docs/VALIDACAO.md. Não validado: agentes reais (quantas perguntas a análise faz,
     se a recusa por "já está no pedido" acerta, se o desenvolvimento usa premissas e com que
     critério marca escopo); o painel num navegador (só `node --check`).
+100. 2026-12-20: a falha do Praxis depois da análise não espera uma pessoa enquanto o controlador
+    pode tentar de novo: a etapa volta sozinha para a fila, com espera, e só para quando as
+    tentativas acabam, como falha do Praxis, para quem administra. Fase 4 do pivot `praxis_v3`,
+    parte 4d.
+    - Motivo: a fase 1 já corrige o parecer na sessão (84), entrega o parcial quando o tempo
+      acaba (85) e espera o ambiente (86), mas o que sobrava terminava em `error` esperando uma
+      pessoa: o harness que caía repetia uma vez (decisão 41) e a VM travada uma vez (22); a
+      verificação interrompida parava na terceira (60); o ambiente que não voltava parava na
+      sexta conferência (86); o tempo esgotado parava sempre. Em dezembro, 228 paradas `error`.
+    - Classe pela causa, nunca pelo texto livre (core/recovery.go, engine/recovery.go,
+      `recoveryClass`): `harness` (o harness terminou com erro sem parecer, a assinatura de
+      `infraRun` da decisão 41), `container` (`runner.InfrastructureError`: o container ou a VM
+      não iniciou), `vm` (`ErrVMHung`, `ErrGateSessionLost`), `checks` (verificação oficial
+      interrompida pela infraestrutura), `timeout` (tempo da etapa), `check_timeout` (tempo de
+      uma verificação oficial) e `environment` (`runner.EnvironmentError`, depois das esperas da
+      decisão 86). Erro sem classe para como antes e é contado com o seu texto (evento
+      `auto_retry_unclassified`, tela Fluxo), para a lista crescer pelo que aparece.
+    - Nunca volta sozinha: publicação (pode ter enviado ou aberto algo; push e abertura de PR são
+      idempotentes, `Publisher.Open` acha o PR que já existe, então "tentar de novo" de uma pessoa
+      é seguro), orçamento de execuções esgotado, parecer recusado depois das correções na sessão,
+      configuração do produto (ferramenta de verificação que entrega os casos num formato que o
+      controlador recusa), credencial recusada ou conta sem uso (já tratadas pelas contas, decisão
+      41), escopo herdado e rota escolhida por uma pessoa (demanda manual).
+    - Limites: até 3 novas tentativas por classe, etapa e ciclo, depois de 2, 10 e 30 minutos;
+      tempo esgotado tem uma só, na hora, e continua de onde parou (abaixo). Cada tentativa é uma
+      execução do `ExecutionBudget` (decisão 60) e entra nas horas do teto de custo (decisão 97);
+      não conta ciclo nem falha operacional (a contagem operacional fica como estava antes da
+      etapa). Orçamento esgotado: a parada de antes.
+    - Espera: a demanda fica na fila com `recovery.pending` (classe, tentativa, hora); o
+      escalonador não a pega antes da hora, então ela não ocupa vaga nem conta; a VM mantida da
+      demanda é liberada na espera (o `Keeper` a solta como quando a demanda sai da fila) e a
+      nova tentativa pega outra, como uma etapa nova; tempo esgotado volta na hora e mantém a
+      VM. A nova tentativa reaproveita o workspace da demanda, a conversa do papel (decisão 89),
+      as notas de andamento, o ponto de retomada e o cache da bancada; recomeça a etapa do mesmo
+      commit.
+    - Tempo esgotado (revê 85 nessa parte): depois da entrega parcial, quando a etapa ainda
+      terminou pelo limite, ela volta uma vez por etapa e ciclo, na hora, com "RETOMADA DEPOIS
+      DO LIMITE DE TEMPO" no prompt (`runner.TimeoutResumeSection`): o parecer parcial e as
+      notas estão no histórico, e o agente continua sem refazer o que já comprovou. O segundo
+      tempo esgotado é custo e para como antes ("limite de tempo", causa custo): uma pessoa
+      amplia o limite. O mesmo vale para o tempo de uma verificação oficial (`check_timeout`).
+    - Esgotadas as tentativas (revê 22, 41, 60 na parte da verificação interrompida e 86 na
+      parada final): a demanda para em `failed` com "Falha do Praxis: <classe>. <Etapa>, ciclo
+      N: K tentativa(s) automática(s) não resolveram (esperas de ...). Último erro: ... Quem
+      administra confere a causa e usa “Tentar de novo agora”." (`core.PlatformStopText`, causa
+      `platform`). Vai para quem administra: aviso `praxis_failure` só no webhook da instalação
+      e novidade para quem tem a permissão de configurações, de qualquer produto; não chama o
+      dono, o coordenador nem o prazo de espera. "Tentar de novo agora" (a rota `retry` de
+      sempre) zera as tentativas daquela classe; numa demanda que espera uma nova tentativa,
+      roda na hora.
+    - Volta sozinha quando a causa passa: ambiente do produto (conferido a cada 30 min) e
+      container ou imagem (a cada 15 min). A conferência é a própria etapa, cujo primeiro passo
+      é a conferência do ambiente ou a criação do container; se falha de novo pela mesma
+      classe, a demanda volta à parada em silêncio (sem evento, aviso nem execução gasta); se
+      passa, segue (evento `auto_retry_resumed`). Conta e franquia já voltam sozinhas (decisão
+      41). Harness, VM travada e tempo esgotado não têm detecção: uma pessoa tenta de novo.
+    - Conflito com a branch de destino (revê 60 na mensagem): as três integrações continuam; a
+      parada no limite diz a branch, se ela mudou de novo (e para qual commit), os arquivos do
+      último conflito e o commit da branch com que conflitou (`core.IntegrationStopText`). É
+      custo, não escopo nem falha do Praxis: o pedido ainda pode ser atendido como aprovado, cada
+      integração gasta uma execução, e uma pessoa decide autorizar mais uma ou combinar a mudança
+      concorrente.
+    - Registro: `recovery` na demanda (`pending`, `tries`, `lines` com classe, etapa, ciclo,
+      tentativa, espera, erro mascarado, resultado `retried`/`resolved`/`exhausted`/`cost`;
+      `stop`; `conflict`), eventos `auto_retry`, `auto_retry_resolved`, `auto_retry_resumed`,
+      `auto_retry_unclassified` e `praxis_failure`. Cada nova tentativa entra em "Decisões tomadas
+      sem uma pessoa" (`auto_retry`) no PR/MR e no painel.
+    - Painel: o quadro mostra "Nova tentativa automática às HH:MM (k de n: classe)" entre as
+      esperas que se resolvem sozinhas (`wait_kind: retry`); o detalhe mostra a parada, a próxima
+      tentativa e as linhas do que foi tentado; a parada tem o botão "Tentar de novo agora". Tela
+      Fluxo e `recovery` em `GET /api/v1/metrics/flow`: por classe, tentadas, resolvidas,
+      esgotadas e que viraram custo; horas em nova tentativa; paradas por falha do Praxis com a
+      mediana da espera; retomadas sozinhas; erros sem classe, com o texto mascarado só para quem
+      tem a permissão de configurações (a rota de fluxo não trazia texto de erro).
+    - Interruptor `auto_retry` (Recursos), ligado por padrão; vale em demanda que não é de teste
+      nem manual. Desligado, a nova tentativa única da decisão 41, a da VM travada (22), a
+      parada operacional (60) e a parada do ambiente (86) são as de antes, sem `recovery` (teste).
+      Demanda em curso: a que já espera uma pessoa continua esperando; a próxima falha dela segue
+      a regra. Registros antigos carregam sem `recovery`.
+    - Não faz: consertar o ambiente, reiniciar a VM ou trocar a conta (fase 5 do plano);
+      classificar um container de verificação morto como infraestrutura (a saída nunca prova
+      infraestrutura, decisão 93: continua falha funcional); nova tentativa da publicação.
+    Validação em docs/VALIDACAO.md. Não validado: agentes reais; VM Windows de verdade (VM
+    travada, sessão de verificação perdida, boot que não termina); o painel num navegador (só
+    `node --check`).

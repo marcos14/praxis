@@ -237,6 +237,21 @@ do desenvolvimento (`core.RecordPremises`) vão para testes, homologação e PR/
 `d.ContractRule` é calculado a cada passo: na análise, e depois só com o contrato respondido.
 Desligado (`analysis_contract`), prompts, esquema e paradas são os de antes.
 
+Falha do Praxis depois da análise (decisão 100; core/recovery.go, engine/recovery.go,
+engine/flowrecovery.go): no laço de `Run`, depois das esperas da fase 1 (ambiente, conta, sem
+recursos), `recoverStage` classifica o erro da etapa pela causa (`recoveryClass`: tipo de erro ou
+assinatura fixa; nunca qualquer erro) e, com a classe, `reenter` devolve a demanda à fila com
+`recovery.pending` (2, 10 e 30 minutos; tempo esgotado uma vez, na hora, com
+`runner.TimeoutResumeSection`). O escalonador pula a demanda até a hora e o `Keeper` libera a VM
+dela. A verificação oficial interrompida passa por `recoverChecks` dentro de `stopOperational`; o
+ambiente que não voltou depois da decisão 86, por `environmentExhausted`. Esgotadas as tentativas,
+`platformStop` para a demanda como falha do Praxis (aviso `praxis_failure` só no webhook da
+instalação e novidade de quem administra); `watchRecovery`, no `Tick`, recoloca na fila a cada 30 ou
+15 minutos a demanda cuja causa dá para conferir (ambiente, container), e `probeFailed` a devolve à
+parada em silêncio se a causa continua. `settleRecovery` fecha a tentativa que passou. Erro sem
+classe para como antes e vira evento `auto_retry_unclassified`. Desligado (`auto_retry`), o laço é o
+de antes (`retryHungVM`, `retryInfra`, parada operacional e do ambiente).
+
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.
 Gates e teste independente precisam desafiar as hipóteses da implementação.
