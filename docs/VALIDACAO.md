@@ -2235,6 +2235,26 @@ comando não resolve essa trava. Com o gatilho corrigido na cópia (sem atualiza
 próprio registro e sem reentrada), a mesma atualização voltou na hora; a correção não foi
 aplicada na base em uso.
 
+## Publicação da praxis_v3 na instalação — 20/12/2026
+
+A instalação em uso é de teste (decisão do proprietário) e recebeu a branch `praxis_v3` com
+as decisões 83 a 86, sem demanda em execução.
+
+| Verificação | Resultado |
+|---|---|
+| Cópia do banco, da chave do cofre e da identidade da instância antes da troca, com o controlador parado | Feita, na pasta de backups da instalação |
+| `scripts/start.sh`: imagens reconstruídas e controlador recriado | Saudável, sem reinício; VM mantida pronta 2 min 14 s depois |
+| Cadastro depois da troca | 3 produtos e 12 contas de agente, como antes; quadro com as mesmas 123 demandas nos mesmos estados |
+| Painel servido | É o desta branch (traz a conferência do ambiente, a correção do parecer e a entrega parcial) |
+| Comando de conferência do ambiente cadastrado no produto Windows pela API (`PUT /products/{id}` com o cadastro lido antes) | Aceito; só os dois campos novos mudaram nesse produto, e nada mudou nos outros dois |
+
+O comando cadastrado testa a conexão com a base de teste pela ferramenta do kit do produto e
+só falha quando a conexão falha (código 2 da ferramenta); ferramenta ausente, `python`
+ausente ou outro código deixam a etapa seguir.
+
+Não validado: nenhuma etapa rodou depois da publicação. A conferência do ambiente, a
+correção do parecer e a entrega parcial ainda não foram exercidas numa VM Windows real.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

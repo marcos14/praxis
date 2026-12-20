@@ -12,7 +12,7 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86).
 | Fase | O que entrega | Tamanho | Situação em 20/12/2026 |
 |---|---|---|---|
 | 0 | Base de comparação | pequena | Não feita. Ver "O que falta revisar" |
-| 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) |
+| 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) e em uso na instalação desde 20/12 |
 | 2 | Bancada e sessão persistentes | média | Espera revisão |
 | 3 | Livro de evidências e novos papéis das etapas | grande | Espera revisão |
 | 4 | Análise como contrato e autonomia | grande | Espera revisão |
@@ -82,7 +82,8 @@ resolve é corrigir o gatilho, o que é do ambiente do produto e não do Praxis.
 O que foi verificado e o que não foi está em `docs/VALIDACAO.md`. Em resumo: suíte completa,
 containers de verdade com agentes falsos e a retomada de sessão com o Claude Code real
 passaram; nada foi verificado ainda numa VM Windows real nem com um agente real entregando
-parecer parcial dentro do Praxis.
+parecer parcial dentro do Praxis. A primeira etapa de um produto Windows depois da
+publicação é a verificação que falta.
 
 ## O que falta revisar
 
