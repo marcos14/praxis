@@ -3968,6 +3968,32 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       deixa de parar). `core.BaselineCapability` continua valendo para a prova da decisão 49.
     - Não faz: árbitro do achado contestado e teto de custo (4b); repetir a base para confirmar;
       comparar verificação que esgotou o tempo; escrever o card no provedor.
+    - Nota de 20/12/2026 (ajuste da verificação que falha inteira dos dois lados): uma ferramenta
+      sem casos com a branch de destino vermelha falha inteira em toda demanda do produto, e o
+      texto dizia "não é desta demanda", o que era falso: ela só não mostra nada sobre a demanda, e
+      uma demanda que quebrasse outro teste passaria. Agora: (1) nenhum texto diz isso para
+      `whole`; seção, `verificacoes.json`, evento, painel e PR/MR dizem que ela falha inteira com e
+      sem a demanda e por isso não separa o que é desta demanda; (2) a observação da base guarda,
+      só para verificação sem casos que falhou, o fim da saída (mesmo corte e máscara da do
+      candidato) e os nomes das evidências (`BaselineCheck.output_tail`, `artifacts`, com o prefixo
+      `base/` sob a saída da execução), e a verificação coberta inteira os leva
+      (`CheckBaseline.base_output_tail`, `base_artifacts`); na `verificacoes.json` ela traz
+      `base_commit`, `base_run`, `base_output_tail` (sempre presente, vazio num resultado da base
+      anterior ao ajuste) e `base_artifacts`; (3) só quando o commit tem uma verificação assim,
+      testes e homologação recebem a instrução de comparar as duas saídas: o que aparece só com a
+      demanda é defeito dela e pede `changes_requested`, com a regra da decisão 92 como regressão
+      (os dois trechos gravados em arquivos da saída como `base_evidence` e `evidence`, e em
+      `usage` o arquivo:linha do teste do produto no commit base); saídas que não bastam, a etapa
+      diz e segue; nunca roda a verificação de novo nos dois commits. A base de regressão da 92
+      serve como está (arquivo da saída e linha do commit base já são aceitos); o que ela não
+      confere é se os trechos gravados pela etapa são os da `verificacoes.json`; (4) o
+      desenvolvimento que volta dos testes ou da homologação recebe a mesma `verificacoes.json` (do
+      commit mais novo que passou, que é o que eles viram) e uma frase na seção; no commit seguinte
+      a verificação volta a ser coberta sem rodar a base de novo, os testes comparam de novo, e o
+      limite de ciclos vale como antes; o livro de evidências do desenvolvimento não recebe essas
+      verificações; (5) a linha do PR/MR diz que ela não mostrou nada sobre a demanda e que a
+      comparação foi pedida aos testes e à homologação, sem dizer que alguém comparou. Sem
+      verificação inteira, os bytes da seção, da `verificacoes.json` e do histórico são os de antes.
     Validação em docs/VALIDACAO.md. Não validado: agentes reais (quantas rodadas na base, quanto
     tempo custam, se as assinaturas reais se repetem entre a base e o candidato e se as etapas
     deixam de declarar a verificação); VM Windows de verdade (só `Launch` falso); o painel num

@@ -537,14 +537,17 @@ demanda:
   `iteration`); o problema com `gate` (`check`, `command`, `whole`, `cases` com `case_id`, `name`,
   `signature`, `failure_type`, `target_sha`, `base_run_id`); o card com `follow_up.gates`;
   `baselines` na demanda (`key`, `product_id`, `target_sha`, `tree`, `checks` com `name`,
-  `command`, `passed`, `complete`, `granular`, `failed`, `truncated`, `reason`, `run_id`,
-  `demand_id`, `duration_ms`, `at`); na execução, `baseline.rounds` (`trigger`, `sha`,
+  `command`, `passed`, `complete`, `granular`, `failed`, `truncated`, `reason`, `output_tail`,
+  `artifacts`, `run_id`, `demand_id`, `duration_ms`, `at`); na execução, `baseline.rounds` (`trigger`, `sha`,
   `target_sha`, `key`, `executed`, `reused`, `duration_ms`, `covered`, `whole`, `not_covered`,
   `cases`, `unavailable`, `at`) e, em cada verificação, `baseline` (`result` `covered`, `whole`,
   `not_covered` ou `unavailable`, `detail`, `target_sha`, `key`, `base_run_id`,
-  `base_demand_id`, `reused`, `observed_at`, `covered_cases`) e `baseline_applications`
-  (`case_id`, `name`, `signature`, `failure_type`, `whole_check`, `problem`, `follow_up`,
-  `follow_up_ref`). O histórico registra `baseline`. `GET /board` traz `autonomy` (quantas decisões)
+  `base_demand_id`, `reused`, `observed_at`, `covered_cases`, e, na `whole`, `base_output_tail`
+  e `base_artifacts`) e `baseline_applications` (`case_id`, `name`, `signature`, `failure_type`,
+  `whole_check`, `problem`, `follow_up`, `follow_up_ref`). Na `input/verificacoes.json` dos testes
+  e da homologação (e do desenvolvimento que volta deles), a verificação `whole` traz também
+  `base_commit`, `base_run`, `base_output_tail` e `base_artifacts`, para a etapa comparar as duas
+  saídas (nota de 20/12/2026 da decisão 96). O histórico registra `baseline`. `GET /board` traz `autonomy` (quantas decisões)
   e `follow_up` (a marca). Um achado tratado separadamente tem o estado `separated`. O
   histórico registra `self_decision`, `follow_up_opened` e `follow_up_cited`. `PUT /settings`
   aceita `preexisting_separate` (`on` ou `off`); sem o campo, o valor salvo fica.

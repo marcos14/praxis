@@ -2876,6 +2876,30 @@ falso: a conclusão depende de a compilação incremental do produto decidir pel
 como a decisão 91 já supõe entre ciclos); banco de teste que muda entre a base e o candidato na
 mesma rodada; o painel num navegador (só `node --check`).
 
+Nota de 20/12/2026, ajuste da verificação que falha inteira com e sem a demanda (uma ferramenta sem
+casos com a branch de destino vermelha falha inteira em toda demanda; o texto dizia "não é desta
+demanda" e ninguém comparava as duas saídas). Executor falso no motor, containers reais com a
+imagem `praxis-runner:test` (a mesma, sem reconstruir: o `test/fake-cli.mjs` não mudou), nenhum
+agente real.
+
+| Verificação | Resultado |
+|---|---|
+| Bytes de antes (`TestCommitChecksWithoutAWholeCheckKeepTheirBytes`): com cobertura por caso e sem comparação, a seção, a `verificacoes.json` e o histórico de desenvolvimento, testes e homologação, com e sem a regra da decisão 92, têm o mesmo resumo SHA-256 tirado na árvore de b8e3672 | Aprovado |
+| Prompt e arquivo com verificação inteira (`TestCommitChecksOfAWholeCheckAskToCompareTheTwoOutputs`): a seção diz que ela falha inteira com e sem a demanda e não separa o que é dela, nunca "não é desta demanda"; testes e homologação recebem a instrução de comparar (com `basis=regression` e o arquivo:linha do teste só com a decisão 92), de dizer quando as saídas não bastam e de não rodar de novo; o desenvolvimento, onde estão as duas saídas; a `verificacoes.json` traz `base_commit`, `base_run`, `base_output_tail` e `base_artifacts` só na verificação inteira, e `base_output_tail` vazio num resultado da base de antes | Aprovado. Seção com a verificação inteira contra sem comparação: testes +963 bytes e homologação +963 sem a regra da 92, +1.205 com ela; desenvolvimento +651 |
+| Motor (`TestBaselineWholeCheckComparedByTheStages`): inteira dos dois lados no fim do desenvolvimento; os testes recebem as duas saídas e devolvem com regressão (os dois trechos em arquivos da saída, uso no README do commit base), aceita pela decisão 92; o desenvolvimento recebe o achado, a `verificacoes.json` com as duas saídas e a frase (na primeira entrada, nada); no commit seguinte a verificação é coberta de novo sem rodar a base; os testes comparam de novo e aprovam; PR/MR com conferência humana e "A comparação das duas saídas, com e sem a demanda, foi pedida aos testes e à homologação."; nenhum evento nem PR/MR com "não é desta demanda" | Aprovado |
+| Limite de ciclos (`TestBaselineWholeCheckComparisonKeepsTheCycleLimit`): a regressão nunca corrigida devolve a cada entrada dos testes e a demanda para em `cycle_limit` no terceiro ciclo, com uma rodada só na base | Aprovado |
+| `TestBaselineWholeCheckGoesOnAsHumanCheck` com o texto novo | Aprovado |
+| Container real (`TestDockerSeparateBaseline`, terceira demanda só no par Claude no desenvolvimento e Codex nos testes, +13 s): verificação `Geral` sem casos que falha igual dos dois lados; a `input/verificacoes.json` dos testes traz `output_tail` e `base_output_tail` tirados do container; o prompt pede a comparação; o PR/MR sai com a conferência humana e a frase nova | Aprovado |
+| Todos os `TestDocker` do motor e do executor | Aprovados (motor 751 s, executor 32 s) |
+| `TestDrainEndsTheLoopWhenTheWaitPasses`: o início passa a ser gravado antes de `Drain` (o teste media menos que a espera numa máquina carregada); os outros testes de `drain_test.go` não medem tempo | Aprovado |
+| Suíte completa (`v3suite.sh fase4a2b`, com o script corrigido: `rc` é o do `go test`) | Aprovado: rc=0 e nenhum `FAIL` no log; `gofmt -l` com só os dois arquivos de antes; motor 1.219 s, API 318 s, executor 216 s |
+
+O `rc=0` das suítes anteriores desta parte (`fase4a2` acima) não provava nada sozinho: o script
+devolvia 0 mesmo com teste falhando. Não validado: agentes reais (se as etapas comparam as duas
+saídas, se gravam os trechos certos e se o achado passa pela regra da decisão 92; o controlador não
+confere que os trechos gravados pela etapa são os da `verificacoes.json`); saída cortada em 4.000
+bytes num produto real (quanto da comparação sobra); o painel num navegador (só `node --check`).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
