@@ -1741,6 +1741,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	d.Convergence = e.settings().ConvergenceOn() && core.ConvergenceApplies(*d)
 	// The official checks once per commit (decision 93, commitchecks.go), as the settings say at this step.
 	d.CommitChecks = e.settings().CommitChecksOn() && core.CommitChecksApply(*d)
+	// The evidence book (decision 94, book.go), as the settings say at this step.
+	d.EvidenceBook, d.Book = e.settings().EvidenceBookOn() && core.EvidenceBookApply(*d), nil
 	// Only the typed human reconference can reopen an unmet prerequisite.
 	if core.PrerequisitesOpen(*d) && d.Prerequisites.State != "checking" && !(core.Manual(*d) && d.Stage == core.Publish) {
 		d.Status = core.PrerequisitesPending
@@ -1974,6 +1976,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			if err != nil {
 				return err
 			}
+			if bookOn(*d) {
+				// The proofs of each criterion go to the PR/MR (decision 94, forge/book.go).
+				d.Book = e.publishedBook(*d, runs)
+			}
 			d.PRURL, err = e.Publisher.Open(ctx, *d, runs, token)
 			return err
 		}()
@@ -2171,14 +2177,25 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if br != nil {
 		progressText = runner.RoleProgressSection(*d, d.Stage)
 	}
+	// The result of the checks of the commit the stage works on (decision 93): a section and a file.
+	checksIn := e.commitChecksInput(*d, &r, env, history)
+	// The evidence book as it stands for the commit of the stage (decision 94, book.go), before the
+	// prompt: the stages work by it.
+	if bookOn(*d) {
+		state := e.refreshBook(ctx, *d, checksIn)
+		d.Book = &state
+	}
 	sections := []runner.Section{{Name: runner.BaseSection, Text: runner.Prompt(*d, d.Stage, analysis)}, {Name: "preexisting", Text: runner.PreexistingSection(*d, d.Stage)}, {Name: "decisions", Text: runner.PreexistingDecisionsSection(*d, decisions)}, {Name: "unverifiable", Text: runner.UnverifiableSection(*d, d.Stage)}, {Name: "history", Text: runner.HistorySection(*d, d.Stage, history)}, {Name: "progress", Text: progressText}, {Name: "guidance", Text: runner.GuidanceSection(*d, d.Stage, guidance, env.Names())}, {Name: "sources", Text: runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))}}
 	if captured, ok := ctx.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
 		sections = append(sections, runner.Section{Name: "prerequisites", Text: runner.PrerequisiteSection(*d, captured.profiles)})
 	}
-	// The result of the checks of the commit the stage works on (decision 93): a section and a file.
-	checksIn := e.commitChecksInput(*d, &r, env, history)
 	if text := runner.CommitChecksSection(*d, d.Stage, checksIn); text != "" {
 		sections = append(sections, runner.Section{Name: "commitchecks", Text: text})
+	}
+	// The evidence book: a section and a file; the prompt of return of a role gives only what changed
+	// in it since its last entry.
+	if d.Book != nil {
+		sections = append(sections, runner.Section{Name: runner.BookSectionName, Text: runner.BookSection(*d, d.Stage)})
 	}
 	recovery := ""
 	if checkpointBase != nil && r.CheckpointResult != nil {
@@ -2195,6 +2212,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	req := runner.Request{Demand: *d, Run: r, Agent: runAgent, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
 	req.RequirePrerequisites = true
 	req.CommitChecks = runner.CommitChecksFile(*d, d.Stage, checksIn)
+	req.Book = runner.BookFile(*d, d.Stage)
 	br.request(&req)
 	req.PromptFull, req.ReturnPatch = promptFull, returnPatch
 	// The check of the environment of the product, as registered now (environment.go).
@@ -2278,7 +2296,14 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// session of the stage, instead of costing the stage (decision 84, repair.go).
 	res, err, rotated = e.repairReport(ctx, d, &r, a, req, res, err, func(res runner.Result, err error) string {
 		values := append(append(security.CredentialValues(credential), security.CredentialValues(res.RefreshedCredential)...), rotated...)
-		return e.reportRefusal(ctx, *d, r.ID, res, err, workspace, baseline, values, env)
+		if refusal := e.reportRefusal(ctx, *d, r.ID, res, err, workspace, baseline, values, env); refusal != "" || err != nil {
+			return refusal
+		}
+		// An approval that does not prove each criterion (decision 94, book.go).
+		if _, err := e.judgeBook(ctx, *d, r.ID, res.Report, workspace, baseline, history); err != nil {
+			return err.Error()
+		}
+		return ""
 	})
 	checkpointPatchOnly = res.CheckpointPatchOnly
 	refreshed = res.RefreshedCredential
@@ -2345,11 +2370,16 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		return runner.Refused(err)
 	}
 	res.Report = judged
-	ledger, err := core.ConsolidateFindingsRule(d.FindingsLedger, res.Report, d.Stage, convergenceRule(*d))
+	ledger, err := core.ConsolidateFindingsKeep(d.FindingsLedger, res.Report, d.Stage, convergenceRule(*d), keptConfirmations(*d))
 	if err != nil {
 		return err
 	}
 	e.convergenceEvent(*d, d.Stage, res.Report, convergence)
+	// Each criterion proved, by the book, a check of the commit or the entry itself (decision 94).
+	book, err := e.judgeBook(ctx, *d, r.ID, res.Report, workspace, baseline, history)
+	if err != nil {
+		return runner.Refused(err)
+	}
 	// Preexisting problems are declared by an approved analysis, or by a later stage that stops
 	// only for them (decision 35).
 	held := d.Stage != core.Analysis && res.Report.Verdict == "blocked" && len(res.Report.Preexisting) > 0
@@ -2515,6 +2545,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	r.OutputSHA = d.CandidateSHA
 	d.FindingsLedger = ledger
+	e.recordBook(*d, &r, res.Report, book, bookRequired(*d, history), append(values, env.Values()...))
 	for i := range d.FindingsLedger {
 		for _, current := range res.Report.FindingDetails {
 			if current.ID == d.FindingsLedger[i].ID {

@@ -81,6 +81,9 @@ type Request struct {
 	// CommitChecks is input/verificacoes.json, the result of the official checks of the commit of the
 	// stage (decision 93; commitchecks.go); nil: no file.
 	CommitChecks []byte
+	// Book is input/livro.json, the evidence book of the demand as it stands for the commit of the stage
+	// (decision 94; book.go); nil when the stage has none.
+	Book []byte
 }
 
 // SessionContinue is the mode of a stage that resumes the conversation of its role.

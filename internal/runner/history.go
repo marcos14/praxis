@@ -160,14 +160,27 @@ func HistorySection(d core.Demand, stage core.Stage, runs []core.Run) string {
 			b.WriteString("\nRETRABALHO COM FOCO\nEste é um ciclo de correção. Trabalhe só nas CORREÇÕES SOLICITADAS: não refaça a análise nem reescreva o que já foi aprovado e não tem relação com elas. Antes de mudar, veja no histórico o que já foi tentado: não reintroduza uma solução que outra etapa recusou. Se uma correção pedida contrariar o que outra etapa exigiu, ou uma orientação humana, não escolha um lado em silêncio: siga a orientação humana quando houver; sem ela, faça a menor mudança que atenda aos critérios de aceite e descreva o conflito em findings, com as duas posições.\n")
 		}
 	case core.Testing:
-		b.WriteString("\nTESTES COM FOCO\nConcentre-se no pedido, nas mudanças e nos seus efeitos diretos e indiretos, inclusive em arquivos não alterados. Num ciclo de correção, confira o que mudou desde a rodada anterior, seus impactos e os defeitos conhecidos. Não repita trabalho apenas por existir no histórico: uma evidência anterior só continua válida se você conferir que o comportamento coberto, suas dependências e o contexto não mudaram. Identifique em evidence a etapa, o ciclo, o commit e a evidência consultada, com o motivo da validade; arquivo intocado sozinho não basta. Teste por conta própria o que ninguém testou, o que mudou e o que você tiver motivo para duvidar. Em tests, registre somente comandos executados nesta rodada. Os gates oficiais continuam sob o controlador, conforme o cadastro e paths.\n")
+		b.WriteString("\nTESTES COM FOCO\nConcentre-se no pedido, nas mudanças e nos seus efeitos diretos e indiretos, inclusive em arquivos não alterados. Num ciclo de correção, confira o que mudou desde a rodada anterior, seus impactos e os defeitos conhecidos. " + priorEvidenceNote(d, stage) + "Teste por conta própria o que ninguém testou, o que mudou e o que você tiver motivo para duvidar. Em tests, registre somente comandos executados nesta rodada. Os gates oficiais continuam sob o controlador, conforme o cadastro e paths.\n")
 	case core.Review:
-		b.WriteString("\nHOMOLOGAÇÃO DO FLUXO COMPLETO\nParta do que já foi testado e amplie a avaliação para o fluxo completo, rotinas adjacentes e integrações relevantes. Leia o diff integral, os testes e as evidências diretamente e decida se concorda: o histórico não substitui seu juízo independente. Não refaça a suíte inteira já comprovada sobre o mesmo commit e contexto; execute os complementos necessários para lacunas, riscos e dúvidas. O que aceitar dos testes anteriores deve aparecer em evidence com etapa, ciclo, commit e evidência consultada. Mudança de candidato, base, arquivos de entrada, configuração ou contexto exige reavaliar a validade das provas. Em tests, registre somente comandos executados nesta rodada. Problema material comprovadamente preexistente fora do pedido vai para decisão humana, mesmo sem gate; " + reviewRegressionNote(d) + " A aprovação continua sendo sua e vinculada ao commit; os gates oficiais não são transferidos para esta etapa.\n")
+		b.WriteString("\nHOMOLOGAÇÃO DO FLUXO COMPLETO\nParta do que já foi testado e amplie a avaliação para o fluxo completo, rotinas adjacentes e integrações relevantes. Leia o diff integral, os testes e as evidências diretamente e decida se concorda: o histórico não substitui seu juízo independente. " + priorEvidenceNote(d, stage) + "Em tests, registre somente comandos executados nesta rodada. Problema material comprovadamente preexistente fora do pedido vai para decisão humana, mesmo sem gate; " + reviewRegressionNote(d) + " A aprovação continua sendo sua e vinculada ao commit; os gates oficiais não são transferidos para esta etapa.\n")
 	}
 	if stage == core.Testing || stage == core.Review {
 		b.WriteString(impasseNote)
 	}
 	return b.String()
+}
+
+// priorEvidenceNote is how testing and review rely on what an earlier entry proved: by the evidence
+// book when it is on (decision 94: the controller already made fall what the new code may have
+// invalidated), otherwise by checking it themselves and saying so in evidence.
+func priorEvidenceNote(d core.Demand, stage core.Stage) string {
+	if booked(d, stage) {
+		return "O que já foi provado e ainda vale está no LIVRO DE EVIDÊNCIAS: o controlador já derrubou as provas que o código novo pode ter invalidado. "
+	}
+	if stage == core.Review {
+		return "Não refaça a suíte inteira já comprovada sobre o mesmo commit e contexto; execute os complementos necessários para lacunas, riscos e dúvidas. O que aceitar dos testes anteriores deve aparecer em evidence com etapa, ciclo, commit e evidência consultada. Mudança de candidato, base, arquivos de entrada, configuração ou contexto exige reavaliar a validade das provas. "
+	}
+	return "Não repita trabalho apenas por existir no histórico: uma evidência anterior só continua válida se você conferir que o comportamento coberto, suas dependências e o contexto não mudaram. Identifique em evidence a etapa, o ciclo, o commit e a evidência consultada, com o motivo da validade; arquivo intocado sozinho não basta. "
 }
 
 // reviewRegressionNote is what a regression of the demand is for the review: under the rule of what

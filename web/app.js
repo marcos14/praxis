@@ -2193,7 +2193,7 @@ function requestTabHTML(d,c,runs){
   const sources=sourcesBlock(d,can('demands.operate')&&sourcesChangeable(d));
   return pxPanel('request-panel','Pedido original',backlog?'EDITÁVEL NO BACKLOG':'PRESERVADO',decide('edit')?'<button type="button" class="px-btn px-btn--sm" data-request-edit>Editar</button>':'',
       `<div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div>${requestKind(d)}<div class="detail-label">Harness por etapa</div><dl class="px-facts">${harness}</dl>`)+
-    criteriaPanel(d)+findingsPanel(d)+commitChecksPanel(d)+
+    criteriaPanel(d)+findingsPanel(d)+commitChecksPanel(d)+bookPanel(d)+
     (d.proposal?pxPanel('proposal-panel','Proposta',proposalPill(d),'',proposalBlock(d,decide('approve_proposal')||decide('return_proposal'),runs)):'')+
     (hasRule(d)?pxPanel('rule-panel','Regra de negócio',rulePill(d),'',ruleBlock(d,decide('accept_rule')&&!!d.rule_block)):'')+
     (hasLink(d)?pxPanel('link-panel','Demanda ligada',linkPill(d),'',linkBlock(d,state.detail.link,decide('skip_link')||decide('create_link'),decide('create_link'))):'')+
@@ -2221,6 +2221,20 @@ function commitChecksPanel(d){
   const list=(d.commit_results||[]).slice().reverse();if(!list.length)return '';
   return pxPanel('commit-checks-panel','Verificações por commit',count(list.length,'commit','commits').toUpperCase(),'',
     `<p class="px-muted small">O resultado das verificações oficiais de cada commit candidato. As etapas seguintes do mesmo commit usam o resultado aprovado em vez de rodar de novo; uma reprovação só entra aqui com a conferência do ambiente aprovada.</p><ul class="proposal-list">${list.map(r=>`<li><span class="px-mono">${esc((r.sha||'').slice(0,12))}</span> · ${r.passed?'passaram':'reprovaram'+(r.failed?.length?' ('+r.failed.map(esc).join(', ')+')':'')} · ${esc(triggerNames[r.trigger]||r.trigger)}, rodada ${esc(r.run_id)} · ${esc(date(r.at))} · ${(r.duration_ms/1000).toFixed(1)} s</li>`).join('')}</ul>`);
+}
+// The evidence book (decision 94): per criterion, each proof, who produced it, on which commit, and
+// whether it still holds (or why it fell).
+const proofKindNames={test:'teste automatizado',run:'execução'};
+const fellNames={production:'o código do produto mudou desde a prova',test_changed:'o arquivo do teste mudou',target:'integrada a outro commit da branch de destino',environment:'o ambiente de teste mudou',criterion:'o texto do critério mudou',commit:'o commit da prova não está mais no repositório'};
+function bookPanel(d){
+  const entries=state.detail?.demand?.id===d.id?state.detail.evidence_book||[]:[];if(!entries.length)return '';
+  const items=state.detail.criteria||[];
+  const status=p=>p.state==='valid'?'válida':p.state==='contested'?`contestada pelo achado ${esc(p.finding_id)}`:`caiu: ${esc(fellNames[p.fallen_reason]||p.fallen_reason)}${p.fallen_files?.length?' ('+p.fallen_files.map(esc).join(', ')+')':''}`;
+  const line=p=>`<li class="${p.state==='valid'?'':'px-muted'}"><span class="px-mono">${esc(p.id)}</span> · ${esc(proofKindNames[p.kind]||p.kind)}${p.test_file?` <span class="px-mono">${esc(p.test_file)}</span>`:''}${p.ref&&p.ref!==p.test_file?` · <span class="px-mono">${esc(p.ref)}</span>`:''} · ${esc(stageNames[p.stage]||p.stage)}, execução ${esc(p.run_id)}, commit <span class="px-mono">${esc((p.commit||'').slice(0,12))}</span>${p.uses?.length?` · citada ${p.uses.length} vez(es)`:''} · ${status(p)}</li>`;
+  const valid=entries.filter(p=>p.state==='valid').length;
+  return pxPanel('book-panel','Livro de evidências',`${valid} VÁLIDA(S) DE ${entries.length}`,'',
+    `<p class="px-muted small">O que já foi provado para cada critério e em que commit. Uma prova vale enquanto o código do produto não mudar desde ela; as etapas seguintes a citam em vez de refazer.</p>`+
+    items.map(i=>{const l=entries.filter(p=>(p.criterion_id||'').toUpperCase()===i.id);return `<div class="detail-label">${esc(i.id)} · ${esc(i.text)}</div>${l.length?`<ul class="proposal-list">${l.slice().reverse().map(line).join('')}</ul>`:'<p class="px-muted small">Sem prova registrada.</p>'}`;}).join(''));
 }
 function bindRequestTab(d,runs){
   const b=$('[data-request-edit]');if(b)b.onclick=()=>demandAction('edit',d,runs,{button:b});
@@ -5816,11 +5830,13 @@ async function drawSettings(){
     select('Regra do que devolve a demanda','convergence',[['on','Ligada'],['off','Desligada']],s.convergence==='off'?'off':'on')+
     // The official checks once per commit (decision 93).
     select('Verificações oficiais uma vez por commit','commit_checks',[['on','Ligadas'],['off','Desligadas']],s.commit_checks==='off'?'off':'on')+
+    // The evidence book (decision 94).
+    select('Livro de evidências','evidence_book',[['on','Ligado'],['off','Desligado']],s.evidence_book==='off'?'off':'on')+
     `</div><p class="form-hint">Valem na hora, sem reiniciar: o que está em execução não é interrompido e a fila passa a seguir os novos limites. Cada produto ainda tem o próprio limite de demandas simultâneas. Antes de ligar cada VM, o servidor confere se, com ela, memória, processador e disco continuam com a reserva livre; sem folga, a demanda espera na fila. Uma demanda falha ou em espera sem atividade a partir dos dias de parada antiga ganha a marca de tempo em destaque e entra no resumo diário enviado pelo webhook do produto; nada é cancelado sozinho. As horas dos avisos e das esperas (por exemplo, até quando uma conta está sem cota) e a hora do resumo diário usam o fuso horário, um nome como America/Sao_Paulo ou America/Manaus.</p><p class="form-hint">Com as sessões por papel ligadas, cada papel da demanda (desenvolvimento, testes, homologação) fica com a mesma conta e retoma a própria conversa a cada volta, e num container guarda o workspace e o cache entre as entradas. Passado o teto de entradas ou de tamanho, a conversa recomeça com notas de passagem. Se a conta do papel estiver ocupada ou sem cota por pouco tempo, a etapa espera por ela até o limite e depois segue noutra conta. A bancada é apagada quando a demanda termina, após os dias sem uso ou ao passar do teto de disco. Desligadas, cada etapa começa do zero, como antes.</p><p class="form-hint">Com a regra do que devolve a demanda ligada, um achado de testes ou de homologação só devolve a demanda ao desenvolvimento quando viola um critério de aceite da demanda, é regressão causada por ela no uso conhecido do produto ou risco de segurança numa linha que ela acrescentou, com a reprodução na própria entrada; o controlador confere a base. O resto vira observação: fica registrado, aparece no painel e no PR/MR e não devolve a demanda. Desligada, qualquer defeito apontado devolve a demanda, como antes.</p><p class="form-hint">Com as verificações oficiais uma vez por commit ligadas, o controlador roda as verificações do produto logo depois da entrega do desenvolvimento: uma falha do código volta ao desenvolvimento com o que falhou, sem passar pelos testes. Testes e homologação recebem o resultado e não o repetem; no fim dos testes as verificações rodam de novo só se o testador mudou arquivos. Uma falha só vale como resultado do commit com a conferência do ambiente do produto aprovada depois dela. Desligadas, as verificações rodam só no fim dos testes, como antes.</p><button class="btn primary" type="submit">Salvar limites</button></form></section>`;
   $('#settings-form').addEventListener('submit',async e=>{
     e.preventDefault();
     const data=Object.fromEntries(new FormData(e.target));
-    for(const k of Object.keys(data))if(k!=='timezone'&&k!=='role_sessions'&&k!=='convergence'&&k!=='commit_checks')data[k]=Number(data[k]);
+    for(const k of Object.keys(data))if(k!=='timezone'&&k!=='role_sessions'&&k!=='convergence'&&k!=='commit_checks'&&k!=='evidence_book')data[k]=Number(data[k]);
     try{await send('/settings',data,'PUT');toast('Limites salvos. Já estão valendo.');live.resourcesAt=0;drawSettings();}catch(err){toast(err.message)}
   });
 }
@@ -5920,12 +5936,26 @@ function flowTables(a,b){
     ['Devoluções ao desenvolvimento sem testador (das quais no começo dos testes)',cc(x=>`${flowNum(x.returned_without_tester)} (${flowNum(x.checks_only)})`,true)],
     ['Rodadas que não viraram resultado: interrompidas · ambiente',cc(x=>`${flowNum(x.operational)} · ${flowNum(x.environment)}`,true)],
     ['Rodadas de testes sem registro: executadas (horas) · reuso hermético',cc(x=>`${flowNum(x.executed?.testing_end||0)} (${one(x.executed_hours?.testing_end||0)}) · ${flowNum(x.reused?.testing_end||0)}`,false)]];
+  // The evidence book (decision 94): proofs created, cited and fallen per entry, by stage.
+  const eb=(f,rec)=>m=>{const x=m.evidence_book?.[rec?'recorded':'unrecorded'];return x&&Object.values(x.entries||{}).some(n=>n>0)?f(x):'sem registro';};
+  const byStage=o=>['development','testing','review'].filter(k=>o?.[k]!=null).map(k=>`${stageNames[k]}: ${typeof o[k]==='number'&&!Number.isInteger(o[k])?one(o[k]):flowNum(o[k])}`).join('; ')||'nenhuma';
+  const book=[
+    ['Entradas com o livro, por etapa',eb(x=>byStage(x.entries),true)],
+    ['Provas criadas (executadas) por entrada',eb(x=>byStage(x.created_per_entry),true)],
+    ['Provas citadas do livro (sem refazer) por entrada',eb(x=>byStage(x.cited_per_entry),true)],
+    ['Critérios cobertos pela verificação oficial do commit',eb(x=>byStage(x.gates),true)],
+    ['Provas que caíram no começo da entrada, por motivo',eb(x=>Object.entries(x.fell_by||{}).map(([k,n])=>`${esc(fellNames[k]||k)}: ${flowNum(n)}`).join('; ')||'nenhuma',true)],
+    ['Provas contestadas por achado que devolve a demanda',eb(x=>flowNum(x.contested),true)],
+    ['Critérios sem prova ao fim da homologação aprovada (no PR)',eb(x=>`${flowNum(x.uncovered)} em ${flowNum(x.published)} homologação(ões)`,true)],
+    ['Tempo do agente, mediana em minutos, testes · homologação: com o livro',eb(x=>`${one(x.agent_minutes_median?.testing)} · ${one(x.agent_minutes_median?.review)}`,true)],
+    ['Tempo do agente, mediana em minutos, testes · homologação: sem registro',eb(x=>`${one(x.agent_minutes_median?.testing)} · ${one(x.agent_minutes_median?.review)}`,false)]];
   return flowTable('Resumo','',summary,a,b)+
     flowTable('Por etapa','Rodadas com resultado funcional, de quantas contam na taxa, e horas de rodada.',stages,a,b)+
     flowTable('Rodadas sem resultado, por causa','Quantas rodadas terminaram sem um parecer aceito sobre o trabalho, e as horas delas.',classes,a,b)+
     flowTable('Rodadas salvas pela fase 1','',saved,a,b)+
     flowTable('Paradas esperando uma pessoa, por tipo','Quantas e a mediana da espera, até a demanda voltar a andar.',stops.length?stops:[['Nenhuma parada',()=>'0']],a,b)+
     flowTable('Passagens por etapa','Quantas vezes cada demanda entrou na etapa: novas tentativas da mesma etapa em seguida contam uma vez.',passes,a,b)+
+    flowTable('Livro de evidências','Provas por entrada de desenvolvimento, testes e homologação com o livro de evidências (decisão 94), contra as entradas de testes e de homologação de antes dele ou com ele desligado, que aparecem como “sem registro”.',book,a,b)+
     flowTable('Verificações por commit','Rodadas das verificações oficiais com o resultado por commit (decisão 93), por gatilho, contra as rodadas de testes de antes dela ou com ela desligada, que aparecem como “sem registro”.',commitChecks,a,b)+
     flowTable('O que devolve a demanda','Entradas de testes e de homologação julgadas pela regra do que devolve a demanda (decisão 92) contra as de antes dela ou com ela desligada, que aparecem como “sem registro”.',convergence,a,b)+
     flowTable('Sessões e bancada','Rodadas que retomaram a conversa do papel contra as que começaram outra (decisão 89), e como veio o workspace (decisão 90). Rodadas de antes da fase aparecem como “sem registro”.',sessions,a,b);

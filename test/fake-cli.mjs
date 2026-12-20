@@ -101,6 +101,10 @@ const deliver=report=>{
 // entry of the role that receives only the prompt of return still knows them.
 const markers=[...new Set([...turns.flatMap(t=>t.markers||[]),...[...prompt.matchAll(/\[([a-z-]+)\]/g)].map(m=>m[1])])];
 const has=m=>markers.includes(m);
+// The evidence book of the demand (decision 94), when the stage has it: the proofs of each criterion.
+const book=fs.existsSync('/input/livro.json')?JSON.parse(fs.readFileSync('/input/livro.json','utf8')):null;
+const proofItem=(id,basis,ref,testFile,how)=>({criterion:id+': '+(book.criteria.find(c=>c.id===id)?.text||''),action:how,result:'Comprovado',artifact:'',criterion_id:id,basis,ref,test_file:testFile||''});
+const citable=c=>c.proofs.slice().reverse().find(p=>p.citable);
 if(process.env.PRAXIS_SESSION){
   fs.mkdirSync(home,{recursive:true});
   fs.appendFileSync(convFile,JSON.stringify({id:sessionId,stage:req.stage,mode:req.resume==='1'?'repair':resuming?'continue':'new',markers,
@@ -243,6 +247,11 @@ if(req.stage==='development'){
   if(has('verificacao-falha-primeiro')&&!unchecked&&!/not ok|fail/.test(tail))throw new Error('development came back without the end of the output of the official check');
   // The stage agent verifies the integrated result itself.
   if(!unchecked)action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
+  // A proof of each criterion for the book: the automated test it wrote ([livro]: only CA1).
+  if(book&&!unchecked){
+    if(!report.tests.length)report.tests=[{name:'Node unit tests',command:'node --test',status:'passed'}];
+    for(const c of book.criteria)if(!has('livro')||c.id==='CA1')report.evidence.push(proofItem(c.id,'test','node --test','unit.test.cjs','node --test com unit.test.cjs'));
+  }
 }
 // The result of the official checks of the commit (decision 93): a stage told of it finds the file.
 if(['testing','review'].includes(req.stage)&&prompt.includes('VERIFICAÇÕES OFICIAIS DO COMMIT')){
@@ -272,6 +281,20 @@ if(req.stage==='testing'){
     report.tests.push({name:'Navegação web',command:'navegar '+cmd.join(' '),status:'passed'});
   }
   report.evidence=[{criterion:'Somar números',action:'node --test: positivos, negativos e zero',result:'Todos os testes passaram',artifact:''}];
+  // The book: a criterion with a proof it may cite is cited after reading the test; the rest is
+  // proved by the test it wrote (or, without one, by the run).
+  if(book){
+    action('cat /input/livro.json',book.criteria.map(c=>c.id+': '+(citable(c)?.id||'sem prova')).join('; '));
+    // [qa-pede-correcao]: the criterion of the finding the first entry opens is not cited.
+    const contesting=has('qa-pede-correcao')&&turns.filter(t=>t.stage==='testing').length===0;
+    for(const c of book.criteria){
+      const p=citable(c);
+      if(contesting&&c.id==='CA1')continue;
+      if(p)report.evidence.push(proofItem(c.id,'proof',p.id,'','Li o teste '+(p.test_file||p.ref)+' e conferi que prova o critério'));
+      else if(has('testador-sem-teste'))report.evidence.push(proofItem(c.id,'run','node --test','','node --test'));
+      else report.evidence.push(proofItem(c.id,'test','node --test','independent.test.cjs','node --test com independent.test.cjs'));
+    }
+  }
   // [qa-pede-correcao]: the first test asks for a correction; the one after it, in the same
   // conversation, confirms it from the prompt of return.
   if(has('qa-pede-correcao')){
@@ -337,6 +360,19 @@ if(req.stage==='review'){
   const patch=fs.readFileSync('/input/change.patch','utf8');
   if(!patch.includes('exports.sum'))throw new Error('Missing implementation diff');
   report.evidence=[{criterion:'Soma implementada e testada',action:'Inspeção do código e diff',result:'Implementação presente com testes independentes',artifact:''}];
+  // The book: the review cites the proofs it may, then an official check of the commit, and runs only
+  // what has neither.
+  if(book){
+    const gates=fs.existsSync('/input/verificacoes.json')?JSON.parse(fs.readFileSync('/input/verificacoes.json','utf8')).checks.filter(c=>c.result.startsWith('passou')).map(c=>c.name):[];
+    let ran=false;
+    for(const c of book.criteria){
+      const p=citable(c);
+      if(p){report.evidence.push(proofItem(c.id,'proof',p.id,'','Li a prova '+p.id+' e o diff'));continue;}
+      if(gates.length){report.evidence.push(proofItem(c.id,'gate',gates[0],'','Verificação oficial do commit'));continue;}
+      if(!ran){action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());ran=true;report.tests.push({name:'Node unit tests',command:'node --test',status:'passed'});}
+      report.evidence.push(proofItem(c.id,'run','node --test','','node --test'));
+    }
+  }
   // A finding of the tester is confirmed again by the review (a confirmation is per commit).
   for(const [marker,id] of [['achado-misto','MIX-01'],['regressao-uso','REG-01']]){
     if(!has(marker))continue;

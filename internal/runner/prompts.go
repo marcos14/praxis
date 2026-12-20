@@ -136,19 +136,37 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 			base += testOnlyNote(d, out)
 			break
 		}
-		base += "\nDerive seus próprios casos do pedido original" + approvedCasesNote(d) + "." + approvedScreensNote(d, core.Testing) + " Concentre os testes no pedido, no comportamento alterado e nos efeitos diretos e indiretos da mudança: dependências, cálculos, dados, permissões e integrações afetadas também fazem parte da avaliação, mesmo em arquivos não alterados. Mapeie cada critério de aceite e alteração de comportamento; cubra o caminho principal, limites e erros. Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos e inspecione os resultados. Em evidence, relacione cada critério ou comportamento ao teste e comando executado, resultado real e artefato quando houver; explicite lacunas, sem inventar comprovação. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. " + testingClassNote(d) + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
+		base += "\nDerive seus próprios casos do pedido original" + approvedCasesNote(d) + "." + approvedScreensNote(d, core.Testing) + " Concentre os testes no pedido, no comportamento alterado e nos efeitos diretos e indiretos da mudança: dependências, cálculos, dados, permissões e integrações afetadas também fazem parte da avaliação, mesmo em arquivos não alterados. " + testingWorkNote(d) + " Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. " + testingClassNote(d) + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
 		if d.Kind == core.Bug {
 			// A rule change a human accepted is part of the request: without it the tester
 			// would report the accepted behavior as a defect. Declarations and flags stay out.
 			base += acceptedRulesSection(d)
 		}
 	case core.Review:
-		base += "\nFaça a revisão final independente do pedido" + approvedCasesNote(d) + " contra o código entregue. Amplie a avaliação para o fluxo completo da rotina, as rotinas adjacentes e as integrações relevantes, além dos casos focados de testes. Confira correção funcional, regressões, segurança, compatibilidade, manutenção e cobertura, com profundidade proporcional ao risco da mudança. O diff consolidado está em " + patch + ". Inspecione o diff integral, o código e as evidências diretamente; não limite a revisão aos arquivos atribuídos à demanda ou aos casos que o testador escolheu. Use evidence para explicar o que conferiu, os resultados e as lacunas. Não altere arquivos. " + reviewClassNote(d) + " A aprovação é vinculada ao commit, não à opinião de outro agente." + reviewVisualNote(d)
+		base += "\nFaça a revisão final independente do pedido" + approvedCasesNote(d) + " contra o código entregue. Amplie a avaliação para o fluxo completo da rotina, as rotinas adjacentes e as integrações relevantes, além dos casos focados de testes. Confira correção funcional, regressões, segurança, compatibilidade, manutenção e cobertura, com profundidade proporcional ao risco da mudança. O diff consolidado está em " + patch + ". Inspecione o diff integral, o código e as evidências diretamente; não limite a revisão aos arquivos atribuídos à demanda ou aos casos que o testador escolheu. " + reviewWorkNote(d) + " Não altere arquivos. " + reviewClassNote(d) + " A aprovação é vinculada ao commit, não à opinião de outro agente." + reviewVisualNote(d)
 		if d.Kind == core.Bug {
 			base += bugReviewRuleSection(d, analysis)
 		}
 	}
 	return base
+}
+
+// testingWorkNote is what testing executes and how it shows it: with the evidence book (decision 94),
+// what already has a valid proof is cited, and only the rest is executed.
+func testingWorkNote(d core.Demand) string {
+	if booked(d, core.Testing) {
+		return "Mapeie cada critério de aceite e alteração de comportamento pelo LIVRO DE EVIDÊNCIAS e teste o que ele manda conferir, cobrindo o caminho principal, os limites e os erros, com cenários independentes (APIs e navegação quando aplicáveis). Execute os comandos e inspecione os resultados; explicite lacunas, sem inventar comprovação."
+	}
+	return "Mapeie cada critério de aceite e alteração de comportamento; cubra o caminho principal, limites e erros. Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos e inspecione os resultados. Em evidence, relacione cada critério ou comportamento ao teste e comando executado, resultado real e artefato quando houver; explicite lacunas, sem inventar comprovação."
+}
+
+// reviewWorkNote is the same for the review: with the book it decides by reading the diff, the book
+// and the risks, and executes only what has no valid proof nor an official check of the commit.
+func reviewWorkNote(d core.Demand) string {
+	if booked(d, core.Review) {
+		return "Decida pela leitura do diff, do LIVRO DE EVIDÊNCIAS e dos riscos: execute só o que não tem prova válida, ou o que a leitura mostrar que a prova não cobre."
+	}
+	return "Use evidence para explicar o que conferiu, os resultados e as lacunas."
 }
 
 // testOnlyNote is the testing of a demand of kind Test (decision 54): a person developed the card

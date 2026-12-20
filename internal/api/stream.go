@@ -63,6 +63,11 @@ func (s *Server) demandView(id string, after int64) (map[string]any, error) {
 	// The acceptance criteria with their IDs and the findings by what they do to the demand (decision
 	// 92): the panel shows them as the server derived them.
 	view["criteria"] = core.AcceptanceItems(d)
+	// The evidence book (decision 94): the proofs of each criterion, as the controller keeps them.
+	var book core.EvidenceBook
+	if s.Store.Get("evidence_book", d.ID, &book) == nil && len(book.Entries) > 0 {
+		view["evidence_book"] = book.Entries
+	}
 	if f := findingsView(d); f != nil {
 		view["findings"] = f
 	}

@@ -78,6 +78,13 @@ func ConsolidateFindings(previous []Finding, r Report, stage Stage) ([]Finding, 
 // controller makes one an observation when it has no ground (JudgeFindings sets Demoted), and the
 // ground and the demotion of a known finding stay when a later round does not write them.
 func ConsolidateFindingsRule(previous []Finding, r Report, stage Stage, convergence bool) ([]Finding, error) {
+	return ConsolidateFindingsKeep(previous, r, stage, convergence, nil)
+}
+
+// ConsolidateFindingsKeep is ConsolidateFindingsRule that keeps the confirmations listed in kept: with
+// the evidence book (decision 94), a defect confirmed on a commit whose code of the product did not
+// change since stays confirmed, like any proof of the book.
+func ConsolidateFindingsKeep(previous []Finding, r Report, stage Stage, convergence bool, kept []string) ([]Finding, error) {
 	if err := ValidateFindings(r.FindingDetails); err != nil {
 		return nil, err
 	}
@@ -85,7 +92,7 @@ func ConsolidateFindingsRule(previous []Finding, r Report, stage Stage, converge
 	// A confirmation from a previous round is history, not proof for the next commit.
 	if stage == Testing || stage == Review {
 		for i := range result {
-			if result[i].Kind == "defect" && result[i].State == "confirmed" {
+			if result[i].Kind == "defect" && result[i].State == "confirmed" && !Contains(kept, result[i].ID) {
 				result[i].State = "corrected"
 			}
 		}

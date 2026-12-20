@@ -28,6 +28,13 @@ func (r Request) schema() string {
 	if r.Probe {
 		return ProbeSchema
 	}
+	if booked(r.Demand, r.Run.Stage) {
+		// The proof of each criterion (decision 94), with the ground of a finding (decision 92).
+		if r.Demand.Convergence {
+			return ConvergenceBookReportSchema
+		}
+		return BookReportSchema
+	}
 	if r.Demand.Convergence && core.IsStage(r.Run.Stage) {
 		// The ground of a finding that returns the demand (decision 92).
 		return ConvergenceReportSchema

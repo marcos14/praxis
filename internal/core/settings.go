@@ -101,6 +101,9 @@ type Settings struct {
 	// CommitChecks is the official checks once per commit (decision 93; commitchecks.go). Empty, as in
 	// the settings saved before it existed: on. "off" brings back the checks only at the end of testing.
 	CommitChecks string `json:"commit_checks,omitempty"`
+	// EvidenceBook is the evidence book of the demand (decision 94; book.go). Empty, as in the settings
+	// saved before it existed: on. "off" brings back the evidence of each entry, without the book.
+	EvidenceBook string `json:"evidence_book,omitempty"`
 }
 
 // ChatBy is who answers the chat when a model is configured: AnswerByModel when not set.
@@ -185,6 +188,9 @@ func (s Settings) Validate() error {
 	}
 	if s.CommitChecks != "" && s.CommitChecks != "on" && s.CommitChecks != "off" {
 		return errors.New("verificações uma vez por commit: use on ou off")
+	}
+	if s.EvidenceBook != "" && s.EvidenceBook != "on" && s.EvidenceBook != "off" {
+		return errors.New("livro de evidências: use on ou off")
 	}
 	return s.validCoordinator()
 }

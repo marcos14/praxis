@@ -334,6 +334,9 @@ func (f *exactReportRunner) Execute(ctx context.Context, req runner.Request) (ru
 
 func TestExactOnlyFailedTestReachesPRWithCanonicalException(t *testing.T) {
 	e, d, a, f, pub := fixture(t)
+	// The report of this runner keeps only the test of the decision: the evidence book is not what
+	// this proves.
+	setEvidenceBook(e, "off")
 	d.Product.Platform = "linux"
 	d.Product.Health = &core.HealthPolicy{Hermetic: true, EnvironmentVersion: "fixtures-v1", ContextFiles: []string{"README.md"}, MaxRunsPerDay: 4, MaxSecondsPerDay: 2400, MaxRunSeconds: 120}
 	e.Store.Put("product", d.ProductID, d.Product)
@@ -459,6 +462,8 @@ func adoptExactByPolicy(t *testing.T, e *Engine, d *core.Demand) {
 	t.Helper()
 	set := core.DefaultSettings
 	set.CoordinatorMode = core.CoordinatorAuto
+	// The evidence book as the test set it (decision 94).
+	set.EvidenceBook = e.settings().EvidenceBook
 	e.Store.Put(core.SettingsKind, core.SettingsID, set)
 	answer, ok := e.exactDecisionAnswer(*d, core.SitPreexisting)
 	if !ok {

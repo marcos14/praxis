@@ -137,7 +137,13 @@ func ReturnPrompt(in ReturnInput) string {
 	if in.BaseChanged {
 		b.WriteString("\nO PEDIDO OU AS REGRAS DA SUA ETAPA MUDARAM\nO texto completo e atualizado segue; ele substitui o que você recebeu antes.\n")
 	}
+	// A role whose last entry of this stage already worked with the book receives only what changed in
+	// it (BookReturn, below); otherwise the whole section, with what to do.
+	bookKnown := in.Last.Book != nil && in.Last.Stage == stage && !in.BaseChanged
 	for _, s := range in.Changed {
+		if s.Name == BookSectionName && bookKnown {
+			continue
+		}
 		b.WriteString(strings.TrimRight(s.Text, "\n") + "\n")
 	}
 	if in.Recovery != "" {
@@ -156,6 +162,9 @@ func ReturnPrompt(in ReturnInput) string {
 	}
 	if d.Convergence && !core.TestOnly(d) && stage != core.Analysis {
 		b.WriteString(observationsSection(d, stage))
+	}
+	if bookKnown {
+		b.WriteString(BookReturn(d, stage, at(in.Last.StartedAt)))
 	}
 	b.WriteString(focus(in, role))
 	b.WriteString(reportReminder(d, stage))
@@ -383,6 +392,11 @@ func reportReminder(d core.Demand, stage core.Stage) string {
 	text := "\nLEMBRETE DO PARECER\nA resposta final é o parecer no schema JSON desta chamada, completo (todos os campos, não só o que mudou), com os textos em português. verdict: passed só com tudo comprovado; changes_requested com defeito; blocked quando algo impede comprovar. tests: só comandos que você executou nesta entrada, com o resultado real. As evidências citam arquivos da pasta de saída desta entrada ou comandos de tests desta entrada. Preserve o identificador e o critério dos achados conhecidos; omitir um achado não o resolve."
 	if d.Convergence && (stage == core.Testing || stage == core.Review) {
 		text += " changes_requested só com achado que devolve a demanda (basis criterion, regression ou security, com reprodução nesta entrada); o resto é kind=observation e acompanha passed."
+	}
+	if booked(d, stage) && stage != core.Development {
+		text += " evidence: um item por critério com criterion_id e basis (proof, gate, test ou run), como em LIVRO DE EVIDÊNCIAS; uma prova do livro ou uma verificação oficial do commit citada vale como evidência desta entrada."
+	} else if booked(d, stage) {
+		text += " evidence: a prova de cada critério com criterion_id e basis=test ou run, como em LIVRO DE EVIDÊNCIAS."
 	}
 	switch stage {
 	case core.Testing:

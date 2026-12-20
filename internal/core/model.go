@@ -391,6 +391,11 @@ type Demand struct {
 	// CommitChecks says that the checks once per commit (decision 93) are on for the run being
 	// prepared: the engine sets it from the settings at every step. Never stored nor served.
 	CommitChecks bool `json:"-"`
+	// EvidenceBook says that the evidence book (decision 94) is on for the run being prepared, and Book
+	// is the book as the engine refreshed it for the commit of the stage (book.go): set at every step,
+	// never stored nor served with the demand (the book is its own record).
+	EvidenceBook bool       `json:"-"`
+	Book         *BookState `json:"-"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
@@ -634,6 +639,14 @@ type Evidence struct {
 	Action    string `json:"action"`
 	Result    string `json:"result"`
 	Artifact  string `json:"artifact"`
+	// The proof of a criterion for the evidence book (decision 94; book.go): the criterion by its ID,
+	// what proves it (test, run, proof, gate; empty for a reading, which proves nothing) and its
+	// reference (the command of tests or a file of the output, the ID of a proof of the book, the name
+	// of an official check), with the test file of a test.
+	CriterionID string `json:"criterion_id,omitempty"`
+	Basis       string `json:"basis,omitempty"`
+	Ref         string `json:"ref,omitempty"`
+	TestFile    string `json:"test_file,omitempty"`
 }
 type TestEvidence struct {
 	DecisionIDs []string `json:"decision_ids,omitempty"`
@@ -772,6 +785,10 @@ type Run struct {
 	// ChecksOnly: a testing run that ran only the official checks, at its start, and returned the demand
 	// to development on a failure without starting the agent (decision 93).
 	ChecksOnly bool `json:"checks_only,omitempty"`
+	// Book is what the entry did with the evidence book (decision 94): proofs created, cited and
+	// fallen, criteria covered without a proof; nil before it, with it off and in the stages it does
+	// not judge.
+	Book *RunBook `json:"book,omitempty"`
 }
 
 // EnvironmentWait is a demand whose stage waits for the test environment of its product.

@@ -48,8 +48,17 @@ func criteriaSection(d core.Demand, stage core.Stage) string {
 	case core.Analysis:
 		b.WriteString("No plano, diga como cada critério, pelo identificador, será comprovado.\n")
 	case core.Development:
+		if booked(d, stage) {
+			// The form of the proof is in LIVRO DE EVIDÊNCIAS (decision 94).
+			b.WriteString("Comprove cada critério, pelo identificador, de preferência com um teste automatizado nos padrões de teste do produto, e registre a prova como diz LIVRO DE EVIDÊNCIAS.\n")
+			break
+		}
 		b.WriteString("Comprove cada critério, pelo identificador, de preferência com um teste automatizado nos padrões de teste do produto, e execute-o. Em evidence, um item por critério, com criterion começando pelo identificador (por exemplo \"CA1: ...\").\n")
 	case core.Testing, core.Review:
+		if booked(d, stage) {
+			b.WriteString("Em evidence, um item por critério, com criterion começando pelo identificador, o criterion_id e a basis, como diz LIVRO DE EVIDÊNCIAS.\n")
+			break
+		}
 		b.WriteString("Em evidence, um item por critério, com criterion começando pelo identificador (por exemplo \"CA1: ...\"), dizendo como você o conferiu.\n")
 	}
 	return b.String()

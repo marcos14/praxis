@@ -60,6 +60,9 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	if !r.resume && r.ReturnPatch != nil {
 		files[filepath.Join(in, ReturnPatchFile)] = r.ReturnPatch
 	}
+	if r.Book != nil {
+		files[filepath.Join(in, BookFileName)] = r.Book
+	}
 	if r.CommitChecks != nil {
 		files[filepath.Join(in, CommitChecksFileName)] = r.CommitChecks
 	}

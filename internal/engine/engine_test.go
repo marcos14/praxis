@@ -48,6 +48,12 @@ func (f *fakeRunner) Execute(_ context.Context, r runner.Request) (runner.Result
 	}
 	f.commitChecks[r.Run.Stage] = r.CommitChecks
 	report := core.Report{Verdict: "passed", Summary: "verified", Plan: []string{"implementation-secret"}, Evidence: []core.Evidence{{Criterion: "C1", Action: "execute test", Result: "passed"}}, Tests: []core.TestEvidence{{Name: "unit", Command: "node --test", Status: "passed"}}}
+	if r.Demand.Book != nil {
+		// The evidence book (decision 94): each criterion proved by the test the stage ran.
+		for _, it := range core.AcceptanceItems(r.Demand) {
+			report.Evidence = append(report.Evidence, core.Evidence{Criterion: it.ID, Action: "node --test", Result: "passed", CriterionID: it.ID, Basis: core.EvidenceRun, Ref: "node --test"})
+		}
+	}
 	switch r.Run.Stage {
 	case core.Development:
 		os.WriteFile(filepath.Join(r.Workspace, "feature.txt"), []byte("feature implemented\n"), 0644)

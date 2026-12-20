@@ -57,7 +57,7 @@ func (e *Engine) reportRefusal(ctx context.Context, d core.Demand, runID string,
 	if err != nil {
 		return err.Error()
 	}
-	if _, err := core.ConsolidateFindingsRule(d.FindingsLedger, judged, d.Stage, convergenceRule(d)); err != nil {
+	if _, err := core.ConsolidateFindingsKeep(d.FindingsLedger, judged, d.Stage, convergenceRule(d), keptConfirmations(d)); err != nil {
 		return err.Error()
 	}
 	held := d.Stage != core.Analysis && report.Verdict == "blocked" && len(report.Preexisting) > 0
