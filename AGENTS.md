@@ -2972,3 +2972,114 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Validação em docs/VALIDACAO.md. Não validado: o comando rodando numa VM Windows real
     (`cmd /d /c` no arquivo gerado e `taskkill` no tempo esgotado) e um produto real com o
     comando cadastrado.
+87. 2026-12-20: em container, o adaptador que roda é sempre o do controlador em execução,
+    entregue a cada trabalho, e não o que a imagem do produto trouxe quando foi construída.
+    Fase 0 do pivot `praxis_v3`.
+    - Motivo: o adaptador (deploy/adapter.mjs) era copiado para dentro de `praxis-runner:local`
+      e as imagens dos produtos Linux derivam dela e são reconstruídas à mão, raramente. Depois
+      da publicação da fase 1, duas imagens de produto continuavam com o adaptador antigo, sem
+      a conferência do ambiente nem a parada e a reabertura de sessão: as decisões 84, 85 e 86
+      não valiam para esses produtos. Nas VMs Windows isso já não acontecia, porque o
+      controlador grava `deploy.Adapter` em cada trabalho.
+    - Mecanismo (internal/runner/adapter.go e `Docker.execute`): antes de criar o container, o
+      controlador grava o `deploy.Adapter` embutido em `runs/<id>/adapter/adapter.mjs`, dentro da
+      pasta da rodada que já é mapeada para o caminho do host (`HostRoot`), e monta esse arquivo
+      só leitura sobre `/opt/praxis/adapter.mjs`. O comando do container passa a ser
+      `node /opt/praxis/adapter.mjs` com `--entrypoint node`, como já era. A cópia é apagada ao
+      fim do trabalho e também pela limpeza de uma rodada interrompida (`cleanupAuth`).
+    - Vale para todo trabalho de agente em container, porque todos passam por `Docker.execute`:
+      etapa, reabertura de sessão (decisões 84 e 85), triagem, coordenação, chat, conferência
+      de conta e pergunta de código. As verificações oficiais rodam `/bin/sh -lc` e não usam o
+      adaptador; nada muda nelas.
+    - Imagem de produto sem `/opt/praxis/adapter.mjs`, sem a pasta `/opt` ou com ENTRYPOINT
+      próprio: o adaptador é montado mesmo assim (o Docker cria o ponto de montagem) e o
+      `--entrypoint` do controlador substitui o da imagem. A imagem continua precisando de
+      `node` e dos CLIs dos agentes.
+    - O `COPY` do adaptador em deploy/runner.Dockerfile fica só para quem roda a imagem à mão.
+      Uma mudança no adaptador deixa de exigir reconstruir `praxis-runner:local` e as imagens
+      derivadas: substitui a última frase do item "Ao trocar um padrão" da decisão 76.
+    - A ferramenta de navegação (deploy/navegador) já era entregue a cada execução, e o núcleo
+      de testes de interface (deploy/robo) só vai para as VMs Windows. Os testes de test/ não
+      entram nas imagens dos produtos.
+    - Risco conhecido e não resolvido: as imagens dos produtos continuam acopladas às versões
+      do que é instalado nelas (Claude Code 2.1.330, Codex 0.171.0, Playwright 1.58.2, Node 24,
+      Go e Python da base). Um adaptador novo que dependa de uma opção nova de um CLI só vale
+      depois de reconstruir as imagens; isso continua manual e sem aviso.
+    Validação em docs/VALIDACAO.md. Não validado: as imagens reais dos produtos (não foram
+    abertas nem reconstruídas) e um Docker com remapeamento de usuário ou rootless.
+88. 2026-12-20: o controlador calcula as métricas de fluxo (a régua das fases do pivot) e as
+    passagens de cada demanda por etapa. Fase 0 do pivot `praxis_v3`: a medição nas demandas
+    substitui o replay de cards reais do plano original.
+    - Motivo: o plano mede cada fase por rodadas com resultado funcional, horas de agente por
+      PR, demandas que chegam a PR e paradas que esperam pessoa, e o proprietário pediu para
+      saber quantas vezes o card foi e voltou em cada etapa. Até aqui os números eram tirados à
+      mão, por script, da API.
+    - Cálculo puro (internal/engine/flow.go, `engine.Flow`), sobre demandas, execuções e
+      eventos, num período [de, até) e opcionalmente num produto. Conta só rodadas de etapa
+      com agente (`core.StageRun`: análise, desenvolvimento, testes, homologação). Iniciada é
+      `StartedAt` no período; terminada é `FinishedAt` no período; horas são o relógio da rodada
+      (`FinishedAt - StartedAt`, com preparação e verificações), o único dado que cobre todo o
+      histórico.
+    - Resultado funcional (`core.Functional`): `passed`, `changes_requested`, ou `blocked` com
+      parecer (`Run.Report`), isto é, um parecer sobre o trabalho que o controlador aceitou. A
+      taxa é funcionais sobre as terminadas menos as da classe `environment` (nenhum agente
+      começou, decisão 86); essas aparecem à parte, com quantidade e horas.
+    - Rodadas sem resultado, numa lista fechada (`core.LostClasses`): `environment`, `refused`
+      (entrega recusada pelo controlador: o parecer, inclusive depois das correções da decisão
+      84, ou os arquivos que o agente deixou no workspace da VM, como nome, tipo, repetição ou
+      tamanho que o controlador não aceita), `timeout` (tempo esgotado sem parecer),
+      `unfinished` (o agente parou sem concluir e sem nada para uma pessoa decidir), `account`
+      (credencial ou cota), `infrastructure` (container, boot e preparo da VM, transporte do
+      workspace de e para a VM quebrado, comando git do controlador, falta de recurso, sessão
+      das verificações perdida), `gates_interrupted`, `restart` (reinício do controlador),
+      `cancelled` (pausa, cancelamento ou parada), `other` e `unrecorded` (sem registro da
+      causa). Rodada `blocked` sem parecer (parada antes do agente) é `other`.
+    - Daqui para frente a classe é gravada na rodada (`Run.Lost`, opcional) no fim de
+      `Engine.Step`, pelo tipo do erro (`errors.As`/`errors.Is`: `runner.EnvironmentError`,
+      `runner.ReportRefusal`, `context.DeadlineExceeded`, `runner.InfrastructureError` e os
+      sentinelas de VM, o erro do agente, `unfinished`), sem mudar como a etapa roda; o
+      ramo operacional das verificações grava `gates_interrupted` e `Recover` grava `restart`.
+      Para o histórico, sem o campo, a classe sai do texto de `Run.Error` e do `Status`
+      (`engine.lostByText`): os prefixos e formatos são os das mensagens do código (o git do
+      controlador pelo formato `git <comando>: ...` de internal/gitops; a VM mantida que não
+      ficou pronta e o transporte do workspace não têm tipo, e também na rodada nova saem do
+      texto). O que não casa com nenhuma regra fica em `other`; falha sem texto e sem marca das
+      verificações fica em `unrecorded`. Nada é reescrito no banco.
+    - Histórico da instalação em 20/12/2026, medido pelo orquestrador com o gancho abaixo
+      (127 demandas, 1.284 execuções, 1.035 rodadas de etapa terminadas, 681 funcionais, taxa
+      0,66), antes do ajuste das regras de texto: `refused` 63, `timeout` 57, `unfinished` 55,
+      `cancelled` 62, `account` 35, `restart` 25, `infrastructure` 14, `gates_interrupted` 6,
+      `other` 37, `unrecorded` 0, `environment` 0. Os 37 de `other` eram sobretudo erros do
+      git do controlador, boot de VM mantida e arquivos recusados no workspace devolvido pela
+      VM. Com as regras atuais, no mesmo histórico: `refused` 82, `infrastructure` 31 e
+      `other` 1; as outras classes não mudaram.
+    - Rodadas salvas pela fase 1: tentativas e sucessos da correção na sessão (`Run.Repairs`,
+      decisão 84) e da entrega parcial (`Run.Partial`, decisão 85).
+    - Demandas: com rodada iniciada no período; com o primeiro `pr_open` no período (sem o
+      evento, uma demanda com `PRURL` usa o fim da sua última rodada e é contada à parte);
+      horas de rodada do período por PR; horas da vida inteira dessas demandas por PR; e da
+      criação da demanda ao PR, mediana e máximo.
+    - Paradas esperando pessoa: os eventos de `core.StopKinds` no período, por tipo. A espera
+      vai até o evento seguinte da demanda que encerra uma parada (`stopEnders`, a mesma regra
+      do dossiê do coordenador); sem ele a parada é contada como aberta e fica fora das horas.
+    - Passagens (`core.StagePasses`): quantas vezes a demanda entrou na etapa, com as rodadas
+      ordenadas pelo início e rodadas seguidas da mesma etapa contadas uma vez (nova tentativa
+      não é volta). No período: média e máximo entre as demandas que entraram na etapa.
+    - API: `GET /api/v1/metrics/flow?from=AAAA-MM-DD&to=AAAA-MM-DD&product=<id>`, com a mesma
+      permissão de leitura do quadro. Dias no fuso da instalação; sem datas, os últimos 7
+      dias; até 366 dias. A resposta traz só números e os nomes das classes: nenhum título,
+      texto de erro ou identificador de demanda ou rodada.
+    - Painel: tela "Fluxo", em Operação, com dois períodos lado a lado e datas editáveis
+      (na URL), por produto, em tabelas. O quadro manda `entries` em cada etapa do card e o
+      card mostra as passagens só quando alguma passa de 1; o detalhe da demanda recebe
+      `passes` e mostra sempre a linha "Passagens por etapa". O ciclo (`Iteration`) continua
+      como antes: ciclo conta voltas do desenvolvimento, passagem conta entradas em cada etapa.
+    - Para conferir a classificação num histórico real sem ler os dados, há o teste
+      `TestFlowOfAHistory` (internal/engine/flow_history_test.go): só roda com
+      `PRAXIS_FLOW_DB=<cópia do praxis.db>`, abre o arquivo só leitura, não pede a chave do
+      cofre e imprime só agregados e, para `other` e `unrecorded`, os 25 começos de erro mais
+      frequentes (60 caracteres, dígitos trocados por `#`).
+    - Fora desta decisão: mudar limites de ciclo, mexer em como as etapas rodam, gráficos e
+      exportação.
+    Validação em docs/VALIDACAO.md. Não validado: a classificação pelo tipo do erro
+    (`Run.Lost`) numa rodada real e a tela num navegador.

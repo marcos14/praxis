@@ -1334,11 +1334,12 @@ Conta sem modelo usa o padrão da plataforma, com modelos de nível parecido nos
 O esforço alto vale para toda execução, também quando a conta, a função ou a rota do produto
 indica outro modelo; não há campo para mudá-lo. Os padrões ficam em `internal/core/model.go`
 (`DefaultModels` e `DefaultEffort`) e saem em `GET /api/v1/system` (`default_models` e
-`default_effort`). O esforço é aplicado pelo adaptador, que faz parte da imagem dos containers:
-depois de atualizar o Praxis, reconstrua `praxis-runner:local` e as imagens próprias baseadas
-nela. Numa imagem antiga o modelo padrão já vale, mas o esforço continua o do harness. Nas VMs
-Windows o adaptador é entregue a cada etapa, e basta a imagem ter versões do Claude Code e do
-Codex que conheçam os modelos (as de `deploy/runner.Dockerfile` ou mais novas).
+`default_effort`). O esforço é aplicado pelo adaptador, que o controlador entrega a cada
+trabalho, nos containers (montado sobre `/opt/praxis/adapter.mjs`, decisão 87) e nas VMs
+Windows: atualizar o Praxis atualiza o adaptador sem reconstruir imagem. A imagem precisa ter
+versões do Claude Code e do Codex que conheçam os modelos (as de `deploy/runner.Dockerfile` ou
+mais novas); essas versões só mudam reconstruindo `praxis-runner:local` e as imagens próprias
+baseadas nela.
 
 - Vazio: a função usa o modelo da conta.
 - Só vale para função marcada na conta.
@@ -3094,7 +3095,9 @@ Comandos não devem alterar arquivos versionáveis. Todos os gates são obrigat�
 
 A imagem padrão contém Node 24, Go 1.26, Python 3 e Playwright/Chromium.
 deploy/runner-java.Dockerfile exemplifica Java/Maven. Imagens próprias precisam preservar
-Node, o adaptador /opt/praxis/adapter.mjs e usuário uid 1000.
+Node, os CLIs dos agentes e usuário uid 1000. O adaptador não precisa estar na imagem: o
+controlador monta o seu em /opt/praxis/adapter.mjs a cada trabalho e substitui o ENTRYPOINT
+da imagem (decisão 87).
 Cada produto precisa de ambiente de teste configurado; não há conexão automática a produção.
 
 ### Testes de navegação web (navegar)
@@ -3440,6 +3443,57 @@ docs/ARQUITETURA.md. Cada verificação sobe a sua VM (cerca de 20 a 35 segundos
 pelo SSH; veja os tempos do canal `session` em docs/VALIDACAO.md). Licenças do Windows e
 do toolchain são do operador.
 
+## Fluxo
+
+A página **Fluxo** (em Operação, para qualquer usuário autenticado) mede as rodadas das
+etapas e as demandas em dois períodos lado a lado, para comparar antes e depois de uma
+publicação (decisão 88). As datas e o produto ficam no endereço da página
+(`#/fluxo?a=AAAA-MM-DD..AAAA-MM-DD&b=...&produto=ID`); sem elas, B são os últimos 7 dias e A
+os 7 anteriores. Os dias são os do fuso da instalação. A página é lida quando abre e quando
+os períodos mudam, não a cada poucos segundos.
+
+- **Rodadas:** só rodadas de etapa com agente (análise, desenvolvimento, testes,
+  homologação). Iniciadas no período, terminadas no período e as horas delas, do início ao
+  fim de cada rodada, com preparação e verificações.
+- **Resultado funcional:** a rodada terminou com um parecer sobre o trabalho que o
+  controlador aceitou: aprovou, devolveu com defeito, ou parou com parecer por algo que só
+  uma pessoa decide. A taxa não conta as rodadas em que o ambiente de teste estava fora e
+  nenhum agente começou; elas aparecem à parte.
+- **Rodadas sem resultado, por causa:** ambiente de teste fora, entrega recusada pelo
+  controlador (o parecer ou os arquivos que o agente deixou no workspace da VM), tempo
+  esgotado sem parecer, agente parou sem concluir, conta do agente, infraestrutura ou VM
+  (inclusive o git do controlador e o transporte do workspace), verificação oficial
+  interrompida, reinício do controlador, pausa ou cancelamento, outra causa, e sem registro
+  da causa (rodadas antigas sem texto de erro).
+- **Salvas pela fase 1:** pareceres recusados e corrigidos na sessão do agente e entregas
+  parciais quando o tempo acabou.
+- **Demandas:** com rodada no período, que abriram o PR/MR no período, horas de rodada por
+  PR e o tempo da criação da demanda até o PR (mediana e máximo).
+- **Paradas esperando uma pessoa:** quantas, por tipo, e quanto esperaram até a demanda
+  voltar a andar; as ainda abertas são contadas à parte.
+- **Passagens por etapa:** média e máximo de vezes que uma demanda entrou em cada etapa.
+
+A mesma medida está na API:
+
+~~~http
+GET /api/v1/metrics/flow?from=2026-12-14&to=2026-12-20&product=ID_DO_PRODUTO
+~~~
+
+`from` e `to` são dias inclusivos (`AAAA-MM-DD`); sem eles, os últimos 7 dias; o período vai
+até 366 dias. Data inválida, início depois do fim ou período longo demais respondem 400.
+`product` é opcional. A resposta traz `from`, `to`, `product`, `zone`, `classes` (chave e
+nome de cada causa, na ordem), `total` e `stages` (por etapa: `started`, `finished`,
+`running`, `hours`, `functional`, `considered`, `functional_rate`, `outcomes`, `lost` por
+causa com `runs` e `hours`, e `saved`), `demands` (`with_runs`, `with_pr`,
+`pr_without_event`, `hours_per_pr`, `hours_per_pr_demand`, `lead_hours_median`,
+`lead_hours_max`), `stops` (`count`, `open`, `median_hours`, `max_hours`, `by_kind`),
+`passes` (por etapa: `demands`, `mean`, `max`) e `undated_runs`. Valores sem base (nenhuma
+rodada, nenhum PR) vêm `null`. A resposta não traz títulos, textos de erro nem identificadores
+de demanda ou de rodada.
+
+As rodadas gravadas a partir desta versão guardam a causa (`lost`, nas execuções); nas
+antigas a causa é deduzida do texto do erro.
+
 ## API
 
 Autenticação: Authorization: Bearer CHAVE (chave de acesso), ou o cookie de sessão do
@@ -3542,6 +3596,10 @@ ciclo, prioridade, score, dono atual (`holder`), etapas anteriores (`steps`), mo
   `actions`, por ser uma escolha secundária da parada).
 - `question.ask`: a pergunta do coordenador a uma pessoa, ainda sem resposta, que o card mostra
   primeiro.
+- `steps[].entries`: quantas vezes a demanda entrou naquela etapa (decisão 88). Rodadas
+  seguidas da mesma etapa, como uma nova tentativa, contam uma vez. O card mostra as
+  passagens só quando alguma etapa passa de 1. GET /api/v1/demands/{id} traz o mesmo em
+  `passes` (etapa e quantidade), que a página da demanda mostra sempre.
 
 O painel não deriva raia, grupo nem família: só os desenha.
 

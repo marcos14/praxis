@@ -5,13 +5,13 @@ fica como estava, para preservar o que existia.
 
 Este documento tem três partes: o plano como foi aprovado, o que já foi feito e o que ainda
 espera a revisão do proprietário. As decisões técnicas de cada fase entram no `AGENTS.md`
-quando a fase é implementada (a fase 1 são as decisões 83 a 86).
+quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 87 e 88).
 
 ## Situação
 
 | Fase | O que entrega | Tamanho | Situação em 20/12/2026 |
 |---|---|---|---|
-| 0 | Base de comparação | pequena | Não feita. Ver "O que falta revisar" |
+| 0 | Base de comparação | pequena | Implementada (decisões 87 e 88): medição nas demandas em vez do replay |
 | 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) e em uso na instalação desde 20/12 |
 | 2 | Bancada e sessão persistentes | média | Espera revisão |
 | 3 | Livro de evidências e novos papéis das etapas | grande | Espera revisão |
@@ -85,20 +85,24 @@ passaram; nada foi verificado ainda numa VM Windows real nem com um agente real 
 parecer parcial dentro do Praxis. A primeira etapa de um produto Windows depois da
 publicação é a verificação que falta.
 
+## Fase 0, feita: a régua das fases
+
+O plano original repetia de 6 a 8 cards reais na branch nova para comparar. Com a
+`praxis_v3` em uso direto na instalação de teste desde 20/12, a comparação passou a ser
+medida nas próprias demandas, sem replay (que custaria dezenas de horas de agente).
+
+| Decisão | O que mudou |
+|---|---|
+| 87 | Em container, o adaptador que roda é sempre o do controlador, montado a cada trabalho. Antes, imagens de produto construídas antes da fase 1 continuavam com o adaptador antigo e as decisões 84 a 86 não valiam para elas |
+| 88 | O controlador calcula as métricas do plano por período e produto: rodadas com resultado funcional e as perdidas por causa, horas, demandas com PR, horas por PR, tempo até o PR, paradas esperando pessoa e passagens por etapa. Tela "Fluxo" com dois períodos lado a lado, e as passagens no card e na demanda |
+
+Para comparar uma fase, abra "Fluxo" com o período antes da publicação em A e o período
+depois em B, no produto de teste.
+
 ## O que falta revisar
 
 Cada fase abaixo troca uma regra que hoje vale. É isso que precisa do aceite do
 proprietário; o resto é implementação.
-
-### Fase 0: base de comparação
-
-- **Plano original:** repetir de 6 a 8 cards reais na branch nova e comparar as métricas.
-- **O que mudou:** o proprietário decidiu em 20/12 pôr a `praxis_v3` em uso direto na
-  instalação atual, que é de teste. A fase 1 entra sem comparação por replay.
-- **Proposta:** não fazer o replay (custa dezenas de horas de agente) e medir nas demandas
-  de teste que passarem a rodar, com as mesmas métricas: rodadas com resultado funcional,
-  horas por PR e demandas com PR.
-- **Pergunta:** aceita trocar o replay pela medição nas demandas novas?
 
 ### Fase 2: bancada e sessão persistentes
 
@@ -172,8 +176,8 @@ maior causa de parada. A fase 6 fecha.
 
 - Metas: 80% das rodadas com resultado funcional; o card 2106 da análise ao PR sem
   intervenção depois da análise; horas por PR em queda; no fim, 80% das demandas com PR.
-- Cada fase é medida contra a anterior nas demandas que rodarem. Fase que piorar os números
-  volta.
+- Cada fase é medida contra a anterior nas demandas que rodarem, na tela "Fluxo" (decisão
+  88). Fase que piorar os números volta.
 
 ## Riscos aceitos e como são segurados
 

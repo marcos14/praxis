@@ -155,6 +155,7 @@ Gates e teste independente precisam desafiar as hipóteses da implementação.
 | /auth | credencial da conta, apagada após uso |
 | /home/agent e /tmp | tmpfs descartado ao encerrar |
 | /opt/praxis/navegador (leitura) | ferramenta `navegar` de testes de navegação web, entregue a cada execução (também nos gates) |
+| /opt/praxis/adapter.mjs (leitura) | o adaptador do controlador em execução (deploy.Adapter), entregue a cada trabalho de agente, sobre o que a imagem trouxer (decisão 87); os gates não o recebem |
 
 Sem socket Docker, banco, credencial Git ou diretórios de outras contas.
 O CLI precisa acessar sua própria credencial; não há promessa de escondê-la do processo
@@ -513,8 +514,9 @@ flowchart LR
   (deploy.Navegador), gravada a cada execução ao lado do run e montada somente leitura em
   `/opt/praxis/navegador` em todos os containers de produto Linux, etapas e gates, com
   PRAXIS_NAVEGADOR. Evoluir a ferramenta não exige imagem nova, como o robo e o adaptador nas
-  VMs. A cópia é apagada ao fim do container. O adaptador das etapas Linux continua vindo da
-  imagem.
+  VMs. A cópia é apagada ao fim do container. Desde a decisão 87 o adaptador dos containers
+  Linux também é entregue a cada trabalho (montado sobre `/opt/praxis/adapter.mjs`); a imagem
+  só precisa de Node, dos CLIs e do Playwright.
 - **Configuração:** `plataforma.config.cjs` carrega a configuração do produto (TypeScript e
   ES modules incluídos, pelo carregador do próprio Playwright) e `configuracao.cjs` mantém
   tudo dela (pasta de testes, projetos, webServer, baseURL, tempos, tentativas, workers),
@@ -688,6 +690,17 @@ flowchart LR
   verificação), que continua sendo context.DeadlineExceeded.
 - **Cópias do repositório:** runs/ID/workspace e runs/ID/gates existem só durante a
   execução (engine.discardCopies ao fim da etapa e em Recover).
+- **Passagens por etapa (decisão 88):** core.StagePasses conta quantas vezes a demanda entrou
+  em cada etapa (rodadas de etapa com agente, ordenadas pelo início; rodadas seguidas da
+  mesma etapa contam uma vez). GET /board manda `entries` em cada etapa do card e GET
+  /demands/{id} manda `passes`. O ciclo continua sendo outra conta: voltas do
+  desenvolvimento.
+- **Métricas de fluxo (decisão 88):** engine.Flow é um cálculo puro sobre demandas,
+  execuções e eventos de parada e de PR, num período e num produto; engine.ReadFlow lê o
+  histórico inteiro com consultas de leitura. GET /api/v1/metrics/flow devolve só números e
+  os nomes das classes, e a tela "Fluxo" compara dois períodos. A causa de uma rodada sem
+  resultado é gravada em Run.Lost no fim de Engine.Step pelo tipo do erro; nas rodadas
+  antigas, sem o campo, sai do texto do erro (engine.lostByText).
 
 ## Anexos da demanda
 

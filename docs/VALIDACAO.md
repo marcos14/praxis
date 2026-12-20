@@ -2255,6 +2255,100 @@ ausente ou outro código deixam a etapa seguir.
 Não validado: nenhuma etapa rodou depois da publicação. A conferência do ambiente, a
 correção do parecer e a entrega parcial ainda não foram exercidas numa VM Windows real.
 
+## Adaptador entregue pelo controlador aos containers — 20/12/2026
+
+Decisão 87, branch `praxis_v3_fase0`, em cópia da árvore, com Go e Docker em container.
+
+| Verificação | Resultado |
+|---|---|
+| Executor com Docker falso (`TestDockerRunsTheAdapterOfTheController`): etapa, reabertura de sessão, triagem, coordenação, chat, conferência de conta e pergunta de código montam `runs/<id>/adapter/adapter.mjs` só leitura em `/opt/praxis/adapter.mjs`, com `--entrypoint node` e o conteúdo igual ao `deploy.Adapter` embutido; a cópia some ao fim do trabalho; a verificação oficial não recebe o adaptador e continua com `/bin/sh -lc` | Aprovado |
+| Limpeza de rodada interrompida (`TestCleanupRemovesTheCopyOfTheAdapter`) | Aprovado |
+| Containers reais (`PRAXIS_DOCKER_TEST=1`), imagens temporárias `praxis-test-adapter-<id>` derivadas de `praxis-runner:test` e removidas no fim: imagem com um adaptador antigo que sai com 97 e ENTRYPOINT `/bin/false` (`TestDockerImageWithAnOldAdapterRunsTheOneOfTheController`), imagem sem o adaptador (`TestDockerImageWithoutTheAdapterRunsTheOneOfTheController`) e imagem sem a pasta `/opt` (`TestDockerImageWithoutOptRunsTheAdapterOfTheController`). Em cada uma, uma demanda vai da análise à homologação, com o parecer recusado corrigido na sessão (decisão 84); na primeira, a conferência do ambiente (decisão 86) também para a etapa com a saída do comando | Aprovado nas três (cerca de 30 s cada), sem imagem nem container deixado |
+| Controle negativo: os mesmos três testes numa cópia sem a montagem | Falharam como esperado: "exit status 97: adaptador antigo da imagem" na primeira e módulo não encontrado nas outras duas |
+| `TestDockerReportCorrectedInTheSession`, `TestDockerEnvironmentCheckStartsNoAgentWhileItFails` e `TestDockerStageOutOfTimeDeliversAPartialReport` de novo, com a montagem | Aprovado |
+
+A imagem `praxis-runner:test` já tinha o adaptador e o CLI falso iguais aos da árvore e não
+foi refeita; o adaptador não mudou nesta decisão.
+
+Não validado: as imagens reais dos produtos (`praxis-runner-*:local`), que não foram abertas
+nem reconstruídas; Docker rootless ou com remapeamento de usuário; o caminho do host numa
+instalação com `HostRoot` diferente do caminho do controlador, que só foi exercido pelo
+teste com Docker falso (o Docker real dos testes vê a mesma pasta no mesmo caminho).
+
+## Métricas de fluxo e passagens por etapa — 20/12/2026
+
+Decisão 88, branch `praxis_v3_fase0`, no mesmo ambiente da seção anterior.
+
+| Verificação | Resultado |
+|---|---|
+| Passagens e resultado funcional (`TestStagePassesCountTheEntriesIntoEachStage`, `TestFunctionalIsAReportTheControllerAccepted`): nova tentativa da mesma etapa conta uma vez, volta conta de novo; `blocked` só é funcional com parecer | Aprovado |
+| Cálculo com dados inventados de todas as classes (`TestFlowMeasuresThePeriod`, `TestFlowOfAnEmptyPeriod`, `TestFlowPRWithoutItsEvent`): iniciadas, terminadas, horas, taxa sem a classe de ambiente, cada classe, salvas pela fase 1, por etapa, demandas com PR, horas por PR, tempo até o PR, paradas abertas e encerradas, passagens; período vazio e produto sem demandas dão zeros e taxa nula | Aprovado |
+| Classe pelo tipo do erro e pelo texto (`TestLostOfTheKindOfTheError`, `TestLostByTextReadsTheErrorsOfTheCode`, `TestRunLostUsesTheRecordedClassAndTheTextOnlyForOldRuns`): os textos são os que o próprio código gera (`core.ValidateReport`, `core.ConsolidateFindings`, limites de etapa e de verificação, ambiente, VM); rodada antiga sem `lost` é classificada pelo texto e rodada nova pelo campo, mesmo com o texto trocado | Aprovado |
+| Motor com executor falso (`TestStepRecordsWhyARoundGaveNoResult`): rodada funcional sem `lost`; ambiente fora grava `environment`; desenvolvimento `blocked` grava `unfinished`; testador que altera o produto grava `refused`; `Recover` grava `restart` | Aprovado |
+| Gancho do histórico (`TestFlowHistoryReadsWithoutWriting`): sobre um banco gravado pelo store, a leitura só leitura não muda o arquivo (hash igual), a conexão recusa escrita, a saída traz só agregados e começos de erro com dígitos mascarados, sem texto de evento | Aprovado |
+| API (`TestFlowMetricsRoute`): 401 sem autenticação; leitura com o papel de visualização; período padrão de 7 dias no fuso; filtro por produto; produto sem demandas e período sem rodadas respondem 200 com zeros; data inválida, início depois do fim e período acima de 366 dias respondem 400; a resposta não traz título, texto de erro, nome de produto nem identificador de demanda ou rodada | Aprovado |
+| Quadro e demanda (`TestBoardAndDemandShowThePasses`): `entries` em cada etapa do card e `passes` na demanda | Aprovado |
+| Painel (`TestFlowPageDrawsAnyPeriod`, com Node): as tabelas da tela "Fluxo" para dois períodos vazios e para um vazio e um com rodadas, sem `undefined`, `NaN` ou `null`; a taxa diz que não conta as etapas que não começaram por ambiente fora; a marca do card só aparece quando alguma etapa passa de 1 | Aprovado |
+| Suíte completa na árvore desta fase: `gofmt -l` (lista só `internal/runner/visual_test.go` e `internal/engine/proposal_test.go`, que já estavam fora do formato antes), `node --check` do painel, do adaptador e do CLI falso, `go build ./...`, `go vet ./...` e `go test ./...` | Aprovado em todos os pacotes (motor 758 s, API 232 s, executor 159 s) |
+| Containers reais da decisão 87 de novo, na árvore final | Aprovado |
+
+Histórico da instalação (gancho `TestFlowOfAHistory` rodado pelo orquestrador sobre uma
+cópia da base, 20/12/2026): 127 demandas, 1.284 execuções, 1.035 rodadas de etapa
+terminadas, 681 funcionais, taxa 0,66. Por classe, antes do ajuste abaixo:
+
+| Classe | Rodadas | Horas |
+|---|---|---|
+| `refused` | 63 | 22,6 |
+| `timeout` | 57 | 73,2 |
+| `unfinished` | 55 | 36,2 |
+| `cancelled` | 62 | 24,4 |
+| `account` | 35 | 2,0 |
+| `restart` | 25 | 20,1 |
+| `infrastructure` | 14 | 4,5 |
+| `gates_interrupted` | 6 | 4,4 |
+| `other` | 37 | 25,2 |
+| `unrecorded` | 0 | 0 |
+| `environment` | 0 | 0 |
+
+Os começos de erro de `other` mostraram três grupos sem regra: erros do git do controlador,
+boot de VM mantida sem o agente de sessão pronto, e arquivos do workspace devolvido pela VM
+que o controlador recusou. As regras de texto passaram a cobrir esses formatos e os vizinhos
+dos mesmos arquivos (internal/gitops/git.go, internal/runner/winvm.go, pool.go e
+workspace.go): git, boot, preparo da VM e transporte do workspace vão para
+`infrastructure`; o que o agente deixou no workspace vai para `refused`, cujo nome passou a
+ser "Entrega recusada pelo controlador (parecer ou arquivos)".
+
+| Verificação | Resultado |
+|---|---|
+| Tabela de textos nos formatos do código, com nomes de arquivo inventados e os dois formatos de "arquivo inválido no workspace devolvido pela VM" (`TestLostByTextOfTheControllerAndTheVM`); rodada nova com `runner.InfrastructureError` e com o texto de boot sem tipo | Aprovado |
+| `go test ./internal/core/` e `go test -run "Flow\|Lost"` em motor, API e painel, `gofmt -l` | Aprovado |
+
+Medido de novo no mesmo histórico depois do ajuste (as rodadas funcionais e a taxa não
+mudam, só a divisão das outras):
+
+| Classe | Rodadas | Horas |
+|---|---|---|
+| `refused` | 82 | 43,3 |
+| `timeout` | 57 | 73,2 |
+| `unfinished` | 55 | 36,2 |
+| `cancelled` | 62 | 24,4 |
+| `account` | 35 | 2,0 |
+| `infrastructure` | 31 | 8,2 |
+| `restart` | 25 | 20,1 |
+| `gates_interrupted` | 6 | 4,4 |
+| `other` | 1 | 0,7 |
+| `unrecorded` | 0 | 0 |
+| `environment` | 0 | 0 |
+
+A primeira medição depois do ajuste ainda deixou 11 rodadas do git em `other`: o registro
+delas é só "git <comando>:", sem mensagem, e a regra pedia um espaço depois dos dois pontos.
+A regra passou a terminar nos dois pontos, com os casos sem mensagem na tabela de textos.
+
+Não validado: a classificação pelo tipo do erro (`Run.Lost`) numa rodada real, que só existe
+a partir da publicação.
+A tela "Fluxo", a marca do card e a linha da página da demanda num navegador (só
+`node --check` e o teste das funções de desenho em Node).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
