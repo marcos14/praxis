@@ -59,10 +59,11 @@ const (
 	AutoArbitrated      = "finding_arbitrated"    // the arbiter decided a finding does not hold: an observation (decision 98)
 	AutoUnverifiable    = "unverifiable_reserved" // a criterion a stage could not verify after the analysis goes on with a reservation (decision 99)
 	AutoRuleContract    = "rule_contract"         // review flagged the rule change a person accepted in the contract (decision 99)
+	AutoRetried         = "auto_retry"            // a stage that failed by the platform was queued again by itself (decision 100)
 )
 
 // AutonomyKinds are the kinds in the order the panel and the measure show them, with their names.
-var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoConfirm, AutoWhole, AutoNotStopped, AutoFindingSeparate, AutoArbitrated, AutoUnverifiable, AutoRuleContract}
+var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoConfirm, AutoWhole, AutoNotStopped, AutoFindingSeparate, AutoArbitrated, AutoUnverifiable, AutoRuleContract, AutoRetried}
 
 var AutonomyNames = map[string]string{
 	AutoSeparate:        "problema anterior tratado separadamente, com card de acompanhamento aberto",
@@ -79,6 +80,7 @@ var AutonomyNames = map[string]string{
 	AutoArbitrated:      "achado derrubado por arbitragem: registrado como observação",
 	AutoUnverifiable:    "critério não verificável depois da análise: seguiu com ressalva",
 	AutoRuleContract:    "mudança de regra já aceita no contrato da análise",
+	AutoRetried:         "falha do Praxis: nova tentativa automática da etapa",
 }
 
 // States of a reservation of a criterion.
@@ -722,6 +724,10 @@ var StopCauseNames = map[string]string{CauseAnalysis: "na análise", CauseScope:
 func StopCause(kind, message string, afterAnalysis bool) string {
 	if !afterAnalysis || kind == AwaitingApproval || kind == LinkPending {
 		return CauseAnalysis
+	}
+	if strings.HasPrefix(message, PlatformStopPrefix) {
+		// A failure of the Praxis whose automatic re-entries ran out (decision 100), whatever its last error says.
+		return CausePlatform
 	}
 	lower := strings.ToLower(message)
 	switch kind {

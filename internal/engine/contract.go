@@ -90,7 +90,7 @@ func (e *Engine) holdContract(d *core.Demand, r *core.Run, a core.Agent, report 
 	}
 	if rule != nil && rule.Blocks() {
 		d.RuleBlock = &core.RuleDeclaration{BusinessRule: *rule, Stage: d.Stage, RunID: r.ID, AgentID: r.AgentID, CreatedAt: now}
-		add(core.ContractQuestion{Kind: core.QuestionRule, Question: fmt.Sprintf("A análise declarou que a correção %s regra de negócio. Regra atual: %s (fonte: %s). Mudança: %s", ruleAnswers[rule.Changes], lineClip(rule.CurrentRule, 400), lineClip(rule.Source, 300), lineClip(rule.Change, 400)), Recommended: core.OptAccept, Assumes: "a correção segue com a mudança de regra descrita",
+		add(core.ContractQuestion{Kind: core.QuestionRule, Question: fmt.Sprintf("A análise declarou que a correção %s. Regra atual: %s (fonte: %s). Mudança: %s", ruleQuestionVerb(rule.Changes), lineClip(rule.CurrentRule, 400), lineClip(rule.Source, 300), lineClip(rule.Change, 400)), Recommended: core.OptAccept, Assumes: "a correção segue com a mudança de regra descrita",
 			Options: []core.QuestionOption{{ID: core.OptAccept, Text: "Aceitar a mudança de regra", Effect: "o desenvolvimento corrige com a mudança; a homologação não para por ela"},
 				{ID: core.OptConvert, Text: "Converter em melhoria", Effect: "a análise escreve uma proposta, que espera aprovação; nada é desenvolvido antes", NeedsText: true}}})
 	}
@@ -459,4 +459,13 @@ func (e *Engine) contractParts(d core.Demand, kind, option string, choices []str
 		}
 	}
 	return e.contractPart(d, kind, []string{option}, text, by)
+}
+
+// ruleQuestionVerb is what the analysis declared of the business rule, as the whole predicate of the
+// question of the contract: the answers of ruleAnswers are labels, not verbs.
+func ruleQuestionVerb(changes string) string {
+	if changes == core.RuleUncertain {
+		return "pode mudar a regra de negócio (a análise ficou em dúvida)"
+	}
+	return "muda a regra de negócio"
 }

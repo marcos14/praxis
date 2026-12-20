@@ -111,6 +111,13 @@ func (e *Engine) stopOperational(d *core.Demand, failures []core.CheckFailure) {
 	d.Feedback = nil
 	for _, f := range failures {
 		d.Feedback = append(d.Feedback, f.Check+": "+f.Message+". Consulte a execução e suas evidências.")
+	}
+	if d.AutoRetry && e.recoverChecks(d, failures) {
+		// Back in the queue as a person's retry would put it, or stopped as a failure of the Praxis
+		// (decision 100, recovery.go).
+		return
+	}
+	for _, f := range failures {
 		if f.Reason == "timeout" || f.Reason == "infrastructure" {
 			recordOperational(d, f.Reason, f.Check)
 		}
@@ -136,6 +143,10 @@ func (e *Engine) integrate(d *core.Demand, feedback []string, reserved ...bool) 
 		d.Stage = core.Development
 		d.ExecutionBudget.Blocked = "integration"
 		d.Status, d.Error = "failed", "Limite de tentativas de integração atingido. "+strings.Join(feedback, " ")
+		if d.AutoRetry {
+			// Cost, with what conflicts and with which commit (decision 100).
+			d.Error = core.IntegrationStopText(*d, "")
+		}
 		e.waitHuman(*d, "error", d.Error)
 		return
 	}

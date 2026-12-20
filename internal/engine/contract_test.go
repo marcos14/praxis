@@ -350,6 +350,10 @@ func TestContractAfterTheLinkAndOnABlockedAnalysis(t *testing.T) {
 	if d.Status != core.LinkPending || d.Contract == nil || d.Contract.State != core.ContractPending || d.Contract.Waiting == "" {
 		t.Fatalf("%s %+v", d.Status, d.Contract)
 	}
+	// The question says what the analysis declared in a whole sentence, never a label in place of a verb.
+	if q := ruleQuestion(t, *d); !strings.HasPrefix(q, "A análise declarou que a correção muda a regra de negócio. Regra atual: ") {
+		t.Fatal(q)
+	}
 	got, err := e.SkipLinked(d.ID, "A API já expõe o status.", "Ana")
 	if err != nil || !core.ContractWaiting(got) {
 		t.Fatalf("%v %s", err, got.Status)
@@ -365,4 +369,19 @@ func TestContractAfterTheLinkAndOnABlockedAnalysis(t *testing.T) {
 	if !core.ContractWaiting(*d) || len(d.Contract.Questions) != 1 || d.Contract.Questions[0].Kind != core.QuestionRule || d.RuleBlock == nil || d.RuleBlock.Changes != core.RuleUncertain {
 		t.Fatalf("%s %+v", d.Status, d.Contract)
 	}
+	if q := ruleQuestion(t, *d); !strings.HasPrefix(q, "A análise declarou que a correção pode mudar a regra de negócio (a análise ficou em dúvida). Regra atual: ") || strings.Contains(q, "dúvida regra") {
+		t.Fatal(q)
+	}
+}
+
+// ruleQuestion is the text of the question of the business rule of the contract of d.
+func ruleQuestion(t *testing.T, d core.Demand) string {
+	t.Helper()
+	for _, q := range d.Contract.Questions {
+		if q.Kind == core.QuestionRule {
+			return q.Question
+		}
+	}
+	t.Fatalf("no question of the rule: %+v", d.Contract.Questions)
+	return ""
 }

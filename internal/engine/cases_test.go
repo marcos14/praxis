@@ -77,6 +77,8 @@ func TestCaseGateNewFailureNeverReceivesLegacyWaiver(t *testing.T) {
 
 func TestCaseGatePartialFailureIsOperational(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// The rule of before (decision 100 off): proves the behavior with the switch off.
+	setAutoRetry(e, "off")
 	for range 2 {
 		step(t, e, d, a)
 	}

@@ -365,6 +365,12 @@ func (e *Engine) checksEnvironmentStop(d *core.Demand, r *core.Run, down error) 
 	e.Store.Put("run", r.ID, *r)
 	if !e.environmentDown(d, down) {
 		d.Status, d.Error = "failed", security.Redact(down.Error())
+		if d.AutoRetry {
+			// A failure of the Praxis, which the controller checks again by itself (decision 100, recovery.go).
+			e.environmentExhausted(d, lineClip(d.Error, 400))
+			e.platformStop(d)
+			return
+		}
 		e.waitHuman(*d, "error", d.Error)
 	}
 }

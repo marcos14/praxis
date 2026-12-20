@@ -117,6 +117,9 @@ type Settings struct {
 	// AnalysisContract is the switch of the contract of the analysis (decision 99): "on" or "off";
 	// empty is on.
 	AnalysisContract string `json:"analysis_contract,omitempty"`
+	// AutoRetry is the switch of the re-entry of a stage after a failure of the platform (decision 100):
+	// "on" or "off"; empty is on.
+	AutoRetry string `json:"auto_retry,omitempty"`
 }
 
 // ChatBy is who answers the chat when a model is configured: AnswerByModel when not set.
@@ -216,6 +219,9 @@ func (s Settings) Validate() error {
 	}
 	if s.AnalysisContract != "" && s.AnalysisContract != "on" && s.AnalysisContract != "off" {
 		return errors.New("contrato da análise: use on ou off")
+	}
+	if s.AutoRetry != "" && s.AutoRetry != "on" && s.AutoRetry != "off" {
+		return errors.New("nova tentativa automática depois de falha do Praxis: use on ou off")
 	}
 	return s.validCoordinator()
 }

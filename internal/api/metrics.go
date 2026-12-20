@@ -12,7 +12,8 @@ import (
 // Flow metrics (decision 88): GET /api/v1/metrics/flow?from=AAAA-MM-DD&to=AAAA-MM-DD&product=ID.
 // The days are of the zone of the installation, both included; without them, the last 7 days.
 // The answer has only counts, hours and the names of the classes: no title, identifier or text
-// of an error, so whoever reads the board reads it.
+// of an error, so whoever reads the board reads it. The one exception are the texts of the errors
+// without a class of decision 100 (masked, cut), which only who administers receives.
 
 // flowDays is the longest period one answer measures.
 const flowDays = 366
@@ -71,5 +72,9 @@ func (s *Server) flowMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.From, in.To, in.Product = from, to, q.Get("product")
-	respond(w, 200, flowView{From: from.Format("2006-01-02"), To: to.AddDate(0, 0, -1).Format("2006-01-02"), Product: in.Product, Zone: core.Zone().String(), FlowReport: engine.Flow(in)})
+	report := engine.Flow(in)
+	if !who(r).Can(core.PermSettings) {
+		report.Recovery.Texts = []engine.FlowText{}
+	}
+	respond(w, 200, flowView{From: from.Format("2006-01-02"), To: to.AddDate(0, 0, -1).Format("2006-01-02"), Product: in.Product, Zone: core.Zone().String(), FlowReport: report})
 }

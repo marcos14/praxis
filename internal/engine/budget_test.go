@@ -12,6 +12,8 @@ import (
 
 func TestOperationalBudgetSurvivesResumeAndOnlyChangedCauseLimitReopens(t *testing.T) {
 	e, d, a, f, pub := fixture(t)
+	// The rule of before (decision 100 off): proves the behavior with the switch off.
+	setAutoRetry(e, "off")
 	e.Runner = &timeoutRunner{fakeRunner: f, timeout: true}
 	step(t, e, d, a)
 	step(t, e, d, a)
@@ -135,6 +137,8 @@ func TestRefusedCaseReportNamesTheRuleInsteadOfTheEnvironment(t *testing.T) {
 
 func TestTickHonorsOperationalCapWithoutRestartingDevelopment(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// The rule of before (decision 100 off): proves the behavior with the switch off.
+	setAutoRetry(e, "off")
 	e.Runner = &accountRunner{fakeRunner: f, fail: []string{"read ECONNRESET"}}
 	d.Status = "queued"
 	d.ExecutionBudget.Init()

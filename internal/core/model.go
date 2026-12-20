@@ -187,6 +187,10 @@ const (
 	// the coordinator, not to a product: it is no state a product chooses (NoticeKinds).
 	NoticeCoordinatorLate = "coordinator_late"
 	NoticeRoomReview      = "decision_review"
+	// NoticePraxisFailure: the automatic re-entries of a stage ran out (decision 100). Like the
+	// coordinator late, it goes to the webhook of the installation and to the news of who administers,
+	// not to a product nor to the owner of the demand: it is no state a product chooses (NoticeKinds).
+	NoticePraxisFailure = "praxis_failure"
 )
 
 // NoticeKinds are the transitions that leave a demand waiting for a human (engine.waitHuman), the
@@ -195,7 +199,7 @@ const (
 var NoticeKinds = []string{PrerequisitesPending, AwaitingApproval, RuleBlocked, LinkPending, PreexistingPending, UnverifiablePending, "cycle_limit", "error", NoticeGivenUp, "pr_open", NoticeHumanCheck, NoticeTestDone, NoticeTriageReady, NoticeTriageFailed, NoticeAgentInvalid, NoticeStaleDigest, NoticeRoomReview}
 
 // NoticeNames are the NoticeKinds in business language, in notices and in the panel.
-var NoticeNames = map[string]string{PrerequisitesPending: "Pré-requisitos ausentes", AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", UnverifiablePending: "Aguardando decisão sobre critério não verificável", NoticeHumanCheck: "PR/MR aberto: precisa de conferência e testes humanos", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", NoticeGivenUp: GivenUpName, "pr_open": "PR/MR aberto aguardando merge", NoticeTestDone: "Teste de card concluído", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas", NoticeCoordinatorLate: "Coordenador sem analisar paradas", NoticeRoomReview: "Revisão de decisão aguardando resposta"}
+var NoticeNames = map[string]string{PrerequisitesPending: "Pré-requisitos ausentes", AwaitingApproval: "Proposta aguardando aprovação", RuleBlocked: "Bloqueada: muda regra de negócio", LinkPending: "Aguardando decisão sobre demanda ligada", PreexistingPending: "Aguardando decisão sobre problema preexistente", UnverifiablePending: "Aguardando decisão sobre critério não verificável", NoticeHumanCheck: "PR/MR aberto: precisa de conferência e testes humanos", "cycle_limit": "Limite de ciclos ou impasse entre etapas", "error": "Falha", NoticeGivenUp: GivenUpName, "pr_open": "PR/MR aberto aguardando merge", NoticeTestDone: "Teste de card concluído", NoticeTriageReady: "Triagem: card aguardando decisão", NoticeTriageFailed: "Triagem de card falhou", NoticeAgentInvalid: "Conta com credencial inválida", NoticeStaleDigest: "Resumo diário de demandas paradas", NoticeCoordinatorLate: "Coordenador sem analisar paradas", NoticePraxisFailure: "Falha do Praxis", NoticeRoomReview: "Revisão de decisão aguardando resposta"}
 
 type Agent struct {
 	ID      string  `json:"id"`
@@ -298,6 +302,11 @@ type Demand struct {
 	ContractRule bool      `json:"-"`
 	// Premises are what development assumed after the analysis (decision 99).
 	Premises []Premise `json:"premises,omitempty"`
+	// Recovery is what the controller did by itself after a failure of the platform (decision 100;
+	// recovery.go): the re-entries, the one it waits for and the stop when they ran out. nil before it
+	// and with it off. AutoRetry says the rule is on at this step (Step; not stored).
+	Recovery  *Recovery `json:"recovery,omitempty"`
+	AutoRetry bool      `json:"-"`
 	// Attachment is the optional support zip of the request (see attachment.go).
 	Attachment *Attachment `json:"attachment,omitempty"`
 	// AttachmentRemoved is set when a human removed the attachment after the backlog.

@@ -90,6 +90,8 @@ func TestEnvironmentDownStopsAfterTheLastWait(t *testing.T) {
 	defer func(old []time.Duration) { environmentDelays = old }(environmentDelays)
 	environmentDelays = []time.Duration{time.Millisecond, time.Millisecond}
 	e, d, _, tick := environmentFixture(t, 100)
+	// The rule of before (decision 100 off): proves the behavior with the switch off.
+	setAutoRetry(e, "off")
 	var saved core.Demand
 	for i := 1; i <= 2; i++ {
 		if saved = tick(); saved.Status != "queued" || saved.EnvironmentWait == nil || saved.EnvironmentWait.Attempts != i {

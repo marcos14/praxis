@@ -158,12 +158,28 @@ if(resuming&&req.resume==='1'){
     process.exit(0);
   }
   if(!prompt.includes('CORREÇÃO DO PARECER')||!prompt.includes('evidência do achado TST-01'))throw new Error('reopening without the refusal of the controller');
+  // [parecer-sempre-recusado] (decision 100): the correction delivers the same refused report, until the
+  // corrections end; the stage stops for a person, with no automatic re-entry.
+  if(has('parecer-sempre-recusado')){deliver(report);process.exit(0);}
   action('cat /out/evidencia-da-etapa.txt',fs.readFileSync('/out/evidencia-da-etapa.txt','utf8'));
   report.finding_details[0].evidence='node --test';
   deliver(report);
   process.exit(0);
 }
 const checkpointMode=/\[checkpoint-mode:(blocked|json|restore)\]/.exec(prompt)?.[1];
+// Decision 100. [harness-morto]: the first development of the demand waits to be killed from outside
+// (the test stops its container); the notes of the stage (the only file of them that outlives the entry)
+// say it already happened, so the re-entry works. [harness-cai-sempre]: every development ends with an
+// error before its report.
+const notesOf=()=>{try{return fs.readFileSync(process.env.PRAXIS_PROGRESS+'/andamento.md','utf8')}catch{return ''}};
+if(req.stage==='development'&&has('harness-morto')&&process.env.PRAXIS_PROGRESS&&!notesOf().includes('harness-morto')){
+  fs.writeFileSync(process.env.PRAXIS_PROGRESS+'/andamento.md',notesOf()+'harness-morto: a primeira entrada foi interrompida aqui.\n');
+  action('echo trabalhando','trabalhando');
+  await new Promise(()=>setInterval(()=>{},1000));
+}
+if(req.stage==='development'&&has('harness-cai-sempre')){process.stderr.write('fixture: harness caiu antes do parecer\n');process.exit(1);}
+// The re-entry after the time limit (decision 100) is told so.
+if(prompt.includes('RETOMADA DEPOIS DO LIMITE DE TEMPO'))action('retomada','continua de onde a entrada anterior parou');
 if(process.env.PRAXIS_PROGRESS)fs.writeFileSync(process.env.PRAXIS_PROGRESS+'/andamento.md','Fixture executou a etapa '+req.stage+'; registro sem aprovação.\n');
 if(req.stage==='development'&&checkpointMode==='restore'&&fs.readFileSync('/workspace/checkpoint-work.txt','utf8')!=='unfinished fixture work\n')throw new Error('controller did not restore development checkpoint');
 // Inputs of the later phases, when the stage has them: listed in the activity, where the
@@ -447,7 +463,7 @@ if(req.stage==='testing'){
   }
   // [parecer-recusado] in the request: the tester confirms a finding with an evidence that
   // names no test and no artifact of the report, which the controller refuses.
-  if(prompt.includes('[parecer-recusado]')){
+  if(prompt.includes('[parecer-recusado]')||has('parecer-sempre-recusado')){
     fs.writeFileSync('/out/evidencia-da-etapa.txt','evidência escrita pela etapa, antes da recusa\n');
     report.finding_details=[{id:'TST-01',title:'Soma de negativos',criterion:'A soma aceita negativos.',reproduce:'node --test',kind:'defect',state:'confirmed',discovery:'regression',justification:'',evidence:'saida/que-nao-existe.log'}];
   }

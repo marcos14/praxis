@@ -114,6 +114,9 @@ func keepBench(in *core.Settings, saved core.Settings) {
 	if in.AnalysisContract == "" {
 		in.AnalysisContract = saved.AnalysisContract
 	}
+	if in.AutoRetry == "" {
+		in.AutoRetry = saved.AutoRetry
+	}
 	for _, f := range []struct{ in, saved *int }{{&in.SessionMaxEntries, &saved.SessionMaxEntries}, {&in.SessionMaxMB, &saved.SessionMaxMB}, {&in.RoleAccountWaitMinutes, &saved.RoleAccountWaitMinutes}, {&in.BenchMaxGB, &saved.BenchMaxGB}, {&in.BenchIdleDays, &saved.BenchIdleDays}} {
 		if *f.in == 0 {
 			*f.in = *f.saved

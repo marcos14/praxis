@@ -529,6 +529,8 @@ func eventKinds(t *testing.T, e *Engine, id string) string {
 // same stage and cycle fails the demand.
 func TestHungVMStageIsRetriedOnceWithoutCycle(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// The rule of before (decision 100 off): proves the behavior with the switch off.
+	setAutoRetry(e, "off")
 	h := &hungRunner{fakeRunner: f, stageHangs: 1}
 	e.Runner = h
 	d.Status = "queued"
@@ -571,6 +573,8 @@ func TestHungVMStageIsRetriedOnceWithoutCycle(t *testing.T) {
 
 func TestHungVMGateIsRetriedOnce(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// The rule of before (decision 100 off): proves the behavior with the switch off.
+	setAutoRetry(e, "off")
 	// About the round at the end of testing: without the checks once per commit (decision 93).
 	setCommitChecks(e, "off")
 	h := &hungRunner{fakeRunner: f}

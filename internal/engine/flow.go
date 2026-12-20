@@ -22,7 +22,10 @@ import (
 // controller and on a copy of a database.
 
 // FlowEventKinds are the kinds of the events Flow reads: the stops, what ends them and the PR.
-var FlowEventKinds = append(append(append([]string{}, core.StopKinds...), stopEnders...), "pr_open")
+var FlowEventKinds = append(append(append([]string{}, core.StopKinds...), stopEnders...), "pr_open", "auto_retry_unclassified", core.NoticePraxisFailure)
+
+// maxUnclassified bounds the errors without a class (decision 100) whose text the measure reads.
+const maxUnclassified = 5000
 
 // ReadFlow reads what Flow measures, the whole history, with read queries only: the caller sets
 // the period and the product.
@@ -39,17 +42,24 @@ func ReadFlow(st *store.Store) (FlowInput, error) {
 	if err != nil {
 		return FlowInput{}, err
 	}
-	return FlowInput{Demands: demands, Runs: runs, Events: events}, nil
+	unclassified, err := st.EventsOf([]string{"auto_retry_unclassified"}, "", maxUnclassified)
+	if err != nil {
+		return FlowInput{}, err
+	}
+	return FlowInput{Demands: demands, Runs: runs, Events: events, Unclassified: unclassified}, nil
 }
 
 // FlowInput is what Flow measures: the period [From, To) and, when Product is not empty, only the
 // demands of that product.
 type FlowInput struct {
-	Demands  []core.Demand
-	Runs     []core.Run
-	Events   []core.Event
-	From, To time.Time
-	Product  string
+	Demands []core.Demand
+	Runs    []core.Run
+	Events  []core.Event
+	// Unclassified are the events of the errors without a class (decision 100), with their text, the
+	// newest first: the other events come without it.
+	Unclassified []core.Event
+	From, To     time.Time
+	Product      string
 }
 
 // FlowReport is the measure of a period.
@@ -80,6 +90,8 @@ type FlowReport struct {
 	Cost FlowCost `json:"cost"`
 	// Contract measures the questions of the analysis and the stops before its answer (decision 99).
 	Contract FlowContract `json:"contract"`
+	// Recovery measures the re-entries after a failure of the platform and its stops (decision 100).
+	Recovery FlowRecovery `json:"recovery"`
 }
 
 // FlowSessions are the stage runs finished in the period by how they used the session of their
@@ -427,6 +439,7 @@ func Flow(in FlowInput) FlowReport {
 	}
 	out.Cost = flowCost(demands, eventsOf, within)
 	out.Contract = flowContract(demands, eventsOf, within)
+	out.Recovery = flowRecovery(demands, eventsOf, in.Unclassified, within)
 	out.Sessions = flowSessions(runsOf, prAt, within)
 	out.Convergence = flowConvergence(runsOf, within)
 	out.CommitChecks = flowCommitChecks(runsOf, within)

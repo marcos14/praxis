@@ -53,7 +53,7 @@ type DossierStop struct {
 }
 
 // The events that end a stop: a person deciding, or the demand moving on.
-var stopEnders = []string{"guided", "moved", "control", "cycles", "limits", "sources", "source_included", "proposal_approved", "proposal_returned", "rule_accepted", "converted", "link_created", "link_skipped", "preexisting_decided", "unverifiable_decided", "contract_answered", "stage_started"}
+var stopEnders = []string{"guided", "moved", "control", "cycles", "limits", "sources", "source_included", "proposal_approved", "proposal_returned", "rule_accepted", "converted", "link_created", "link_skipped", "preexisting_decided", "unverifiable_decided", "contract_answered", "auto_retry_resumed", "stage_started"}
 
 // Dossier builds the dossier of the demand id. It reads the store and the files of the runs; it
 // takes the lock of the engine only briefly (accounts and resources in use), so it is never

@@ -707,6 +707,8 @@ func (e *Engine) Tick(ctx context.Context) {
 	}
 	// The benches of the demands that ended or stayed idle (bench.go).
 	e.benchTick(time.Now())
+	// The demands stopped by a failure of the Praxis whose cause the controller checks (recovery.go).
+	e.watchRecovery(ds, time.Now())
 	queue := Queue(ds)
 	// A demand that left the queue no longer waits for resources.
 	for id := range e.held {
@@ -734,6 +736,10 @@ func (e *Engine) Tick(ctx context.Context) {
 		// A stage whose environment did not pass the check starts again only at the moment of
 		// the next one (environment.go).
 		if environmentWaiting(d, time.Now()) {
+			continue
+		}
+		// A re-entry after a failure of the platform starts only at its moment (decision 100, recovery.go).
+		if recoveryWaiting(d, time.Now()) {
 			continue
 		}
 		// A demand of origin waits for the open PR of its linked demand, or for a human whose
@@ -855,7 +861,11 @@ func (e *Engine) Tick(ctx context.Context) {
 		if selected != "" {
 			e.Store.Event(d.ID, "database_selected", selected)
 		}
-		e.Store.Event(d.ID, "stage_started", string(d.Stage)+" · "+agent.Name)
+		if !probing(d) {
+			// The check of the cause of a failure of the Praxis is no start of the stage until it passes
+			// (settleRecovery): the stop goes on meanwhile.
+			e.Store.Event(d.ID, "stage_started", string(d.Stage)+" · "+agent.Name)
+		}
 		e.wg.Add(1)
 		go func(d core.Demand, a core.Agent) {
 			defer e.wg.Done()
@@ -868,6 +878,13 @@ func (e *Engine) Tick(ctx context.Context) {
 					e.cleanSources()
 				}
 			}()
+			// What the recovery of the demand waited for before the stage (decision 100, recovery.go).
+			var pending *core.RecoveryWait
+			if d.Recovery != nil && d.Recovery.Pending != nil {
+				p := *d.Recovery.Pending
+				pending = &p
+			}
+			probed, before := probing(d), budgetSnapshot(d.ExecutionBudget)
 			err := e.Step(runCtx, &d, a)
 			e.mu.Lock()
 			defer e.mu.Unlock()
@@ -894,21 +911,28 @@ func (e *Engine) Tick(ctx context.Context) {
 				d.Status = "queued"
 				d.Error = ""
 				e.hold(d, err)
+			} else if err != nil && probed && e.probeFailed(&d, err, before) {
+				// The cause of the failure of the Praxis did not pass: the demand is back at its stop,
+				// quietly, until the next check (recovery.go).
 			} else if err != nil && e.environmentDown(&d, err) {
 				// The environment of the product did not pass its check: back in the queue, to
 				// be checked again after a while (environment.go); the failed run keeps the error.
-			} else if err != nil && e.retryHungVM(&d, err) {
+			} else if err != nil && !d.AutoRetry && e.retryHungVM(&d, err) {
 				// Back in the queue for a new VM; the failed run keeps the error.
 			} else if err != nil && e.accountFailure(&d, a, err) {
 				// The account has no use left, or its credential was refused: the stage goes to
 				// another account (accounts.go); the failed run keeps the error.
-			} else if err != nil && e.retryInfra(&d, err) {
+			} else if err != nil && !d.AutoRetry && e.retryInfra(&d, err) {
 				// The harness died on the network or on the provider: once more, same commit.
+			} else if err != nil && d.AutoRetry && e.recoverStage(&d, err, before) {
+				// A failure with a known class: back in the queue after a wait, or stopped as a failure
+				// of the Praxis for whoever administers (decision 100, recovery.go).
 			} else if err != nil {
 				d.Status = "failed"
 				d.Error = security.Redact(err.Error())
 				e.waitHuman(d, "error", d.Error)
 			}
+			e.settleRecovery(&d, err, pending, probed)
 			d.UpdatedAt = core.Now()
 			if err := e.Store.Put("demand", d.ID, d); err != nil {
 				slog.Error("persistência de demanda", "id", d.ID, "erro", err)
@@ -926,7 +950,8 @@ func (e *Engine) Tick(ctx context.Context) {
 			}
 			// The machine kept for the demand serves its next stage; a demand that stopped
 			// (a human, a failure, the PR) or only has to publish gives it back.
-			if k, ok := e.Runner.(runner.Keeper); ok && (d.Stage == core.Publish || !core.Contains([]string{"queued", "running", "waiting_agent"}, d.Status)) {
+			// A re-entry that waits (decision 100) holds no VM either.
+			if k, ok := e.Runner.(runner.Keeper); ok && (d.Stage == core.Publish || !core.Contains([]string{"queued", "running", "waiting_agent"}, d.Status) || recoveryWaiting(d, time.Now())) {
 				k.Release(d.ID)
 			}
 			delete(e.active, d.ID)
@@ -1099,12 +1124,14 @@ func (e *Engine) Control(id, action, by string) error {
 		if running {
 			return errors.New("aguarde o encerramento da execução atual")
 		}
-		if !core.Contains([]string{"failed", "paused", "waiting_agent"}, d.Status) {
+		if !core.Contains([]string{"failed", "paused", "waiting_agent"}, d.Status) && !recoveryWaiting(d, time.Now()) {
 			return errors.New("demanda não pode ser retomada neste estado")
 		}
 		if core.CycleLimitReached(d) {
 			return errors.New("limite de ciclos atingido: permita mais ciclos ou cancele a demanda")
 		}
+		// A failure of the Praxis tried again now, or a re-entry that waits brought forward (decision 100).
+		retryNow(&d)
 		message = "Retomada por " + by + "."
 		if d.Status == "paused" {
 			message = "Liberada por " + by + "."
@@ -1801,6 +1828,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// the analysis, and after it only for a demand whose analysis delivered one (a demand in course
 	// keeps the rules of before).
 	d.ContractRule = e.settings().ContractOn() && core.ContractApplies(*d) && (d.Stage == core.Analysis || d.Contract != nil && d.Contract.State == core.ContractAnswered)
+	// The re-entry after a failure of the platform (decision 100, recovery.go), as the settings say at this step.
+	d.AutoRetry = e.settings().AutoRetryOn() && core.RecoveryApplies(*d)
 	if e.costBeforeStage(d) {
 		// Its hours reached the ceiling: a person extends it or ends the demand.
 		return nil
@@ -1984,6 +2013,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return err
 		}
 		if len(files) > 0 {
+			recordConflict(d, d.TargetSHA, files)
 			e.Store.Event(d.ID, "target_conflict", fmt.Sprintf("A entrega ainda tem marcadores de conflito com a branch de destino em %s; a etapa de %s não roda.", strings.Join(files, ", "), stageLabels[d.Stage]))
 			e.integrate(d, []string{conflictFeedback(d.Product.TargetBranch, files, false)})
 			return nil
@@ -1997,6 +2027,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		_, targetMissing := gitops.Run(ctx, d.Workspace, "", "", nil, "merge-base", "--is-ancestor", target, d.CandidateSHA)
 		if target != d.TargetSHA || targetMissing != nil {
 			if err = e.reserveTargetIntegration(d); err != nil {
+				if d.AutoRetry && errors.Is(err, ErrExecutionBudget) && d.ExecutionBudget.Blocked == "integration" {
+					// The limit of integrations is cost (decision 100): the stop says what conflicts, and with what.
+					d.Status, d.Error = "failed", core.IntegrationStopText(*d, target)
+					e.waitHuman(*d, "error", d.Error)
+					return nil
+				}
 				return err
 			}
 			conflicts, err := e.Git.MergeTarget(ctx, d, target)
@@ -2004,6 +2040,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 				return err
 			}
 			if len(conflicts) > 0 {
+				recordConflict(d, target, conflicts)
 				e.Store.Event(d.ID, "target_conflict", fmt.Sprintf("A branch de destino avançou para %.12s e o merge teve conflito em %s; gravado com os marcadores, a demanda volta ao desenvolvimento.", target, strings.Join(conflicts, ", ")))
 				e.integrate(d, []string{conflictFeedback(d.Product.TargetBranch, conflicts, true)}, true)
 				return nil
@@ -2285,6 +2322,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if text := core.PremisesSection(*d, d.Stage); text != "" {
 			sections = append(sections, runner.Section{Name: "premises", Text: text})
 		}
+	}
+	// A re-entry after the time limit of the stage continues from where it stopped (decision 100, recovery.go).
+	if text := retrySection(*d); text != "" {
+		sections = append(sections, runner.Section{Name: "retry", Text: text})
 	}
 	recovery := ""
 	if checkpointBase != nil && r.CheckpointResult != nil {

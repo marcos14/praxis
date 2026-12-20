@@ -89,8 +89,9 @@ func (s *Server) newsItems(r *http.Request) ([]newsItem, string) {
 	// a change of the registration, the current stops scanned after a new fact (engine/recurring.go, registry.go,
 	// reevaluate.go), for who manages the coordinator (a proposal, also for who edits products).
 	// wait_deadline: a demand of the person will be ended at the deadline of its wait (waitdeadline.go).
+	// praxis_failure: the automatic re-entries of a stage ran out (decision 100), for who administers.
 	events, _ := s.Store.EventsOf([]string{"pr_open", core.Closed, "owner_gone", "coordinated", core.NoticeCoordinatorLate, "coordinator_model_down", "coordinator_model_ceiling",
-		"recurring_cause", "registry_proposal", "reevaluation", "wait_deadline"}, since, 300)
+		"recurring_cause", "registry_proposal", "reevaluation", "wait_deadline", core.NoticePraxisFailure}, since, 300)
 	for _, e := range events {
 		item := newsItem{ID: "e" + strconv.FormatInt(e.ID, 10), At: e.CreatedAt, Kind: e.Kind, DemandID: e.DemandID}
 		switch e.Kind {
@@ -110,6 +111,13 @@ func (s *Server) newsItems(r *http.Request) ([]newsItem, string) {
 				continue
 			}
 			item.Tone, item.What, item.Detail = "fail", "Prazo de espera chegando ao fim", label(d)+": "+e.Message
+		case core.NoticePraxisFailure:
+			// Of any product: whoever administers is not the owner of the demand.
+			d, ok := demands[e.DemandID]
+			if !ok || !who(r).Can(core.PermSettings) {
+				continue
+			}
+			item.Tone, item.What, item.Detail = "fail", core.NoticeNames[core.NoticePraxisFailure], label(d)+": "+e.Message
 		case core.NoticeCoordinatorLate:
 			if !who(r).Can(core.PermCoordinator) {
 				continue

@@ -343,6 +343,8 @@ func TestInfraFailureIsRetriedOncePerStageAndCycle(t *testing.T) {
 	// TestChooseForKeepsTheAccountOfTheRole).
 	set := core.DefaultSettings
 	set.RoleSessions = "off"
+	// The rule of before (decision 100 off): proves the behavior with the switch off.
+	set.AutoRetry = "off"
 	e.Store.Put(core.SettingsKind, core.SettingsID, set)
 	r := &accountRunner{fakeRunner: f, fail: []string{"Error: read ECONNRESET"}}
 	e.Runner = r
@@ -497,6 +499,8 @@ func (b *blockingRunner) Execute(ctx context.Context, r runner.Request) (runner.
 // merely because all previously declared problems were ignored by a person.
 func TestLegacyWaiverNeverWaivesGateTimeout(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// The rule of before (decision 100 off): proves the behavior with the switch off.
+	setAutoRetry(e, "off")
 	g := &timeoutRunner{fakeRunner: f}
 	e.Runner = g
 	for range 2 {

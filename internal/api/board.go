@@ -77,7 +77,8 @@ type boardCard struct {
 	Wait      string `json:"wait,omitempty"`
 	WaitUntil string `json:"wait_until,omitempty"`
 	// WaitKind says how the wait ends, when it is not an account or a shared resource:
-	// "environment", the next check of the test environment of the product.
+	// "environment", the next check of the test environment of the product; "retry", the automatic
+	// re-entry after a failure of the platform (decision 100).
 	WaitKind string `json:"wait_kind,omitempty"`
 	// Stale marks a demand failed or paused without activity for the days of the settings or more.
 	Stale bool `json:"stale,omitempty"`
@@ -327,6 +328,10 @@ func waitOf(d core.Demand, a *boardAttention, agents []core.Agent, resources map
 		if next, err := time.Parse(time.RFC3339Nano, w.Until); err == nil && next.After(now) {
 			return core.EnvironmentWaitText(next, now), next.UTC().Format(time.RFC3339), "environment"
 		}
+	}
+	// A re-entry after a failure of the platform, at its moment (decision 100).
+	if w, next, ok := core.RecoveryWaiting(d, now); ok {
+		return core.RecoveryWaitText(w, next, now), next.UTC().Format(time.RFC3339), "retry"
 	}
 	if w := resources[d.ID]; w != "" && waiting {
 		return w, "", ""
