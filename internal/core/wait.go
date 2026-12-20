@@ -27,6 +27,12 @@ func AccountWait(until, now time.Time) string {
 	return "Aguardando conta até " + ClockText(until, now)
 }
 
+// EnvironmentWaitText is the wait of a demand whose stage waits for the next check of the test
+// environment of its product.
+func EnvironmentWaitText(until, now time.Time) string {
+	return "Aguardando o ambiente de teste até " + ClockText(until, now)
+}
+
 // NoQuota is the state of an account paused by its usage limit.
 func NoQuota(until, now time.Time) string { return "Sem cota até " + ClockText(until, now) }
 

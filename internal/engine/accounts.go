@@ -11,6 +11,7 @@ import (
 
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/notify"
+	"github.com/marcos14/praxis/internal/runner"
 	"github.com/marcos14/praxis/internal/security"
 )
 
@@ -418,6 +419,11 @@ func (e *Engine) retryInfra(d *core.Demand, err error) bool {
 // infraRun tells, from the error of a run, a failure of infrastructure from one of its account (which
 // sent the stage to another account and is not counted against the retry).
 func infraRun(text string) bool {
+	if strings.HasPrefix(text, runner.EnvironmentDown) {
+		// The environment of the product, which has its own wait (environment.go), whatever
+		// its command printed.
+		return false
+	}
 	_, infra := infraFailure(text)
 	_, refused := credentialInvalid(text)
 	limited, _ := usageLimit(text, time.Now())

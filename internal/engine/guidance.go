@@ -73,6 +73,10 @@ type reservedEnvironment struct {
 	revision string
 	binding  core.InputBinding
 	profiles []core.DatabaseProfile
+	// check is the command that checks the environment of the product, as registered when the
+	// stage started (environment.go), with its time in seconds; empty for none.
+	check        string
+	checkSeconds int
 }
 
 // Called under the scheduler lock shared with registration and vault updates.

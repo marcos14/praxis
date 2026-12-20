@@ -74,6 +74,9 @@ type boardCard struct {
 	// 21:46", "Aguardando a base base-homologacao (2 em uso)"); WaitUntil is when it ends, when known.
 	Wait      string `json:"wait,omitempty"`
 	WaitUntil string `json:"wait_until,omitempty"`
+	// WaitKind says how the wait ends, when it is not an account or a shared resource:
+	// "environment", the next check of the test environment of the product.
+	WaitKind string `json:"wait_kind,omitempty"`
 	// Stale marks a demand failed or paused without activity for the days of the settings or more.
 	Stale bool `json:"stale,omitempty"`
 	// Recommendation is the recommendation of the coordinator for the stop of now, in one sentence,
@@ -265,7 +268,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		if a := d.Attachment; a != nil {
 			c.Attachment = &boardFile{Name: a.Name, Size: a.Size, Files: a.Files}
 		}
-		c.Wait, c.WaitUntil = waitOf(d, c.Attention, agents, resourceWaits, now)
+		c.Wait, c.WaitUntil, c.WaitKind = waitOf(d, c.Attention, agents, resourceWaits, now)
 		moments := []string{d.CreatedAt, d.UpdatedAt}
 		for _, run := range list {
 			moments = append(moments, run.FinishedAt)
@@ -298,20 +301,27 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 
 // waitOf is the wait of a demand that goes on by itself: a stage whose every possible account is
 // paused by its usage limit (until the first comes back), or one held by a shared resource at its
-// capacity (until a stage releases it, no moment). None when a human is needed.
-func waitOf(d core.Demand, a *boardAttention, agents []core.Agent, resources map[string]string, now time.Time) (string, string) {
+// capacity (until a stage releases it, no moment), or one whose test environment did not pass
+// its check (until the next check; the kind says so). None when a human is needed.
+func waitOf(d core.Demand, a *boardAttention, agents []core.Agent, resources map[string]string, now time.Time) (text, until, kind string) {
 	if a != nil {
-		return "", ""
+		return "", "", ""
 	}
-	if w := resources[d.ID]; w != "" && (d.Status == "queued" || d.Status == "waiting_agent") {
-		return w, ""
+	waiting := d.Status == "queued" || d.Status == "waiting_agent"
+	if w := d.EnvironmentWait; w != nil && waiting {
+		if next, err := time.Parse(time.RFC3339Nano, w.Until); err == nil && next.After(now) {
+			return core.EnvironmentWaitText(next, now), next.UTC().Format(time.RFC3339), "environment"
+		}
+	}
+	if w := resources[d.ID]; w != "" && waiting {
+		return w, "", ""
 	}
 	if d.Status == "waiting_agent" {
 		if until, ok := engine.AccountsBack(agents, d, now); ok {
-			return core.AccountWait(until, now), until.UTC().Format(time.RFC3339)
+			return core.AccountWait(until, now), until.UTC().Format(time.RFC3339), ""
 		}
 	}
-	return "", ""
+	return "", "", ""
 }
 
 func quarantined(agents []core.Agent) bool {

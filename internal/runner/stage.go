@@ -9,6 +9,7 @@ import (
 	"github.com/marcos14/praxis/internal/security"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -26,6 +27,14 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	if r.resume {
 		// The adapter reopens the session of the stage instead of starting one (repair.go).
 		request["resume"] = "1"
+	} else if r.EnvironmentCheck != "" && core.IsStage(r.Run.Stage) && !r.Probe && !r.CodeQuestion {
+		// The adapter checks the environment of the product before it starts the harness
+		// (environment.go). A reopening does not: its stage already ran in this environment.
+		seconds := r.EnvironmentCheckSeconds
+		if seconds <= 0 {
+			seconds = core.DefaultEnvironmentCheckSeconds
+		}
+		request["environment_check"], request["environment_check_seconds"] = r.EnvironmentCheck, strconv.Itoa(seconds)
 	}
 	files := map[string][]byte{
 		filepath.Join(in, "prompt.txt"):   []byte(r.Prompt),
@@ -132,6 +141,11 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 		if e := RedactFiles(out, nil, secrets); e != nil {
 			return result, e
 		}
+	}
+	// The check of the environment of the product failed: the harness never started, and what
+	// the adapter left says why, whatever the error of the job was (environment.go).
+	if down := environmentFailure(r, runErr, out, secrets); down != nil {
+		return result, down
 	}
 	if runErr != nil {
 		// The VM can put a secret in an invalid filename or manifest line too,

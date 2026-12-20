@@ -55,6 +55,10 @@ type Request struct {
 	// Probe: the run only checks that the provider accepts the account (probe.go): ProbePrompt in the
 	// schema ProbeSchema, and a report nobody validates.
 	Probe bool
+	// EnvironmentCheck is the command of the product that says whether its test environment can
+	// be used (environment.go), with its time in seconds; empty for none. Only a stage runs it.
+	EnvironmentCheck        string
+	EnvironmentCheckSeconds int
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv           TestEnv
 	workspaceReturned *bool // VM host observation, never a guest declaration

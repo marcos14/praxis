@@ -2206,6 +2206,35 @@ Não validado: a interrupção numa VM Windows real (`taskkill /t /f` na árvore
 entrega do workspace depois dela só rodaram na VM simulada); um agente real entregando o
 parecer parcial dentro do Praxis; `codex exec resume` com conta real; o painel num navegador.
 
+## Conferência do ambiente antes do agente — 20/12/2026
+
+Decisão 86, branch `praxis_v3`, no mesmo ambiente das seções anteriores.
+
+| Verificação | Resultado |
+|---|---|
+| Cadastro (`TestEnvironmentCheckOfTheRegistration`, `TestProductKeepsItsEnvironmentCheck`): comando opcional, tempo padrão de 120 s, limites de 5 a 900 s, tempo sem comando descartado; salvo e devolvido pela API | Aprovado |
+| Adaptador com harness falso (`TestAdapterChecksTheEnvironmentBeforeTheHarness`, `TestAdapterStartsNoHarnessWhenTheEnvironmentIsDown`): o comando roda no workspace com a variável do ambiente de teste e sem a credencial do agente, antes do harness; reabertura não confere; comando que falha ou estoura o tempo (1 s) não inicia harness, grava `environment.json`, sai com 94 e devolve a credencial do Codex à pasta de autenticação | Aprovado |
+| Executor (`TestEnvironmentFailureIsReadMaskedAndRemoved`): com o comando no pedido e a saída 94 do trabalho (na VM ou do container), o arquivo vira erro tipado, com a saída mascarada e cortada, e é removido; sem a saída 94, sem comando ou em reabertura, um arquivo com esse nome fica intocado e a etapa segue; arquivo ilegível, ausente ou link, com a saída 94, ainda para a etapa, sem detalhe | Aprovado |
+| VM mantida simulada (`TestKeptVMWhoseEnvironmentIsDownStaysForTheNextCheck`): o pedido leva o comando e o tempo; saída 94 vira o erro de ambiente, o orçamento não é congelado, a VM fica e roda a etapa seguinte sem ligar outra | Aprovado |
+| Motor com executor falso (`TestEnvironmentDownWaitsAndChecksAgain`, `TestEnvironmentDownStopsAfterTheLastWait`, `TestProductWithoutEnvironmentCheckRunsAsBefore`): a demanda volta à fila sem erro, sem ciclo, sem tentativa gasta e sem falha operacional; nada começa antes do momento da próxima conferência; depois dele a etapa roda e a espera some; esgotadas as esperas a demanda para com o motivo; retomar reinicia a série e pausar encerra a espera | Aprovado |
+| Quadro (`TestBoardSaysWhenTheEnvironmentIsCheckedAgain`): a espera aparece com o momento e o tipo `environment`; passado o momento, a demanda é fila comum | Aprovado |
+| Container real (`PRAXIS_DOCKER_TEST=1`, imagem `praxis-runner:test` refeita), `TestDockerEnvironmentCheckStartsNoAgentWhileItFails`: com o comando falhando, a etapa termina com o erro de ambiente e a saída do comando (rodou em `/workspace` como uid 1000), sem sessão iniciada, sem parecer e sem `environment.json` na saída; com o comando passando, a mesma etapa roda | Aprovado |
+| `TestDockerStageOutOfTimeDeliversAPartialReport` e `TestDockerReportCorrectedInTheSession` de novo, com o adaptador desta decisão | Aprovado |
+| Suíte completa na árvore desta decisão: `gofmt -l` (lista só `internal/runner/visual_test.go` e `internal/engine/proposal_test.go`, que já estavam fora do formato antes), `node --check` do painel, do adaptador e do CLI falso, `go build ./...`, `go vet ./...` e `go test ./...` | Aprovado em todos os pacotes (motor 811 s, API 258 s, executor 162 s) |
+
+Não validado: o comando numa VM Windows real (`cmd /d /c` sobre o arquivo gerado e
+`taskkill /t /f` no tempo esgotado só foram lidos, não executados); um produto real com o
+comando cadastrado; o formulário do produto e a espera no painel num navegador
+(`node --check web/app.js` passa).
+
+Ensaio de banco que orientou esta decisão (19/12/2026, container `praxis-firebird-ensaio`
+com uma cópia restaurada da base de teste, fora da instalação em uso): com
+`StatementTimeout = 20` no `firebird.conf`, um `UPDATE` que dispara a recursão sem fim de
+um gatilho da base passou de 240 s a 100% de CPU sem ser interrompido. O limite de tempo por
+comando não resolve essa trava. Com o gatilho corrigido na cópia (sem atualizar de novo o
+próprio registro e sem reentrada), a mesma atualização voltou na hora; a correção não foi
+aplicada na base em uso.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

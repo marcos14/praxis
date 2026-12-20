@@ -890,7 +890,7 @@ func (w *WinVM) execute(ctx context.Context, r Request) (Result, error) {
 	err = sourceFailure(control, sources, w.run(ctx, name, r.Demand.Product.VMImage, share, 0, stream))
 	SetPhase(ctx, "collection")
 	collection := ctx
-	if err != nil {
+	if err != nil && !environmentStopped(err) {
 		err = BeginRecovery(ctx, err)
 		var finish context.CancelFunc
 		collection, finish = RecoveryContext(ctx)

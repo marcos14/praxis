@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -417,6 +418,51 @@ function lines(stream, onLine) {
   return () => { if (rest) onLine(rest); rest = ''; };
 }
 
+// The check of the environment of the product (internal/runner/environment.go): a command of its
+// registration that says whether the test environment can be used now. It runs here, in the
+// machine of the stage and in the workspace, with the test environment loaded and without the
+// credential of the agent, before the harness starts. When it fails or does not end in its
+// time, no agent starts: what it printed goes to environment.json in the output folder, for
+// the controller, and this process exits with 94. A reopening does not check.
+if (req.environment_check && !resume) {
+  const seconds = Math.max(1, Number(req.environment_check_seconds) || 120);
+  const checkEnv = {...env};
+  for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete checkEnv[k];
+  emit({kind: 'info', title: 'Conferência do ambiente de teste do produto'});
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'praxis-ambiente-'));
+  const file = path.join(tmp, win ? 'conferir.cmd' : 'conferir.sh');
+  fs.writeFileSync(file, win ? '@echo off\r\n' + req.environment_check.replace(/\r?\n/g, '\r\n') + '\r\n' : req.environment_check + '\n');
+  const check = spawn(win ? 'cmd.exe' : 'sh', win ? ['/d', '/c', file] : [file], {cwd: dir.work, env: checkEnv, stdio: ['ignore', 'pipe', 'pipe']});
+  let output = '';
+  const take = line => { process.stdout.write(line + '\n'); output = (output + line.replace(/\r$/, '') + '\n').slice(-4000); };
+  const flushCheck = [lines(check.stdout, take), lines(check.stderr, take)];
+  // The exit of the command, not the end of its output: a process it left behind may hold the pipe.
+  const result = await new Promise(resolve => {
+    let late = false;
+    const over = () => resolve({exit: -1, timed_out: true});
+    const timer = setTimeout(() => {
+      late = true;
+      if (!win) { check.kill('SIGKILL'); return over(); }
+      // The whole tree of the command; the answer waits for it to end, but only for a moment.
+      spawn('taskkill', ['/pid', String(check.pid), '/t', '/f'], {stdio: 'ignore'}).on('error', () => check.kill());
+      setTimeout(over, 5000);
+    }, seconds * 1000);
+    check.on('error', e => { clearTimeout(timer); output += e.message + '\n'; late ? over() : resolve({exit: -1, timed_out: false}); });
+    check.on('exit', code => { clearTimeout(timer); late ? over() : resolve({exit: code ?? -1, timed_out: false}); });
+  });
+  for (const flush of flushCheck) flush();
+  // Windows may still hold the file of a command just ended: what stays is in the temp folder
+  // of a machine of the stage, and never turns the answer of the check into another error.
+  try { fs.rmSync(tmp, {recursive: true, force: true, maxRetries: 3, retryDelay: 200}); } catch {}
+  if (result.exit !== 0 || result.timed_out) {
+    fs.writeFileSync(path.join(dir.out, 'environment.json'), JSON.stringify({...result, seconds, output}));
+    emit({kind: 'error', title: 'Ambiente de teste do produto indisponível: o agente não foi iniciado', detail: result.timed_out ? `O comando de conferência não terminou em ${seconds} s.` : `O comando de conferência terminou com código ${result.exit}.`});
+    // The credential does not stay in the session folder of a harness that never started.
+    codexCredential();
+    process.exit(94);
+  }
+  emit({kind: 'info', title: 'Ambiente de teste do produto conferido'});
+}
 const [program, prefix] = command(req.harness);
 const child = spawn(program, [...prefix, ...args], {cwd: dir.work, env, stdio: ['pipe', 'pipe', 'pipe']});
 let stderrTail = '';

@@ -86,18 +86,25 @@ type Product struct {
 	VMImage      string `json:"vm_image"`
 	// SetupCommand prepares the Windows VM of every stage and gate (network credentials,
 	// drive mappings) before the work starts; it runs with the test environment loaded.
-	SetupCommand        string           `json:"setup_command"`
-	Instructions        string           `json:"instructions"`
-	StageHarness        map[Stage]string `json:"stage_harness"`
-	Checks              []Check          `json:"checks"`
-	GateReuse           *GateReusePolicy `json:"gate_reuse,omitempty"`
-	Health              *HealthPolicy    `json:"health,omitempty"`
-	TestPatterns        []string         `json:"test_patterns"`
-	MaxConcurrent       int              `json:"max_concurrent"`
-	MaxIterations       int              `json:"max_iterations"`
-	StageTimeoutMinutes int              `json:"stage_timeout_minutes"`
-	Enabled             bool             `json:"enabled"`
-	CreatedAt           string           `json:"created_at"`
+	SetupCommand string `json:"setup_command"`
+	// EnvironmentCheck is a command that says whether the test environment of the product can be
+	// used now (the database answers, the system under test is there). It runs in the machine
+	// of every stage before the agent starts, with the test environment loaded; when it fails
+	// or does not end in EnvironmentCheckSeconds, no agent starts and the demand waits for the
+	// next check (decision 86). Empty: nothing is checked.
+	EnvironmentCheck        string           `json:"environment_check,omitempty"`
+	EnvironmentCheckSeconds int              `json:"environment_check_seconds,omitempty"`
+	Instructions            string           `json:"instructions"`
+	StageHarness            map[Stage]string `json:"stage_harness"`
+	Checks                  []Check          `json:"checks"`
+	GateReuse               *GateReusePolicy `json:"gate_reuse,omitempty"`
+	Health                  *HealthPolicy    `json:"health,omitempty"`
+	TestPatterns            []string         `json:"test_patterns"`
+	MaxConcurrent           int              `json:"max_concurrent"`
+	MaxIterations           int              `json:"max_iterations"`
+	StageTimeoutMinutes     int              `json:"stage_timeout_minutes"`
+	Enabled                 bool             `json:"enabled"`
+	CreatedAt               string           `json:"created_at"`
 	// TestEnv lists the names of the test environment variables; the values are one secret
 	// (a JSON object) in the vault under TestEnvID and are never returned.
 	TestEnv                 []string `json:"test_env"`
@@ -242,6 +249,9 @@ type Demand struct {
 	ChangeScope      *ChangeScope      `json:"change_scope,omitempty"`
 	ScopeDecisions   []ScopeDecision   `json:"scope_decisions,omitempty"`
 	ScopeHold        bool              `json:"scope_hold,omitempty"`
+	// EnvironmentWait: the stage did not start because the environment of the product did not
+	// pass its check; the demand waits in the queue for the next one (decision 86).
+	EnvironmentWait *EnvironmentWait `json:"environment_wait,omitempty"`
 
 	Branch       string   `json:"branch"`
 	BaseSHA      string   `json:"base_sha,omitempty"`
@@ -734,6 +744,16 @@ type Run struct {
 	Partial *PartialDelivery `json:"partial,omitempty"`
 }
 
+// EnvironmentWait is a demand whose stage waits for the test environment of its product.
+// Attempts counts the checks that failed in a row since Since; the next one is not before
+// Until; Reason is what the last one said, masked.
+type EnvironmentWait struct {
+	Attempts int    `json:"attempts"`
+	Since    string `json:"since"`
+	Until    string `json:"until"`
+	Reason   string `json:"reason"`
+}
+
 // PartialDelivery is the reopening of a stage whose agent ran out of time. Result is
 // "delivered" (the agent delivered a report, which the stage went on with), "kept" (it
 // delivered a stop with nothing to decide: the report is on record and the stage still ends
@@ -817,6 +837,17 @@ func ValidateProduct(p *Product) error {
 	}
 	if p.SetupCommand = strings.TrimSpace(p.SetupCommand); len(p.SetupCommand) > MaxSetupCommand {
 		return fmt.Errorf("o comando de preparo da VM aceita até %d caracteres", MaxSetupCommand)
+	}
+	if p.EnvironmentCheck = strings.TrimSpace(p.EnvironmentCheck); len(p.EnvironmentCheck) > MaxSetupCommand {
+		return fmt.Errorf("o comando de conferência do ambiente aceita até %d caracteres", MaxSetupCommand)
+	}
+	if p.EnvironmentCheck == "" {
+		p.EnvironmentCheckSeconds = 0
+	} else if p.EnvironmentCheckSeconds == 0 {
+		p.EnvironmentCheckSeconds = DefaultEnvironmentCheckSeconds
+	}
+	if p.EnvironmentCheck != "" && (p.EnvironmentCheckSeconds < 5 || p.EnvironmentCheckSeconds > MaxEnvironmentCheckSeconds) {
+		return fmt.Errorf("o tempo da conferência do ambiente deve estar entre 5 e %d segundos", MaxEnvironmentCheckSeconds)
 	}
 	if p.MaxConcurrent == 0 {
 		p.MaxConcurrent = 2

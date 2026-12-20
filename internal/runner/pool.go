@@ -833,7 +833,7 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 		var finishCollection context.CancelFunc
 		collection, finishCollection = context.WithTimeout(context.WithoutCancel(ctx), stopGrace)
 		defer finishCollection()
-	} else if err != nil {
+	} else if err != nil && !environmentStopped(err) {
 		err = BeginRecovery(ctx, err)
 		var finishCollection context.CancelFunc
 		collection, finishCollection = RecoveryContext(ctx)

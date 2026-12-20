@@ -715,3 +715,45 @@ func TestKeptVMThatIgnoresTheStopIsDiscarded(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The check of the environment of the product fails in a kept VM (environment.go): the job
+// ended by itself and left the VM as it was. The error is the one of the environment, the
+// budget of the run is not frozen, the VM stays for the next check and what the adapter left
+// is not an artifact.
+func TestKeptVMWhoseEnvironmentIsDownStaysForTheNextCheck(t *testing.T) {
+	k := keptVM(t)
+	d := keptDemand(t)
+	down := true
+	k.act = func(_, job, _ string) int {
+		request, _ := os.ReadFile(filepath.Join(job, "input", "request.json"))
+		if !strings.Contains(string(request), `"environment_check":"conferir-base"`) || !strings.Contains(string(request), `"environment_check_seconds":"120"`) {
+			t.Errorf("job without the check of its product: %s", request)
+		}
+		if down {
+			os.WriteFile(filepath.Join(job, "output", "environment.json"), []byte(`{"exit":2,"timed_out":false,"seconds":120,"output":"base fora do ar com fixture-credential"}`), 0600)
+			return 94
+		}
+		os.WriteFile(filepath.Join(job, "output", "report.json"), []byte(`{"verdict":"passed","summary":"entregue"}`), 0600)
+		return 0
+	}
+	ctx, _, stop := WithPhaseBudget(context.Background(), d.Product, time.Minute)
+	defer stop()
+	r := Request{Demand: d, Run: core.Run{ID: "etapa-1", Stage: core.Development}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "fixture-credential", Workspace: k.snapshot(d), EnvironmentCheck: "conferir-base"}
+	_, err := k.Execute(ctx, r)
+	var environment *EnvironmentError
+	if !errors.As(err, &environment) || environment.Exit != 2 || environment.Output != "base fora do ar com [REDACTED]" {
+		t.Fatal(err)
+	}
+	if ctx.Err() != nil || BudgetError(ctx, nil) != nil {
+		t.Fatal("the failed check froze the budget of the run:", ctx.Err(), BudgetError(ctx, nil))
+	}
+	if _, statErr := os.Stat(filepath.Join(k.Root, "runs", "etapa-1", "output", "environment.json")); !os.IsNotExist(statErr) {
+		t.Fatal("the result of the check stayed as an artifact")
+	}
+	down = false
+	r.Run.ID = "etapa-2"
+	res, err := k.Execute(ctx, r)
+	if err != nil || res.Report.Summary != "entregue" || len(k.boots) != 1 {
+		t.Fatal(res.Report, err, "the VM of the failed check did not stay:", k.boots)
+	}
+}

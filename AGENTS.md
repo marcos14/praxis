@@ -2928,3 +2928,47 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     (`taskkill` na árvore do harness, entrega do workspace depois dela) e um agente real
     entregando o parecer parcial dentro do Praxis; o Claude Code real foi conferido fora do
     Praxis (processo morto no meio de um comando e sessão reaberta com `--resume`).
+86. 2026-12-20: o controlador confere o ambiente de teste do produto antes de iniciar o
+    agente de cada etapa; ambiente fora não gasta agente nem conta como falha do trabalho.
+    Fase 1 do pivot `praxis_v3`.
+    - Motivo: ambiente quebrado (base travada, pasta do sistema em teste com arquivos
+      incompatíveis, servidor fora) só era descoberto pelo agente, depois de horas, e a
+      rodada terminava como falha ou bloqueio da demanda. No card 2106 foram duas rodadas
+      de testes assim (3,9 h).
+    - Cadastro: o produto ganha `environment_check` (um comando) e
+      `environment_check_seconds` (5 a 900; 120 quando vazio). Opcional: sem comando, nada
+      muda. O comando deve ser curto e dizer só se o ambiente está utilizável agora (o banco
+      responde, o sistema em teste abre); não é verificação da demanda.
+    - Onde roda: no adaptador (deploy/adapter.mjs), na máquina da etapa (container ou VM),
+      no workspace, com o ambiente de teste do produto carregado e sem a credencial do
+      agente, antes de o harness começar. Vale o cadastro do momento em que a etapa começa,
+      não o congelado na demanda. Reabertura de sessão (decisões 84 e 85) não confere.
+      Triagem, coordenação, chat e conferência de conta também não.
+    - Falhou ou não terminou no tempo: nenhum harness é iniciado. O adaptador grava
+      `environment.json` na pasta de saída e sai com 94. `runner.collect` só trata como
+      falha da conferência a etapa que tinha comando, não era reabertura e cujo trabalho
+      terminou com 94: aí lê o arquivo, remove-o (não é artefato) e devolve
+      `runner.EnvironmentError` com o fim da saída do comando, mascarada com os segredos da
+      rodada. Arquivo ilegível ou ausente com saída 94 ainda é ambiente fora, sem o detalhe.
+      Um `environment.json` deixado por um agente, sem a saída 94, é arquivo comum da etapa. Em VM mantida esse trabalho terminou
+      sozinho: o orçamento da rodada não é congelado e a VM fica para a próxima conferência.
+    - Motor (internal/engine/environment.go): a rodada fica registrada como falha, com o
+      motivo. A demanda volta para a fila com `EnvironmentWait` e a etapa recomeça sozinha,
+      do mesmo commit, depois de 2, 5, 10, 20 e 30 minutos (uma espera a cada conferência
+      que falha em sequência). Não conta ciclo, devolve a tentativa do limite de execução,
+      não entra na contagem de falhas operacionais nem na nova tentativa de infraestrutura e
+      não chama pessoa nem coordenador. Na sexta falha seguida a demanda para como erro, com
+      o que a conferência disse, e aí segue o caminho normal de uma parada.
+    - Qualquer etapa que passa da conferência zera a espera. Pausar ou retomar a demanda
+      também: a liberação confere na hora.
+    - Painel: o quadro mostra "Aguardando o ambiente de teste até HH:MM" entre as esperas que
+      se resolvem sozinhas (`wait_kind: environment`), a demanda mostra o que a última
+      conferência disse, e o histórico tem os eventos `environment_wait`.
+    - O que esta decisão não faz: não conserta o ambiente (reiniciar a base, restaurar a
+      pasta); isso é a recuperação automática da fase 5 do plano. Não confere antes das
+      verificações oficiais do controlador. E não substitui o limite de tempo por comando no
+      banco, que o ensaio de 19/12 mostrou não resolver a trava conhecida (o
+      `StatementTimeout` de 20 s não interrompeu a recursão sem fim de um gatilho da base).
+    Validação em docs/VALIDACAO.md. Não validado: o comando rodando numa VM Windows real
+    (`cmd /d /c` no arquivo gerado e `taskkill` no tempo esgotado) e um produto real com o
+    comando cadastrado.

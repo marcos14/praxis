@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/marcos14/praxis/deploy"
+	"github.com/marcos14/praxis/internal/core"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,8 +46,18 @@ func runAdapterIn(t *testing.T, root string, resume bool, harness, fixture strin
 		os.MkdirAll(dirs[d], 0700)
 	}
 	mode := map[string]string{"claude": "claude_oauth", "codex": "codex_auth_json"}[harness]
+	// An extra "@name=value" is a field of the request; any other one, a variable of the environment.
+	request := map[string]string{"harness": harness, "model": "modelo-x", "effort": "high", "auth_mode": mode, "stage": "testing", "resume": map[bool]string{true: "1"}[resume]}
+	var environment []string
+	for _, e := range extra {
+		if name, value, ok := strings.Cut(strings.TrimPrefix(e, "@"), "="); ok && strings.HasPrefix(e, "@") {
+			request[name] = value
+		} else {
+			environment = append(environment, e)
+		}
+	}
 	files := map[string]string{
-		filepath.Join(dirs["input"], "request.json"):   fmt.Sprintf(`{"harness":%q,"model":"modelo-x","effort":"high","auth_mode":%q,"stage":"testing","resume":%q}`, harness, mode, map[bool]string{true: "1"}[resume]),
+		filepath.Join(dirs["input"], "request.json"):   core.JSON(request),
 		filepath.Join(dirs["input"], "schema.json"):    ReportSchema,
 		filepath.Join(dirs["input"], "prompt.txt"):     "Teste o pedido.",
 		filepath.Join(dirs["input"], "mcp.json"):       `{"mcpServers":{}}`,
@@ -70,7 +82,7 @@ func runAdapterIn(t *testing.T, root string, resume bool, harness, fixture strin
 	cmd.Env = append(os.Environ(), "PATH="+dirs["bin"]+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"PRAXIS_INPUT="+dirs["input"], "PRAXIS_OUT="+dirs["out"], "PRAXIS_AUTH="+dirs["auth"], "PRAXIS_WORKSPACE="+dirs["work"],
 		"PRAXIS_FAKE_FIXTURE="+fixturePath, "PRAXIS_FAKE_ARGS="+argsFile, "PRAXIS_FAKE_REPORT="+fixtureReport)
-	cmd.Env = append(cmd.Env, extra...)
+	cmd.Env = append(cmd.Env, environment...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
@@ -422,5 +434,95 @@ func TestAdapterEndsTheHarnessWhenToldToStop(t *testing.T) {
 	again := runAdapterIn(t, root, true, "claude", "claude-stream.jsonl", "PRAXIS_SESSION="+session, "PRAXIS_STOP="+stop+".outro")
 	if args := strings.Join(again.args, " "); again.code != 0 || len(id) != 36 || !strings.Contains(args, "--resume "+id) {
 		t.Fatal(again.code, id, args, again.stderr)
+	}
+}
+
+// The check of the environment of the product (environment.go) runs before the harness, in the
+// workspace, with the environment of the stage and without the credential of the agent. When
+// it passes, the stage goes on as always.
+func TestAdapterChecksTheEnvironmentBeforeTheHarness(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the command of the fixture is a POSIX shell one")
+	}
+	root := t.TempDir()
+	seen := filepath.Join(root, "visto.txt")
+	check := `echo "base=$BASE_DE_TESTE pasta=$(pwd) token=${CLAUDE_CODE_OAUTH_TOKEN:-nenhum} chave=${ANTHROPIC_API_KEY:-nenhuma}" > "` + seen + `"
+echo conferido`
+	run := runAdapterIn(t, root, false, "claude", "claude-stream.jsonl", "@environment_check="+check, "@environment_check_seconds=30", "BASE_DE_TESTE=desenv")
+	if run.code != 0 || run.args == nil {
+		t.Fatalf("exit %d\n%s\n%s", run.code, run.stdout, run.stderr)
+	}
+	if got := strings.TrimSpace(mustRead(t, seen)); got != "base=desenv pasta="+filepath.Join(root, "work")+" token=nenhum chave=nenhuma" {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat(filepath.Join(run.out, "environment.json")); !os.IsNotExist(err) {
+		t.Fatal("a check that passed left its file")
+	}
+	events, _ := run.activity(t)
+	all := strings.Join(events, "\n")
+	if before, after := strings.Index(all, "Conferência do ambiente de teste do produto"), strings.Index(all, "Sessão Claude Code iniciada"); before < 0 || after < before || !strings.Contains(all, "Ambiente de teste do produto conferido") {
+		t.Fatal(all)
+	}
+	// A reopening does not check: its stage already ran in this environment.
+	os.Remove(seen)
+	session := filepath.Join(root, "session")
+	if first := runAdapterIn(t, root, false, "claude", "claude-stream.jsonl", "PRAXIS_SESSION="+session); first.code != 0 {
+		t.Fatal(first.code, first.stderr)
+	}
+	again := runAdapterIn(t, root, true, "claude", "claude-stream.jsonl", "PRAXIS_SESSION="+session, "@environment_check=exit 7")
+	if _, err := os.Stat(seen); again.code != 0 || !os.IsNotExist(err) {
+		t.Fatal("a reopening ran the check:", again.code, again.stderr)
+	}
+}
+
+// A check that fails, or that does not end in its time, starts no harness: the adapter says
+// why in environment.json and exits with 94.
+func TestAdapterStartsNoHarnessWhenTheEnvironmentIsDown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the command of the fixture is a POSIX shell one")
+	}
+	for name, c := range map[string]struct {
+		check, seconds, want string
+		timedOut             bool
+	}{
+		"failed":    {"echo 'Unable to complete network request to host'; echo detalhe >&2; exit 3", "30", "Unable to complete network request to host", false},
+		"timed out": {"echo conectando; sleep 60", "1", "conectando", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			os.MkdirAll(filepath.Join(root, "auth", "codex"), 0700)
+			os.WriteFile(filepath.Join(root, "auth", "codex", "auth.json"), []byte(`{"tokens":{"access_token":"fixture-codex-token"}}`), 0600)
+			started := time.Now()
+			run := runAdapterIn(t, root, false, "codex", "codex-exec.jsonl", "@environment_check="+c.check, "@environment_check_seconds="+c.seconds, "PRAXIS_SESSION="+filepath.Join(root, "session"))
+			if run.code != 94 || run.args != nil || time.Since(started) > 20*time.Second {
+				t.Fatalf("exit %d after %s, harness args %v\n%s\n%s", run.code, time.Since(started), run.args, run.stdout, run.stderr)
+			}
+			var seen struct {
+				Exit     int    `json:"exit"`
+				TimedOut bool   `json:"timed_out"`
+				Seconds  int    `json:"seconds"`
+				Output   string `json:"output"`
+			}
+			if err := json.Unmarshal([]byte(mustRead(t, filepath.Join(run.out, "environment.json"))), &seen); err != nil {
+				t.Fatal(err)
+			}
+			if seen.TimedOut != c.timedOut || !strings.Contains(seen.Output, c.want) || (!c.timedOut && (seen.Exit != 3 || !strings.Contains(seen.Output, "detalhe"))) || strconv.Itoa(seen.Seconds) != c.seconds {
+				t.Fatalf("%+v", seen)
+			}
+			if _, err := os.Stat(filepath.Join(run.out, "report.json")); !os.IsNotExist(err) {
+				t.Fatal("a stage that did not start left a report")
+			}
+			// The credential of Codex does not stay in the session folder of a harness that never started.
+			if _, err := os.Stat(filepath.Join(root, "session", "codex", "auth.json")); !os.IsNotExist(err) {
+				t.Fatal("credential left in the session folder:", err)
+			}
+			if !strings.Contains(mustRead(t, filepath.Join(root, "auth", "codex", "auth.json")), "fixture-codex-token") {
+				t.Fatal("the credential did not go back to the auth folder")
+			}
+			events, _ := run.activity(t)
+			if all := strings.Join(events, "\n"); !strings.Contains(all, "Ambiente de teste do produto indisponível: o agente não foi iniciado") || strings.Contains(all, "Sessão Codex iniciada") {
+				t.Fatal(all)
+			}
+		})
 	}
 }

@@ -75,7 +75,7 @@ func (e *Engine) captureDemandEnvironment(ctx context.Context, p core.Product, d
 	if profile != nil {
 		binding.ProfileID, binding.ProfileRevision = profile.ID, profile.Revision
 	}
-	return context.WithValue(ctx, reservedEnvironmentKey{}, reservedEnvironment{env: env, err: err, revision: p.TestEnvironmentRevision, binding: binding, profiles: core.PublicDatabaseProfiles(p.DatabaseProfiles)})
+	return context.WithValue(ctx, reservedEnvironmentKey{}, reservedEnvironment{env: env, err: err, revision: p.TestEnvironmentRevision, binding: binding, profiles: core.PublicDatabaseProfiles(p.DatabaseProfiles), check: p.EnvironmentCheck, checkSeconds: p.EnvironmentCheckSeconds})
 }
 
 func (e *Engine) prerequisiteFacts(d core.Demand) string {

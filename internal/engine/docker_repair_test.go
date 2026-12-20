@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -148,5 +149,64 @@ func TestDockerStageOutOfTimeDeliversAPartialReport(t *testing.T) {
 				t.Fatal(events)
 			}
 		})
+	}
+}
+
+// The check of the environment of the product (decision 86), with a real container and the
+// adapter of this tree. While the check fails no harness starts: the stage ends in seconds with
+// the error of the environment and what the command printed. When it passes, the stage runs.
+func TestDockerEnvironmentCheckStartsNoAgentWhileItFails(t *testing.T) {
+	if os.Getenv("PRAXIS_DOCKER_TEST") != "1" {
+		t.Skip("explicit Docker integration test; build test/runner.Dockerfile first")
+	}
+	e, d, a, _, _ := fixture(t)
+	e.Runner = &runner.Docker{Root: e.Root, Instance: "test" + core.ID()[:8]}
+	register := func(check string) {
+		var p core.Product
+		if err := e.Store.Get("product", d.ProductID, &p); err != nil {
+			t.Fatal(err)
+		}
+		p.EnvironmentCheck, p.EnvironmentCheckSeconds = check, 30
+		if err := e.Store.Put("product", p.ID, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register(`echo "Unable to complete network request to host (pasta $(pwd), uid $(id -u))"; exit 3`)
+	err := e.Step(context.Background(), d, stageAgent(a, d.Stage))
+	var down *runner.EnvironmentError
+	if !errors.As(err, &down) || down.Exit != 3 || down.Output != "Unable to complete network request to host (pasta /workspace, uid 1000)\n" {
+		t.Fatalf("%v %+v", err, down)
+	}
+	run := lastRun(t, e, d)
+	if run.Status != "failed" || !strings.HasPrefix(run.Error, runner.EnvironmentDown) || run.Report != nil || d.Stage != core.Analysis || d.ExecutionBudget.Attempts != 0 {
+		t.Fatalf("%s %q %s %d", run.Status, run.Error, d.Stage, d.ExecutionBudget.Attempts)
+	}
+	root := filepath.Join(e.Root, "runs", run.ID)
+	if _, statErr := os.Stat(filepath.Join(root, "output", "environment.json")); !os.IsNotExist(statErr) {
+		t.Fatal("the result of the check stayed as an artifact")
+	}
+	events, err := runner.ReadActivity(runner.ActivityPath(e.Root, run.ID), 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, ev := range events {
+		titles = append(titles, ev.Kind+" "+ev.Title)
+	}
+	if all := strings.Join(titles, "\n"); !strings.Contains(all, "Ambiente de teste do produto indisponível: o agente não foi iniciado") || strings.Contains(all, "iniciada") {
+		t.Fatal(all)
+	}
+	// The environment came back: the same stage runs.
+	register("test -d /workspace && echo base no ar")
+	if err = e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil || d.Stage != core.Development {
+		t.Fatal(err, d.Stage)
+	}
+	events, _ = runner.ReadActivity(runner.ActivityPath(e.Root, lastRun(t, e, d).ID), 0, 1000)
+	titles = nil
+	for _, ev := range events {
+		titles = append(titles, ev.Kind+" "+ev.Title)
+	}
+	if all := strings.Join(titles, "\n"); !strings.Contains(all, "Ambiente de teste do produto conferido") || !strings.Contains(all, "iniciada") {
+		t.Fatal(all)
 	}
 }

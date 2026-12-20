@@ -1680,7 +1680,7 @@ function stepOf(d,c){
   // A wait that resolves by itself, in the words of the board: an account without use left, a shared
   // resource at its capacity.
   // The wait itself is already in the situation beside it: only what ends it.
-  if(c.wait&&(st==='queued'||st==='waiting_agent'))return step('Nada depende de você agora',`A etapa (${esc(stageLabel(s).toLowerCase())}) começa sozinha quando ${c.wait_until?'a conta voltar':'outra etapa liberar a base'}.`+since('Na fila'));
+  if(c.wait&&(st==='queued'||st==='waiting_agent'))return step('Nada depende de você agora',`A etapa (${esc(stageLabel(s).toLowerCase())}) começa sozinha ${waitEnds(c)}.`+(c.wait_kind==='environment'&&d.environment_wait?.reason?` A última conferência (${d.environment_wait.attempts}ª seguida) disse: ${esc(d.environment_wait.reason)}`:'')+since('Na fila'));
   switch(st){
     case 'running':{
       const who=h?.state==='publishing'?'O controlador':h?.agent||'Um agente',title=h?.state==='publishing'?'Abrindo o pull request':h?.state==='preparing'?`${stageLabel(s)}: preparando o ambiente`:`${stageLabel(h?.stage||s)} em andamento`;
@@ -4376,6 +4376,9 @@ function productForm(p={}){
     '<div class="form-section"><h3>Ambiente e verificações obrigatórias</h3></div>'+'<div class="form-grid">'+select('Plataforma de execução','platform',[['linux','Linux (container)'],['windows','Windows (VM descartável)']],p.platform||'linux')+field('Imagem de VM Windows','vm_image',p.vm_image,'Nome da imagem pronta, ex.: windows11_delphi_12.3')+'</div>'+
     field('Imagem Docker de execução (Linux)','runner_image',p.runner_image||'praxis-runner:local')+
     '<div class="form-hint">Em produtos Windows, etapas e verificações rodam em uma VM clonada da imagem informada e descartada ao final. As verificações são executadas pelo cmd; use <code>powershell -File</code> quando precisar.</div>'+
+    area('Comando de conferência do ambiente de teste','environment_check',p.environment_check,'Ex.: python tools/conferir_base.py --rapido')+
+    '<div class="form-grid">'+field('Tempo da conferência (segundos)','environment_check_seconds',p.environment_check_seconds||'','120','number')+'</div>'+
+    '<div class="form-hint">Opcional. Um comando curto que diz se o ambiente de teste está utilizável agora (o banco responde, o sistema em teste abre). Roda na máquina de cada etapa, no workspace, com as variáveis do ambiente de teste, antes de o agente começar. Se falhar ou não terminar no tempo, nenhum agente é iniciado: a demanda espera e a conferência se repete sozinha (2, 5, 10, 20 e 30 minutos depois); só então a demanda para e chama uma pessoa. Sem comando, nada é conferido.</div>'+
     area('Comando de preparo da VM (Windows)','setup_command',p.setup_command,'Ex.: cmdkey /add:servidor /user:%REDE_USUARIO% /pass:%REDE_SENHA%')+
     '<div class="form-hint">Opcional. Roda pelo cmd em toda VM de etapa e de verificação, antes do trabalho, na sessão do usuário e com as variáveis do ambiente de teste carregadas: use para credenciais de rede e mapeamentos de unidade. Guarde usuário e senha no ambiente de teste e cite as variáveis aqui, nunca o valor. Se terminar com código diferente de zero, a etapa falha.</div>'+
     area('Instruções do produto','instructions',p.instructions,'Como instalar dependências, iniciar o ambiente de teste e validar os fluxos principais. Use apenas ambientes de teste.')+
@@ -4410,6 +4413,8 @@ function productForm(p={}){
   formDialog(p.id?'Configurar produto':'Cadastrar produto','Defina uma vez o contexto que guiará todas as demandas.',body,async(fd,form)=>{
     const data=Object.fromEntries(fd);data.enabled=fd.has('enabled');data.stage_harness=routingData(fd);data.test_patterns=String(fd.get('test_patterns')).split('\n').map(x=>x.trim()).filter(Boolean);
     for(const k of ['max_concurrent','max_iterations','stage_timeout_minutes'])data[k]=Number(data[k]);
+    // Empty: the time by default of the check of the environment.
+    data.environment_check_seconds=Number(data.environment_check_seconds)||0;
     // The deadline of a wait goes with its flag: a client without the field keeps the saved one.
     data.wait_deadline_days=Number(data.wait_deadline_days)||0;data.wait_deadline=true;
     data.checks=$$('#checks .check-row',form).map(row=>({name:$('[name=check_name]',row).value,kind:$('[name=check_kind]',row).value,command:$('[name=check_command]',row).value,paths:$('[name=check_paths]',row).value.split(',').map(x=>x.trim()).filter(Boolean),timeout_seconds:Number($('[name=check_timeout]',row).value)}));
@@ -4697,7 +4702,10 @@ function stopAction(c){
 // the card sits in the lane of its stage, which already names the stage.
 const capital=t=>t.charAt(0).toUpperCase()+t.substring(1);
 // A wait that resolves by itself (c.wait, in the words of the server) and how it ends.
-const waitNow=c=>['clock',esc(c.wait),c.wait_until?'Começa sozinha quando a conta voltar':'Começa sozinha quando outra etapa liberar a base'];
+// How a wait that resolves by itself ends: the next check of the test environment of the product
+// (decision 86), an account that comes back, a shared resource another stage releases.
+const waitEnds=c=>c.wait_kind==='environment'?'na próxima conferência do ambiente de teste do produto':c.wait_until?'quando a conta voltar':'quando outra etapa liberar a base';
+const waitNow=c=>['clock',esc(c.wait),'Começa sozinha '+waitEnds(c)];
 function cardNow(c,inLane=false){
   const h=c.holder;
   if(c.attention){
@@ -4919,8 +4927,8 @@ const eventIcons={prerequisites_pending:'clip',prerequisite_dismissed:'check',pr
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 // The report of a run in Execuções: its summary and findings (findingsHTML), then the checks, each
 // with how it went; the output of a failed one is folded under the list (all, with the command).
-Object.assign(eventTitles,{gate_reuse:'Reuso de verificações',scope_accepted:'Escopo da entrega confirmado',report_repair:'Correção do parecer',partial_delivery:'Entrega parcial'});
-Object.assign(eventIcons,{gate_reuse:'shield',scope_accepted:'user',report_repair:'edit',partial_delivery:'clock'});
+Object.assign(eventTitles,{gate_reuse:'Reuso de verificações',scope_accepted:'Escopo da entrega confirmado',report_repair:'Correção do parecer',partial_delivery:'Entrega parcial',environment_wait:'Ambiente de teste indisponível'});
+Object.assign(eventIcons,{gate_reuse:'shield',scope_accepted:'user',report_repair:'edit',partial_delivery:'clock',environment_wait:'clock'});
 // The reopenings of the session of a stage (decision 84): what the controller could not accept
 // in the report and what came of each one.
 // The agent of the stage ran out of time and its session was reopened for a partial report.

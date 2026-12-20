@@ -690,6 +690,11 @@ func (e *Engine) Tick(ctx context.Context) {
 		if _, ok := e.active[d.ID]; ok || len(e.active) >= e.MaxConcurrent {
 			continue
 		}
+		// A stage whose environment did not pass the check starts again only at the moment of
+		// the next one (environment.go).
+		if environmentWaiting(d, time.Now()) {
+			continue
+		}
 		// A demand of origin waits for the open PR of its linked demand, or for a human whose
 		// decision on it was undone (link.go).
 		if e.linkQueue(ctx, d) {
@@ -828,6 +833,9 @@ func (e *Engine) Tick(ctx context.Context) {
 				d.Status = "queued"
 				d.Error = ""
 				e.hold(d, err)
+			} else if err != nil && e.environmentDown(&d, err) {
+				// The environment of the product did not pass its check: back in the queue, to
+				// be checked again after a while (environment.go); the failed run keeps the error.
 			} else if err != nil && e.retryHungVM(&d, err) {
 				// Back in the queue for a new VM; the failed run keeps the error.
 			} else if err != nil && e.accountFailure(&d, a, err) {
@@ -1007,6 +1015,8 @@ func (e *Engine) Control(id, action, by string) error {
 		d.Status = "paused"
 		d.Error = "Pausada por " + by + "."
 		message = d.Error
+		// A person who pauses ends the wait for the environment: the release checks at once.
+		d.EnvironmentWait = nil
 	case "retry":
 		if d.ScopeHold && !core.Manual(d) {
 			return ErrScopeDecision
@@ -1029,6 +1039,7 @@ func (e *Engine) Control(id, action, by string) error {
 		}
 		d.Status = "queued"
 		d.Error = ""
+		d.EnvironmentWait = nil
 	case "prioritize", "deprioritize":
 		want := action == "prioritize"
 		if d.Priority == want {
@@ -1679,7 +1690,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	originStage := d.Stage
 	defer func() {
-		if errors.Is(stepErr, runner.ErrNoResources) {
+		// A stage that did not start (no room for its VM, the environment of the product down)
+		// spent no attempt.
+		var down *runner.EnvironmentError
+		if errors.Is(stepErr, runner.ErrNoResources) || errors.As(stepErr, &down) {
 			d.ExecutionBudget.Attempts--
 		}
 		if stepErr != nil && parent.Err() == nil && !errors.Is(stepErr, runner.ErrNoResources) {
@@ -2049,6 +2063,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	req := runner.Request{Demand: *d, Run: r, Agent: runAgent, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
 	req.RequirePrerequisites = true
+	// The check of the environment of the product, as registered now (environment.go).
+	if reserved, ok := parent.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
+		req.EnvironmentCheck, req.EnvironmentCheckSeconds = reserved.check, reserved.checkSeconds
+	}
 	req.Supplements = map[string]string{}
 	for _, s := range d.Supplements {
 		file := core.PrerequisiteSupplementPath(e.Root, d.ID, s)
@@ -2101,6 +2119,14 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	res, err := e.Runner.Execute(ctx, req)
 	refreshed = res.RefreshedCredential
+	// The environment of the product did not pass its check and no agent started: the error is
+	// of the environment, not of the account nor of the work, and the demand waits for the next
+	// check (environment.go). Any other end means the check passed, or there is none.
+	var down *runner.EnvironmentError
+	if errors.As(err, &down) {
+		return err
+	}
+	d.EnvironmentWait = nil
 	// The time of the agent ended: its session is reopened for the report of what it had
 	// proved, and the stage goes on with it in a context alive again (decision 85, repair.go).
 	// timeLimit is the end the stage keeps when that report is a stop with nothing to decide.

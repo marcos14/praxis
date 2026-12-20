@@ -38,6 +38,13 @@ const (
 // MaxSetupCommand limits the setup command of a Windows product, in bytes.
 const MaxSetupCommand = 8192
 
+// The time of the check of the environment of a product (Product.EnvironmentCheck), in seconds:
+// the one of a product that registered none, and the longest one it may register.
+const (
+	DefaultEnvironmentCheckSeconds = 120
+	MaxEnvironmentCheckSeconds     = 900
+)
+
 var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 
 // reservedEnv are names the platform, the harnesses, the operating system or the VM job
