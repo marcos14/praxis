@@ -117,3 +117,27 @@ func TestReturnPromptKeepsTheRuleShort(t *testing.T) {
 		}
 	}
 }
+
+// A run on the base without the changes of the demand (adjustment of decision 92 after the first
+// batch with real agents): it is not a failed test of the delivery, and for a regression the run on
+// the base is the one that passes. Only under the rule; development has no base_evidence.
+func TestPromptsSayWhereARunOnTheBaseGoes(t *testing.T) {
+	on, off := convergenceDemand(true), convergenceDemand(false)
+	for _, stage := range []core.Stage{core.Development, core.Testing, core.Review} {
+		p := Prompt(on, stage, nil)
+		for _, want := range []string{"RODADA NA BASE, PARA COMPARAR", "O campo tests traz o que rodou sobre a entrega desta etapa", "não é teste reprovado da entrega", "grave a saída num arquivo da pasta de saída e cite esse arquivo em evidence", "não a liste em tests de um parecer passed"} {
+			if !strings.Contains(p, want) {
+				t.Fatalf("%s without %q", stage, want)
+			}
+		}
+		if regression := strings.Contains(p, "Na regressão (basis=regression) a rodada na base mostra o contrário"); regression != (stage != core.Development) || (regression && !strings.Contains(p, "pode ir em tests como passed e ser citada pelo comando em base_evidence")) {
+			t.Fatalf("%s: the regression in the note", stage)
+		}
+		if strings.Contains(Prompt(off, stage, nil), "RODADA NA BASE") {
+			t.Fatalf("%s with the rule off", stage)
+		}
+	}
+	if strings.Contains(Prompt(on, core.Analysis, nil), "RODADA NA BASE") {
+		t.Fatal("analysis")
+	}
+}

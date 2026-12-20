@@ -300,3 +300,43 @@ func TestFlowConvergenceComparesWithTheEntriesBefore(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// A tester that proves its new test on the base without the correction (adjustment of decision 92):
+// with the run on the base in a file of the output, the approval is accepted with no correction; with
+// it listed as a failed test, the refusal says where it goes and one correction in the session fixes it.
+func TestConvergenceRunOnTheBaseGoesToAFileOfTheOutput(t *testing.T) {
+	counterproof := func(res *runner.Result) {
+		res.Report.Evidence = append(res.Report.Evidence, core.Evidence{Criterion: "CA1", Action: "rodei o teste novo na base, sem a correção", Result: "falhou como esperado", Artifact: "contraprova-base.txt"})
+	}
+	for _, listed := range []bool{false, true} {
+		e, d, a, f := convergenceFixture(t)
+		toStage(t, e, d, a, core.Testing)
+		r := &repairRunner{fakeRunner: f, stage: core.Testing, first: func(res *runner.Result) error {
+			if listed {
+				res.Report.Tests = append(res.Report.Tests, core.TestEvidence{Name: "Teste novo na base sem a correção (esperado falhar)", Command: "node --test base.test.cjs", Status: "failed"})
+			} else {
+				counterproof(res)
+			}
+			return nil
+		}}
+		r.reopen = []func(runner.Request, runner.Result) (runner.Result, error){func(_ runner.Request, last runner.Result) (runner.Result, error) {
+			last.Report.Tests = last.Report.Tests[:len(last.Report.Tests)-1]
+			counterproof(&last)
+			return last, nil
+		}}
+		e.Runner = r
+		if err := e.Step(context.Background(), d, stageAgent(a, core.Testing)); err != nil {
+			t.Fatal(err)
+		}
+		run := lastRun(t, e, d)
+		if d.Stage != core.Review || run.Status != "passed" {
+			t.Fatalf("listed=%v: %s %s %s", listed, d.Stage, run.Status, run.Error)
+		}
+		if !listed && (len(r.messages) != 0 || len(run.Repairs) != 0) {
+			t.Fatal("a counterproof in a file needed a correction:", r.messages)
+		}
+		if listed && (len(r.messages) != 1 || !strings.Contains(r.messages[0], "uma rodada na base, sem as alterações da demanda, que falha como esperado também fica fora de tests")) {
+			t.Fatal(r.messages)
+		}
+	}
+}

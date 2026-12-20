@@ -1152,7 +1152,7 @@ func ValidateReport(kind string, s Stage, r Report) error {
 		for _, t := range r.Tests {
 			// The analysis only plans: it may list checks that were not run yet.
 			if s != Analysis && (t.Command == "" || t.Status != "passed") {
-				return fmt.Errorf("aprovação recusada: o teste %s está %s no parecer; uma aprovação só lista testes que passaram (falha de problema preexistente dispensado fica fora de tests)", testLabel(t), testStatusLabel(t))
+				return fmt.Errorf("aprovação recusada: o teste %s está %s no parecer; uma aprovação só lista testes que passaram (falha de problema preexistente dispensado fica fora de tests; uma rodada na base, sem as alterações da demanda, que falha como esperado também fica fora de tests: grave a saída num arquivo da pasta de saída e cite o arquivo em evidence)", testLabel(t), testStatusLabel(t))
 			}
 		}
 	}

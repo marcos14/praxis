@@ -71,6 +71,18 @@ Em findings, comece cada item por [DEFEITO] (só o que tem uma das três bases),
 // convergenceDetailsNote completes findingDetailsNote with the fields of the ground.
 const convergenceDetailsNote = "Em cada achado de finding_details preencha também basis, criterion_id, base_evidence, usage e location conforme O QUE DEVOLVE A DEMANDA, ou deixe-os vazios quando o achado não devolve a demanda.\n"
 
+// baseRunNote says where a run on the base goes (adjustment of decision 92 after the first batch with
+// real agents): tests holds what ran on the delivery, so a run without the changes of the demand that
+// fails as expected (the proof that a new test detects the defect) goes to a file of the output,
+// never as a failed test of an approval; for a regression the run on the base is the one that passes.
+func baseRunNote(stage core.Stage) string {
+	note := "\nRODADA NA BASE, PARA COMPARAR\nO campo tests traz o que rodou sobre a entrega desta etapa. Uma rodada feita na base, sem as alterações da demanda, só para comparar (por exemplo, para mostrar que o teste novo falha sem a correção) não é teste reprovado da entrega: quando ela falha como esperado, grave a saída num arquivo da pasta de saída e cite esse arquivo em evidence (campo artifact); não a liste em tests de um parecer passed."
+	if stage != core.Development {
+		note += " Na regressão (basis=regression) a rodada na base mostra o contrário: que funcionava antes da demanda. Essa rodada passa; pode ir em tests como passed e ser citada pelo comando em base_evidence, ou ficar num arquivo da pasta de saída citado em base_evidence."
+	}
+	return note + "\n"
+}
+
 // observationsSection lists the observations already on record, for a stage of the demand: for
 // development they are out of the scope of the demand; for testing and review they never return it
 // again unless a new, valid ground appears.

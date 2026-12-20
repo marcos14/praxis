@@ -87,6 +87,9 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 		} else if rule {
 			base += convergenceDetailsNote
 		}
+		if rule {
+			base += baseRunNote(stage)
+		}
 	}
 	if stage != core.Analysis {
 		base += laterPreexistingNote
