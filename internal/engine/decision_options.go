@@ -205,7 +205,10 @@ func (e *Engine) PreexistingDecisionOptions(id string) (core.PreexistingDecision
 	return out, nil
 }
 func decisionSourceFromRun(d core.Demand, r core.Run, check string, allowPassed ...bool) (core.Run, core.CheckResult, error) {
-	if r.DemandID != d.ID || r.Stage != core.Testing || decisionRunSHA(r) != d.CandidateSHA || r.FinishedAt == "" || r.Times.Interrupted || r.Error != "" || r.Status == "running" || r.Status == "interrupted" {
+	// The checks after development (decision 93) are an observation of the candidate as the ones of
+	// testing are: a person may decide on a failure the demand returned with.
+	official := r.Stage == core.Testing || r.Stage == core.Development && r.CommitChecks != nil
+	if r.DemandID != d.ID || !official || decisionRunSHA(r) != d.CandidateSHA || r.FinishedAt == "" || r.Times.Interrupted || r.Error != "" || r.Status == "running" || r.Status == "interrupted" {
 		return r, core.CheckResult{}, errors.New("escolha uma observação canônica completa de testes do candidato atual")
 	}
 	var found *core.CheckResult

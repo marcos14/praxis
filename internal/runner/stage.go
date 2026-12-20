@@ -60,6 +60,9 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	if !r.resume && r.ReturnPatch != nil {
 		files[filepath.Join(in, ReturnPatchFile)] = r.ReturnPatch
 	}
+	if r.CommitChecks != nil {
+		files[filepath.Join(in, CommitChecksFileName)] = r.CommitChecks
+	}
 	if r.Agent.AuthMode == "codex_auth_json" {
 		if err = os.MkdirAll(filepath.Join(auth, "codex"), 0700); err != nil {
 			return

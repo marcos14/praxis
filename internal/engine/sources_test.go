@@ -288,6 +288,8 @@ func (r *gateRunner) Check(ctx context.Context, d core.Demand, workspace string,
 // the PR/MR say the use.
 func TestBuildSourceReachesStagesAndGates(t *testing.T) {
 	e, d, a, f, pub := fixture(t)
+	// About the round at the end of testing: without the checks once per commit (decision 93).
+	setCommitChecks(e, "off")
 	rec := &gateRunner{recordingRunner: recordingRunner{fakeRunner: f}}
 	e.Runner = rec
 	ctx := context.Background()

@@ -21,6 +21,10 @@ type fakeRunner struct {
 	prompts                     map[core.Stage]string
 	// check, when set, answers the gates (the proofs of policy_test.go).
 	check func(core.Check) (core.CheckResult, error)
+	// noTests: the tester writes no file (decision 93: the result of the commit is reused).
+	noTests bool
+	// commitChecks is input/verificacoes.json of the latest run of each stage (decision 93).
+	commitChecks map[core.Stage][]byte
 }
 
 func stageAgent(a core.Agent, s core.Stage) core.Agent {
@@ -39,11 +43,18 @@ func (f *fakeRunner) Execute(_ context.Context, r runner.Request) (runner.Result
 		f.prompts = map[core.Stage]string{}
 	}
 	f.prompts[r.Run.Stage] = r.Prompt
+	if f.commitChecks == nil {
+		f.commitChecks = map[core.Stage][]byte{}
+	}
+	f.commitChecks[r.Run.Stage] = r.CommitChecks
 	report := core.Report{Verdict: "passed", Summary: "verified", Plan: []string{"implementation-secret"}, Evidence: []core.Evidence{{Criterion: "C1", Action: "execute test", Result: "passed"}}, Tests: []core.TestEvidence{{Name: "unit", Command: "node --test", Status: "passed"}}}
 	switch r.Run.Stage {
 	case core.Development:
 		os.WriteFile(filepath.Join(r.Workspace, "feature.txt"), []byte("feature implemented\n"), 0644)
 	case core.Testing:
+		if f.noTests {
+			break
+		}
 		file := "feature_test.go"
 		if f.modifyProduction {
 			file = "production.go"
@@ -154,6 +165,8 @@ func (l *liveRunner) Check(ctx context.Context, d core.Demand, ws string, c core
 
 func TestRunningGateIsVisibleLive(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// About the round at the end of testing: without the checks once per commit (decision 93).
+	setCommitChecks(e, "off")
 	lr := &liveRunner{fakeRunner: f, e: e}
 	e.Runner = lr
 	for range 3 {
@@ -543,6 +556,8 @@ func TestHungVMStageIsRetriedOnceWithoutCycle(t *testing.T) {
 
 func TestHungVMGateIsRetriedOnce(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// About the round at the end of testing: without the checks once per commit (decision 93).
+	setCommitChecks(e, "off")
 	h := &hungRunner{fakeRunner: f}
 	e.Runner = h
 	for range 2 {

@@ -135,6 +135,8 @@ func TestReworkWithoutImpasseSpendsACycle(t *testing.T) {
 // A gate with paths runs only for a demand that changed a file of them.
 func TestGateWithPathsIsSkippedWhenNothingOfItChanged(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// About the round at the end of testing: without the checks once per commit (decision 93).
+	setCommitChecks(e, "off")
 	r := &teamRunner{fakeRunner: f}
 	e.Runner = r
 	d.Product.Checks = []core.Check{

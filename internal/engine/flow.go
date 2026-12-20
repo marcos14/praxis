@@ -67,6 +67,9 @@ type FlowReport struct {
 	// Convergence measures the entries of testing and review by the rule of what returns a demand
 	// (decision 92), against the ones before it.
 	Convergence FlowConvergence `json:"convergence"`
+	// CommitChecks measures the rounds of the official checks once per commit (decision 93), against
+	// the ones before it.
+	CommitChecks FlowCommitChecks `json:"commit_checks"`
 }
 
 // FlowSessions are the stage runs finished in the period by how they used the session of their
@@ -393,6 +396,7 @@ func Flow(in FlowInput) FlowReport {
 	}
 	out.Sessions = flowSessions(runsOf, prAt, within)
 	out.Convergence = flowConvergence(runsOf, within)
+	out.CommitChecks = flowCommitChecks(runsOf, within)
 	out.Stops.MedianHours, out.Stops.MaxHours = median(all), maximum(all)
 	for kind, k := range out.Stops.ByKind {
 		k.MedianHours, k.MaxHours = median(byKind[kind]), maximum(byKind[kind])

@@ -75,6 +75,8 @@ func reuseFixture(t *testing.T) (*Engine, *core.Demand, core.Agent, *reuseRunner
 	t.Helper()
 	e, d, a, f, _ := fixture(t)
 	d.Product.Platform = "linux"
+	// About the round at the end of testing: without the checks once per commit (decision 93).
+	setCommitChecks(e, "off")
 	d.Product.GateReuse = &core.GateReusePolicy{Hermetic: true, EnvironmentVersion: "fixture-v1"}
 	d.Product.Checks = []core.Check{{Name: "build", Kind: "build", Command: "compile", TimeoutSeconds: 60}, {Name: "unit", Kind: "unit", Command: "test", TimeoutSeconds: 60}}
 	if err := e.Store.Put("product", d.ProductID, d.Product); err != nil {

@@ -39,6 +39,9 @@ type EnvironmentError struct {
 	TimedOut bool
 	Seconds  int
 	Output   string
+	// AfterChecks: the check ran after an official check of the product failed (decision 93), and the
+	// failure is not taken as the result of the commit. The agent may have run before it.
+	AfterChecks bool
 }
 
 func (e *EnvironmentError) Error() string {
@@ -50,6 +53,14 @@ func (e *EnvironmentError) Error() string {
 		what = "a conferência falhou e o resultado dela não pôde ser lido"
 	}
 	text := EnvironmentDown + ": " + what + "; o agente não foi iniciado"
+	if e.AfterChecks {
+		// Run by the controller as a check: its exit status is not kept apart from the output.
+		what = "o comando de conferência falhou"
+		if e.TimedOut {
+			what = fmt.Sprintf("o comando de conferência não terminou em %d s", e.Seconds)
+		}
+		text = EnvironmentDown + ": " + what + " logo depois de uma verificação oficial reprovar; a reprovação não vale como resultado do commit"
+	}
 	if out := strings.TrimSpace(e.Output); out != "" {
 		text += ". Saída: " + out
 	}

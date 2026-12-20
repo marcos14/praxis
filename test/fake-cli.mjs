@@ -235,8 +235,20 @@ if(req.stage==='development'){
     if(!fs.existsSync(path))throw new Error('fonte sem o arquivo da demanda ligada: '+path);
     action('cat '+path,fs.readFileSync(path,'utf8'));
   }
+  // [verificacao-falha-primeiro] (decision 93): the first development delivers a sum the official
+  // checks reprove, without running them; the next one comes back with the end of their output.
+  const unchecked=has('verificacao-falha-primeiro')&&!prompt.includes('"output_tail"');
+  if(unchecked)fs.writeFileSync('/workspace/sum.cjs','exports.sum = (a,b) => a+b+1;\n');
+  const tail=prompt.slice(prompt.indexOf('"output_tail":"'),prompt.indexOf('"output_tail":"')+5000);
+  if(has('verificacao-falha-primeiro')&&!unchecked&&!/not ok|fail/.test(tail))throw new Error('development came back without the end of the output of the official check');
   // The stage agent verifies the integrated result itself.
-  action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
+  if(!unchecked)action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
+}
+// The result of the official checks of the commit (decision 93): a stage told of it finds the file.
+if(['testing','review'].includes(req.stage)&&prompt.includes('VERIFICAÇÕES OFICIAIS DO COMMIT')){
+  const file=JSON.parse(fs.readFileSync('/input/verificacoes.json','utf8'));
+  if(!file.checks?.length||!file.origin_run)throw new Error('verificacoes.json without the result of the commit');
+  action('cat /input/verificacoes.json',file.checks.map(c=>c.name+': '+c.result).join('; '));
 }
 if(req.stage==='testing'){
   if(prompt.includes('Implementar soma e testar'))throw new Error('Analysis context leaked to independent tester');
@@ -248,7 +260,8 @@ if(req.stage==='testing'){
     fs.mkdirSync('/workspace/node_modules',{recursive:true});
     fs.writeFileSync('/workspace/node_modules/ferramenta-do-testador.txt','instalada pelo testador\n');
   }
-  fs.writeFileSync('/workspace/independent.test.cjs',"const {test}=require('node:test');const assert=require('node:assert/strict');const {sum}=require('./sum.cjs');test('negativos e zero',()=>{assert.equal(sum(-2,2),0);assert.equal(sum(0,0),0)});\n");
+  // [testador-sem-teste]: the tester writes no test, and the result of the commit is reused.
+  if(!has('testador-sem-teste'))fs.writeFileSync('/workspace/independent.test.cjs',"const {test}=require('node:test');const assert=require('node:assert/strict');const {sum}=require('./sum.cjs');test('negativos e zero',()=>{assert.equal(sum(-2,2),0);assert.equal(sum(0,0),0)});\n");
   action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
   report.tests=[{name:'Node unit tests',command:'node --test',status:'passed'}];
   // A web product (playwright.config.js): the tester also runs passing navigation cases with the

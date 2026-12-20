@@ -173,6 +173,8 @@ const testSecret = "senha-do-banco-de-testes-42"
 
 func TestTestEnvironmentReachesStagesAndGatesMasked(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// About the round at the end of testing: without the checks once per commit (decision 93).
+	setCommitChecks(e, "off")
 	withExampleConfig(t, e, d)
 	g := &guidanceRunner{fakeRunner: f}
 	e.Runner = g

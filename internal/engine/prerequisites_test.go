@@ -113,6 +113,8 @@ const unnamedDatabase = "Validar os dados na base do caso."
 
 func TestPrerequisiteSelectionRepeatsWithCurrentCatalogAndSameGateProfile(t *testing.T) {
 	e, d, a, f, pub := fixture(t)
+	// About the round at the end of testing: without the checks once per commit (decision 93).
+	setCommitChecks(e, "off")
 	prerequisiteProfile(t, e, d)
 	// Without a database named in the request nor a default, the stage still selects.
 	d.Description = unnamedDatabase

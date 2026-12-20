@@ -37,6 +37,9 @@ func TestDockerPipelineGateReuse(t *testing.T) {
 		t.Skip("explicit Docker integration test with the fake harness image")
 	}
 	e, d, a, _, pub := fixture(t)
+	// The hermetic round of decision 63 is the one at the end of testing: without the checks once
+	// per commit (decision 93), whose earlier rounds run as an ineligible round did.
+	setCommitChecks(e, "off")
 	x := &observedGateReuseDocker{Docker: &runner.Docker{Root: e.Root, Instance: "reuse-pipeline-" + core.ID()[:8]}}
 	e.Runner = &runner.Router{Linux: x, Windows: &fakeRunner{}}
 	d.Product.Platform = "linux"

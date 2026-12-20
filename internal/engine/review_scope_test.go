@@ -15,6 +15,8 @@ func TestReviewMaterialPreexistingWithoutGateWaitsForHuman(t *testing.T) {
 	for _, choice := range []string{core.PreexistingIgnore, core.PreexistingResolve} {
 		t.Run(choice, func(t *testing.T) {
 			e, d, a, f, pub := fixture(t)
+			// About the round at the end of testing: without the checks once per commit (decision 93).
+			setCommitChecks(e, "off")
 			problem := core.Preexisting{
 				Problem:   "A rotina adjacente de exportação perde o identificador do cliente",
 				Where:     "Relatório de clientes, exportação",

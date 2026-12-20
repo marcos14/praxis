@@ -26,6 +26,9 @@ type ReusedCheck struct {
 	CandidateSHA string `json:"candidate_sha"`
 	FinishedAt   string `json:"finished_at"`
 	DurationMS   int64  `json:"duration_ms"` // original measurement, not this run's duration
+	// Trigger is set when the result of the commit (decision 93) was reused: the round of the origin
+	// (core.TriggerDevelopment...). Empty for the hermetic reuse of a whole round (decision 63).
+	Trigger string `json:"trigger,omitempty"`
 }
 
 var environmentVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)

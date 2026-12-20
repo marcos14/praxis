@@ -12,7 +12,6 @@ import (
 	"github.com/marcos14/praxis/internal/runner"
 	"github.com/marcos14/praxis/internal/security"
 	"github.com/marcos14/praxis/internal/store"
-	"io"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -1740,6 +1739,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// The rule of what returns the demand (decision 92), as the settings say at this step: the
 	// prompt, the inputs, the judgment of the report and the PR follow it.
 	d.Convergence = e.settings().ConvergenceOn() && core.ConvergenceApplies(*d)
+	// The official checks once per commit (decision 93, commitchecks.go), as the settings say at this step.
+	d.CommitChecks = e.settings().CommitChecksOn() && core.CommitChecksApply(*d)
 	// Only the typed human reconference can reopen an unmet prerequisite.
 	if core.PrerequisitesOpen(*d) && d.Prerequisites.State != "checking" && !(core.Manual(*d) && d.Stage == core.Publish) {
 		d.Status = core.PrerequisitesPending
@@ -2159,6 +2160,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		return err
 	}
+	if d.Stage == core.Testing && d.CommitChecks {
+		// A commit without a result of its checks (a round after development that did not end, a
+		// demand in course when decision 93 came) gets one before the tester (commitchecks.go).
+		if done, err := e.testingStartChecks(ctx, d, &r, env, decisions); done || err != nil {
+			return err
+		}
+	}
 	progressText := runner.ProgressSection(*d, d.Stage)
 	if br != nil {
 		progressText = runner.RoleProgressSection(*d, d.Stage)
@@ -2166,6 +2174,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	sections := []runner.Section{{Name: runner.BaseSection, Text: runner.Prompt(*d, d.Stage, analysis)}, {Name: "preexisting", Text: runner.PreexistingSection(*d, d.Stage)}, {Name: "decisions", Text: runner.PreexistingDecisionsSection(*d, decisions)}, {Name: "unverifiable", Text: runner.UnverifiableSection(*d, d.Stage)}, {Name: "history", Text: runner.HistorySection(*d, d.Stage, history)}, {Name: "progress", Text: progressText}, {Name: "guidance", Text: runner.GuidanceSection(*d, d.Stage, guidance, env.Names())}, {Name: "sources", Text: runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))}}
 	if captured, ok := ctx.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
 		sections = append(sections, runner.Section{Name: "prerequisites", Text: runner.PrerequisiteSection(*d, captured.profiles)})
+	}
+	// The result of the checks of the commit the stage works on (decision 93): a section and a file.
+	checksIn := e.commitChecksInput(*d, &r, env, history)
+	if text := runner.CommitChecksSection(*d, d.Stage, checksIn); text != "" {
+		sections = append(sections, runner.Section{Name: "commitchecks", Text: text})
 	}
 	recovery := ""
 	if checkpointBase != nil && r.CheckpointResult != nil {
@@ -2181,6 +2194,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	req := runner.Request{Demand: *d, Run: r, Agent: runAgent, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
 	req.RequirePrerequisites = true
+	req.CommitChecks = runner.CommitChecksFile(*d, d.Stage, checksIn)
 	br.request(&req)
 	req.PromptFull, req.ReturnPatch = promptFull, returnPatch
 	// The check of the environment of the product, as registered now (environment.go).
@@ -2596,186 +2610,32 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			e.Store.Event(d.ID, "rule_flag", fmt.Sprintf("O desenvolvimento sinalizou que a correção mexeu em regra de negócio (%s); a homologação confere o diff. %s", ruleAnswers[rule.Changes], rule.Change))
 		}
 		d.Stage = core.Testing
+		if d.CommitChecks {
+			// The official checks of the commit run now, in this run (decision 93, commitchecks.go): a
+			// failure of the code goes back to development without starting a tester.
+			if done, err := e.developmentChecks(ctx, d, &r, env, decisions); done || err != nil {
+				return err
+			}
+		}
 	case core.Testing:
-		runner.SetPhase(ctx, "gates")
-		gateDir := filepath.Join(e.Root, "runs", r.ID, "gates")
-		gateBase, err := e.snapshot(ctx, d, gateDir)
+		var rr roundResult
+		if d.CommitChecks {
+			// The checks of the commit after the tester (decision 93, commitchecks.go): the result the
+			// commit already has, when the tester changed nothing, or a new round.
+			var outcome string
+			var down error
+			rr, outcome, down, err = e.commitRound(ctx, d, &r, env, decisions, core.TriggerTestingEnd, &gateReuse)
+			if err == nil && outcome == core.RoundEnvironment {
+				e.checksEnvironmentStop(d, &r, down)
+				return nil
+			}
+		} else {
+			rr, err = e.officialRound(ctx, d, &r, env, decisions, &gateReuse)
+		}
 		if err != nil {
 			return err
 		}
-		// A gate with paths runs only when the demand changed a file that matches them
-		// (core.Check.Applies): the others are recorded as not applicable.
-		from := d.TargetSHA
-		if from == "" {
-			from = d.BaseSHA
-		}
-		changedFiles, err := gitops.Run(ctx, d.Workspace, "", "", nil, "-c", "core.quotepath=false", "diff", "--name-only", from, d.CandidateSHA)
-		if err != nil {
-			return err
-		}
-		touched := []string{}
-		for _, name := range strings.Split(string(changedFiles), "\n") {
-			if name = strings.TrimSpace(name); name != "" {
-				touched = append(touched, name)
-			}
-		}
-		applicable := []core.Check{}
-		for _, check := range d.Product.Checks {
-			if check.TimeoutSeconds <= 0 {
-				check.TimeoutSeconds = 600
-			}
-			if check.Applies(touched) {
-				applicable = append(applicable, check)
-			}
-		}
-		// The executor sees only the gates that run: a shared VM follows them in order.
-		gated := *d
-		gated.Product.Checks = applicable
-		failures := []string{}
-		structured := []core.CheckFailure{}
-		operational := false
-		functional := false
-		// The gates receive the cases a human waived (PRAXIS_WAIVED_CASES): the tools of the
-		// platform leave them out of the run.
-		// Legacy names cannot select a stable failure signature. Observe every case;
-		// exact selection under incident decisions is a separate contract (phase 2C).
-		ctx := runner.WithWaivedCases(ctx, nil)
-		caseSources := caseSourceDigest(ctx, d.Workspace, d.CandidateSHA)
-		ctx, gateReuse = e.prepareGateReuse(ctx, *d, &r)
-		var observation *core.ObservationEnvironment
-		if d.Product.Health != nil || len(decisions) > 0 {
-			ctx, observation = e.observeEnvironment(ctx, *d, d.CandidateSHA, d.Workspace)
-		}
-		reused := e.loadGateReuse(*d, &r, gateReuse)
-		if d.Product.GateReuse != nil && d.Product.GateReuse.Hermetic && !reused {
-			// Once this round must run again, an older success cannot hide its failure.
-			_ = e.Store.Delete("gate_reuse", d.ID)
-		}
-		if r.GateReuse != nil {
-			e.Store.Event(d.ID, "gate_reuse", r.GateReuse.Reason)
-		}
-		// The gates of the round share one VM when the executor can (runner.GateOpener): a VM
-		// for each costs a boot and the repository again. A session that is lost (hung VM,
-		// gate over its limit) is dropped and the gates left get a VM each.
-		var session runner.GateSession
-		if opener, ok := e.Runner.(runner.GateOpener); ok && len(applicable) > 1 && !reused {
-			if session, err = opener.OpenGates(ctx, gated, gateDir); err != nil {
-				return err
-			}
-		}
-		defer func() {
-			if session != nil {
-				session.Close()
-			}
-		}()
-		run := func(check core.Check, live io.Writer) (core.CheckResult, error) {
-			if session != nil {
-				cr, err := session.Check(ctx, check, live)
-				if !errors.Is(err, runner.ErrGateSessionLost) {
-					return cr, err
-				}
-				session.Close()
-				session = nil
-				e.Store.Event(d.ID, "vm_retry", fmt.Sprintf("%s: a VM compartilhada das verificações não está mais disponível; esta e as próximas usam uma VM cada. %s", check.Name, security.Redact(err.Error())))
-			}
-			return e.Runner.Check(ctx, gated, gateDir, check, live)
-		}
-		checksToRun := d.Product.Checks
-		if reused {
-			checksToRun = nil // whole round only: no remaining gate can need skipped build outputs
-		}
-		for i, check := range checksToRun {
-			if check.TimeoutSeconds <= 0 {
-				check.TimeoutSeconds = 600
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if !check.Applies(touched) {
-				note := "Não se aplica a esta demanda: nenhum arquivo alterado casa com " + strings.Join(check.Paths, ", ") + ". A verificação não foi executada."
-				r.Checks = append(r.Checks, core.CheckResult{Name: check.Name, Kind: check.Kind, Command: check.Command, Passed: true, Skipped: true, Output: note})
-				e.Store.Event(d.ID, "check", check.Name+": não se aplica (nenhum arquivo alterado casa com os caminhos da verificação)")
-				continue
-			}
-			g := &gate{runID: r.ID, name: check.Name, kind: check.Kind, started: time.Now(), output: &runner.Recent{}}
-			e.setGate(d.ID, g)
-			cr, checkErr := run(check, g.output)
-			if errors.Is(checkErr, runner.ErrVMHung) && ctx.Err() == nil {
-				// Once, as for stages (retryHungVM): a second freeze fails the gate.
-				reason, _, _ := strings.Cut(checkErr.Error(), " (")
-				e.Store.Event(d.ID, "vm_retry", fmt.Sprintf("%s: %s. Nova tentativa automática da verificação numa VM nova.", check.Name, reason))
-				cr, checkErr = run(check, g.output)
-				cr.Output = "[primeira tentativa: " + reason + "; verificação repetida numa VM nova]\n" + cr.Output
-			}
-			e.setGate(d.ID, nil)
-			cr.TimedOut = gateTimedOut(ctx, checkErr)
-			complete := checkErr == nil || waivable(ctx, checkErr)
-			cr.DurationComplete, cr.Environment = &complete, observation
-			if gateReuse != nil && (checkErr != nil || !cr.Passed || checkReuseEvidence(filepath.Join(gateDir, core.EvidenceDir)) != nil) {
-				gateReuse.valid = false
-			}
-			collectErr := keepEvidence(&cr, gateDir, filepath.Join(e.Root, "runs", r.ID, "output"), i+1)
-			caseErr := runner.NormalizeCases(&cr, d.ProductID, filepath.Join(e.Root, "runs", r.ID, "output"), env.Values(), checkErr != nil && !waivable(ctx, checkErr), caseSources)
-			maskErr := redactGate(&cr, filepath.Join(e.Root, "runs", r.ID, "output"), env)
-			checkErr = caseCheckError(checkErr, caseErr, collectErr, maskErr)
-			complete = complete && (checkErr == nil || waivable(ctx, checkErr))
-			e.validateObservation(d.Product, observation)
-			if checkErr != nil {
-				cr.Passed = false
-			}
-			if collectErr != nil || maskErr != nil {
-				cr.Passed = false
-				cr.CaseResults.State, cr.CaseResults.Comparable, cr.CaseResults.Reason = "indeterminate", false, "coleta ou mascaramento de evidências incompleto"
-				cr.CaseResults.ReportState = "invalid"
-			}
-			if gateReuse != nil && (checkErr != nil || !cr.Passed) {
-				gateReuse.valid = false
-			}
-			if gateReuse != nil && cr.CaseResults.ReportState != "absent" && (!cr.CaseResults.Comparable || cr.CaseResults.Counts.NotRun > 0) {
-				gateReuse.valid = false
-			}
-			if gateReuse != nil {
-				cr.Output = security.Redact(cr.Output)
-				_, _, reuseErr := reusableEvidence(e.Root, r.ID, []core.CheckResult{cr}, true)
-				if collectErr != nil || maskErr != nil || reuseErr != nil {
-					gateReuse.valid = false
-				}
-			}
-			cr.Failure = checkFailure(cr, checkErr, r.ID)
-			if err := e.applyExactDecisions(*d, &cr); err != nil {
-				return err
-			}
-			r.Checks = append(r.Checks, cr)
-			e.Store.Event(d.ID, "check", check.Name+": "+fmt.Sprint(cr.Passed))
-			if cr.EffectivePassed != nil && *cr.EffectivePassed {
-				e.Store.Event(d.ID, "check", check.Name+": falhou; aceite efetivo por decisão exata: "+core.DecisionApplicationsText(cr))
-				continue
-			}
-			if checkErr != nil || !cr.Passed {
-				if cr.Failure != nil {
-					structured = append(structured, pendingDecisionFailure(cr))
-					operational = operational || cr.Failure.Reason == "timeout" || cr.Failure.Reason == "infrastructure"
-					functional = functional || cr.Failure.Reason == "functional"
-					failures = append(failures, check.Name+": "+cr.Failure.Message+". Consulte os resultados e as evidências da execução.")
-				}
-			}
-		}
-		_, changed, err := gitops.Changes(ctx, gateDir, gateBase)
-		if err != nil {
-			return err
-		}
-		// A versioned file that the product's ignore rules also cover (build output committed by
-		// mistake) is rebuilt by a gate without that being code the gate wrote.
-		if changed, err = gitops.Versionable(ctx, gateDir, changed); err != nil {
-			return err
-		}
-		if len(changed) > 0 {
-			if gateReuse != nil {
-				gateReuse.valid = false
-			}
-			functional = true
-			failures = append(failures, "Verificações alteraram arquivos versionáveis: "+strings.Join(changed, ", "))
-		}
+		reused, failures, structured, operational, functional := rr.reused, rr.failures, rr.structured, rr.operational, rr.functional
 		if len(failures) > 0 {
 			d.GateFeedback = structured
 			r.Status = "changes_requested"

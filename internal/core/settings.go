@@ -98,6 +98,9 @@ type Settings struct {
 	// Convergence is the rule of what returns a demand to development (decision 92; convergence.go).
 	// Empty, as in the settings saved before it existed: on. "off" brings back the rule of before.
 	Convergence string `json:"convergence,omitempty"`
+	// CommitChecks is the official checks once per commit (decision 93; commitchecks.go). Empty, as in
+	// the settings saved before it existed: on. "off" brings back the checks only at the end of testing.
+	CommitChecks string `json:"commit_checks,omitempty"`
 }
 
 // ChatBy is who answers the chat when a model is configured: AnswerByModel when not set.
@@ -179,6 +182,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Convergence != "" && s.Convergence != "on" && s.Convergence != "off" {
 		return errors.New("regra de convergência: use on ou off")
+	}
+	if s.CommitChecks != "" && s.CommitChecks != "on" && s.CommitChecks != "off" {
+		return errors.New("verificações uma vez por commit: use on ou off")
 	}
 	return s.validCoordinator()
 }

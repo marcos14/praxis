@@ -385,6 +385,12 @@ type Demand struct {
 	// Convergence says that the rule of what returns the demand (decision 92) is on for the run being
 	// prepared: the engine sets it from the settings at every step. Never stored nor served.
 	Convergence bool `json:"-"`
+	// CommitResults are the results of the official checks of the commits of the demand (decision 93;
+	// commitchecks.go), the latest last; nil in the demands before it.
+	CommitResults []CommitResult `json:"commit_results,omitempty"`
+	// CommitChecks says that the checks once per commit (decision 93) are on for the run being
+	// prepared: the engine sets it from the settings at every step. Never stored nor served.
+	CommitChecks bool `json:"-"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
@@ -760,6 +766,12 @@ type Run struct {
 	// Convergence is what the rule of what returns the demand (decision 92) did with the findings of
 	// this entry of testing or review; nil in the runs before it and with the rule off.
 	Convergence *RunConvergence `json:"convergence,omitempty"`
+	// CommitChecks are the rounds of the official checks of this run under decision 93; nil in the runs
+	// before it, with it off and in the runs without a round.
+	CommitChecks *RunCommitChecks `json:"commit_checks,omitempty"`
+	// ChecksOnly: a testing run that ran only the official checks, at its start, and returned the demand
+	// to development on a failure without starting the agent (decision 93).
+	ChecksOnly bool `json:"checks_only,omitempty"`
 }
 
 // EnvironmentWait is a demand whose stage waits for the test environment of its product.

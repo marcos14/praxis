@@ -52,4 +52,9 @@ type CheckFailure struct {
 	EvidenceTruncated    bool                  `json:"evidence_truncated,omitempty"`
 	RunID                string                `json:"run_id"`
 	CaseResults          *CaseResults          `json:"case_results,omitempty"`
+	// OutputTail is the end of the output of the check, masked, and Artifacts the names of its evidence
+	// files: what development needs to correct a failure without running everything again (decision
+	// 93). Empty with the checks once per commit off.
+	OutputTail string   `json:"output_tail,omitempty"`
+	Artifacts  []string `json:"artifacts,omitempty"`
 }

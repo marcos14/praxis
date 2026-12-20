@@ -182,7 +182,9 @@ func body(d core.Demand, runs []core.Run, max int) string {
 						result += "; ainda bloqueante"
 					}
 				}
-				if ch.Reused != nil {
+				if ch.Reused != nil && ch.Reused.Trigger != "" {
+					result = commitReuse(ch, result)
+				} else if ch.Reused != nil {
 					result = "PASSOU por reuso da rodada completa; origem " + ch.Reused.RunID + ", commit " + ch.Reused.CandidateSHA + ", concluída em " + ch.Reused.FinishedAt
 				} else if ch.Passed && !ch.Skipped && !ch.Waived && len(ch.DecisionApplications) == 0 {
 					result = "PASSOU, executada nesta rodada"

@@ -78,6 +78,9 @@ type Request struct {
 	PromptFull  string
 	ReturnPatch []byte
 	Cache       string
+	// CommitChecks is input/verificacoes.json, the result of the official checks of the commit of the
+	// stage (decision 93; commitchecks.go); nil: no file.
+	CommitChecks []byte
 }
 
 // SessionContinue is the mode of a stage that resumes the conversation of its role.
