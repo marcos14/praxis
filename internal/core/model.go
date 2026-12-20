@@ -377,6 +377,11 @@ type Demand struct {
 	// RouteFresh are the stages whose route changed and that did not run since: the draw does not
 	// prefer the account that worked on them before (engine.Choose).
 	RouteFresh []Stage `json:"route_fresh,omitempty"`
+	// Bench is the session of each role of the demand and what it keeps between entries (decisions 89
+	// and 90; bench.go); nil in the demands that never ran a stage with it.
+	Bench *Bench `json:"bench,omitempty"`
+	// RoleWait: the demand waits for the account of the role of its stage (bench.go); nil otherwise.
+	RoleWait *RoleAccountWait `json:"role_wait,omitempty"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
@@ -746,6 +751,9 @@ type Run struct {
 	// kind of its error when it ended (decision 88); empty in a run with a result and in the runs
 	// recorded before the field, which the flow metrics classify by their text.
 	Lost string `json:"lost,omitempty"`
+	// Session says how this run used the session of its role (decision 89; bench.go); nil in the runs
+	// before the field and in the ones without a role.
+	Session *RunSession `json:"session,omitempty"`
 }
 
 // EnvironmentWait is a demand whose stage waits for the test environment of its product.

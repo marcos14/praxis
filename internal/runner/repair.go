@@ -96,7 +96,7 @@ func (d *Docker) Repair(ctx context.Context, r Request, message string) (Result,
 	if !keepsSession(r) {
 		return Result{}, ErrNoSession
 	}
-	if _, err := os.Stat(filepath.Join(d.Root, "runs", r.Run.ID, SessionDir, sessionMark)); err != nil {
+	if _, err := os.Stat(filepath.Join(d.sessionDir(r), sessionMark)); err != nil {
 		return Result{}, ErrNoSession
 	}
 	r.Prompt, r.resume = message, true

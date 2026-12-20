@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/gitops"
 	"image/jpeg"
 	"image/png"
 	"os"
@@ -36,6 +37,11 @@ func TestDockerBrowserGate(t *testing.T) {
 	d := &Docker{Root: root, Instance: instance, Screens: hub}
 	gates := filepath.Join(root, "runs", "r1", "gates")
 	if err := os.CopyFS(gates, os.DirFS(filepath.Join("testdata", "web"))); err != nil {
+		t.Fatal(err)
+	}
+	// As the snapshot of the engine leaves it: the gate runs as uid 1000, and a test that runs as
+	// root would otherwise hand it a folder it cannot write.
+	if err := gitops.StageWritable(gates); err != nil {
 		t.Fatal(err)
 	}
 	check := core.Check{Name: "navegacao", Kind: "browser", TimeoutSeconds: 600, Command: "navegar executar --lento 300"}

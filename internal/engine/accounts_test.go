@@ -339,6 +339,11 @@ func TestRefusedCredentialInTriage(t *testing.T) {
 // error. A pause of an account in between is not counted.
 func TestInfraFailureIsRetriedOncePerStageAndCycle(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// The draw after an account pause, without the wait for the account of the role (decision 89,
+	// TestChooseForKeepsTheAccountOfTheRole).
+	set := core.DefaultSettings
+	set.RoleSessions = "off"
+	e.Store.Put(core.SettingsKind, core.SettingsID, set)
 	r := &accountRunner{fakeRunner: f, fail: []string{"Error: read ECONNRESET"}}
 	e.Runner = r
 	d.Status = "queued"

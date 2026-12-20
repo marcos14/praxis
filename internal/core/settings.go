@@ -86,6 +86,15 @@ type Settings struct {
 	// (integrations.manage), kept by PUT /settings. A text and not a list: Settings stays comparable.
 	MCPEnabled bool   `json:"mcp_enabled,omitempty"`
 	MCPOrigins string `json:"mcp_origins,omitempty"`
+	// The sessions per role and the bench of the demands (decisions 89 and 90; bench.go). Zero, as in
+	// the settings saved before they existed: on, with the defaults. RoleSessions "off" brings back
+	// a new session and a new workspace in every run.
+	RoleSessions           string `json:"role_sessions,omitempty"`
+	SessionMaxEntries      int    `json:"session_max_entries,omitempty"`
+	SessionMaxMB           int    `json:"session_max_mb,omitempty"`
+	RoleAccountWaitMinutes int    `json:"role_account_wait_minutes,omitempty"`
+	BenchMaxGB             int    `json:"bench_max_gb,omitempty"`
+	BenchIdleDays          int    `json:"bench_idle_days,omitempty"`
 }
 
 // ChatBy is who answers the chat when a model is configured: AnswerByModel when not set.
@@ -161,6 +170,9 @@ func (s Settings) Validate() error {
 	}
 	if s.PushMorning != "" && !clock.MatchString(s.PushMorning) {
 		return errors.New("resumo da manhã: informe a hora (HH:MM)")
+	}
+	if err := s.validBench(); err != nil {
+		return err
 	}
 	return s.validCoordinator()
 }

@@ -64,3 +64,37 @@ func TestAdapterOffersRepositorySkillsToClaudeCode(t *testing.T) {
 		t.Fatal("skills folder created without skills")
 	}
 }
+
+// With the session folder (decisions 84 and 89), the skills go to CLAUDE_CONFIG_DIR inside it,
+// <session>/claude/skills, which is where Claude Code reads them; a conversation that goes on gets
+// the skills of the commit of this entry, not the ones of the entry before.
+func TestAdapterOffersRepositorySkillsInTheSession(t *testing.T) {
+	root := t.TempDir()
+	session := filepath.Join(root, "session")
+	in := filepath.Join(root, "input")
+	write := func(body string) {
+		dir := filepath.Join(in, claudeSkillsDir, "teste-de-tela")
+		os.MkdirAll(dir, 0700)
+		os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: teste-de-tela\ndescription: \"x\"\n---\n# Roteiro\n"), 0600)
+		os.WriteFile(filepath.Join(dir, "roteiro.md"), []byte(body), 0600)
+	}
+	os.MkdirAll(in, 0700)
+	write("passos 1")
+	os.WriteFile(filepath.Join(in, claudeSkillsDir, "teste-de-tela", "velho.md"), []byte("velho"), 0600)
+	run := runAdapterIn(t, root, false, "claude", "claude-stream.jsonl", "PRAXIS_SESSION="+session)
+	installed := filepath.Join(session, "claude", "skills", "teste-de-tela")
+	if b, err := os.ReadFile(filepath.Join(installed, "roteiro.md")); run.code != 0 || err != nil || string(b) != "passos 1" || !strings.HasSuffix(allowedTools(run.args), ",Skill") {
+		t.Fatal(run.code, run.stderr, err)
+	}
+	// The next entry of the role, on a commit whose skill changed and lost a file.
+	os.RemoveAll(filepath.Join(in, claudeSkillsDir))
+	write("passos 2")
+	os.WriteFile(filepath.Join(in, "prompt-full.txt"), []byte("Prompt completo."), 0600)
+	run = runAdapterIn(t, root, false, "claude", "claude-stream.jsonl", "PRAXIS_SESSION="+session, "@session_mode=continue")
+	if b, err := os.ReadFile(filepath.Join(installed, "roteiro.md")); run.code != 0 || err != nil || string(b) != "passos 2" {
+		t.Fatal(run.code, run.stderr, err, string(b))
+	}
+	if _, err := os.Stat(filepath.Join(installed, "velho.md")); !os.IsNotExist(err) {
+		t.Fatal("skill of the commit before kept:", err)
+	}
+}

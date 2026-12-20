@@ -336,6 +336,7 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/guide", `{"text":"valide pelo PDF"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/move", `{"to":"done","text":"feita fora"}`},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/give-up", `{"text":"sem ambiente"}`},
+	{core.PermDemandsOperate, "POST", "/demands/nao-existe/bench/reset", "{}"},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/reopen", `{"text":"rode só a suíte de vendas"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/next-route", `{"text":""}`},
 	{core.PermScreen, "GET", "/screens/nao-existe/frame", ""},

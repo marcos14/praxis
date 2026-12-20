@@ -1,19 +1,36 @@
 #!/usr/bin/env node
 // Deterministic fixture used ONLY by the explicitly named test image.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 const req=JSON.parse(fs.readFileSync('/input/request.json','utf8'));
 const args=process.argv.slice(2);
 // Same event formats as the real CLIs: Claude stream-json and Codex exec --json.
 const emit=event=>console.log(JSON.stringify(event));
+// The conversation of the role (decision 89): a real CLI keeps it in its folder (CLAUDE_CONFIG_DIR,
+// CODEX_HOME); this one keeps there the turns it had (conversa.log) and the id of the conversation.
+// A resumption (Claude --resume, Codex exec resume) of a conversation the folder does not have fails
+// before any event, as the real CLIs do; the adapter then tries a new one with the whole prompt.
+const home=req.harness==='claude'?process.env.CLAUDE_CONFIG_DIR:process.env.CODEX_HOME;
+const convFile=home+'/conversa.log';
+const resuming=req.harness==='claude'?args.includes('--resume'):args[1]==='resume';
+const argId=req.harness==='claude'?(args[args.indexOf(resuming?'--resume':'--session-id')+1]||'fixture'):resuming?args[args.length-2]:'';
+const turns=fs.existsSync(convFile)?fs.readFileSync(convFile,'utf8').trim().split('\n').filter(Boolean).map(l=>JSON.parse(l)):[];
+// /cache/sem-cota (planted by a test in the cache of the role): every attempt fails before any
+// work, like an account without use left.
+if(fs.existsSync('/cache/sem-cota')){process.stderr.write('usage limit reached, try again in 2 hours\n');process.exit(1);}
+if(resuming&&process.env.PRAXIS_SESSION&&(!turns.length||turns[0].id!==argId)){process.stderr.write('No conversation found with session ID: '+argId+'\n');process.exit(1);}
+const sessionId=resuming?argId:req.harness==='claude'?argId:crypto.randomUUID();
 if(req.harness==='claude'){
   for(const flag of ['stream-json','--verbose','--json-schema'])if(!args.includes(flag))throw new Error('adapter did not pass '+flag);
   if(!args[args.indexOf('--allowedTools')+1].split(',').includes('Agent'))throw new Error('adapter did not allow the Agent tool');
-  emit({type:'system',subtype:'init',cwd:'/workspace',session_id:'fixture',tools:['Bash','Read','Edit','Write'],model:'fixture'});
+  emit({type:'system',subtype:'init',cwd:'/workspace',session_id:sessionId,tools:['Bash','Read','Edit','Write'],model:'fixture'});
+  // The context of the first call: what the conversation already had, as the real CLI reports it.
+  emit({type:'assistant',message:{role:'assistant',content:[{type:'text',text:'Contexto carregado.'}],usage:{input_tokens:10,cache_read_input_tokens:1000*turns.length,cache_creation_input_tokens:0,output_tokens:1}},parent_tool_use_id:null,session_id:sessionId});
 }else{
   if(!args.includes('--json'))throw new Error('adapter did not pass --json');
   if(!args.includes('features.multi_agent=true'))throw new Error('adapter did not enable subagents');
-  emit({type:'thread.started',thread_id:'fixture'});
+  emit({type:'thread.started',thread_id:sessionId});
   emit({type:'turn.started'});
 }
 let step=0;
@@ -61,8 +78,27 @@ const deliver=report=>{
   if(req.harness==='codex'){fs.writeFileSync('/out/report.json',JSON.stringify(report));emit({type:'turn.completed',usage:{input_tokens:0,output_tokens:0}});}
   else emit({type:'result',subtype:'success',is_error:false,num_turns:step+1,structured_output:report});
 };
-if(req.harness==='claude'?args.includes('--resume'):args[1]==='resume'){
-  if(req.resume!=='1')throw new Error('reopening without the request of the controller');
+// Every turn of the conversation is recorded, with the markers of the request it saw, so a later
+// entry of the role that receives only the prompt of return still knows them.
+const markers=[...new Set([...turns.flatMap(t=>t.markers||[]),...[...prompt.matchAll(/\[([a-z-]+)\]/g)].map(m=>m[1])])];
+const has=m=>markers.includes(m);
+if(process.env.PRAXIS_SESSION){
+  fs.mkdirSync(home,{recursive:true});
+  fs.appendFileSync(convFile,JSON.stringify({id:sessionId,stage:req.stage,mode:req.resume==='1'?'repair':resuming?'continue':'new',markers,
+    // A value of the test environment that reaches the conversation (FIXTURE_SEGREDO): the controller masks it at rest.
+    ...(process.env.FIXTURE_SEGREDO?{eco:'segredo '+process.env.FIXTURE_SEGREDO}:{})})+'\n');
+}
+const conversation=()=>turns.map((t,i)=>`${i+1}. ${t.stage} (${t.mode})`).join('\n')||'(vazia)';
+if(resuming&&req.resume!=='1'){
+  // The next stage of the role in the same conversation (decision 89): the prompt of return only.
+  if(req.session_mode!=='continue')throw new Error('resumption without the request of the controller');
+  if(!prompt.startsWith('VOLTA À DEMANDA'))throw new Error('resumption without the prompt of return');
+  if(!fs.existsSync('/input/prompt-full.txt'))throw new Error('resumption without the whole prompt to fall back to');
+  if(prompt.includes('volta.patch')&&!fs.existsSync('/input/volta.patch'))throw new Error('prompt names volta.patch, which is not in the input');
+  action('lembrar a conversa',conversation());
+}
+if(!resuming&&process.env.PRAXIS_SESSION&&prompt.startsWith('VOLTA À DEMANDA'))throw new Error('a new conversation received the prompt of return');
+if(resuming&&req.resume==='1'){
   if(fs.existsSync('/out/report.json'))throw new Error('refused report still in the output');
   const report=JSON.parse(fs.readFileSync(sessionStore,'utf8'));
   // The time of the stage ended and its process was killed in the middle ([agente-sem-fim]):
@@ -121,17 +157,33 @@ if(req.stage==='analysis'){
 }
 // A plan in two phases: the development prompt then asks for one subagent per phase.
 if(req.stage==='analysis')report.plan=['Fase 1 - Soma: Implementar soma e testar entradas positivas e negativas em sum.cjs; independente; pronta quando sum(2,3) for 5.','Fase 2 - Testes: teste unitário em unit.test.cjs; depende da fase 1; pronta quando node --test passar.'];
+// The bench of the role (decision 90): what git ignores in its workspace and its cache stay
+// between its entries. Each role writes its own and says what it found.
+if(process.env.PRAXIS_CACHE){
+  const mark=process.env.PRAXIS_CACHE+'/marca';
+  action('cat '+mark,fs.existsSync(mark)?fs.readFileSync(mark,'utf8'):'cache vazio');
+  fs.writeFileSync(mark,'cache de '+req.stage+'\n');
+}
 if(req.stage==='development'){
+  const warm=fs.existsSync('/workspace/node_modules/dependency.cjs');
+  action('ls node_modules',warm?'dependências já instaladas':'dependências instaladas agora');
   fs.writeFileSync('/workspace/.gitignore','node_modules/\n');
   fs.mkdirSync('/workspace/node_modules/.bin',{recursive:true});
   fs.writeFileSync('/workspace/node_modules/dependency.cjs','// ignored dependency\n');
-  fs.symlinkSync('../dependency.cjs','/workspace/node_modules/.bin/dependency');
+  if(!warm)fs.symlinkSync('../dependency.cjs','/workspace/node_modules/.bin/dependency');
   const sum=()=>fs.writeFileSync('/workspace/sum.cjs','exports.sum = (a,b) => a+b;\n');
   const unit=()=>fs.writeFileSync('/workspace/unit.test.cjs',"const {test}=require('node:test');const assert=require('node:assert/strict');const {sum}=require('./sum.cjs');test('soma',()=>assert.equal(sum(2,3),5));\n");
   if(prompt.includes('EXECUÇÃO EM FASES')){
     await subagent('Fase 1 - Soma',async id=>{sum();action('node -e "console.log(require(\'./sum.cjs\').sum(2,3))"',execFileSync('node',['-e',"console.log(require('./sum.cjs').sum(2,3))"],{cwd:'/workspace'}).toString(),id);return 'Fase 1 concluída: sum.cjs criado; sum(2,3) = 5.';});
     await subagent('Fase 2 - Testes',async id=>{unit();await pause();action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString(),id);return 'Fase 2 concluída: unit.test.cjs passou.';});
   }else{sum();unit();}
+  // [qa-pede-correcao]: the second development answers the finding of the tester, in the same
+  // conversation, with a change the tester then sees in its diff.
+  if(has('qa-pede-correcao')&&prompt.includes('QA-01')){
+    fs.writeFileSync('/workspace/sum.cjs','// soma de dois números, inclusive negativos\nexports.sum = (a,b) => a+b;\n');
+    report.finding_details=[{id:'QA-01',title:'Soma sem comentário',criterion:'A soma documenta que aceita negativos.',reproduce:'node --test',kind:'defect',state:'corrected',discovery:'late_discovery',justification:'Comentário acrescentado em sum.cjs.',evidence:'node --test'}];
+    report.tests=[{name:'Node unit tests',command:'node --test',status:'passed'}];
+  }
   // A linked demand creates what the contract of its request asks for ([criar-arquivo:<name>]).
   if(prompt.includes('Demanda ligada: a análise da demanda'))for(const [,name] of prompt.matchAll(/\[criar-arquivo:([\w.-]+)\]/g)){
     fs.writeFileSync('/workspace/'+name,'contrato entregue pela demanda ligada\n');action('echo contrato > '+name,'criado');
@@ -147,6 +199,14 @@ if(req.stage==='development'){
 }
 if(req.stage==='testing'){
   if(prompt.includes('Implementar soma e testar'))throw new Error('Analysis context leaked to independent tester');
+  // The bench of the developer is never the tester's: only the tester's own ignored files.
+  if(fs.existsSync('/workspace/node_modules/dependency.cjs'))throw new Error('the workspace of the developer reached the tester');
+  // node_modules/ is ignored by the .gitignore the developer committed.
+  if(fs.existsSync('/workspace/.gitignore')){
+    action('ls node_modules',fs.existsSync('/workspace/node_modules/ferramenta-do-testador.txt')?'ferramenta do testador já instalada':'ferramenta do testador instalada agora');
+    fs.mkdirSync('/workspace/node_modules',{recursive:true});
+    fs.writeFileSync('/workspace/node_modules/ferramenta-do-testador.txt','instalada pelo testador\n');
+  }
   fs.writeFileSync('/workspace/independent.test.cjs',"const {test}=require('node:test');const assert=require('node:assert/strict');const {sum}=require('./sum.cjs');test('negativos e zero',()=>{assert.equal(sum(-2,2),0);assert.equal(sum(0,0),0)});\n");
   action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
   report.tests=[{name:'Node unit tests',command:'node --test',status:'passed'}];
@@ -158,6 +218,20 @@ if(req.stage==='testing'){
     report.tests.push({name:'Navegação web',command:'navegar '+cmd.join(' '),status:'passed'});
   }
   report.evidence=[{criterion:'Somar números',action:'node --test: positivos, negativos e zero',result:'Todos os testes passaram',artifact:''}];
+  // [qa-pede-correcao]: the first test asks for a correction; the one after it, in the same
+  // conversation, confirms it from the prompt of return.
+  if(has('qa-pede-correcao')){
+    const before=turns.filter(t=>t.stage==='testing').length;
+    if(before===0){
+      report.verdict='changes_requested';
+      report.findings=['[DEFEITO] sum.cjs não documenta que a soma aceita negativos.'];
+      report.finding_details=[{id:'QA-01',title:'Soma sem comentário',criterion:'A soma documenta que aceita negativos.',reproduce:'head -1 sum.cjs',kind:'defect',state:'open',discovery:'late_discovery',justification:'',evidence:'node --test'}];
+    }else{
+      if(!prompt.includes('RESPOSTA A CADA ACHADO QUE VOCÊ ABRIU')||!prompt.includes('QA-01'))throw new Error('the tester came back without the answer to its finding');
+      if(!fs.readFileSync('/input/volta.patch','utf8').includes('soma de dois números'))throw new Error('volta.patch without the correction');
+      report.finding_details=[{id:'QA-01',title:'Soma sem comentário',criterion:'A soma documenta que aceita negativos.',reproduce:'head -1 sum.cjs',kind:'defect',state:'confirmed',discovery:'late_discovery',justification:'Comentário conferido.',evidence:'node --test'}];
+    }
+  }
   // [agente-sem-fim] in the request: the tester writes its evidence and never delivers; only
   // the time limit of the stage ends it. The conversation it keeps is what a reopening finds.
   if(prompt.includes('[agente-sem-fim]')){
@@ -177,6 +251,12 @@ if(req.stage==='review'){
   const patch=fs.readFileSync('/input/change.patch','utf8');
   if(!patch.includes('exports.sum'))throw new Error('Missing implementation diff');
   report.evidence=[{criterion:'Soma implementada e testada',action:'Inspeção do código e diff',result:'Implementação presente com testes independentes',artifact:''}];
+  // A finding of the tester is confirmed again by the review (a confirmation is per commit).
+  if(has('qa-pede-correcao')){
+    action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
+    report.tests=[{name:'Node unit tests',command:'node --test',status:'passed'}];
+    report.finding_details=[{id:'QA-01',title:'Soma sem comentário',criterion:'A soma documenta que aceita negativos.',reproduce:'head -1 sum.cjs',kind:'defect',state:'confirmed',discovery:'late_discovery',justification:'Conferido na homologação.',evidence:'node --test'}];
+  }
 }
 if(req.harness==='codex'){
   if(req.stage==='development'&&checkpointMode){

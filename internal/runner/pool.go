@@ -687,6 +687,45 @@ func phases(v *poolVM, job string, started, sent time.Time) {
 	slog.Info("Fases da VM mantida", append(fields, "total", time.Since(started).Round(time.Second).String())...)
 }
 
+// sessionIn puts the conversation of a role in the folder of a job: a new conversation goes as an
+// empty folder, so the job knows it has one.
+func sessionIn(src, dst string) error {
+	if err := os.MkdirAll(src, 0700); err != nil {
+		return err
+	}
+	return copyTree(src, dst)
+}
+
+// sessionBack brings the conversation the job left in its folder back to the folder of the role,
+// replacing the one before only when the whole of it came: a job whose copy failed, or that never
+// wrote it back, leaves the folder of the role as it was. It reports whether it came back.
+func sessionBack(ctx context.Context, job, dst string) bool {
+	if _, err := os.Stat(job + ".failed"); err == nil {
+		return false
+	}
+	if info, err := os.Lstat(job); err != nil || !info.IsDir() {
+		return false
+	}
+	next := dst + ".new"
+	os.RemoveAll(next)
+	if err := copyTreeContext(ctx, job, next); err != nil {
+		os.RemoveAll(next)
+		return false
+	}
+	old := dst + ".old"
+	os.RemoveAll(old)
+	if err := os.Rename(dst, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		os.RemoveAll(next)
+		return false
+	}
+	if err := os.Rename(next, dst); err != nil {
+		os.Rename(old, dst)
+		return false
+	}
+	os.RemoveAll(old)
+	return true
+}
+
 // executeKept runs a stage in the VM of its demand. in, out and auth are the folders of the
 // run: the VM cannot mount them (it booted before the run existed), so they are copied to the
 // job folder and what the job wrote is copied back.
@@ -759,6 +798,11 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 		if err == nil {
 			err = copyTree(copy[0], filepath.Join(job, copy[1]))
 		}
+	}
+	// The conversation of the role goes in the job and comes back with it (decision 89): the VM
+	// keeps it only while the job runs.
+	if err == nil && r.Session != "" && keepsSession(r) {
+		err = sessionIn(r.Session, filepath.Join(job, "session"))
 	}
 	// The working notes stay in the root of the share, where the prompt says they are; the
 	// ones of the job before are not for this one.
@@ -851,6 +895,12 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 	if b, e := gitops.ReadCheckpointFile(filepath.Join(job, "auth"), "codex/auth.json", 1<<20); e == nil {
 		if e = os.MkdirAll(filepath.Join(auth, "codex"), 0700); e == nil {
 			os.WriteFile(filepath.Join(auth, "codex", "auth.json"), b, 0600)
+		}
+	}
+	if r.Session != "" && keepsSession(r) {
+		saved := sessionBack(collection, filepath.Join(job, "session"), r.Session)
+		if r.sessionSaved != nil {
+			*r.sessionSaved = saved
 		}
 	}
 	phases(v, job, started, began)

@@ -24,6 +24,10 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 		}
 	}
 	request := map[string]string{"harness": r.Agent.Harness, "model": r.Agent.Model, "effort": core.DefaultEffort, "auth_mode": r.Agent.AuthMode, "stage": string(r.Run.Stage)}
+	if r.continues() {
+		// The adapter resumes the conversation of the role (decision 89).
+		request["session_mode"] = SessionContinue
+	}
 	if r.resume {
 		// The adapter reopens the session of the stage instead of starting one (repair.go).
 		request["resume"] = "1"
@@ -47,6 +51,14 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	// (and every run that is not a stage) keeps the file, also when the change is empty.
 	if !core.IsStage(r.Run.Stage) || DiffDelivered(r.Demand, r.Run.Stage) {
 		files[filepath.Join(in, "change.patch")] = r.Patch
+	}
+	// The whole prompt a resumption falls back to, and the diff since the commit the role saw last
+	// (decision 89). A reopening keeps the files of its stage.
+	if r.continues() && r.PromptFull != "" {
+		files[filepath.Join(in, "prompt-full.txt")] = []byte(r.PromptFull)
+	}
+	if !r.resume && r.ReturnPatch != nil {
+		files[filepath.Join(in, ReturnPatchFile)] = r.ReturnPatch
 	}
 	if r.Agent.AuthMode == "codex_auth_json" {
 		if err = os.MkdirAll(filepath.Join(auth, "codex"), 0700); err != nil {
@@ -119,6 +131,8 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	os.RemoveAll(filepath.Join(root, "input", core.ConfigInputDir))
 	os.RemoveAll(filepath.Join(root, "input", claudeSkillsDir))
 	streamErr := stream.Close()
+	// What the adapter said of the session is the controller's, not an artifact of the stage.
+	result.Session = readSessionInfo(out)
 	secrets := r.secrets()
 	if r.Agent.AuthMode == "codex_auth_json" {
 		if p, e := security.SafeFile(auth, "codex/auth.json"); e == nil {

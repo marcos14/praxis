@@ -320,6 +320,12 @@ func waitOf(d core.Demand, a *boardAttention, agents []core.Agent, resources map
 	if w := resources[d.ID]; w != "" && waiting {
 		return w, "", ""
 	}
+	if w := d.RoleWait; w != nil && d.Status == "waiting_agent" {
+		// The account of the role of the stage, which keeps its conversation (decision 89).
+		if until, err := time.Parse(time.RFC3339Nano, w.Until); err == nil && until.After(now) {
+			return core.RoleAccountWaitText(*w, now), until.UTC().Format(time.RFC3339), "role_account"
+		}
+	}
 	if d.Status == "waiting_agent" {
 		if until, ok := engine.AccountsBack(agents, d, now); ok {
 			return core.AccountWait(until, now), until.UTC().Format(time.RFC3339), ""

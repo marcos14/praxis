@@ -149,8 +149,13 @@ func TestCheckpointWrongScopeNeverReachesAgent(t *testing.T) {
 	}
 }
 
+// With the sessions per role off: with them, the notes are the role's and carry over from one
+// commit to the next (decision 89); the prompt says the commit of each entry.
 func TestCheckpointUsesCurrentBaseAfterIntegrationWithoutNewIteration(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	set := core.DefaultSettings
+	set.RoleSessions = "off"
+	e.Store.Put(core.SettingsKind, core.SettingsID, set)
 	step(t, e, d, a)
 	oldIteration := d.Iteration
 	var previousProgress string

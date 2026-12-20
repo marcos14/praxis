@@ -27,37 +27,49 @@ if (req.auth_mode !== 'codex_auth_json') {
 }
 // The session of the agent. PRAXIS_SESSION is a folder that outlives this process: the harness
 // keeps its conversation there, so the controller can reopen it with a message (a report it
-// could not accept) instead of losing the whole stage. A new stage starts the folder empty: the
-// conversation of another run, or of another role in the same VM, is never there. A reopening
-// (request.resume) continues the conversation recorded in it. Without the folder nothing is
-// kept and nothing can be reopened, as before.
+// could not accept) instead of losing the whole stage, and a role of the demand can go on with the
+// same conversation in its next stage (decision 89). request.session_mode says what to do with it:
+//   new      empty the folder and start a conversation (also the default without the field);
+//   continue the next stage of the role: resume the conversation with the prompt of return and,
+//            when the harness cannot resume it, try a new conversation with the whole prompt
+//            (input/prompt-full.txt), keeping the old one aside until the new one works;
+// and request.resume, a reopening of this same stage (decisions 84 and 85). Without the folder
+// nothing is kept and nothing can be reopened, as before.
 const session = process.env.PRAXIS_SESSION || '';
 const resume = req.resume === '1';
 const sessionFile = session ? path.join(session, 'session-id') : '';
+const aside = session ? path.join(session, '.anterior') : '';
 let sessionId = '';
-if (session && !resume) {
-  // The folder itself may be a mount: empty it, do not remove it.
+function readSessionId() { try { return fs.readFileSync(sessionFile, 'utf8').trim(); } catch { return ''; } }
+// The folder itself may be a mount: empty it, do not remove it. The conversation set aside stays.
+function emptySession() {
   fs.mkdirSync(session, {recursive: true});
-  for (const name of fs.readdirSync(session)) fs.rmSync(path.join(session, name), {recursive: true, force: true});
+  for (const name of fs.readdirSync(session)) if (path.join(session, name) !== aside) fs.rmSync(path.join(session, name), {recursive: true, force: true});
 }
+let mode = 'new';
 if (resume) {
-  try { sessionId = fs.readFileSync(sessionFile, 'utf8').trim(); } catch {}
+  mode = 'repair';
+  sessionId = readSessionId();
   if (!sessionId) {
     console.error('A sessão do agente desta etapa não está mais disponível para ser reaberta.');
     process.exit(3);
   }
+} else if (session && req.session_mode === 'continue' && (sessionId = readSessionId())) {
+  mode = 'continue';
+  // A conversation set aside by an earlier attempt that never ended is not this one's.
+  fs.rmSync(aside, {recursive: true, force: true});
+} else if (session) {
+  fs.rmSync(aside, {recursive: true, force: true});
+  emptySession();
 }
-let args;
+// What the controller records of the session of this run (praxis-session.json in the output): the
+// mode it ended in, why it fell back, the short id of the conversation, the context of its first
+// call and the compactions seen. Never the conversation.
+const sessionInfo = {mode: mode === 'new' ? 'new' : 'resumed'};
+let skillTool = '';
 if (req.harness === 'claude') {
   // PRAXIS_CLAUDE_CONFIG_DIR exists only for the adapter tests.
   env.CLAUDE_CONFIG_DIR = process.env.PRAXIS_CLAUDE_CONFIG_DIR || (session ? path.join(session, 'claude') : win ? 'C:\\w\\claude' : '/home/agent/.claude');
-  if (session) fs.mkdirSync(env.CLAUDE_CONFIG_DIR, {recursive: true});
-  // Repository skills (.praxis/skills of the commit this stage follows) are also offered
-  // as Claude Code personal skills, which live under CLAUDE_CONFIG_DIR/skills. The controller
-  // prepared them with a header reduced to name and description: no tools or hooks of their own.
-  const skills = path.join(dir.input, 'skills-claude');
-  const skillTool = fs.existsSync(skills) ? ',Skill' : '';
-  if (skillTool) fs.cpSync(skills, path.join(env.CLAUDE_CONFIG_DIR, 'skills'), {recursive: true});
   // Subagents (Agent tool) for the phases of the plan. They inherit the permission mode and the
   // allowed tools below. Foreground only: a print run would wait at most 10 idle minutes for a
   // background subagent and then drop it. No forks (a fork copies this whole conversation; a
@@ -65,41 +77,65 @@ if (req.harness === 'claude') {
   // with parent_tool_use_id (see fromClaude).
   Object.assign(env, {CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', CLAUDE_CODE_FORK_SUBAGENT: '0',
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1', CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1'});
-  // stream-json emits one event per line while the agent works; with -p it requires --verbose.
-  // The last line is the result event, which carries structured_output.
-  // Claude Code takes the id of a new conversation; the reopening names the same one.
-  if (session && !resume) fs.writeFileSync(sessionFile, sessionId = crypto.randomUUID());
-  args = ['-p', '--output-format', 'stream-json', '--verbose', '--json-schema', schema,
-    ...(resume ? ['--resume', sessionId] : session ? ['--session-id', sessionId] : ['--no-session-persistence']),
-    '--permission-mode', 'dontAsk',
-    // On Windows the shell tool of Claude Code is PowerShell; Bash exists only through Git Bash.
-    '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep' + (win ? ',PowerShell' : '') + ',Agent' + skillTool,
-    '--setting-sources', 'user', '--strict-mcp-config', '--mcp-config', path.join(dir.input, 'mcp.json')];
+  skillTool = fs.existsSync(path.join(dir.input, 'skills-claude')) ? ',Skill' : '';
 } else if (req.harness === 'codex') {
   // Codex keeps its conversations (sessions/) in CODEX_HOME, beside the credential file. With a
   // session folder the home is there and the credential only visits it: copied in for this
   // process and taken back to the auth folder when it ends (codexCredential below).
   env.CODEX_HOME = session ? path.join(session, 'codex') : path.join(dir.auth, 'codex');
-  fs.mkdirSync(env.CODEX_HOME, {recursive: true});
-  if (session && fs.existsSync(codexAuth())) fs.copyFileSync(codexAuth(), path.join(env.CODEX_HOME, 'auth.json'));
-  // The id of a new conversation comes in its first event (fromCodex); "exec resume" takes the
-  // id and the message as its last arguments, and has no --sandbox: the same policy goes as
-  // configuration.
-  args = ['exec', ...(resume ? ['resume'] : []), '--json', ...(session ? [] : ['--ephemeral']), '--ignore-user-config',
-    ...(resume ? ['-c', 'sandbox_mode="danger-full-access"'] : ['--sandbox', 'danger-full-access']), '-c', 'approval_policy="never"',
-    '-c', 'cli_auth_credentials_store="file"',
-    // Subagents (spawn_agent): on by default; explicit so a changed default does not drop them.
-    // They inherit the sandbox and approval policy above.
-    '-c', 'features.multi_agent=true',
-    '--output-schema', path.join(dir.input, 'schema.json'), '-o', report, ...(resume ? [sessionId] : []), '-'];
 } else { throw new Error('Harness não suportado'); }
-// Codex ends with its positional arguments (the id of a reopened conversation, then "-").
-const tail = req.harness === 'codex' ? (resume ? 2 : 1) : 0;
-if (req.model) args.splice(args.length - tail, 0, '--model', req.model);
+// prepare makes the folders of the harness ready for one attempt.
+function prepare() {
+  if (req.harness === 'claude') {
+    if (session) fs.mkdirSync(env.CLAUDE_CONFIG_DIR, {recursive: true});
+    // Repository skills (.praxis/skills of the commit this stage follows) are also offered
+    // as Claude Code personal skills, which live under CLAUDE_CONFIG_DIR/skills. The controller
+    // prepared them with a header reduced to name and description: no tools or hooks of their own.
+    // A conversation that goes on gets the skills of this commit, not the ones of an earlier one.
+    if (skillTool) {
+      fs.rmSync(path.join(env.CLAUDE_CONFIG_DIR, 'skills'), {recursive: true, force: true});
+      fs.cpSync(path.join(dir.input, 'skills-claude'), path.join(env.CLAUDE_CONFIG_DIR, 'skills'), {recursive: true});
+    }
+  } else {
+    fs.mkdirSync(env.CODEX_HOME, {recursive: true});
+    if (session && fs.existsSync(codexAuth())) fs.copyFileSync(codexAuth(), path.join(env.CODEX_HOME, 'auth.json'));
+  }
+}
+// argsFor are the arguments of the harness for an attempt that resumes the conversation in the
+// folder (again) or starts one.
+function argsFor(again) {
+  let args;
+  if (req.harness === 'claude') {
+    // stream-json emits one event per line while the agent works; with -p it requires --verbose.
+    // The last line is the result event, which carries structured_output.
+    // Claude Code takes the id of a new conversation; the reopening names the same one.
+    args = ['-p', '--output-format', 'stream-json', '--verbose', '--json-schema', schema,
+      ...(again ? ['--resume', sessionId] : session ? ['--session-id', sessionId] : ['--no-session-persistence']),
+      '--permission-mode', 'dontAsk',
+      // On Windows the shell tool of Claude Code is PowerShell; Bash exists only through Git Bash.
+      '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep' + (win ? ',PowerShell' : '') + ',Agent' + skillTool,
+      '--setting-sources', 'user', '--strict-mcp-config', '--mcp-config', path.join(dir.input, 'mcp.json')];
+  } else {
+    // The id of a new conversation comes in its first event (fromCodex); "exec resume" takes the
+    // id and the message as its last arguments, and has no --sandbox: the same policy goes as
+    // configuration.
+    args = ['exec', ...(again ? ['resume'] : []), '--json', ...(session ? [] : ['--ephemeral']), '--ignore-user-config',
+      ...(again ? ['-c', 'sandbox_mode="danger-full-access"'] : ['--sandbox', 'danger-full-access']), '-c', 'approval_policy="never"',
+      '-c', 'cli_auth_credentials_store="file"',
+      // Subagents (spawn_agent): on by default; explicit so a changed default does not drop them.
+      // They inherit the sandbox and approval policy above.
+      '-c', 'features.multi_agent=true',
+      '--output-schema', path.join(dir.input, 'schema.json'), '-o', report, ...(again ? [sessionId] : []), '-'];
+  }
+  // Codex ends with its positional arguments (the id of a reopened conversation, then "-").
+  const tail = req.harness === 'codex' ? (again ? 2 : 1) : 0;
+  if (req.model) args.splice(args.length - tail, 0, '--model', req.model);
+  if (req.effort && req.harness === 'codex') args.splice(args.length - tail, 0, '-c', `model_reasoning_effort="${req.effort}"`);
+  return args;
+}
 // The environment variable, not --effort: an older Claude Code in a VM image ignores it instead of
 // refusing to start, and it also reaches the subagents.
 if (req.effort && req.harness === 'claude') env.CLAUDE_CODE_EFFORT_LEVEL = req.effort;
-if (req.effort && req.harness === 'codex') args.splice(args.length - tail, 0, '-c', `model_reasoning_effort="${req.effort}"`);
 function codexAuth() { return path.join(dir.auth, 'codex', 'auth.json'); }
 // The credential Codex may have renewed goes back to the auth folder, where the controller
 // reads it, and does not stay in the session folder.
@@ -267,13 +303,22 @@ function claudeTool(block) {
   return {kind: 'tool', name, title: arg || head(JSON.stringify(input), 200), state: 'started'};
 }
 function fromClaude(e) {
-  if (e.type === 'system' && e.subtype === 'init') return emit({kind: 'info', title: (resume ? 'Sessão Claude Code reaberta' : 'Sessão Claude Code iniciada') + (e.model ? ' · ' + e.model : '')});
+  if (e.type === 'system' && e.subtype === 'init') {
+    if (e.session_id && !sessionInfo.harness_id) sessionInfo.harness_id = String(e.session_id).slice(0, 8);
+    return emit({kind: 'info', title: (attempt.again ? 'Sessão Claude Code reaberta' : 'Sessão Claude Code iniciada') + (e.model ? ' · ' + e.model : '')});
+  }
+  // The harness summarized the conversation to fit its context: counted for the ceiling of the session.
+  if (e.type === 'system' && e.subtype === 'compact_boundary') { sessionInfo.compactions = (sessionInfo.compactions || 0) + 1; return emit({kind: 'info', title: 'Claude Code resumiu a conversa para caber no contexto'}); }
   if (e.type === 'system' && e.subtype === 'api_retry') return emit({kind: 'info', title: `Nova tentativa da API (${e.attempt}/${e.max_retries}): ${e.error || e.error_status || ''}`});
   // Messages of a subagent carry the id of the Agent tool_use that started it.
   const parent = e.parent_tool_use_id;
   const scope = parent ? {subagent: parent, subagent_title: subagents.get(parent)?.title || 'subagente'} : {};
   if (e.type === 'assistant') {
+    // The context of the first call: a conversation that was really resumed starts with all of it.
+    const u = e.message?.usage;
+    if (u && !parent && sessionInfo.context_tokens === undefined) sessionInfo.context_tokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
     for (const block of e.message?.content || []) {
+      if (block.type === 'tool_use') attempt.worked = true;
       if (block.type === 'text' && block.text?.trim()) emit({kind: 'text', title: block.text, detail: block.text.length > 120 ? block.text : '', ...scope});
       if (block.type !== 'tool_use') continue;
       const ev = claudeTool(block);
@@ -306,6 +351,7 @@ function fromClaude(e) {
   }
   if (e.type === 'result') {
     claudeResult = e;
+    if (!e.is_error) attempt.worked = true;
     running.clear();
     const r = e.structured_output;
     const stats = [e.duration_ms ? `duração ${Math.round(e.duration_ms / 1000)} s` : '', e.num_turns ? `${e.num_turns} turnos` : '', typeof e.total_cost_usd === 'number' ? `custo estimado US$ ${e.total_cost_usd.toFixed(2)}` : ''].filter(Boolean).join(' · ');
@@ -315,18 +361,20 @@ function fromClaude(e) {
 }
 function fromCodex(e) {
   if (e.type === 'thread.started') {
-    if (session && !resume && e.thread_id) fs.writeFileSync(sessionFile, String(e.thread_id));
-    return emit({kind: 'info', title: resume ? 'Sessão Codex reaberta' : 'Sessão Codex iniciada'});
+    if (session && !attempt.again && e.thread_id) fs.writeFileSync(sessionFile, String(e.thread_id));
+    if (e.thread_id) sessionInfo.harness_id = String(e.thread_id).slice(0, 8);
+    return emit({kind: 'info', title: attempt.again ? 'Sessão Codex reaberta' : 'Sessão Codex iniciada'});
   }
   // A turn that completes after an error event was not lost: Codex reports a dropped
   // connection it then recovers from ("Reconnecting... 2/5") as an error event too.
-  if (e.type === 'turn.completed') { codexFailed = false; return; }
+  if (e.type === 'turn.completed') { codexFailed = false; attempt.worked = true; return; }
   if (e.type === 'turn.failed' || e.type === 'error') {
     codexFailed = true;
     return emit({kind: 'error', title: e.error?.message || e.message || 'Codex reportou falha'});
   }
   const item = e.item;
   if (!item || !e.type?.startsWith('item.') || e.type === 'item.updated') return;
+  if (item.type !== 'error') attempt.worked = true;
   const started = e.type === 'item.started';
   switch (item.type) {
     case 'agent_message': {
@@ -464,48 +512,112 @@ if (req.environment_check && !resume) {
   emit({kind: 'info', title: 'Ambiente de teste do produto conferido'});
 }
 const [program, prefix] = command(req.harness);
-const child = spawn(program, [...prefix, ...args], {cwd: dir.work, env, stdio: ['pipe', 'pipe', 'pipe']});
-let stderrTail = '';
+// The state of one attempt of the harness: whether it resumes the conversation, and whether it did
+// any work (a tool call, an item of Codex, a result without error). An attempt that did no work
+// failed before the agent did anything: a conversation that could not be resumed, a refused
+// credential, a usage limit.
+let attempt = {again: false, worked: false};
 // The controller ends the harness without ending the job (a kept VM whose agent ran out of
 // time): the file PRAXIS_STOP appears, the harness and what it started are ended, and this
 // process exits with 124. The job then delivers the output and the workspace as always, and
 // the session, kept in PRAXIS_SESSION, can be reopened for the partial report.
 const stopFile = process.env.PRAXIS_STOP || '';
-let stopped = false;
+let stopped = false, child = null;
 const stopWatch = stopFile ? setInterval(() => {
-  if (stopped || !fs.existsSync(stopFile)) return;
+  if (stopped || !child || !fs.existsSync(stopFile)) return;
   stopped = true;
   emit({kind: 'error', title: 'O tempo do agente acabou: o controlador interrompeu o ' + req.harness + '.'});
   if (win) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], {stdio: 'ignore'}).on('error', () => child.kill());
   else child.kill('SIGKILL');
 }, 1000) : null;
-const flushOut = lines(child.stdout, line => {
-  process.stdout.write(line + '\n');
-  normalize(line.replace(/\r$/, ''));
-});
-const flushErr = lines(child.stderr, line => {
-  process.stderr.write(line + '\n');
-  stderrTail = (stderrTail + line + '\n').slice(-1500);
-});
-child.on('error', e => {codexCredential();console.error(e.message);emit({kind: 'error', title: 'Falha ao iniciar ' + req.harness + ': ' + e.message});process.exitCode=1;});
-// A CLI that exits before reading the prompt breaks the pipe; its exit code and stderr,
-// reported on close, explain why. Without this handler the adapter would crash instead.
-child.stdin.on('error', () => {});
-child.stdin.end(prompt);
-child.on('close', code => {
-  if (stopWatch) clearInterval(stopWatch);
-  flushOut();
-  flushErr();
-  codexCredential();
-  if (stopped) {
-    process.exitCode = 124;
-    return;
+// run is one attempt of the harness with the text as its prompt.
+function run(again, text) {
+  attempt = {again, worked: false};
+  // The id the controller keeps: Claude Code takes ours, Codex gives its own in its first event.
+  if (sessionId) sessionInfo.harness_id = sessionId.slice(0, 8);
+  return new Promise(resolve => {
+    let stderrTail = '', failed = '';
+    child = spawn(program, [...prefix, ...argsFor(again)], {cwd: dir.work, env, stdio: ['pipe', 'pipe', 'pipe']});
+    const flushOut = lines(child.stdout, line => {
+      process.stdout.write(line + '\n');
+      normalize(line.replace(/\r$/, ''));
+    });
+    const flushErr = lines(child.stderr, line => {
+      process.stderr.write(line + '\n');
+      stderrTail = (stderrTail + line + '\n').slice(-1500);
+    });
+    child.on('error', e => { failed = e.message; console.error(e.message); emit({kind: 'error', title: 'Falha ao iniciar ' + req.harness + ': ' + e.message}); });
+    // A CLI that exits before reading the prompt breaks the pipe; its exit code and stderr,
+    // reported on close, explain why. Without this handler the adapter would crash instead.
+    child.stdin.on('error', () => {});
+    child.stdin.end(text);
+    child.on('close', code => {
+      flushOut();
+      flushErr();
+      codexCredential();
+      resolve({code: failed ? 1 : code, stderrTail: stderrTail || failed});
+    });
+  });
+}
+// A conversation set aside while a new one is tried; it comes back if the new one does no work.
+function setAside() {
+  fs.mkdirSync(aside, {recursive: true});
+  for (const name of fs.readdirSync(session)) if (path.join(session, name) !== aside) fs.renameSync(path.join(session, name), path.join(aside, name));
+}
+function restore() {
+  emptySession();
+  for (const name of fs.readdirSync(aside)) fs.renameSync(path.join(aside, name), path.join(session, name));
+  fs.rmSync(aside, {recursive: true, force: true});
+}
+function newSession() {
+  sessionId = '';
+  if (req.harness === 'claude' && session) fs.writeFileSync(sessionFile, sessionId = crypto.randomUUID());
+}
+if (mode === 'new') newSession();
+prepare();
+let outcome = await run(mode !== 'new', prompt);
+if (mode === 'continue' && outcome.code !== 0 && !attempt.worked && !stopped && fs.existsSync(path.join(dir.input, 'prompt-full.txt'))) {
+  // The conversation of the role could not be resumed before any work. It is set aside and a new
+  // one is tried with the whole prompt: if that one works, the old one is gone (the controller
+  // records it as lost); if it does no work either, the cause was not the conversation (a refused
+  // credential, a usage limit) and the old one comes back, with the error of the resumption.
+  const original = outcome, originalId = sessionId;
+  emit({kind: 'info', title: 'A conversa do papel não pôde ser retomada; o agente tenta uma conversa nova com o prompt completo'});
+  setAside();
+  fs.rmSync(report, {force: true});
+  claudeResult = null;
+  codexFailed = false;
+  delete sessionInfo.context_tokens;
+  delete sessionInfo.harness_id;
+  newSession();
+  prepare();
+  outcome = await run(false, fs.readFileSync(path.join(dir.input, 'prompt-full.txt'), 'utf8'));
+  if (attempt.worked) {
+    fs.rmSync(aside, {recursive: true, force: true});
+    Object.assign(sessionInfo, {mode: 'new', fallback: 'lost'});
+  } else {
+    restore();
+    sessionId = originalId;
+    sessionInfo.harness_id = sessionId.slice(0, 8);
+    delete sessionInfo.context_tokens;
+    emit({kind: 'error', title: 'A conversa nova também não começou: vale o erro da retomada da conversa do papel'});
+    process.stderr.write(original.stderrTail);
+    outcome = original;
   }
-  if (code !== 0) {
-    emit({kind: 'error', title: `${req.harness} terminou com código ${code}`, detail: stderrTail.trim()});
-    process.exitCode=code || 1;
-    return;
-  }
+}
+if (stopWatch) clearInterval(stopWatch);
+// Whether the agent did any work in the conversation: a resumption that failed before it is not an
+// entry of the conversation.
+sessionInfo.worked = attempt.worked;
+if (session) {
+  try { fs.writeFileSync(path.join(dir.out, 'praxis-session.json'), JSON.stringify(sessionInfo)); } catch {}
+}
+if (stopped) {
+  process.exitCode = 124;
+} else if (outcome.code !== 0) {
+  emit({kind: 'error', title: `${req.harness} terminou com código ${outcome.code}`, detail: outcome.stderrTail.trim()});
+  process.exitCode = outcome.code || 1;
+} else {
   try {
     if (req.harness === 'claude') {
       const data = claudeResult;
@@ -523,4 +635,4 @@ child.on('close', code => {
     if (req.harness !== 'claude' || !claudeResult) emit({kind: 'error', title: e.message});
     process.exitCode=1;
   }
-});
+}

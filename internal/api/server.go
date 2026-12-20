@@ -153,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/guide", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.guide)))
 	// The two exits of a stop (engine/giveup.go): end it without conclusion, and reopen it (a person).
 	m.Handle("POST /api/v1/demands/{id}/give-up", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.giveUp)))
+	m.Handle("POST /api/v1/demands/{id}/bench/reset", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.resetBench)))
 	m.Handle("POST /api/v1/demands/{id}/reopen", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.reopen)))
 	m.Handle("POST /api/v1/demands/{id}/next-route", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.nextRoute)))
 	m.Handle("POST /api/v1/demands/{id}/move", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.move)))

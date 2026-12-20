@@ -192,7 +192,12 @@ func stageJob(discard string) string {
 		`set PRAXIS_OUT=C:\w\out`,
 		`set PRAXIS_AUTH=C:\w\auth`,
 		`set PRAXIS_WORKSPACE=C:\w\workspace`,
-		// The conversation of the harness (repair.go): the adapter empties it for a new stage.
+		// The conversation of the harness (repair.go): the adapter empties it for a new stage. The
+		// conversation of a role (decision 89) comes from the job folder and goes back to it: it never
+		// stays in the VM, where the next job may be of another role.
+		`if exist %S%\session (if exist ` + guestSession + ` rmdir /s /q ` + guestSession + `)`,
+		`if exist %S%\session robocopy %S%\session ` + guestSession + ` /E` + guestCopy,
+		`if exist %S%\session if errorlevel 8 (echo Falha ao copiar a sessao do papel para a VM. & exit /b 95)`,
 		`set PRAXIS_SESSION=` + guestSession,
 		// The file with which the controller ends the harness and not the job (stopAgent).
 		`if exist %S%\` + agentStop + ` del /q %S%\` + agentStop,
@@ -204,6 +209,8 @@ func stageJob(discard string) string {
 		"set ARC=%ERRORLEVEL%",
 		`copy /y nul %S%\agent.done >nul`,
 		`robocopy C:\w\out %S%\output /E` + guestCopy,
+		`if exist %S%\session (robocopy ` + guestSession + ` %S%\session /MIR` + guestCopy + ` & if errorlevel 8 (copy /y nul %S%\session.failed >nul))`,
+		`if exist %S%\session if exist ` + guestSession + ` rmdir /s /q ` + guestSession,
 		`if exist C:\w\auth\codex\auth.json copy /y C:\w\auth\codex\auth.json %S%\auth\codex\auth.json >nul`,
 		// The credential does not stay in a VM that goes on to the next job.
 		`if exist C:\w\auth rmdir /s /q C:\w\auth`,
@@ -814,7 +821,7 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 func (w *WinVM) execute(ctx context.Context, r Request) (Result, error) {
 	SetPhase(ctx, "preparation")
 	r.testEnv = TestEnvFrom(ctx)
-	if !r.resume {
+	if !r.resume && !r.continues() {
 		r.Prompt += windowsSessionNote(w.Channel == ChannelSession)
 	}
 	root := filepath.Join(w.Root, "runs", r.Run.ID)
@@ -853,6 +860,13 @@ func (w *WinVM) execute(ctx context.Context, r Request) (Result, error) {
 	if r.Progress != "" {
 		share.Mounts["progress"] = r.Progress
 	}
+	if r.Session != "" && keepsSession(r) && !w.kept() {
+		// A VM of one job reaches the folder of the role directly (decision 89).
+		if err = os.MkdirAll(r.Session, 0700); err != nil {
+			return Result{}, err
+		}
+		share.Mounts["session"] = r.Session
+	}
 	open := newRunStream
 	if r.resume {
 		open = appendRunStream
@@ -862,8 +876,8 @@ func (w *WinVM) execute(ctx context.Context, r Request) (Result, error) {
 		return Result{}, err
 	}
 	if w.kept() {
-		returned := false
-		r.workspaceReturned = &returned
+		returned, saved := false, false
+		r.workspaceReturned, r.sessionSaved = &returned, &saved
 		err = w.executeKept(ctx, r, in, out, auth, stream)
 		SetPhase(ctx, "collection")
 		if !returned && err == nil && (r.Run.Stage == core.Development || r.Run.Stage == core.Testing) {
@@ -871,6 +885,7 @@ func (w *WinVM) execute(ctx context.Context, r Request) (Result, error) {
 		}
 		result, collectErr := collect(root, out, auth, stream, BudgetError(ctx, err), r)
 		result.CheckpointPatchOnly = !returned
+		result.SessionSaved = saved
 		return result, collectErr
 	}
 	name := "praxis-" + w.Instance + "-vm-" + r.Run.ID
@@ -907,6 +922,8 @@ func (w *WinVM) execute(ctx context.Context, r Request) (Result, error) {
 	}
 	result, collectErr := collect(root, out, auth, stream, BudgetError(ctx, err), r)
 	result.CheckpointPatchOnly = back != nil || (deltaErr != nil && fullErr != nil)
+	_, failed := os.Stat(filepath.Join(control, "session.failed"))
+	result.SessionSaved = r.Session != "" && failed != nil
 	return result, collectErr
 }
 

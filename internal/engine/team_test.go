@@ -62,7 +62,7 @@ func TestLaterStagesReceiveTheHistoryOfTheDemand(t *testing.T) {
 	step(t, e, d, a)
 	for _, stage := range []core.Stage{core.Testing, core.Review} {
 		p := f.prompts[stage]
-		for _, want := range []string{"HISTÓRICO DA DEMANDA", "[Ciclo 1] Desenvolvimento", "implementei a rotina de limite", "não rodei a consulta na base", "IMPASSE ENTRE ETAPAS", "REGISTRO DE ANDAMENTO"} {
+		for _, want := range []string{"HISTÓRICO DA DEMANDA", "[Ciclo 1] Desenvolvimento", "implementei a rotina de limite", "não rodei a consulta na base", "IMPASSE ENTRE ETAPAS", "NOTAS DO SEU PAPEL"} {
 			if !strings.Contains(p, want) {
 				t.Fatalf("%s without %q:\n%s", stage, want, p)
 			}
@@ -161,9 +161,13 @@ func TestGateWithPathsIsSkippedWhenNothingOfItChanged(t *testing.T) {
 }
 
 // The working notes of an interrupted stage are still there for the next run of that stage,
-// and go away once the stage delivers its report.
+// and go away once the stage delivers its report. With the sessions per role off: with them, the
+// notes are the role's (TestRoleNotesOutliveTheStage).
 func TestProgressNotesOutliveAnInterruptedStage(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	set := core.DefaultSettings
+	set.RoleSessions = "off"
+	e.Store.Put(core.SettingsKind, core.SettingsID, set)
 	r := &teamRunner{fakeRunner: f, fail: map[core.Stage]bool{core.Analysis: true}}
 	e.Runner = r
 	if err := e.Step(context.Background(), d, a); err == nil {
@@ -180,5 +184,32 @@ func TestProgressNotesOutliveAnInterruptedStage(t *testing.T) {
 	step(t, e, d, a)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("notes of a finished stage kept:", err)
+	}
+}
+
+// The notes of a role (decision 89) are there for every entry of the role: after an interrupted
+// stage and after one that delivered, until the demand ends. The draft of the work goes with the
+// delivery.
+func TestRoleNotesOutliveTheStage(t *testing.T) {
+	e, d, a, f, _ := fixture(t)
+	r := &teamRunner{fakeRunner: f, fail: map[core.Stage]bool{core.Analysis: true}}
+	e.Runner = r
+	if err := e.Step(context.Background(), d, a); err == nil {
+		t.Fatal("interrupted stage passed")
+	}
+	dir := filepath.Join(runner.RoleDir(e.Root, d.ID, core.RoleDev), "notas")
+	if r.requests[core.Analysis].Progress != dir {
+		t.Fatal(r.requests[core.Analysis].Progress, dir)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "andamento.md")); err != nil || !strings.Contains(string(b), "rotina X") {
+		t.Fatal("notes lost:", err)
+	}
+	r.fail = nil
+	step(t, e, d, a)
+	if b, err := os.ReadFile(filepath.Join(dir, "andamento.md")); err != nil || !strings.Contains(string(b), "rotina X") {
+		t.Fatal("the notes of the role went with the stage:", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "parcial.patch")); !os.IsNotExist(err) {
+		t.Fatal("draft kept after the delivery")
 	}
 }

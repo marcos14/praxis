@@ -69,6 +69,8 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	if in.Ladder == nil {
 		in.Ladder = saved.Ladder
 	}
+	// A client that does not know the sessions per role (decision 89) keeps the saved ones.
+	keepBench(&in, saved)
 	// The endpoint MCP changes only by PUT /integrations/mcp (mcp.go).
 	in.MCPEnabled, in.MCPOrigins = saved.MCPEnabled, saved.MCPOrigins
 	if err := s.Store.Put(core.SettingsKind, core.SettingsID, in); err != nil {
@@ -83,4 +85,17 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Store.Event("", "settings_saved", fmt.Sprintf("%s · até %d demanda(s) e %d VM(s) ao mesmo tempo, reserva de %d%%, parada antiga a partir de %d dia(s), fuso horário %s", who(r).Name, in.MaxConcurrent, in.MaxVMs, in.ReservePercent, in.StaleDays, in.Timezone))
 	respond(w, 200, in)
+}
+
+// keepBench keeps the saved settings of the sessions per role and of the bench that a request does
+// not carry.
+func keepBench(in *core.Settings, saved core.Settings) {
+	if in.RoleSessions == "" {
+		in.RoleSessions = saved.RoleSessions
+	}
+	for _, f := range []struct{ in, saved *int }{{&in.SessionMaxEntries, &saved.SessionMaxEntries}, {&in.SessionMaxMB, &saved.SessionMaxMB}, {&in.RoleAccountWaitMinutes, &saved.RoleAccountWaitMinutes}, {&in.BenchMaxGB, &saved.BenchMaxGB}, {&in.BenchIdleDays, &saved.BenchIdleDays}} {
+		if *f.in == 0 {
+			*f.in = *f.saved
+		}
+	}
 }

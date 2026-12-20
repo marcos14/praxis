@@ -61,6 +61,58 @@ type FlowReport struct {
 	Stops   FlowStops                   `json:"stops"`
 	Passes  map[core.Stage]FlowPasses   `json:"passes"`
 	Undated int                         `json:"undated_runs"` // stage runs without a readable start
+	// Sessions compare the runs that resumed the conversation of their role with the ones that
+	// started one, and with the ones before the record (decision 89).
+	Sessions FlowSessions `json:"sessions"`
+}
+
+// FlowSessions are the stage runs finished in the period by how they used the session of their
+// role (decision 89): Resumed, New and Unrecorded (runs before the record, or with the sessions
+// per role off: "sem registro", never zero). NewReasons counts why the new ones started; Warm and
+// Cold, how the workspace of the recorded ones came, with ColdReasons. Demands are the demands
+// whose first PR opened in the period, by the sessions of their runs: with a resumed one, only new
+// ones, or without the record.
+type FlowSessions struct {
+	Resumed     FlowSessionFigures `json:"resumed"`
+	New         FlowSessionFigures `json:"new"`
+	Unrecorded  FlowSessionFigures `json:"unrecorded"`
+	NewReasons  map[string]int     `json:"new_reasons"`
+	Warm        FlowBench          `json:"warm"`
+	Cold        FlowBench          `json:"cold"`
+	ColdReasons map[string]int     `json:"cold_reasons"`
+	Demands     struct {
+		Resumed    FlowSessionDemands `json:"resumed"`
+		New        FlowSessionDemands `json:"new"`
+		Unrecorded FlowSessionDemands `json:"unrecorded"`
+	} `json:"demands"`
+}
+
+// FlowSessionFigures: of the runs, how many finished and gave a result (FunctionalRate over the
+// considered, as in FlowFigures), the median of the time of the agent, and of the entries of testing
+// and review with a report, how many findings they opened that the demand never had before
+// (NewFindingsPerEntry: the acceptance measure of the phase).
+type FlowSessionFigures struct {
+	Finished            int      `json:"finished"`
+	Considered          int      `json:"considered"`
+	Functional          int      `json:"functional"`
+	FunctionalRate      *float64 `json:"functional_rate"`
+	AgentMinutesMedian  *float64 `json:"agent_minutes_median"`
+	CheckEntries        int      `json:"check_entries"`
+	NewFindings         int      `json:"new_findings"`
+	NewFindingsPerEntry *float64 `json:"new_findings_per_entry"`
+}
+
+// FlowBench: the runs whose workspace came that way, and the median of their preparation.
+type FlowBench struct {
+	Runs                     int      `json:"runs"`
+	PreparationSecondsMedian *float64 `json:"preparation_seconds_median"`
+}
+
+// FlowSessionDemands: demands that reached a PR and the mean of the entries per stage until it
+// (core.StageEntries over the stages entered).
+type FlowSessionDemands struct {
+	WithPR          int      `json:"with_pr"`
+	EntriesPerStage *float64 `json:"entries_per_stage"`
 }
 
 // FlowFigures are the rounds of the stages: started and finished in the period, what the
@@ -262,6 +314,7 @@ func Flow(in FlowInput) FlowReport {
 
 	// The PR of each demand and the time it took.
 	var prHours, leads []float64
+	prAt := map[string]time.Time{}
 	for id, d := range demands {
 		var at time.Time
 		found := false
@@ -281,6 +334,7 @@ func Flow(in FlowInput) FlowReport {
 			continue
 		}
 		out.Demands.WithPR++
+		prAt[id] = at
 		if fallback {
 			out.Demands.PRWithoutEvent++
 		}
@@ -330,6 +384,7 @@ func Flow(in FlowInput) FlowReport {
 			out.Stops.ByKind[ev.Kind] = k
 		}
 	}
+	out.Sessions = flowSessions(runsOf, prAt, within)
 	out.Stops.MedianHours, out.Stops.MaxHours = median(all), maximum(all)
 	for kind, k := range out.Stops.ByKind {
 		k.MedianHours, k.MaxHours = median(byKind[kind]), maximum(byKind[kind])
@@ -590,4 +645,127 @@ func maximum(xs []float64) *float64 {
 	}
 	m = round2(m)
 	return &m
+}
+
+// sessionClass is how a run used the session of its role: resumed, new or unrecorded.
+func sessionClass(r core.Run) string {
+	switch {
+	case r.Session == nil:
+		return "unrecorded"
+	case r.Session.Mode == core.SessionResumed:
+		return "resumed"
+	}
+	return "new"
+}
+
+// flowSessions measures the runs by the session of their role (FlowSessions).
+func flowSessions(runsOf map[string][]core.Run, prAt map[string]time.Time, within func(time.Time) bool) FlowSessions {
+	out := FlowSessions{NewReasons: map[string]int{}, ColdReasons: map[string]int{}}
+	figures := map[string]*FlowSessionFigures{"resumed": &out.Resumed, "new": &out.New, "unrecorded": &out.Unrecorded}
+	agent := map[string][]float64{}
+	prep := map[string][]float64{}
+	for id, runs := range runsOf {
+		list := append([]core.Run{}, runs...)
+		sort.SliceStable(list, func(i, j int) bool { return earlier(list[i].StartedAt, list[j].StartedAt) })
+		seen := map[string]bool{}
+		for _, r := range list {
+			fresh := 0
+			if r.Report != nil {
+				for _, f := range r.Report.FindingDetails {
+					if !seen[f.ID] && f.Kind == "defect" {
+						fresh++
+					}
+				}
+			}
+			finished, err := parseTime(r.FinishedAt)
+			if r.Status != "running" && err == nil && within(finished) {
+				class := sessionClass(r)
+				f := figures[class]
+				f.Finished++
+				lost := RunLost(r)
+				if lost != core.LostEnvironment {
+					f.Considered++
+				}
+				if lost == "" {
+					f.Functional++
+				}
+				if r.Times.AgentMS > 0 {
+					agent[class] = append(agent[class], float64(r.Times.AgentMS)/60000)
+				}
+				if (r.Stage == core.Testing || r.Stage == core.Review) && r.Report != nil {
+					f.CheckEntries++
+					f.NewFindings += fresh
+				}
+				if s := r.Session; s != nil {
+					if s.Mode == core.SessionNew {
+						out.NewReasons[s.Reason]++
+					}
+					bench := &out.Cold
+					if s.Bench == core.BenchWarm {
+						bench = &out.Warm
+					} else {
+						out.ColdReasons[s.BenchReason]++
+					}
+					bench.Runs++
+					if r.Times.PreparationMS > 0 {
+						prep[s.Bench] = append(prep[s.Bench], float64(r.Times.PreparationMS)/1000)
+					}
+				}
+			}
+			if r.Report != nil {
+				for _, f := range r.Report.FindingDetails {
+					seen[f.ID] = true
+				}
+			}
+		}
+		at, ok := prAt[id]
+		if !ok {
+			continue
+		}
+		class := "unrecorded"
+		recorded := len(list) > 0
+		for _, r := range list {
+			recorded = recorded && r.Session != nil
+		}
+		if recorded {
+			class = "new"
+			for _, r := range list {
+				if sessionClass(r) == "resumed" {
+					class = "resumed"
+				}
+			}
+		}
+		before := []core.Run{}
+		for _, r := range list {
+			if t, err := parseTime(r.StartedAt); err == nil && t.Before(at) {
+				before = append(before, r)
+			}
+		}
+		passes := core.StagePasses(before)
+		total := 0
+		for _, n := range passes {
+			total += n
+		}
+		d := map[string]*FlowSessionDemands{"resumed": &out.Demands.Resumed, "new": &out.Demands.New, "unrecorded": &out.Demands.Unrecorded}[class]
+		d.WithPR++
+		if len(passes) > 0 {
+			agent["entries_"+class] = append(agent["entries_"+class], float64(total)/float64(len(passes)))
+		}
+	}
+	for class, f := range figures {
+		if f.Considered > 0 {
+			f.FunctionalRate = ratio(float64(f.Functional), float64(f.Considered))
+		}
+		if f.CheckEntries > 0 {
+			f.NewFindingsPerEntry = ratio(float64(f.NewFindings), float64(f.CheckEntries))
+		}
+		f.AgentMinutesMedian = median(agent[class])
+	}
+	for class, d := range map[string]*FlowSessionDemands{"resumed": &out.Demands.Resumed, "new": &out.Demands.New, "unrecorded": &out.Demands.Unrecorded} {
+		if values := agent["entries_"+class]; len(values) > 0 {
+			d.EntriesPerStage = ratio(sum(values), float64(len(values)))
+		}
+	}
+	out.Warm.PreparationSecondsMedian, out.Cold.PreparationSecondsMedian = median(prep[core.BenchWarm]), median(prep[core.BenchCold])
+	return out
 }

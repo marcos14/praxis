@@ -395,3 +395,56 @@ func TestStepRecordsWhyARoundGaveNoResult(t *testing.T) {
 		t.Fatalf("%s %q", interrupted.Status, interrupted.Lost)
 	}
 }
+
+// The sessions of the roles in the measure (decision 89, adjustment C of the plan): the rounds that
+// resumed the conversation of their role, the ones that started another and the ones from before
+// the phase ("sem registro", never counted as zero) apart; per class the new findings per entry of
+// testing and review and, per demand that reached its PR, the entries per stage.
+func TestFlowComparesTheSessionsOfTheRoles(t *testing.T) {
+	in := flowSample()
+	finding := func(id string) core.Finding { return core.Finding{ID: id, Kind: "defect", State: "open"} }
+	session := func(mode, reason, bench, why string) func(*core.Run) {
+		return func(x *core.Run) {
+			x.Session = &core.RunSession{Role: core.RoleOf(x.Stage), Mode: mode, Reason: reason, Bench: bench, BenchReason: why}
+			x.Times.PreparationMS = map[string]int64{core.BenchWarm: 2000, core.BenchCold: 60000}[bench]
+		}
+	}
+	run := func(stage core.Stage, status, start, end string, findings []core.Finding, change func(*core.Run)) core.Run {
+		r := stageRun("d4", stage, status, start, end)
+		r.Report = &core.Report{Verdict: status, FindingDetails: findings}
+		change(&r)
+		return r
+	}
+	in.Demands = append(in.Demands, core.Demand{ID: "d4", ProductID: "p", CreatedAt: at("10", "00:00"), PRURL: "https://forge.test/pr/4"})
+	in.Runs = append(in.Runs,
+		run(core.Analysis, "passed", at("13", "08:00"), at("13", "08:10"), nil, session(core.SessionNew, core.SessionFirst, core.BenchCold, core.BenchFirst)),
+		run(core.Development, "passed", at("13", "08:10"), at("13", "08:20"), nil, session(core.SessionResumed, "", core.BenchWarm, core.BenchRestored)),
+		run(core.Testing, "changes_requested", at("13", "08:20"), at("13", "08:30"), []core.Finding{finding("QA-01"), finding("QA-02")}, session(core.SessionNew, core.SessionFirst, core.BenchCold, core.BenchFirst)),
+		run(core.Development, "passed", at("13", "08:30"), at("13", "08:40"), nil, session(core.SessionResumed, "", core.BenchWarm, core.BenchRestored)),
+		// The tester comes back: the two findings it already had are not new, one is.
+		run(core.Testing, "changes_requested", at("13", "08:40"), at("13", "08:50"), []core.Finding{finding("QA-01"), finding("QA-02"), finding("QA-03")}, session(core.SessionResumed, "", core.BenchWarm, core.BenchRestored)),
+		run(core.Development, "passed", at("13", "08:50"), at("13", "09:00"), nil, session(core.SessionResumed, "", core.BenchWarm, core.BenchRestored)),
+		run(core.Testing, "passed", at("13", "09:00"), at("13", "09:10"), nil, session(core.SessionResumed, "", core.BenchWarm, core.BenchRestored)),
+		run(core.Review, "passed", at("13", "09:10"), at("13", "09:20"), nil, session(core.SessionNew, core.SessionFirst, core.BenchCold, core.BenchFirst)),
+	)
+	in.Events = append(in.Events, core.Event{ID: 9, DemandID: "d4", Kind: "pr_open", CreatedAt: at("13", "10:00")})
+	s := Flow(in).Sessions
+	if s.Resumed.Finished != 5 || s.New.Finished != 3 || s.Unrecorded.Finished == 0 {
+		t.Fatalf("%+v", s)
+	}
+	if s.New.CheckEntries != 2 || s.New.NewFindings != 2 || s.Resumed.CheckEntries != 2 || s.Resumed.NewFindings != 1 || s.Resumed.NewFindingsPerEntry == nil || *s.Resumed.NewFindingsPerEntry != 0.5 {
+		t.Fatalf("findings: new %+v resumed %+v", s.New, s.Resumed)
+	}
+	if s.NewReasons[core.SessionFirst] != 3 || s.Warm.Runs != 5 || s.Cold.Runs != 3 || s.ColdReasons[core.BenchFirst] != 3 || s.Warm.PreparationSecondsMedian == nil || *s.Warm.PreparationSecondsMedian != 2 || *s.Cold.PreparationSecondsMedian != 60 {
+		t.Fatalf("%+v", s)
+	}
+	// d4 resumed and went to its PR with 8 entries in 4 stages; d1, from before the phase, has no record.
+	if s.Demands.Resumed.WithPR != 1 || s.Demands.Resumed.EntriesPerStage == nil || *s.Demands.Resumed.EntriesPerStage != 2 || s.Demands.Unrecorded.WithPR != 1 || s.Demands.New.WithPR != 0 {
+		t.Fatalf("%+v", s.Demands)
+	}
+	// A period of rounds from before the phase only: nothing is measured as zero in the new classes.
+	old := flowSample()
+	if s := Flow(old).Sessions; s.Resumed.Finished != 0 || s.Resumed.FunctionalRate != nil || s.Resumed.NewFindingsPerEntry != nil || old.Runs[0].Session != nil || s.Unrecorded.Finished == 0 || s.Unrecorded.CheckEntries == 0 {
+		t.Fatalf("%+v", s)
+	}
+}

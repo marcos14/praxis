@@ -62,9 +62,29 @@ type Request struct {
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv           TestEnv
 	workspaceReturned *bool // VM host observation, never a guest declaration
+	sessionSaved      *bool // the conversation of the role came back from the VM
 	// resume: the run reopens the session of the stage (Repairer); Prompt is the message.
 	resume bool
+	// Session is the folder of the conversation of the role of the stage (decision 89), which
+	// outlives the run; empty: the folder of the run (SessionDir), as before. SessionMode "continue"
+	// resumes the conversation in it with Prompt, the prompt of return, and PromptFull is the whole
+	// prompt the adapter falls back to when the conversation cannot be resumed; any other mode starts
+	// a conversation. ReturnPatch, when not nil, is the diff since the commit the role saw last
+	// (input/volta.patch). Cache is the cache folder of the role, mounted at /cache in a container
+	// (decision 90); empty for none.
+	Session     string
+	SessionMode string
+	PromptFull  string
+	ReturnPatch []byte
+	Cache       string
 }
+
+// SessionContinue is the mode of a stage that resumes the conversation of its role.
+const SessionContinue = "continue"
+
+// continues reports a stage that resumes the conversation of its role (not a reopening).
+func (r Request) continues() bool { return !r.resume && r.SessionMode == SessionContinue }
+
 type Result struct {
 	Report              core.Report
 	RefreshedCredential string
@@ -74,6 +94,12 @@ type Result struct {
 	// CheckpointPatchOnly: the VM did not return a complete valid workspace.
 	// Only its separately validated progress patch can supply recovery work.
 	CheckpointPatchOnly bool
+	// Session is what the adapter said of the session of the run (praxis-session.json); nil when
+	// it said nothing (no session folder, or the harness never started).
+	Session *SessionInfo
+	// SessionSaved: the conversation of the role came back from the VM to its folder (always, in a
+	// container); false when the VM did not return it and the folder keeps the one before.
+	SessionSaved bool
 }
 type Executor interface {
 	Execute(context.Context, Request) (Result, error)
@@ -235,7 +261,7 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 func (d *Docker) execute(ctx context.Context, r Request) (Result, error) {
 	SetPhase(ctx, "preparation")
 	r.testEnv = TestEnvFrom(ctx)
-	if r.Run.Stage != core.Triage && r.Run.Stage != core.Coordination && r.Run.Stage != core.Chat && !r.Probe && !r.resume {
+	if r.Run.Stage != core.Triage && r.Run.Stage != core.Coordination && r.Run.Stage != core.Chat && !r.Probe && !r.resume && !r.continues() {
 		// A triage, a coordination and a turn of the chat only read: they test no screen. Nor does
 		// the check of the franchise of an account. A reopening already has the note.
 		r.Prompt += navegadorNote
@@ -278,13 +304,30 @@ func (d *Docker) execute(ctx context.Context, r Request) (Result, error) {
 	mounts := stageMounts(r, in, out, auth, kit)
 	mounts[adapterMount+":ro"] = filepath.Join(adapter, adapterFile)
 	if keepsSession(r) {
-		session := filepath.Join(root, SessionDir)
-		if err = os.MkdirAll(session, 0700); err != nil {
-			return Result{}, err
+		session := d.sessionDir(r)
+		if r.Session != "" {
+			// The folder of the role outlives the run and holds what the harness wrote in it (decision
+			// 89): only the folder itself is made the agent's, nothing in it is walked.
+			if err = keptFolder(session); err != nil {
+				return Result{}, err
+			}
+		} else {
+			if err = os.MkdirAll(session, 0700); err != nil {
+				return Result{}, err
+			}
+			writable = append(writable, session)
 		}
-		writable = append(writable, session)
 		mounts[sessionMount] = session
 		env = append(env, "PRAXIS_SESSION="+sessionMount)
+	}
+	if r.Cache != "" {
+		// The cache of the role (decision 90): what package managers and compilers keep outside the
+		// workspace, at a fixed path, instead of the temporary home of the container.
+		if err = keptFolder(r.Cache); err != nil {
+			return Result{}, err
+		}
+		mounts[cacheMount] = r.Cache
+		env = append(env, cacheEnv...)
 	}
 	for _, p := range writable {
 		if err := accessible(p); err != nil {
@@ -304,7 +347,43 @@ func (d *Docker) execute(ctx context.Context, r Request) (Result, error) {
 	}
 	err = d.container(ctx, name, r.Demand.Product.RunnerImage, UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.RunnerImage), mounts, stageEnv(r, env), r.testEnv, []string{"node", adapterMount}, "", stream)
 	SetPhase(ctx, "collection")
-	return collect(root, out, auth, stream, BudgetError(ctx, err), r)
+	res, err := collect(root, out, auth, stream, BudgetError(ctx, err), r)
+	res.SessionSaved = true
+	return res, err
+}
+
+// sessionDir is the folder of the conversation of the run: the one of its role, or its own.
+func (d *Docker) sessionDir(r Request) string {
+	if r.Session != "" {
+		return r.Session
+	}
+	return filepath.Join(d.Root, "runs", r.Run.ID, SessionDir)
+}
+
+// The cache of a role in a container (decision 90) and the variables that send the usual package
+// managers and compilers there.
+const cacheMount = "/cache"
+
+var cacheEnv = []string{"PRAXIS_CACHE=" + cacheMount, "XDG_CACHE_HOME=" + cacheMount, "npm_config_cache=" + cacheMount + "/npm", "YARN_CACHE_FOLDER=" + cacheMount + "/yarn", "GOCACHE=" + cacheMount + "/go-build", "GOMODCACHE=" + cacheMount + "/go-mod", "PIP_CACHE_DIR=" + cacheMount + "/pip", "NUGET_PACKAGES=" + cacheMount + "/nuget"}
+
+// keptFolder makes a folder that outlives the run (the session or the cache of a role) ready to be
+// mounted writable: created when missing and owned by the agent (uid 1000). What is inside was
+// written by the agent and is not walked: a link the harness left there is its own.
+func keptFolder(dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return errors.New("pasta da bancada inválida")
+	}
+	if runtime.GOOS != "windows" {
+		return os.Lchown(dir, 1000, 1000)
+	}
+	return nil
 }
 
 // stageMounts are the mounts of the container of a stage: the workspace, the run's folders,

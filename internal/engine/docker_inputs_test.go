@@ -182,9 +182,10 @@ func TestDockerPipelineInputs(t *testing.T) {
 		}
 	}
 
-	// Claude stages also get the repository skills as Claude Code skills.
+	// Claude stages also get the repository skills as Claude Code skills, under CLAUDE_CONFIG_DIR:
+	// inside the session folder since the stages keep a session (decisions 84 and 89).
 	for _, stage := range []core.Stage{core.Analysis, core.Development, core.Review} {
-		if !strings.Contains(seen[stage], "conferir-soma") || !strings.Contains(seen[stage], ".claude/skills") {
+		if !strings.Contains(seen[stage], "conferir-soma") || !strings.Contains(seen[stage], "/session/claude/skills") {
 			t.Fatalf("%s: skills not installed for Claude Code:\n%s", stage, seen[stage])
 		}
 	}

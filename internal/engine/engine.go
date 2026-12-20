@@ -51,6 +51,11 @@ type active struct {
 	cancel         context.CancelFunc
 }
 type Engine struct {
+	// benchSwept is when the round of the queue last swept the benches (bench.go).
+	benchSwept time.Time
+	// benchRemoved, in tests only, runs after a sweep or a reset removed the folders of a bench and
+	// before it records that on the demand.
+	benchRemoved func(id string)
 	// Product-scoped publication barriers. Take before mu; never hold mu for I/O.
 	decisionBarriers sync.Map
 	Store            *store.Store
@@ -308,6 +313,11 @@ func Eligible(a core.Agent, d core.Demand, busy map[string]bool) bool {
 	return true
 }
 func Choose(agents []core.Agent, d core.Demand, busy map[string]bool) (core.Agent, bool) {
+	return choose(agents, d, busy, nil)
+}
+
+// choose is Choose; prefer, when not nil, narrows the draw to the candidates it accepts, if any.
+func choose(agents []core.Agent, d core.Demand, busy map[string]bool, prefer func(core.Agent) bool) (core.Agent, bool) {
 	candidates := []core.Agent{}
 	prior := map[core.Stage][]string{core.Development: d.Authors, core.Testing: d.Testers, core.Review: d.Reviewers}[d.Stage]
 	if d.Stage == core.Analysis && d.Proposal != nil {
@@ -330,6 +340,17 @@ func Choose(agents []core.Agent, d core.Demand, busy map[string]bool) (core.Agen
 	}
 	if len(preferred) > 0 {
 		candidates = preferred
+	}
+	if prefer != nil {
+		narrowed := []core.Agent{}
+		for _, a := range candidates {
+			if prefer(a) {
+				narrowed = append(narrowed, a)
+			}
+		}
+		if len(narrowed) > 0 {
+			candidates = narrowed
+		}
 	}
 	groups := map[string][]core.Agent{}
 	harnesses := []string{}
@@ -430,6 +451,7 @@ func (e *Engine) Recover(ctx context.Context) error {
 			// The machine is gone and original secrets may no longer be available:
 			// never promote its raw patch after a crash. Keep only validated work.
 			os.RemoveAll(runner.ProgressDir(e.Root, d))
+			os.Remove(filepath.Join(runner.RoleDir(e.Root, d.ID, core.RoleDev), "notas", "parcial.patch"))
 			d.CheckpointResult = &core.CheckpointResult{Status: "unavailable", At: core.Now(), Detail: "Execução interrompida pelo reinício. Somente o último rascunho já validado, se houver, pode ser recuperado; o trabalho posterior pode ter sido perdido."}
 		}
 		if e.Git.PreparationStarted(d) {
@@ -463,6 +485,9 @@ func (e *Engine) Recover(ctx context.Context) error {
 			return err
 		}
 		message := "Execução interrompida recuperada; sessão anterior não será reutilizada."
+		if role := core.RoleOf(d.Stage); role != "" && d.Bench != nil && d.Bench.Roles[role] != nil {
+			message = "Execução interrompida recuperada; a próxima entrada do papel retoma a conversa dele, avisada da interrupção."
+		}
 		if d.Status == "failed" {
 			message = "Recuperação recusada sem alterar o código: " + d.Error
 		}
@@ -509,6 +534,12 @@ func (e *Engine) Recover(ctx context.Context) error {
 	// Copies of sources of consultation that no unfinished demand uses, and copies left half
 	// made by the interruption.
 	e.cleanSources()
+	// The benches of the demands that ended or stayed idle, and credentials a run cut short left in
+	// a conversation (bench.go).
+	e.mu.Lock()
+	e.benchSwept = time.Now()
+	e.sweepBenches(e.benchSwept)
+	e.mu.Unlock()
 	return nil
 }
 
@@ -669,6 +700,8 @@ func (e *Engine) Tick(ctx context.Context) {
 	if e.drain == nil {
 		e.warm()
 	}
+	// The benches of the demands that ended or stayed idle (bench.go).
+	e.benchTick(time.Now())
 	queue := Queue(ds)
 	// A demand that left the queue no longer waits for resources.
 	for id := range e.held {
@@ -744,9 +777,29 @@ func (e *Engine) Tick(ctx context.Context) {
 		routed := startRoute(&d, p, agents)
 		if d.Stage != core.Publish {
 			var ok bool
-			agent, ok = Choose(agents, d, busy)
+			var wait *core.RoleAccountWait
+			// The account of the role of the stage, when it can go on (decision 89, roleaccount.go).
+			agent, ok, wait = e.chooseFor(agents, d, busy, time.Now())
+			if wait != nil {
+				waited := d.RoleWait != nil && d.Status == "waiting_agent"
+				text := core.RoleAccountWaitText(*wait, time.Now())
+				// Written when the wait starts or changes, not at every tick.
+				if !waited || *d.RoleWait != *wait || d.Error != text {
+					d.RoleWait = wait
+					d.Status = "waiting_agent"
+					d.Error = text
+					d.UpdatedAt = core.Now()
+					e.Store.Put("demand", d.ID, d)
+				}
+				if !waited {
+					e.Store.Event(d.ID, "waiting", d.Error)
+				}
+				continue
+			}
+			roleWaited := d.RoleWait != nil
+			d.RoleWait = nil
 			if !ok {
-				if d.Status != "waiting_agent" {
+				if d.Status != "waiting_agent" || roleWaited {
 					d.Status = "waiting_agent"
 					d.Error = "Aguardando conta disponível e independente para esta etapa."
 					d.UpdatedAt = core.Now()
@@ -854,6 +907,17 @@ func (e *Engine) Tick(ctx context.Context) {
 			d.UpdatedAt = core.Now()
 			if err := e.Store.Put("demand", d.ID, d); err != nil {
 				slog.Error("persistência de demanda", "id", d.ID, "erro", err)
+			}
+			if benchEnded(d) && e.removeBench(&d, "demanda encerrada") {
+				// The demand ended: its conversations and workspaces go with it (decision 89). The
+				// folders go after the demand is saved, and only the bench is written then
+				// (saveBench), so the removal never sits between reading the demand and saving it.
+				if e.benchRemoved != nil {
+					e.benchRemoved(d.ID)
+				}
+				if err := e.saveBench(d.ID, d.Bench, false); err != nil {
+					slog.Error("persistência da bancada", "id", d.ID, "erro", err)
+				}
 			}
 			// The machine kept for the demand serves its next stage; a demand that stopped
 			// (a human, a failure, the PR) or only has to publish gives it back.
@@ -1547,6 +1611,11 @@ func discardCopies(run string) {
 // never enters a delivery, even when the product has no .gitignore for it.
 // The evidence folder of the gates is never part of a delivery either.
 func (e *Engine) snapshot(ctx context.Context, d *core.Demand, dest string) (string, error) {
+	return e.snapshotKnown(ctx, d, dest, nil)
+}
+
+// snapshotKnown is snapshot with the times of the files the bench of the role kept (bench.go).
+func (e *Engine) snapshotKnown(ctx context.Context, d *core.Demand, dest string, bench map[string]gitops.Stamp) (string, error) {
 	if core.Prepared(*d) && !core.Manual(*d) && !core.TestOnly(*d) && (d.ChangeScope == nil || d.ChangeScope.CandidateSHA != d.CandidateSHA || d.ChangeScope.TargetSHA != d.TargetSHA) {
 		var err error
 		d.ChangeScope, err = e.Git.Scope(ctx, *d)
@@ -1564,8 +1633,8 @@ func (e *Engine) snapshot(ctx context.Context, d *core.Demand, dest string) (str
 		base = d.BaseSHA
 	}
 	// A machine kept for the demand already has most of the files: they keep its times.
-	var known map[string]gitops.Stamp
-	if k, ok := e.Runner.(runner.Keeper); ok {
+	known := bench
+	if k, ok := e.Runner.(runner.Keeper); ok && known == nil {
 		known = k.Stamps(d.ID)
 	}
 	sha, err := gitops.Snapshot(ctx, d.Workspace, base, d.CandidateSHA, dest, known)
@@ -1968,12 +2037,28 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 	}()
 	workspace := filepath.Join(e.Root, "runs", r.ID, "workspace")
+	// The session and the bench of the role of the stage (decisions 89 and 90, bench.go): nil when
+	// the stage has no role or the sessions per role are off.
+	set := e.settings()
+	br := e.openBench(d, a, &r, set)
 	// The copies of the repository (stage and gates) serve only while the run lasts: what
-	// was delivered is in the demand's worktree, and logs, inputs and evidence stay.
-	defer discardCopies(filepath.Join(e.Root, "runs", r.ID))
-	baseline, err := e.snapshot(ctx, d, workspace)
+	// was delivered is in the demand's worktree, and logs, inputs and evidence stay. The workspace
+	// of the stage goes back to the bench of its role, in a container.
+	defer func() {
+		e.keepWorkspace(d, br, workspace, set)
+		discardCopies(filepath.Join(e.Root, "runs", r.ID))
+	}()
+	baseline, err := e.snapshotKnown(ctx, d, workspace, br.stamps())
 	if err != nil {
 		return err
+	}
+	br.restore(ctx, *d, workspace)
+	if br != nil && !br.container {
+		// A VM keeps the workspace of the demand while it is the same VM (2b: across VMs).
+		br.warm, br.benchWhy = false, core.BenchVMNew
+		if k, ok := e.Runner.(runner.Keeper); ok && k.Stamps(d.ID) != nil {
+			br.warm, br.benchWhy = true, core.BenchVMKept
+		}
 	}
 	// The latest approved analysis: the plan of development; for the review of a bug, only its
 	// business rule declaration; for the analysis of a converted bug, the analysis made before
@@ -2034,6 +2119,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	ctx = runner.WithBuildSources(runner.WithTestEnv(ctx, env), sources)
 	// The working notes of this stage outlive the run: an interrupted stage continues from them.
 	progress := runner.ProgressDir(e.Root, *d)
+	if br != nil {
+		// The notes of the role outlive the stage: every entry of the role reads and extends them.
+		progress = br.notes
+	}
 	if err = runner.PrepareProgress(progress, append(security.CredentialValues(credential), env.Values()...)); err != nil {
 		return err
 	}
@@ -2055,19 +2144,30 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		return err
 	}
-	prompt := runner.Prompt(*d, d.Stage, analysis) + runner.PreexistingSection(*d, d.Stage) + runner.PreexistingDecisionsSection(*d, decisions) + runner.UnverifiableSection(*d, d.Stage) + runner.HistorySection(*d, d.Stage, history) + runner.ProgressSection(*d, d.Stage) + runner.GuidanceSection(*d, d.Stage, guidance, env.Names()) + runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))
+	progressText := runner.ProgressSection(*d, d.Stage)
+	if br != nil {
+		progressText = runner.RoleProgressSection(*d, d.Stage)
+	}
+	sections := []runner.Section{{Name: runner.BaseSection, Text: runner.Prompt(*d, d.Stage, analysis)}, {Name: "preexisting", Text: runner.PreexistingSection(*d, d.Stage)}, {Name: "decisions", Text: runner.PreexistingDecisionsSection(*d, decisions)}, {Name: "unverifiable", Text: runner.UnverifiableSection(*d, d.Stage)}, {Name: "history", Text: runner.HistorySection(*d, d.Stage, history)}, {Name: "progress", Text: progressText}, {Name: "guidance", Text: runner.GuidanceSection(*d, d.Stage, guidance, env.Names())}, {Name: "sources", Text: runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))}}
 	if captured, ok := ctx.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
-		prompt += runner.PrerequisiteSection(*d, captured.profiles)
+		sections = append(sections, runner.Section{Name: "prerequisites", Text: runner.PrerequisiteSection(*d, captured.profiles)})
 	}
+	recovery := ""
 	if checkpointBase != nil && r.CheckpointResult != nil {
-		prompt += "\n\nRECUPERAÇÃO DE TRABALHO\n" + r.CheckpointResult.Detail + "\n"
+		recovery = r.CheckpointResult.Detail
 	}
+	// A role that goes on with its conversation receives the prompt of return; the whole prompt is
+	// what its adapter falls back to (bench.go).
+	prompt, promptFull, returnPatch := e.prompts(ctx, br, *d, d.Stage, analysis, sections, history, recovery)
+	r.Session = br.runSession()
 	runAgent := a.ForRole(r.Stage)
 	if r.Model != "" {
 		runAgent.Model = r.Model
 	}
 	req := runner.Request{Demand: *d, Run: r, Agent: runAgent, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
 	req.RequirePrerequisites = true
+	br.request(&req)
+	req.PromptFull, req.ReturnPatch = promptFull, returnPatch
 	// The check of the environment of the product, as registered now (environment.go).
 	if reserved, ok := parent.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
 		req.EnvironmentCheck, req.EnvironmentCheckSeconds = reserved.check, reserved.checkSeconds
@@ -2153,6 +2253,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	})
 	checkpointPatchOnly = res.CheckpointPatchOnly
 	refreshed = res.RefreshedCredential
+	// The conversation of the role, after its last process: no credential, masked like the log, and
+	// the entry counted (bench.go).
+	e.closeBench(d, br, &r, res, err == nil, append(append(append(security.CredentialValues(credential), security.CredentialValues(refreshed)...), rotated...), env.Values()...))
 	runner.EndAgent(ctx)
 	runner.SetPhase(ctx, "collection")
 	if err == nil && ctx.Err() != nil {
@@ -2367,7 +2470,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if checkpointBase != nil {
 		d.Checkpoint = nil
 	}
-	os.RemoveAll(progress)
+	if br != nil {
+		// The notes of the role stay for its next entry; the draft of the work is delivered.
+		os.Remove(filepath.Join(progress, "parcial.patch"))
+	} else {
+		os.RemoveAll(progress)
+	}
 	r.OutputSHA = d.CandidateSHA
 	d.FindingsLedger = ledger
 	for i := range d.FindingsLedger {

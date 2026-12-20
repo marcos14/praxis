@@ -1971,7 +1971,7 @@ function detailView(){
     },'Confirmar este escopo');
   }catch(err){toast(err.message);}};
   bindMore($('.detail-head'),act=>act==='owner'?ownerForm(d):demandAction(act,d,runs));
-  bindBells($('#content'));bindProductHealth($('#content'));
+  bindBells($('#content'));bindProductHealth($('#content'));bindBenchReset($('#content'),d);
   bindTabs();
   if(dec)bindPageDecision(d,dec);
   bindAsk(d);
@@ -2127,6 +2127,20 @@ function lastRunHTML(d,r){
     (sum?`<div class="px-clamp detail-clamp"><p class="px-clamp__text">${esc(sum)}</p><button type="button" class="px-clamp__toggle" aria-expanded="false" data-label="Ver o resumo inteiro (${esc(lineSize(sum))})">Ver o resumo inteiro (${esc(lineSize(sum))})</button></div>`:'')+
     (marks?`<div class="px-row">${marks}</div>`:''));
 }
+// The conversation each role keeps in the demand (decision 89), and the button that starts them all
+// again with the bench (only out of a run).
+function benchText(d){
+  const roles={dev:'Desenvolvimento',qa:'Testes',review:'Homologação'};
+  const text=['dev','qa','review'].filter(k=>d.bench.roles[k]).map(k=>{const r=d.bench.roles[k];return `${roles[k]}: ${esc(agentName(r.agent_id)||'conta removida')}, conversa ${esc(r.number)}, ${esc(r.entries)} entrada(s)${r.harness_id?` · sessão <span class="px-mono">${esc(r.harness_id)}</span>`:''}`;}).join(' · ');
+  return text+(can('demands.operate')&&d.status!=='running'?` <button type="button" class="btn small" data-bench-reset="${esc(d.id)}">Recomeçar sessões e bancada</button>`:'');
+}
+function bindBenchReset(root,d){
+  const b=$('[data-bench-reset]',root);if(!b)return;
+  b.onclick=async()=>{
+    if(!await confirmDialog({title:'Recomeçar as sessões e a bancada desta demanda?',name:(d.ref?'#'+d.ref+' · ':'')+d.title,text:['As conversas dos papéis, as notas de trabalho, os workspaces e os caches guardados desta demanda são apagados.','A próxima entrada de cada papel começa uma conversa nova, com notas de passagem do que o papel já entregou. O código, as execuções e o histórico não mudam.'],button:'Recomeçar',back:'Manter',danger:true}))return;
+    try{await send('/demands/'+d.id+'/bench/reset',{});toast('Sessões e bancada recomeçadas.');refresh();}catch(err){toast(err.message)}
+  };
+}
 // How many times the demand entered each stage (decision 88), as the server counted them.
 function flowPassesText(d){
   const p=state.detail?.demand?.id===d.id?state.detail.passes||{}:{};
@@ -2141,6 +2155,7 @@ function factsHTML(d,c){
     ['Tipo',esc(demandKinds[d.kind]||'Não informado')+(d.kind==='improvement'?` · proposta visual ${d.visual_proposal?'pedida':'não pedida'}`:'')],
     d.kind==='test'?['Rodada',esc(d.iteration)]:['Ciclo',`${esc(d.iteration)} de ${esc(d.product.max_iterations)}`],
     ['Passagens por etapa',flowPassesText(d)],
+    d.bench?.roles&&Object.keys(d.bench.roles).length>0&&['Sessões dos papéis',benchText(d)],
     d.execution_budget?.attempts&&['Execuções',esc(d.execution_budget.attempts)+' de '+esc(d.execution_budget.attempt_limit)],
     d.execution_budget?.integrations&&['Integrações com o destino',esc(d.execution_budget.integrations)+' de '+esc(d.execution_budget.integration_limit)],
     Object.keys(d.execution_budget?.operational||{}).length>0&&['Interrupções operacionais',esc(Object.values(d.execution_budget.operational).reduce((a,n)=>a+n,0))+' · sem gastar ciclo funcional'],
@@ -2211,7 +2226,7 @@ function runHTML(d,r,open){
   const took=r.finished_at?`duração ${esc(span(Date.parse(r.finished_at)-Date.parse(r.started_at)))}`:`em andamento há <span data-since="${esc(r.started_at)}"></span>`,s=state.detail.screen;
   return `<details class="px-panel detail-run" data-run-id="${esc(r.id)}" data-more="run"${open?' open':''}><summary class="px-panel__head">${icon('chev')}<span class="detail-run__title"><strong>${esc(stageLabel(r.stage))} · ciclo ${esc(r.iteration)}</strong><span class="px-muted">${esc(runWho(r))} · ${esc(date(r.started_at))} · ${took}</span></span>${runPill(r.status)}</summary><div class="px-panel__body">`+
     (r.status==='running'?`<p class="px-muted">Em execução agora: a atividade ao vivo e a verificação em curso estão na aba Agora.</p>${s?.kind==='stage'?screenButton(s,`${stageNames[r.stage]} · ${d.title}`):''}`:'')+
-    runTimes(r)+(r.checkpoint_result?`<p class="px-muted">${esc(r.checkpoint_result.detail)}</p>`:'')+runPartial(r)+runRepairs(r)+structuredFindings(r)+runFindings(r)+(r.error?`<p class="form-error">${esc(r.error)}</p>`:'')+
+    runTimes(r)+runSession(r)+(r.checkpoint_result?`<p class="px-muted">${esc(r.checkpoint_result.detail)}</p>`:'')+runPartial(r)+runRepairs(r)+structuredFindings(r)+runFindings(r)+(r.error?`<p class="form-error">${esc(r.error)}</p>`:'')+
     (r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:'')+
     (r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:'')+
     ruleDetails(r)+runChecks(r,true)+(r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:'')+guidanceLine(r.guidance)+
@@ -4714,7 +4729,9 @@ const capital=t=>t.charAt(0).toUpperCase()+t.substring(1);
 // A wait that resolves by itself (c.wait, in the words of the server) and how it ends.
 // How a wait that resolves by itself ends: the next check of the test environment of the product
 // (decision 86), an account that comes back, a shared resource another stage releases.
-const waitEnds=c=>c.wait_kind==='environment'?'na próxima conferência do ambiente de teste do produto':c.wait_until?'quando a conta voltar':'quando outra etapa liberar a base';
+// The account of the role of the stage keeps its conversation (decision 89): the stage waits for it,
+// up to a limit, and then goes to another account.
+const waitEnds=c=>c.wait_kind==='environment'?'na próxima conferência do ambiente de teste do produto':c.wait_kind==='role_account'?'quando a conta do papel ficar livre, ou noutra conta no fim da espera':c.wait_until?'quando a conta voltar':'quando outra etapa liberar a base';
 const waitNow=c=>['clock',esc(c.wait),'Começa sozinha '+waitEnds(c)];
 function cardNow(c,inLane=false){
   const h=c.holder;
@@ -4941,8 +4958,8 @@ const eventIcons={prerequisites_pending:'clip',prerequisite_dismissed:'check',pr
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 // The report of a run in Execuções: its summary and findings (findingsHTML), then the checks, each
 // with how it went; the output of a failed one is folded under the list (all, with the command).
-Object.assign(eventTitles,{gate_reuse:'Reuso de verificações',scope_accepted:'Escopo da entrega confirmado',report_repair:'Correção do parecer',partial_delivery:'Entrega parcial',environment_wait:'Ambiente de teste indisponível'});
-Object.assign(eventIcons,{gate_reuse:'shield',scope_accepted:'user',report_repair:'edit',partial_delivery:'clock',environment_wait:'clock'});
+Object.assign(eventTitles,{gate_reuse:'Reuso de verificações',scope_accepted:'Escopo da entrega confirmado',report_repair:'Correção do parecer',partial_delivery:'Entrega parcial',environment_wait:'Ambiente de teste indisponível',session_resumed:'Conversa do papel retomada',session_new:'Conversa nova do papel',bench_trimmed:'Bancada acima do teto de disco',bench_removed:'Bancada removida',bench_reset:'Sessões e bancada recomeçadas'});
+Object.assign(eventIcons,{gate_reuse:'shield',scope_accepted:'user',report_repair:'edit',partial_delivery:'clock',environment_wait:'clock',session_resumed:'message',session_new:'message',bench_trimmed:'gauge',bench_removed:'info',bench_reset:'user'});
 // The reopenings of the session of a stage (decision 84): what the controller could not accept
 // in the report and what came of each one.
 // The agent of the stage ran out of time and its session was reopened for a partial report.
@@ -4950,6 +4967,17 @@ function runPartial(r){
   if(!r.partial)return '';
   const results={delivered:'o agente entregou o parecer do que já tinha comprovado, e a etapa seguiu com ele',kept:'o agente entregou o parecer do que já tinha comprovado; a etapa terminou pelo limite de tempo, com o parecer registrado',failed:'o agente não entregou o parecer parcial'};
   return `<p class="px-muted">O tempo do agente acabou e a sessão dele foi reaberta para uma entrega parcial: ${results[r.partial.result]||(r.status==='running'?'em andamento':'interrompida com a rodada')}.</p>`;
+}
+// How the run used the conversation of its role (decision 89) and how its workspace came (decision
+// 90): resumed or new and why, the conversation and the entry, its short id in the harness and the
+// context of the first call (with Claude Code, a conversation really resumed starts with all of it).
+function runSession(r){
+  const s=r.session;if(!s)return '';
+  const role={dev:'desenvolvimento',qa:'testes',review:'homologação'}[s.role]||s.role;
+  const how=s.mode==='resumed'?`retomou a conversa do papel (${role}): conversa ${esc(s.number)}, entrada ${esc(s.entry)}`:`começou conversa nova do papel (${role}): conversa ${esc(s.number)}, ${esc(sessionReasonNames[s.reason]||s.reason||'')}`;
+  const extra=[s.harness_id?`sessão ${esc(s.harness_id)}`:'',s.context_tokens?`contexto da primeira chamada ${Number(s.context_tokens).toLocaleString('pt-BR')} tokens`:'',s.compactions?`${esc(s.compactions)} resumo(s) da conversa`:'',s.bytes?`conversa com ${(s.bytes/1048576).toLocaleString('pt-BR',{maximumFractionDigits:1})} MB`:''].filter(Boolean).join(' · ');
+  const bench=s.bench==='warm'?'Bancada quente'+(s.bench_reason?` (${esc(benchReasonNames[s.bench_reason]||s.bench_reason)})`:''):s.bench==='cold'?`Bancada fria (${esc(benchReasonNames[s.bench_reason]||s.bench_reason||'')})`:'';
+  return `<p class="px-muted">Sessão: ${how}.${extra?' '+extra+'.':''}${bench?' '+bench+'.':''}</p>`;
 }
 function runRepairs(r){
   if(!r.repairs?.length)return '';
@@ -5758,11 +5786,13 @@ async function drawSettings(){
   if(!$('#resources-settings'))return;
   box.innerHTML=`<section class="panel"><div class="panel-head"><h2>Limites de execução</h2></div><form class="panel-body" id="settings-form"><div class="form-grid">`+
     field('Demandas ao mesmo tempo','max_concurrent',s.max_concurrent,'','number')+field('VMs Windows ao mesmo tempo','max_vms',s.max_vms,'','number')+field('Reserva do servidor (%)','reserve_percent',s.reserve_percent,'','number')+field('Parada antiga a partir de (dias)','stale_days',s.stale_days,'','number')+field('Fuso horário','timezone',s.timezone||'America/Sao_Paulo','America/Sao_Paulo')+
-    `</div><p class="form-hint">Valem na hora, sem reiniciar: o que está em execução não é interrompido e a fila passa a seguir os novos limites. Cada produto ainda tem o próprio limite de demandas simultâneas. Antes de ligar cada VM, o servidor confere se, com ela, memória, processador e disco continuam com a reserva livre; sem folga, a demanda espera na fila. Uma demanda falha ou em espera sem atividade a partir dos dias de parada antiga ganha a marca de tempo em destaque e entra no resumo diário enviado pelo webhook do produto; nada é cancelado sozinho. As horas dos avisos e das esperas (por exemplo, até quando uma conta está sem cota) e a hora do resumo diário usam o fuso horário, um nome como America/Sao_Paulo ou America/Manaus.</p><button class="btn primary" type="submit">Salvar limites</button></form></section>`;
+    // The sessions per role and the bench of each demand (decisions 89 and 90).
+    select('Sessões por papel e bancada','role_sessions',[['on','Ligadas'],['off','Desligadas']],s.role_sessions==='off'?'off':'on')+field('Teto de entradas da conversa','session_max_entries',s.session_max_entries||8,'8','number')+field('Teto de tamanho da conversa (MB)','session_max_mb',s.session_max_mb||64,'64','number')+field('Espera pela conta do papel (minutos)','role_account_wait_minutes',s.role_account_wait_minutes||15,'15','number')+field('Teto de disco da bancada por demanda (GB)','bench_max_gb',s.bench_max_gb||20,'20','number')+field('Bancada sem uso removida após (dias)','bench_idle_days',s.bench_idle_days||7,'7','number')+
+    `</div><p class="form-hint">Valem na hora, sem reiniciar: o que está em execução não é interrompido e a fila passa a seguir os novos limites. Cada produto ainda tem o próprio limite de demandas simultâneas. Antes de ligar cada VM, o servidor confere se, com ela, memória, processador e disco continuam com a reserva livre; sem folga, a demanda espera na fila. Uma demanda falha ou em espera sem atividade a partir dos dias de parada antiga ganha a marca de tempo em destaque e entra no resumo diário enviado pelo webhook do produto; nada é cancelado sozinho. As horas dos avisos e das esperas (por exemplo, até quando uma conta está sem cota) e a hora do resumo diário usam o fuso horário, um nome como America/Sao_Paulo ou America/Manaus.</p><p class="form-hint">Com as sessões por papel ligadas, cada papel da demanda (desenvolvimento, testes, homologação) fica com a mesma conta e retoma a própria conversa a cada volta, e num container guarda o workspace e o cache entre as entradas. Passado o teto de entradas ou de tamanho, a conversa recomeça com notas de passagem. Se a conta do papel estiver ocupada ou sem cota por pouco tempo, a etapa espera por ela até o limite e depois segue noutra conta. A bancada é apagada quando a demanda termina, após os dias sem uso ou ao passar do teto de disco. Desligadas, cada etapa começa do zero, como antes.</p><button class="btn primary" type="submit">Salvar limites</button></form></section>`;
   $('#settings-form').addEventListener('submit',async e=>{
     e.preventDefault();
     const data=Object.fromEntries(new FormData(e.target));
-    for(const k of Object.keys(data))if(k!=='timezone')data[k]=Number(data[k]);
+    for(const k of Object.keys(data))if(k!=='timezone'&&k!=='role_sessions')data[k]=Number(data[k]);
     try{await send('/settings',data,'PUT');toast('Limites salvos. Já estão valendo.');live.resourcesAt=0;drawSettings();}catch(err){toast(err.message)}
   });
 }
@@ -5779,6 +5809,9 @@ let flowAsked=0,flowShown='';
 const flowNum=n=>(n||0).toLocaleString('pt-BR');
 const flowHours=v=>v==null?'—':v.toLocaleString('pt-BR',{maximumFractionDigits:1})+' h';
 const flowRate=v=>v==null?'—':Math.round(v*100)+'%';
+// Why a role started a new conversation, and how the workspace of a run came (core/bench.go).
+const sessionReasonNames={first:'primeira entrada do papel',account:'conta trocada',harness:'harness trocado',ceiling_entries:'teto de entradas da conversa',ceiling_size:'teto de tamanho da conversa',lost:'conversa anterior não pôde ser retomada',removed:'bancada recomeçada',off:'sessões por papel desligadas'};
+const benchReasonNames={restored:'workspace da entrada anterior do papel',vm_kept:'a VM da demanda já tinha o workspace',vm_new:'VM nova para a demanda',first:'primeira entrada do papel',interrupted:'a entrada anterior foi interrompida',trimmed:'bancada acima do teto de disco',discarded:'o workspace anterior não pôde ser guardado'};
 const flowDate=s=>s.split('-').reverse().join('/');
 function flowPeriods(){
   const q=new URLSearchParams(location.hash.split('?')[1]||'');
@@ -5815,12 +5848,30 @@ function flowTables(a,b){
   const kinds=[...new Set([...Object.keys(a.stops.by_kind||{}),...Object.keys(b.stops.by_kind||{})])].sort();
   const stops=kinds.map(k=>[esc(eventTitles[k]||k),m=>{const x=m.stops.by_kind?.[k];return x?`${flowNum(x.count)}${x.open?` (${flowNum(x.open)} abertas)`:''} · ${flowHours(x.median_hours)}`:'0';}]);
   const passes=flowStages.map(s=>[esc(stageNames[s]),m=>{const p=m.passes[s]||{};return p.demands?`média ${p.mean.toLocaleString('pt-BR',{maximumFractionDigits:1})} · máximo ${flowNum(p.max)} · ${flowNum(p.demands)} demanda(s)`:'—';}]);
+  // The sessions per role and the bench (decisions 89 and 90): resumed against new, and the runs
+  // before the record, which show as "sem registro", never as zero.
+  const one=v=>v==null?'—':v.toLocaleString('pt-BR',{maximumFractionDigits:2});
+  const sess=(k,f)=>m=>{const x=m.sessions?.[k];return x&&x.finished?f(x):'sem registro';};
+  const sessDem=k=>m=>{const x=m.sessions?.demands?.[k];return x&&x.with_pr?`${one(x.entries_per_stage)} · ${flowNum(x.with_pr)} demanda(s)`:'sem registro';};
+  const sessions=[
+    ['Rodadas que retomaram a conversa do papel',sess('resumed',x=>flowNum(x.finished))],
+    ['Rodadas que começaram conversa nova, por motivo',m=>{const x=m.sessions?.new;if(!x?.finished)return 'sem registro';const r=Object.entries(m.sessions.new_reasons||{}).map(([k,n])=>`${sessionReasonNames[k]||esc(k)}: ${flowNum(n)}`).join('; ');return flowNum(x.finished)+(r?` (${r})`:'');}],
+    ['Rodadas sem registro de sessão (antes da fase ou desligadas)',m=>flowNum(m.sessions?.unrecorded?.finished||0)],
+    ['Resultado funcional: retomada · nova · sem registro',m=>['resumed','new','unrecorded'].map(k=>m.sessions?.[k]?.finished?flowRate(m.sessions[k].functional_rate):'sem registro').join(' · ')],
+    ['Tempo do agente, mediana em minutos: retomada · nova · sem registro',m=>['resumed','new','unrecorded'].map(k=>m.sessions?.[k]?.finished?one(m.sessions[k].agent_minutes_median):'sem registro').join(' · ')],
+    ['Achados novos por entrada de testes e de homologação: retomada · nova · sem registro',m=>['resumed','new','unrecorded'].map(k=>m.sessions?.[k]?.check_entries?`${one(m.sessions[k].new_findings_per_entry)} (${flowNum(m.sessions[k].check_entries)} entradas)`:'sem registro').join(' · ')],
+    ['Entradas por etapa até o PR, demandas com retomada',sessDem('resumed')],
+    ['Entradas por etapa até o PR, demandas só com conversas novas',sessDem('new')],
+    ['Entradas por etapa até o PR, demandas sem registro',sessDem('unrecorded')],
+    ['Bancada quente · fria (rodadas)',m=>{const x=m.sessions;return x&&(x.warm.runs||x.cold.runs)?`${flowNum(x.warm.runs)} · ${flowNum(x.cold.runs)}`:'sem registro';}],
+    ['Preparação, mediana em segundos: quente · fria',m=>{const x=m.sessions;return x&&(x.warm.runs||x.cold.runs)?`${one(x.warm.preparation_seconds_median)} · ${one(x.cold.preparation_seconds_median)}`:'sem registro';}]];
   return flowTable('Resumo','',summary,a,b)+
     flowTable('Por etapa','Rodadas com resultado funcional, de quantas contam na taxa, e horas de rodada.',stages,a,b)+
     flowTable('Rodadas sem resultado, por causa','Quantas rodadas terminaram sem um parecer aceito sobre o trabalho, e as horas delas.',classes,a,b)+
     flowTable('Rodadas salvas pela fase 1','',saved,a,b)+
     flowTable('Paradas esperando uma pessoa, por tipo','Quantas e a mediana da espera, até a demanda voltar a andar.',stops.length?stops:[['Nenhuma parada',()=>'0']],a,b)+
-    flowTable('Passagens por etapa','Quantas vezes cada demanda entrou na etapa: novas tentativas da mesma etapa em seguida contam uma vez.',passes,a,b);
+    flowTable('Passagens por etapa','Quantas vezes cada demanda entrou na etapa: novas tentativas da mesma etapa em seguida contam uma vez.',passes,a,b)+
+    flowTable('Sessões e bancada','Rodadas que retomaram a conversa do papel contra as que começaram outra (decisão 89), e como veio o workspace (decisão 90). Rodadas de antes da fase aparecem como “sem registro”.',sessions,a,b);
 }
 async function flowView(){
   const {a,b,product}=flowPeriods(),asked=++flowAsked;
