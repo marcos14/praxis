@@ -2403,10 +2403,15 @@ anteriores: harnesses falsos, containers reais com `praxis-runner:test` reconstr
 | Restauração de checkpoint em container com o controlador como root (`TestCheckpointRestoresWorkTheStageCanEdit` e `TestDockerDevelopmentCheckpoint`): o `git apply` gravava o que voltava como root, 0644, e a etapa (uid 1000) não conseguia editar o próprio trabalho recuperado (EACCES); agora a restauração deixa o workspace gravável como o snapshot já fazia, sem seguir links | Aprovado |
 | Testes Docker que estavam vermelhos antes da fase: `TestDockerPipelineInputs` (desatualizado: esperava as skills em `.claude/skills`; desde a decisão 84 elas ficam em `/session/claude/skills`, conferido também no adaptador por `TestAdapterOffersRepositorySkillsInTheSession`) e `TestDockerBrowserGate` (desatualizado: copiava o produto de exemplo como root sem dar escrita ao uid 1000, o que o snapshot do motor faz em produção) | Aprovados |
 | Todos os `TestDocker` do motor na árvore final, e `TestDockerBrowserGate` do executor | Aprovados |
+| Tamanho da conversa (`TestSessionBytesCountsOnlyTheConversation`, `TestRoleSessionCeilingOfSizeCountsOnlyTheConversation`): conta só `claude/projects/`, `codex/sessions/` e `codex/archived_sessions/`, também na conversa posta de lado; 4 MB de cache do Codex com 100 KB de rollout dão 100 KB e a conversa é retomada com teto de 1 MB; rollout de 1 MB recomeça com `ceiling_size`; o cache continua na pasta | Aprovado |
+| Máscara da conversa sem padrão genérico e sem tocar no que o provedor verifica (`TestMaskSessionKeepsWhatTheProviderVerifies`, `TestMaskSessionKeepsTheConversationValid`), correção de um defeito visto em produção (uma retomada de Codex recusada pelo servidor: "The encrypted content for item rs_... could not be verified"; causa: `security.Redact` trocava "sk-" e 16 caracteres achados por acaso no `encrypted_content` do rollout): o teste confirma que o padrão do log casa com um bloco cifrado de mentira com "Sk-"; num rollout do Codex e numa conversa do Claude Code com esse trecho e um valor exato dentro de `encrypted_content`, do item `reasoning` (resumo incluído), da compactação, de `thinking`/`signature` e de `redacted_thinking`, essas linhas e campos ficam byte a byte; fora deles o valor exato vira `[REDACTED]` no lugar, o resto da linha fica byte a byte (inclusive `<`, `&` e `\u00e7`) e cada linha continua JSON válido; `access_token=...` sem valor exato não é mais trocado na conversa | Aprovado |
+| Containers reais com o CLI falso que sela o raciocínio (`TestDockerRoleSessionsAcrossCycles`, `TestDockerRoleSessionLostAndRestored`, `TestDockerRoleSessionsOffRunAsBefore`): cada turno grava um bloco com "Sk-" e 20 caracteres de base64 e o hash dele, e a retomada falha se o bloco mudou, como no servidor real. Com a máscara corrigida as retomadas valem nos dois harnesses; com a máscara anterior, na mesma imagem, o teste falha | Aprovado com a máscara corrigida (os três, nos dois pareamentos de harness). Com a máscara anterior, numa cópia da árvore com a mesma imagem, `TestDockerRoleSessionsAcrossCycles` falha nos dois pareamentos: as retomadas recusadas caem em conversa nova e a demanda estoura o limite de ciclos |
+| Máscara fora dos caches (`TestMaskSessionSkipsTheCachesOfTheHarness`): mascara rollouts, `history.jsonl`, log, `.claude.json`, conversa do Claude Code e conversa posta de lado; não lê `codex/plugins/` nem `codex/cache/` | Aprovado |
 
-Mascaramento: a conversa guardada usa a mesma função do log e dos artefatos,
-`security.Redact`, que só troca segredo literal com mais de 4 caracteres; da credencial JSON
-entram os campos com mais de 12 (`security.CredentialValues`). Não foi criada regra nova.
+Mascaramento: a conversa guardada perde só os valores exatos da rodada
+(`security.RedactValues`, o piso de mais de 4 caracteres do log); da credencial JSON entram os
+campos com mais de 12 (`security.CredentialValues`). O padrão genérico de chaves do log não se
+aplica a ela (correção de 20/12/2026, abaixo).
 
 Não validado: a retomada com o Claude Code e o Codex reais (só o CLI falso, que imita
 `--resume` e `exec resume`); a cópia da conversa de e para uma VM Windows real (só com `Launch`
@@ -2414,7 +2419,10 @@ falso); o painel num navegador (só `node --check`); a espera pela conta do pape
 demandas reais disputando contas; o ganho de tempo e de convergência, que só a medição na
 tela Fluxo com cards reais vai mostrar. Uma entrada cortada por reinício do controlador deixa
 a conversa sem máscara até a próxima entrada do papel (a varredura só apaga a credencial),
-porque os valores a mascarar são os da rodada.
+porque os valores a mascarar são os da rodada. Os nomes das pastas de conversa do Codex vêm
+das cadeias do binário do Codex 0.171 e da documentação dele, não de uma execução real: se uma
+versão nova mudar a pasta, o tamanho da conversa do Codex cai a zero e só o teto de entradas
+vale; a medição de uma rodada real com Codex deve mostrar "conversa com N MB" acima de zero.
 
 ## O que depende do cadastro real
 

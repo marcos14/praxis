@@ -3147,8 +3147,20 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Quando a conversa recomeça (`core.SessionPlan`, nesta ordem): bancada removida
       (`removed`), primeira entrada (`first`), harness trocado (`harness`), conta trocada
       (`account`), teto de entradas (`ceiling_entries`, `session_max_entries`, 8), teto de
-      tamanho da pasta (`ceiling_size`, `session_max_mb`, 64 MiB) e pasta sem conversa
+      tamanho da conversa (`ceiling_size`, `session_max_mb`, 64 MiB) e pasta sem conversa
       (`lost`). Troca de modelo no mesmo harness continua a conversa.
+    - Tamanho da conversa (correção de 20/12/2026, achada com agentes reais: a pasta do Codex
+      tinha 41 a 43 MB depois de uma entrada, quase tudo cache do próprio Codex):
+      `runner.SessionBytes` conta só as pastas de conversa de cada harness, `claude/projects/`
+      (Claude Code) e `codex/sessions/` e `codex/archived_sessions/` (rollouts do Codex; nomes
+      conferidos nas cadeias do binário do Codex 0.171, sem rodá-lo). Configuração, estado e
+      cache do harness não contam; o teto, o registro (`bytes`) e o painel usam esse número. Os
+      caches do Codex (`codex/plugins/`, `codex/cache/`) ficam guardados, porque a retomada pode
+      usá-los, e a máscara não os percorre; ela continua passando por todo o resto da pasta
+      (conversas, `history.jsonl`, logs, `.claude.json`). Limite conhecido: arquivos binários do
+      harness (os SQLite de estado e de log do Codex) não são mascarados, porque a máscara só
+      reescreve texto UTF-8 válido; e, em VM, os caches vão e voltam com a conversa a cada
+      trabalho.
     - Prompt de volta (internal/runner/volta.go, `ReturnPrompt`): começa com "VOLTA À
       DEMANDA: <papel>, <n>ª entrada desta conversa" e traz só o que mudou desde a última
       entrada daquele papel: o ambiente (quente ou refeito, e por quê), a passagem da análise
@@ -3187,11 +3199,28 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       trabalhou (e, em VM, cuja conversa voltou) conta como entrada da conversa.
     - Segurança da conversa: a credencial só visita a pasta, como na decisão 84
       (`CleanSession` apaga `codex/auth.json` e `claude/.credentials.json` depois de cada
-      entrada e na varredura). Depois de cada entrada a conversa guardada é mascarada com a
-      mesma função do log e dos artefatos (`security.Redact`, linha a linha, com os valores da
-      credencial, da renovada e do ambiente de teste; JSON decodificado e regravado só nas
-      linhas que mudam). A pasta nunca é servida nem copiada para a rodada, e nenhum caminho
-      dela vai para evento, erro ou resposta da API.
+      entrada e na varredura). Depois de cada entrada a conversa guardada é mascarada pelos
+      valores exatos da credencial, da renovada e do ambiente de teste
+      (`security.RedactValues`, o mesmo piso de mais de 4 caracteres do log), linha a linha; numa
+      linha de JSON só as strings que contêm um valor são reescritas, e todo o resto da linha fica
+      byte a byte. A pasta nunca é servida nem copiada para a rodada, e nenhum caminho dela vai
+      para evento, erro ou resposta da API.
+    - Máscara sem padrão genérico (correção de 20/12/2026, vista em produção): a máscara usava
+      `security.Redact`, que além dos valores exatos troca o padrão genérico de chaves
+      (`sk-` e 16 caracteres, sem caixa, e os outros de `secretPattern`). O rollout do Codex
+      guarda o raciocínio cifrado em `encrypted_content`, base64 url-safe com `-` e `_`, onde
+      "sk-" seguido de 16 caracteres aparece por acaso (uns 15% a cada 10 mil caracteres): a
+      máscara trocava o trecho por `[REDACTED]`, o servidor recusava a conversa inteira ("The
+      encrypted content for item rs_... could not be verified") e a retomada caía na conversa
+      nova (`lost`). Agora a conversa guardada só perde os valores exatos, e o que o provedor
+      verifica nunca é alterado: o valor de `encrypted_content` e de `signature` em qualquer
+      lugar, e inteiros os blocos `reasoning` do Codex (o resumo volta com o conteúdo cifrado)
+      e `thinking`/`redacted_thinking` do Claude Code. Log, artefatos e o resto do projeto
+      continuam com `security.Redact`. Limite conhecido: um valor exato que o agente tenha
+      escrito dentro de um desses blocos fica na conversa guardada, porque alterá-lo custa a
+      conversa; a pasta é 0700, nunca servida e apagada com a demanda. O CLI falso do Codex e
+      do Claude Code grava em cada turno um bloco selado com "Sk-" e 20 caracteres e recusa a
+      retomada se ele mudou, para os testes de Docker pegarem esse defeito.
     - Registro: `Run.Session` (`role`, `mode` `resumed`/`new`, `reason`, `number`, `entry`,
       `bytes`, `harness_id`, `context_tokens`, `compactions`, `bench`, `bench_reason`),
       `Demand.Bench.Roles` (conta, harness, número da conversa, entradas, tamanho, último
