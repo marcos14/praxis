@@ -18,12 +18,14 @@ import (
 
 // Action is one action of the catalog on one demand, with its parameters.
 type Action struct {
-	Revision int64    `json:"revision,omitempty"`
-	Kind     string   `json:"action"`
-	Demand   string   `json:"demand_id"`
-	N        int      `json:"n,omitempty"`
-	Text     string   `json:"text,omitempty"`
-	Choices  []string `json:"choices,omitempty"`
+	Revision int64  `json:"revision,omitempty"`
+	Kind     string `json:"action"`
+	Demand   string `json:"demand_id"`
+	N        int    `json:"n,omitempty"`
+	// Hours are the hours of execution more of more_cycles at the cost ceiling (decision 97).
+	Hours   int      `json:"hours,omitempty"`
+	Text    string   `json:"text,omitempty"`
+	Choices []string `json:"choices,omitempty"`
 	// Product is the source to include (include_source); To, the column of a move.
 	Product string `json:"product_id,omitempty"`
 	To      string `json:"to,omitempty"`
@@ -235,6 +237,10 @@ func (e *Engine) Execute(ctx context.Context, a Action, actor Actor) (core.Deman
 // run runs action a as actor, the result in d.
 func (e *Engine) run(ctx context.Context, a Action, actor Actor, d *core.Demand) error {
 	var current core.Demand
+	if actor.Kind == ActorCoordinator && e.Store.Get("demand", a.Demand, &current) == nil && core.CostStopped(current) && !core.Contains([]string{core.ActAskPerson, core.ActPrioritize, core.ActDeprioritize}, a.Kind) {
+		// Only a person extends the cost ceiling or ends the demand (decision 97), at any trust.
+		return notAuthorized{ErrCostCoordinator.Error()}
+	}
 	if e.Store.Get("demand", a.Demand, &current) == nil && core.PrerequisitesOpen(current) && a.Kind == core.ActMoreCycles {
 		return ErrPrerequisiteNotReady
 	}
@@ -257,7 +263,7 @@ func (e *Engine) run(ctx context.Context, a Action, actor Actor, d *core.Demand)
 		case core.ActApplyLimits:
 			*d, err = e.ApplyLimits(a.Demand, by)
 		case core.ActMoreCycles:
-			*d, err = e.moreCycles(a.Demand, a.N, a.Text, a.Strategy, by)
+			*d, err = e.moreCycles(a.Demand, a.N, a.Hours, a.Text, a.Strategy, by)
 		case core.ActGuide:
 			*d, err = e.guideNote(a.Demand, a.Text, a.Strategy, by, actor.note, actor.Kind != ActorCoordinator)
 		case core.ActNextRoute:

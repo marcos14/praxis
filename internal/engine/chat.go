@@ -526,7 +526,7 @@ func (e *Engine) chatBoard(owner string, out *chatContext) {
 			out.secrets = append(out.secrets, e.dossierSecrets(&d)...)
 		}
 		item := map[string]any{"id": d.ID, "ref": d.Ref, "title": d.Title, "product": d.Product.Name, "kind": d.Kind, "status": d.Status, "stage": d.Stage,
-			"iteration": d.Iteration, "max_iterations": d.Product.MaxIterations, "priority": d.Priority, "updated_at": d.UpdatedAt}
+			"iteration": d.Iteration, "max_iterations": core.CycleCeiling(d), "priority": d.Priority, "updated_at": d.UpdatedAt}
 		if core.Stopped(d) {
 			sit := core.Classify(d, "", nil)
 			item["situation"] = core.SituationNames[sit]

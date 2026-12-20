@@ -253,6 +253,8 @@ func TestPriorityChangedDuringStageIsKept(t *testing.T) {
 
 func TestMoreCyclesResumesReworkWithPendingFindings(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// The limit of cycles of the product, with the cost ceiling (decision 97) off.
+	withSettings(t, e, func(s *core.Settings) { s.CostCeiling = "off" })
 	d.Product.MaxIterations = 1
 	for range 2 {
 		if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {

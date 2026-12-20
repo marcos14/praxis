@@ -38,6 +38,8 @@ const BaseSection = "base"
 // of the gates, the findings and the corrections asked for), for the hash of BaseSection.
 func StablePrompt(d core.Demand, stage core.Stage, analysis *core.Report) string {
 	d.CandidateSHA, d.ChangeScope, d.GitProvenance, d.GateFeedback, d.FindingsLedger, d.Feedback = "", nil, nil, nil, nil, nil
+	// The arbitrations (decision 98) go in the prompt of return apart, as the observations.
+	d.Arbitrations = nil
 	return Prompt(d, stage, analysis)
 }
 
@@ -161,7 +163,7 @@ func ReturnPrompt(in ReturnInput) string {
 		b.WriteString("\nACHADOS CONHECIDOS (registro atual; preserve o identificador e o critério de cada um; omitir não resolve)\n" + core.JSON(known) + "\n")
 	}
 	if d.Convergence && !core.TestOnly(d) && stage != core.Analysis {
-		b.WriteString(observationsSection(d, stage))
+		b.WriteString(observationsSection(d, stage) + arbitrationReading(d, stage))
 	}
 	if bookKnown {
 		b.WriteString(BookReturn(d, stage, at(in.Last.StartedAt)))

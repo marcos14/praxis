@@ -194,6 +194,25 @@ for(const [,rel] of prompt.matchAll(/Uso: compilação\. Fica em (\.\.\/[^ ]+) a
 }
 for(const name of Object.keys(process.env).filter(k=>k.startsWith('FIXTURE_')).sort())action('echo $'+name,process.env[name]);
 const report={verdict:'passed',summary:'Fixture verificou o comportamento solicitado.',plan:[],assumptions:[],findings:[],evidence:[],tests:[],proposal:null,business_rule:null,unverifiable:[],prerequisites:{databases:[],files:[]}};
+// The arbiter of a finding (decision 98): it reads the diff and the evidence of the finding and decides
+// in the closed schema. [arbitro-derruba]: the finding does not hold; otherwise it holds.
+if(req.stage==='coordination'&&prompt.includes('Você é o árbitro de um achado')){
+  if(process.env.PRAXIS_SESSION&&turns.length)throw new Error('the arbiter continued a conversation');
+  const crit=(prompt.match(/arbitration\.criterion_id: ([A-Z0-9-]+)\./)||[])[1]||'';
+  const dir='/input/dossie/achado';
+  const files=fs.existsSync(dir)?fs.readdirSync(dir).sort():[];
+  if(!files.length)throw new Error('arbiter without the evidence of the finding');
+  if(!fs.readFileSync('/input/change.patch','utf8').includes('exports.sum'))throw new Error('arbiter without the diff');
+  if(!prompt.includes('DEVOLUÇÕES PELO CRITÉRIO'))throw new Error('arbiter without the returns by the criterion');
+  action('cat '+dir+'/*',files.map(f=>fs.readFileSync(dir+'/'+f,'utf8')).join(''));
+  try{fs.writeFileSync('/fontes/'+fs.readdirSync('/fontes')[0]+'/arbitro.txt','x');throw new Error('the arbiter could write the code');}catch(e){if(e.message.startsWith('the arbiter'))throw e;}
+  const holds=!has('arbitro-derruba');
+  deliver({verdict:'passed',summary:holds?'O achado vale pelo critério.':'O achado não vale pelo critério.',findings:[],
+    arbitration:{holds,criterion_id:crit,reason:holds?'O critério '+crit+' pede o comportamento e a evidência mostra a falha no candidato.':'O critério '+crit+' só pede que a soma aceite negativos; o achado exige outra regra, que o texto não pede.',
+      missing:holds?'Documentar no topo de sum.cjs que a soma aceita negativos, conferível com head -1 sum.cjs.':'',evidence:['input/dossie/achado/'+files[0],'sum.cjs:1']}});
+  await new Promise(r=>process.stdout.write('',r));
+  process.exit(0);
+}
 // A bug: the analysis and the review declare that the fix keeps the business rule.
 if(['analysis','review'].includes(req.stage)&&prompt.includes('REGRA DE NEGÓCIO (CORREÇÃO)'))report.business_rule={changes:'no',current_rule:'A soma devolve a soma aritmética dos dois números.',source:'O próprio pedido.',change:'Não muda: a correção só faz o código cumprir a regra pedida.'};
 // Linked demands (decision 31, phase 5): an analysis whose request carries [ligada:<slug>] declares
@@ -224,6 +243,9 @@ if(req.stage==='development'){
     await subagent('Fase 1 - Soma',async id=>{sum();action('node -e "console.log(require(\'./sum.cjs\').sum(2,3))"',execFileSync('node',['-e',"console.log(require('./sum.cjs').sum(2,3))"],{cwd:'/workspace'}).toString(),id);return 'Fase 1 concluída: sum.cjs criado; sum(2,3) = 5.';});
     await subagent('Fase 2 - Testes',async id=>{unit();await pause();action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString(),id);return 'Fase 2 concluída: unit.test.cjs passou.';});
   }else{sum();unit();}
+  // [qa-volta-sempre] (decision 98): after the third return, the arbiter that upheld the finding says
+  // what is missing, and development receives it.
+  if(has('qa-volta-sempre')&&!has('arbitro-derruba')&&turns.filter(t=>t.stage==='development').length===3&&!prompt.includes('Aceite a leitura do critério')&&!prompt.includes('Arbitragem A1'))throw new Error('development came back without the decision of the arbiter');
   // [qa-pede-correcao]: the second development answers the finding of the tester, in the same
   // conversation, with a change the tester then sees in its diff.
   if(has('qa-pede-correcao')&&prompt.includes('QA-01')){
@@ -341,6 +363,26 @@ if(req.stage==='testing'){
       report.finding_details=[{id:'QA-01',title:'Soma sem comentário',criterion:'A soma documenta que aceita negativos.',reproduce:'head -1 sum.cjs',kind:'defect',state:'confirmed',discovery:'late_discovery',justification:'Comentário conferido.',evidence:'node --test'}];
     }
   }
+  // [qa-volta-sempre] (decision 98): each entry returns the demand by CA1 with a new finding, one per
+  // entry, until the prompt brings the reading the arbiter decided; then it confirms the findings that
+  // still hold (the overturned one is an observation, listed apart).
+  if(has('qa-volta-sempre')){
+    const before=turns.filter(t=>t.stage==='testing').length;
+    // A person who extended the cost ceiling with this guidance (decision 97) settles it too.
+    const read=prompt.includes('LEITURA DOS CRITÉRIOS (decidida por arbitragem)'),guided=prompt.includes('Aceite a leitura do critério');
+    if(!read&&!guided){
+      const titles=['Soma sem comentário de negativos','Campo vazio aceito sem recusa','Resultado sem arredondamento fixo','Mensagem de erro em inglês'];
+      fs.writeFileSync('/out/reproducao.txt','defeito '+(before+1)+' observado no candidato\n');
+      report.verdict='changes_requested';
+      report.findings=['[DEFEITO] '+titles[before%4]+' (CA1).'];
+      report.finding_details=[grounded('VS-0'+(before+1),{title:titles[before%4]})];
+      report.evidence.push({criterion:'Reprodução',action:'node -e',result:'falha',artifact:'reproducao.txt'});
+    }else{
+      if(read&&has('arbitro-derruba')&&!prompt.includes('NÃO VALE'))throw new Error('the tester came back without the overturned reading');
+      if(read&&!has('arbitro-derruba')&&!prompt.includes('VALE. Falta'))throw new Error('the tester came back without the upheld reading');
+      report.finding_details=[1,2,3].filter(i=>!prompt.includes('- VS-0'+i+':')).map(i=>grounded('VS-0'+i,{state:'confirmed',justification:'Correção conferida.',evidence:'node --test'}));
+    }
+  }
   // The rule of what returns the demand (decision 92). [achado-sem-base]: a finding without a ground
   // asks for corrections (the controller refuses it in the session). [achado-misto]: one finding
   // violates CA1, another has no ground. [regressao] / [regressao-uso]: a regression shown at the base,
@@ -411,6 +453,12 @@ if(req.stage==='review'){
     if(!id)throw new Error('review without the problems already treated separately');
     fs.writeFileSync('/out/anterior-homologacao.txt','tela de relatórios: erro 500 no commit de destino, sem a demanda\n');
     report.preexisting=[{problem:'A tela de relatórios não abre no ambiente de teste',where:'Tela de relatórios do sistema, menu Relatórios',reproduce:'Abrir a tela de relatórios sem a demanda: erro 500.',impact:'Não dá para conferir a exportação pela tela.',checks:[],cases:[],criteria:[],base_evidence:'anterior-homologacao.txt',problem_id:id}];
+  }
+  // [qa-volta-sempre] (decision 98): the review confirms the findings that still hold.
+  if(has('qa-volta-sempre')){
+    action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
+    report.tests=[{name:'Node unit tests',command:'node --test',status:'passed'}];
+    report.finding_details=[1,2,3].filter(i=>!prompt.includes('- VS-0'+i+':')).map(i=>grounded('VS-0'+i,{state:'confirmed',justification:'Conferido na homologação.',evidence:'node --test'}));
   }
   // A finding of the tester is confirmed again by the review (a confirmation is per commit).
   for(const [marker,id] of [['achado-misto','MIX-01'],['regressao-uso','REG-01']]){

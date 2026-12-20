@@ -102,9 +102,13 @@ type Product struct {
 	TestPatterns            []string         `json:"test_patterns"`
 	MaxConcurrent           int              `json:"max_concurrent"`
 	MaxIterations           int              `json:"max_iterations"`
-	StageTimeoutMinutes     int              `json:"stage_timeout_minutes"`
-	Enabled                 bool             `json:"enabled"`
-	CreatedAt               string           `json:"created_at"`
+	// CostCycles and CostHours are the cost ceiling of a demand of the product (decision 97; cost.go):
+	// cycles and hours of execution. Zero: the defaults, 12 and 24.
+	CostCycles          int    `json:"cost_cycles,omitempty"`
+	CostHours           int    `json:"cost_hours,omitempty"`
+	StageTimeoutMinutes int    `json:"stage_timeout_minutes"`
+	Enabled             bool   `json:"enabled"`
+	CreatedAt           string `json:"created_at"`
 	// TestEnv lists the names of the test environment variables; the values are one secret
 	// (a JSON object) in the vault under TestEnvID and are never returned.
 	TestEnv                 []string `json:"test_env"`
@@ -280,6 +284,14 @@ type Demand struct {
 	// CycleLimit marks a demand stopped by the rework limit; Feedback keeps the
 	// pending findings so a human can grant more cycles.
 	CycleLimit bool `json:"cycle_limit,omitempty"`
+	// Cost is the spending of the demand against its cost ceiling (decision 97; cost.go), measured at
+	// each step; nil before it and with it off. CostCeiling says it governs the demand at this step
+	// and Arbitrate that a contested finding is arbitrated (decision 98), as the settings say.
+	Cost        *CostState `json:"cost,omitempty"`
+	CostCeiling bool       `json:"-"`
+	Arbitrate   bool       `json:"-"`
+	// Arbitrations are the arbitrations of the findings of the demand (decision 98; arbitration.go).
+	Arbitrations []Arbitration `json:"arbitrations,omitempty"`
 	// Attachment is the optional support zip of the request (see attachment.go).
 	Attachment *Attachment `json:"attachment,omitempty"`
 	// AttachmentRemoved is set when a human removed the attachment after the backlog.
@@ -707,6 +719,9 @@ type Report struct {
 	// CodeAnswer, only in the run that answers a question about the code the model of the coordinator
 	// asked (coordination.go, CodeAnalysis), is its answer; null elsewhere.
 	CodeAnswer *CodeAnswer `json:"code_answer,omitempty"`
+	// Arbitration, only in the run of the arbiter of a finding (decision 98; arbitration.go), is its
+	// answer; null elsewhere.
+	Arbitration *ArbitrationAnswer `json:"arbitration,omitempty"`
 	// Chat, only in the run of a turn of the chat (chat.go), is its answer; null elsewhere.
 	Chat *ChatAnswer `json:"chat,omitempty"`
 }
@@ -937,6 +952,9 @@ func ValidateProduct(p *Product) error {
 	}
 	if p.MaxIterations < 1 || p.MaxIterations > 10 {
 		return errors.New("limite de ciclos deve estar entre 1 e 10")
+	}
+	if err := p.validCost(); err != nil {
+		return err
 	}
 	if p.StageTimeoutMinutes == 0 {
 		p.StageTimeoutMinutes = 45

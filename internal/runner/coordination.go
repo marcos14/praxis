@@ -164,7 +164,7 @@ func CoordinationSituation(sit core.Situation, actions []string) string {
 // the reason of the stop and the request, cut at promptDemandText.
 func CoordinationDemand(d core.Demand) string {
 	return fmt.Sprintf("\nDEMANDA %s\nTítulo: %s\nProduto: %s\nStatus: %s · etapa %s · ciclo %d de %d\nMotivo da parada:\n%s\n\nPedido:\n%s\n",
-		d.ID, d.Title, d.Product.Name, d.Status, d.Stage, d.Iteration, d.Product.MaxIterations, orNone(d.Error), cut(orNone(d.Description), promptDemandText))
+		d.ID, d.Title, d.Product.Name, d.Status, d.Stage, d.Iteration, core.CycleCeiling(d), orNone(d.Error), cut(orNone(d.Description), promptDemandText))
 }
 
 // CoordinationUnverifiable is the list of the criteria a stage declared it cannot verify here, for

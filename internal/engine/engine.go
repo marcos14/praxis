@@ -44,6 +44,9 @@ type active struct {
 	// quota: the work is the check of the franchise of an account a person asked (quota.go), keyed by
 	// quotaKey of the account; no demand.
 	quota bool
+	// arbitration: the work is the arbiter of a finding of the demand of its product (arbitration.go),
+	// keyed by arbKey of the demand, inside the step of the stage that returned it.
+	arbitration bool
 	// resources are the shared resources the stage holds while it runs (core.ResourceKey).
 	resources      []string
 	resourceLimits []core.SharedResource
@@ -260,7 +263,7 @@ func (e *Engine) Live() (map[string]string, []LiveGate) {
 	defer e.mu.Unlock()
 	demands := map[string]string{}
 	for id, a := range e.active {
-		if !a.triage && !a.coordination && !a.chat && !a.proof && !a.health && !a.quota {
+		if !a.triage && !a.coordination && !a.chat && !a.proof && !a.health && !a.quota && !a.arbitration {
 			demands[id] = a.agent
 		}
 	}
@@ -746,7 +749,7 @@ func (e *Engine) Tick(ctx context.Context) {
 		count, vms := 0, 0
 		for _, a := range e.active {
 			busy[a.agent] = true
-			if a.product == d.ProductID {
+			if a.product == d.ProductID && !a.arbitration {
 				count++
 			}
 			if a.windows {
@@ -1228,12 +1231,17 @@ func (e *Engine) RemoveAttachment(id, by string) (old, d core.Demand, err error)
 // MoreCycles lets a demand stopped by the cycle limit rework its pending findings
 // for n more cycles. Only this demand's snapshot of the product changes.
 func (e *Engine) MoreCycles(id string, n int, text, by string) (core.Demand, error) {
-	return e.moreCycles(id, n, text, "", by)
+	return e.moreCycles(id, n, 0, text, "", by)
+}
+
+// ExtendCost is MoreCycles at the cost ceiling (decision 97): cycles and hours of execution more.
+func (e *Engine) ExtendCost(id string, cycles, hours int, text, by string) (core.Demand, error) {
+	return e.moreCycles(id, cycles, hours, text, "", by)
 }
 
 // moreCycles is MoreCycles with the strategy of the guidance (core.Strategies; empty: none), named in
 // the event.
-func (e *Engine) moreCycles(id string, n int, text, strategy, by string) (core.Demand, error) {
+func (e *Engine) moreCycles(id string, n, hours int, text, strategy, by string) (core.Demand, error) {
 	text, err := core.CleanDecisionText(text, false)
 	if err != nil {
 		return core.Demand{}, err
@@ -1243,6 +1251,20 @@ func (e *Engine) moreCycles(id string, n int, text, strategy, by string) (core.D
 	var d core.Demand
 	if err := e.Store.Get("demand", id, &d); err != nil {
 		return d, err
+	}
+	if core.CostStopped(d) {
+		// The cost ceiling (decision 97): cycles, hours or both.
+		if _, ok := e.active[id]; ok {
+			return d, errors.New("aguarde o encerramento da execução atual")
+		}
+		if err := e.extendCost(&d, n, hours, text, strategy, by); err != nil {
+			return d, err
+		}
+		d.UpdatedAt = core.Now()
+		return d, e.Store.Put("demand", id, d)
+	}
+	if hours != 0 {
+		return d, errors.New("horas de execução só se ampliam numa demanda parada no teto de custo")
 	}
 	if n < 1 || n > 10 {
 		return d, errors.New("informe de 1 a 10 ciclos adicionais")
@@ -1682,6 +1704,11 @@ func (e *Engine) rework(d *core.Demand, feedback []string) {
 		e.waitHuman(*d, "error", d.Error)
 		return
 	}
+	if costOn(*d) {
+		// The cost ceiling (decision 97, cost.go) in place of the limit of cycles of the product.
+		e.costRework(d, feedback)
+		return
+	}
 	if d.Iteration >= d.Product.MaxIterations {
 		d.Status = "failed"
 		d.CycleLimit = true
@@ -1750,6 +1777,14 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// separate.go), as the settings say at this step.
 	d.Separate = e.settings().SeparateOn() && core.SeparateApplies(*d)
 	d.BaseCompare = d.Separate && core.BaselineRoundCapability(d.Product) == ""
+	// The cost ceiling (decision 97, cost.go) and the arbitration of a finding (decision 98,
+	// arbitration.go), as the settings say at this step.
+	d.CostCeiling = e.settings().CostCeilingOn() && core.CostApplies(*d)
+	d.Arbitrate = e.settings().ArbitrationOn() && d.Convergence && core.CostApplies(*d)
+	if e.costBeforeStage(d) {
+		// Its hours reached the ceiling: a person extends it or ends the demand.
+		return nil
+	}
 	// Only the typed human reconference can reopen an unmet prerequisite.
 	if core.PrerequisitesOpen(*d) && d.Prerequisites.State != "checking" && !(core.Manual(*d) && d.Stage == core.Publish) {
 		d.Status = core.PrerequisitesPending
@@ -1797,11 +1832,14 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	ctx, closeRecovery := runner.WithRecoveryWindow(ctx)
 	defer closeRecovery()
 	recovering := false
+	// arbitrating: the stage returned the demand and its finding went to the arbiter (decision 98),
+	// whose time is its own: the time limit of the stage that ends meanwhile is not the stage's.
+	arbitrating := false
 	var beforeRecovery core.PhaseTimes
 	// A stage that outlived its limit says so, whatever was running when the time ended
 	// (a gate, a copy, a git command). A cancelled or paused run is not a time limit.
 	timedOut := func(err error) error {
-		if recovering {
+		if recovering || arbitrating {
 			return err
 		}
 		if parent.Err() != nil {
@@ -2648,7 +2686,37 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			// observations reach it apart, as out of the scope of the demand (runner/convergence.go).
 			findings = core.BlockingFeedback(*d, res.Report.Summary, res.Report.FindingDetails)
 		}
-		if conflict := strings.TrimSpace(res.Report.Impasse); conflict != "" && (d.Stage == core.Testing || d.Stage == core.Review) && !core.Manual(*d) && !core.TestOnly(*d) {
+		// The return is on record before the demand goes back: the stop at the cost ceiling lists it
+		// with the cycles before (cost.go). The run is saved again when it closes.
+		e.Store.Put("run", r.ID, r)
+		conflict := strings.TrimSpace(res.Report.Impasse)
+		impasse := conflict != "" && (d.Stage == core.Testing || d.Stage == core.Review) && !core.Manual(*d) && !core.TestOnly(*d)
+		if d.Arbitrate && (d.Stage == core.Testing || d.Stage == core.Review) {
+			// The arbitration of a finding (decision 98, arbitration.go): out of the time of the stage.
+			runner.SetPhase(ctx, "collection")
+			arbitrating = true
+			if !impasse {
+				conflict = ""
+			}
+			ar := e.arbitrate(parent, d, &r, a, &res.Report, conflict)
+			if ar.rerun {
+				d.TestedSHA, d.ReviewedSHA = "", ""
+				d.Status, d.Error = "queued", ""
+				e.Store.Event(d.ID, "arbitration", fmt.Sprintf("Depois da arbitragem, nenhum achado devolve a demanda: a etapa de %s entra de novo, sem gastar ciclo, com a leitura do critério decidida.", stageLabels[d.Stage]))
+				return nil
+			}
+			if ar.ran {
+				findings = append(core.BlockingFeedback(*d, res.Report.Summary, res.Report.FindingDetails), ar.extra...)
+			}
+			if impasse {
+				// An impasse no longer waits for a person: it was arbitrated, or there was no arbitration
+				// to make, and the demand goes back to development spending a cycle.
+				e.Store.Event(d.ID, "arbitration", fmt.Sprintf("A etapa de %s declarou impasse (%s); com a arbitragem ligada, a demanda volta ao desenvolvimento, contando ciclo, sem esperar uma pessoa.", stageLabels[d.Stage], clip(conflict, 300)))
+			}
+			e.rework(d, findings)
+			return nil
+		}
+		if impasse {
 			e.impasse(d, conflict, findings)
 			return nil
 		}

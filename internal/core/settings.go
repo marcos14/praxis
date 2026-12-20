@@ -108,6 +108,12 @@ type Settings struct {
 	// after the analysis (decision 95; autonomy.go). Empty, as in the settings saved before it existed:
 	// on. "off" brings back the stop for a person of decision 35.
 	PreexistingSeparate string `json:"preexisting_separate,omitempty"`
+	// CostCeiling is the cost ceiling of a demand (decision 97; cost.go). Empty, as in the settings
+	// saved before it existed: on. "off" brings back the limit of cycles of the product.
+	CostCeiling string `json:"cost_ceiling,omitempty"`
+	// Arbitration is the arbitration of a finding that keeps returning a demand (decision 98;
+	// arbitration.go). Empty: on. "off": no arbitration, and an impasse stops for a person.
+	Arbitration string `json:"arbitration,omitempty"`
 }
 
 // ChatBy is who answers the chat when a model is configured: AnswerByModel when not set.
@@ -198,6 +204,12 @@ func (s Settings) Validate() error {
 	}
 	if s.PreexistingSeparate != "" && s.PreexistingSeparate != "on" && s.PreexistingSeparate != "off" {
 		return errors.New("problema anterior tratado separadamente: use on ou off")
+	}
+	if s.CostCeiling != "" && s.CostCeiling != "on" && s.CostCeiling != "off" {
+		return errors.New("teto de custo por demanda: use on ou off")
+	}
+	if s.Arbitration != "" && s.Arbitration != "on" && s.Arbitration != "off" {
+		return errors.New("arbitragem de achado: use on ou off")
 	}
 	return s.validCoordinator()
 }

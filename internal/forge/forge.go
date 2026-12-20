@@ -169,6 +169,10 @@ func body(d core.Demand, runs []core.Run, max int) string {
 		}
 		b += security.Redact(s) + "\n"
 	}
+	// The arbitrations of the findings (decision 98), with what each one decided.
+	if s := core.ArbitrationSection(d); s != "" {
+		b += security.Redact(s) + "\n"
+	}
 	b += decisionApplicationsSection(d, runs)
 	b += d.Description + "\n\nCritérios de aceite:\n" + d.Acceptance + "\n\nValidação independente\n\nCommit validado: " + d.CandidateSHA + "\nDestino verificado: " + d.TargetSHA + "\nDemanda: " + d.ID + "\n"
 	b += "\nProveniência e escopo da entrega\n\n" + core.ScopeSummary(d)

@@ -152,6 +152,8 @@ func TestBaselineCoveredCaseGoesOnWithoutCycle(t *testing.T) {
 	if kinds := eventKinds(t, e, d.ID); !strings.Contains(kinds, "baseline") || strings.Contains(kinds, core.PreexistingPending) {
 		t.Fatal(kinds)
 	}
+	// The round says what happened, never "passaram" (part 4b).
+	assertCommitEvent(t, e, d.ID, "(fim do desenvolvimento): não devolveram a demanda: unit falhou só em casos que também falham sem a demanda, no commit de destino; o resultado vale")
 	in, _ := ReadFlow(e.Store)
 	in.From, in.To = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
 	m := Flow(in).Autonomy.Baseline
@@ -279,6 +281,23 @@ func TestBaselineWholeCheckGoesOnAsHumanCheck(t *testing.T) {
 	}
 	if cards := followUps(t, e); len(cards) != 1 || cards[0].FollowUp.Gates[0] != core.GateKey("unit", "", "") {
 		t.Fatalf("%+v", cards)
+	}
+	assertCommitEvent(t, e, d.ID, "(fim do desenvolvimento): não devolveram a demanda: unit falhou inteira com e sem a demanda; o resultado vale")
+}
+
+// assertCommitEvent: some commit_checks event of id has want, and none says the checks passed while a
+// check failed.
+func assertCommitEvent(t *testing.T, e *Engine, id, want string) {
+	t.Helper()
+	found := false
+	for _, ev := range eventsOf(t, e, id, "commit_checks") {
+		found = found || strings.Contains(ev.Message, want)
+		if strings.Contains(ev.Message, ": passaram") {
+			t.Fatalf("a round with a failed check said it passed: %s", ev.Message)
+		}
+	}
+	if !found {
+		t.Fatalf("no event with %q: %+v", want, eventsOf(t, e, id, "commit_checks"))
 	}
 }
 
@@ -503,6 +522,9 @@ func TestBaselineWholeCheckComparedByTheStages(t *testing.T) {
 // of testing compares again and returns it, and the limit of cycles stops it as before.
 func TestBaselineWholeCheckComparisonKeepsTheCycleLimit(t *testing.T) {
 	e, d, a, g, pub := baselineFixture(t)
+	// The limit of cycles of the product, as before the cost ceiling (decision 97), which replaces it
+	// when on (cost_test.go).
+	withSettings(t, e, func(s *core.Settings) { s.CostCeiling = "off" })
 	g.whole = func(bool, string) bool { return true }
 	g.output = func(base bool) string {
 		if base {

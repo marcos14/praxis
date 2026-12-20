@@ -78,7 +78,7 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 		base += "\nACHADOS CONHECIDOS (preserve o identificador e o critério de cada um; omitir não resolve)\n" + core.JSON(known)
 	}
 	if rule && stage != core.Analysis {
-		base += observationsSection(d, stage)
+		base += observationsSection(d, stage) + arbitrationReading(d, stage)
 	}
 	if stage == core.Testing || stage == core.Review || stage == core.Development {
 		base += findingDetailsNote + officialChecksNote

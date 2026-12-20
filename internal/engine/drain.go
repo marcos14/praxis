@@ -103,7 +103,7 @@ func (e *Engine) drainStatus() DrainStatus {
 		switch {
 		case a.triage:
 			s.Triages++
-		case a.coordination:
+		case a.coordination, a.arbitration:
 			s.Coordinations++
 		case a.proof:
 			s.Proofs++

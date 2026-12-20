@@ -176,7 +176,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		list := byDemand[d.ID]
 		sort.SliceStable(list, func(i, j int) bool { return list[i].StartedAt < list[j].StartedAt })
 		agentID, active := live[d.ID]
-		c := boardCard{ID: d.ID, Title: d.Title, Kind: d.Kind, ProductID: d.ProductID, Product: d.Product.Name, Ref: d.Ref, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: d.Product.MaxIterations, Priority: d.Priority, Score: d.Score, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
+		c := boardCard{ID: d.ID, Title: d.Title, Kind: d.Kind, ProductID: d.ProductID, Product: d.Product.Name, Ref: d.Ref, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: core.CycleCeiling(d), Priority: d.Priority, Score: d.Score, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
 		if _, ok := deadlines[d.ID]; ok {
 			if w, ok := s.Engine.WaitDeadlineOf(d); ok {
 				c.Deadline, c.DeadlineAt = core.DeadlineText(w, now), w.DueAt

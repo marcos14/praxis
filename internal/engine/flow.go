@@ -76,6 +76,8 @@ type FlowReport struct {
 	// Autonomy measures the decisions taken without a person and the stops after the analysis by cause
 	// (decision 95).
 	Autonomy FlowAutonomy `json:"autonomy"`
+	// Cost measures the stops at the cost ceiling and the arbitrations of findings (decisions 97, 98).
+	Cost FlowCost `json:"cost"`
 }
 
 // FlowSessions are the stage runs finished in the period by how they used the session of their
@@ -421,6 +423,7 @@ func Flow(in FlowInput) FlowReport {
 			}
 		}
 	}
+	out.Cost = flowCost(demands, eventsOf, within)
 	out.Sessions = flowSessions(runsOf, prAt, within)
 	out.Convergence = flowConvergence(runsOf, within)
 	out.CommitChecks = flowCommitChecks(runsOf, within)

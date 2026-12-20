@@ -42,13 +42,15 @@ func digest(s string) string {
 // What a stage receives when the base compared by case, or did not compare, is what it received
 // before the adjustment: the same bytes.
 func TestCommitChecksWithoutAWholeCheckKeepTheirBytes(t *testing.T) {
-	// Digests taken on the tree before the adjustment (b8e3672).
+	// Digests taken on the tree before the adjustment (b8e3672). The sections of testing and review
+	// with a check covered by cases changed once, on purpose, in the part 4b: their heading says the
+	// checks "não devolveram a demanda" instead of "passaram" (only that phrase changed).
 	want := map[string]string{
 		"covered/development/sem92/secao": "3319d91abb45", "covered/development/com92/secao": "3319d91abb45",
 		"covered/development/sem92/arquivo": "e3b0c44298fc", "covered/development/com92/arquivo": "e3b0c44298fc",
-		"covered/testing/sem92/secao": "ea7462bd1548", "covered/testing/com92/secao": "ea7462bd1548",
+		"covered/testing/sem92/secao": "71cbd99434aa", "covered/testing/com92/secao": "71cbd99434aa",
 		"covered/testing/sem92/arquivo": "f41f339d9c9b", "covered/testing/com92/arquivo": "f41f339d9c9b",
-		"covered/review/sem92/secao": "6ee8565e37a2", "covered/review/com92/secao": "6ee8565e37a2",
+		"covered/review/sem92/secao": "a981181d6105", "covered/review/com92/secao": "a981181d6105",
 		"covered/review/sem92/arquivo": "f41f339d9c9b", "covered/review/com92/arquivo": "f41f339d9c9b",
 		"covered/historico":        "dd0841997531",
 		"/development/sem92/secao": "3319d91abb45", "/development/com92/secao": "3319d91abb45",

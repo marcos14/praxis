@@ -22,6 +22,9 @@ const CodeAnswerSchema = `{"type":"object","additionalProperties":false,"require
 
 // schema is the schema of the report of the run of r.
 func (r Request) schema() string {
+	if r.Arbitration != "" {
+		return ArbitrationSchema
+	}
 	if r.CodeQuestion {
 		return CodeAnswerSchema
 	}

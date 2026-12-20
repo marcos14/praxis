@@ -245,6 +245,11 @@ func JudgeFindings(d Demand, r Report, facts ConvergenceFacts) (Report, *RunConv
 		if f.Kind != "defect" || f.State != "open" {
 			continue
 		}
+		if a := arbitrated(d, *f); a != nil {
+			// The arbiter decided it does not hold (decision 98): not raised again on the same ground.
+			misses = append(misses, miss{i, DemotedArbitrated, fmt.Sprintf("a arbitragem %s decidiu que este achado não vale pelo critério %s (%s); não o levante de novo", a.ID, a.CriterionID, clipLine(a.Reason, 300))})
+			continue
+		}
 		if isKnown && old.Basis != "" && old.Demoted == "" {
 			f.Basis, f.CriterionID, f.BaseEvidence, f.Usage, f.Location = old.Basis, old.CriterionID, old.BaseEvidence, old.Usage, old.Location
 		}

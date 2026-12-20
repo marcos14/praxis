@@ -1113,6 +1113,8 @@ func (s *Server) editDemand(w http.ResponseWriter, r *http.Request) {
 func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Additional int `json:"additional"`
+		// Hours are the hours of execution more, only at the cost ceiling (decision 97).
+		Hours int `json:"hours"`
 		// Text, optional, guides the stages from now on; required to settle an impasse.
 		Text string `json:"text"`
 		// Strategy, optional, is the strategy of the guidance (core.Strategies).
@@ -1130,7 +1132,7 @@ func (s *Server) moreCycles(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	act := engine.Action{Kind: core.ActMoreCycles, Demand: r.PathValue("id"), N: in.Additional, Text: in.Text, Strategy: in.Strategy}
+	act := engine.Action{Kind: core.ActMoreCycles, Demand: r.PathValue("id"), N: in.Additional, Hours: in.Hours, Text: in.Text, Strategy: in.Strategy}
 	d, err := s.Engine.Execute(r.Context(), act, a)
 	if err == nil {
 		decision := core.Decision(act.Kind, act.Demand, act.N, act.Text, nil)

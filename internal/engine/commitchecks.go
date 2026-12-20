@@ -148,27 +148,37 @@ func (e *Engine) commitRound(ctx context.Context, d *core.Demand, r *core.Run, e
 	}
 	r.CommitChecks.Rounds = append(r.CommitChecks.Rounds, round)
 	r.CommitChecks.Key = key
-	failed := []string{}
+	failed, covered, whole := []string{}, []string{}, []string{}
 	for _, c := range r.Checks {
-		if !c.Passed && !c.Waived && (c.EffectivePassed == nil || !*c.EffectivePassed) && !c.BaseCovered() {
+		switch {
+		case c.Passed:
+		case c.Baseline != nil && c.Baseline.Result == core.BaseWhole:
+			whole = append(whole, c.Name)
+		case c.BaseCovered():
+			covered = append(covered, c.Name)
+		case !c.Waived && (c.EffectivePassed == nil || !*c.EffectivePassed):
 			failed = append(failed, c.Name)
 		}
 	}
 	if outcome == core.RoundPassed || outcome == core.RoundFunctional {
-		core.RecordResult(d, core.CommitResult{Key: key, SHA: d.CandidateSHA, Tree: tree, RunID: r.ID, Trigger: trigger, Passed: outcome == core.RoundPassed, Failed: failed, DurationMS: rr.durationMS, At: round.At})
+		core.RecordResult(d, core.CommitResult{Key: key, SHA: d.CandidateSHA, Tree: tree, RunID: r.ID, Trigger: trigger, Passed: outcome == core.RoundPassed, Failed: failed, Covered: covered, Whole: whole, DurationMS: rr.durationMS, At: round.At})
 	}
-	e.Store.Event(d.ID, "commit_checks", roundText(round, failed))
+	e.Store.Event(d.ID, "commit_checks", roundText(round, failed, covered, whole))
 	if r.Baseline != nil && len(r.Baseline.Rounds) > 0 && r.Baseline.Rounds[len(r.Baseline.Rounds)-1].Trigger == "" {
 		r.Baseline.Rounds[len(r.Baseline.Rounds)-1].Trigger = trigger
 	}
 	return rr, outcome, down, nil
 }
 
-// roundText is the event of a round.
-func roundText(round core.CommitRound, failed []string) string {
+// roundText is the event of a round: a round that passed with checks that failed and did not return the
+// demand, covered by the base (decision 96), says so instead of "passaram".
+func roundText(round core.CommitRound, failed, covered, whole []string) string {
 	head := fmt.Sprintf("Verificações oficiais do commit %.12s (%s)", round.SHA, core.TriggerNames[round.Trigger])
 	switch round.Outcome {
 	case core.RoundPassed:
+		if notReturned := core.NotReturnedText(covered, whole); notReturned != "" {
+			return head + ": não devolveram a demanda: " + notReturned + "; o resultado vale para as próximas etapas deste commit."
+		}
 		return head + ": passaram; o resultado vale para as próximas etapas deste commit."
 	case core.RoundFunctional:
 		return head + ": reprovaram (" + strings.Join(failed, ", ") + "); a reprovação é o resultado do commit."

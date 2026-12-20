@@ -52,6 +52,10 @@ type Request struct {
 	// of the coordinator asked (CodeQuestionPrompt), in the schema CodeAnswerSchema, instead of
 	// analysing the stop.
 	CodeQuestion bool
+	// Arbitration, not empty, is the criterion the run of the stage coordination arbitrates a finding by
+	// (ArbitrationPrompt, decision 98), in the schema ArbitrationSchema; it is a question about the
+	// code too (CodeQuestion).
+	Arbitration string
 	// Probe: the run only checks that the provider accepts the account (probe.go): ProbePrompt in the
 	// schema ProbeSchema, and a report nobody validates.
 	Probe bool

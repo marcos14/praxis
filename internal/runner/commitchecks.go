@@ -38,7 +38,14 @@ func CommitChecksSection(d core.Demand, stage core.Stage, in *CommitChecksInput)
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n\nVERIFICAÇÕES OFICIAIS DO COMMIT\nAs verificações oficiais do produto já rodaram sobre o commit %s e passaram (rodada %s, %s):\n", short(in.SHA), in.RunID, core.TriggerNames[in.Trigger])
+	outcome := "passaram"
+	for _, c := range in.Checks {
+		if !c.Passed && c.BaseCovered() {
+			// A check covered by the base (decision 96) failed: they did not return the demand.
+			outcome = "não devolveram a demanda"
+		}
+	}
+	fmt.Fprintf(&b, "\n\nVERIFICAÇÕES OFICIAIS DO COMMIT\nAs verificações oficiais do produto já rodaram sobre o commit %s e %s (rodada %s, %s):\n", short(in.SHA), outcome, in.RunID, core.TriggerNames[in.Trigger])
 	for _, c := range in.Checks {
 		fmt.Fprintf(&b, "- %s: %s\n", c.Name, checkLine(c))
 	}

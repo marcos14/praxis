@@ -356,7 +356,7 @@ func harnessName(h string) string {
 // core.NotInformed).
 func (e *Engine) templateValues(c core.CoordinationDoc, d core.Demand) map[string]string {
 	v := map[string]string{
-		core.FieldCycle: fmt.Sprintf("%d de %d", d.Iteration, d.Product.MaxIterations),
+		core.FieldCycle: fmt.Sprintf("%d de %d", d.Iteration, core.CycleCeiling(d)),
 		core.FieldStage: stageName(d.Stage),
 	}
 	runs, _ := e.Store.Runs(d.ID)

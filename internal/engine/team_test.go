@@ -77,6 +77,9 @@ func TestLaterStagesReceiveTheHistoryOfTheDemand(t *testing.T) {
 // every later stage receives.
 func TestImpasseWaitsForAHumanWithoutSpendingACycle(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// The impasse waits for a person with the arbitration (decision 98) off; with it on, the arbiter
+	// decides it (TestArbitrationDecidesTheImpasseAndOffKeepsTheStop).
+	withSettings(t, e, func(s *core.Settings) { s.Arbitration = "off" })
 	stuck := true
 	r := &teamRunner{fakeRunner: f, report: func(s core.Stage, rep *core.Report) {
 		if s == core.Review && stuck {

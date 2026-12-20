@@ -46,15 +46,32 @@ const MaxCommitResults = 20
 // on failures: engine/commitchecks.go); RunID is the run whose Checks hold it. Only a passed result
 // is ever reused.
 type CommitResult struct {
-	Key        string   `json:"key"`
-	SHA        string   `json:"sha"`
-	Tree       string   `json:"tree"`
-	RunID      string   `json:"run_id"`
-	Trigger    string   `json:"trigger"`
-	Passed     bool     `json:"passed"`
-	Failed     []string `json:"failed,omitempty"`
+	Key     string   `json:"key"`
+	SHA     string   `json:"sha"`
+	Tree    string   `json:"tree"`
+	RunID   string   `json:"run_id"`
+	Trigger string   `json:"trigger"`
+	Passed  bool     `json:"passed"`
+	Failed  []string `json:"failed,omitempty"`
+	// Covered and Whole are the checks that failed and did not return the demand, covered by the base
+	// by cases or failed whole with and without it (decision 96; 20/12/2026); empty before it.
+	Covered    []string `json:"covered,omitempty"`
+	Whole      []string `json:"whole,omitempty"`
 	DurationMS int64    `json:"duration_ms"`
 	At         string   `json:"at"`
+}
+
+// NotReturnedText says which checks failed and did not return the demand, covered by the base: empty
+// when none.
+func NotReturnedText(covered, whole []string) string {
+	parts := []string{}
+	for _, n := range whole {
+		parts = append(parts, n+" falhou inteira com e sem a demanda")
+	}
+	for _, n := range covered {
+		parts = append(parts, n+" falhou só em casos que também falham sem a demanda, no commit de destino")
+	}
+	return strings.Join(parts, "; ")
 }
 
 // RunCommitChecks are the rounds of the official checks of one run under decision 93, in order.

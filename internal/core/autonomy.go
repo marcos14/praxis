@@ -55,10 +55,11 @@ const (
 	AutoFindingSeparate = "finding_separate"   // a finding of a problem older than the demand: no decision of a person holds it
 	AutoConfirm         = "separate_confirmed" // a later entry declared again a problem the demand had already separated
 	AutoWhole           = "whole_check"        // a check without cases that failed whole on the base too: a person checks it (decision 96)
+	AutoArbitrated      = "finding_arbitrated" // the arbiter decided a finding does not hold: an observation (decision 98)
 )
 
 // AutonomyKinds are the kinds in the order the panel and the measure show them, with their names.
-var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoConfirm, AutoWhole, AutoNotStopped, AutoFindingSeparate}
+var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoConfirm, AutoWhole, AutoNotStopped, AutoFindingSeparate, AutoArbitrated}
 
 var AutonomyNames = map[string]string{
 	AutoSeparate:        "problema anterior tratado separadamente, com card de acompanhamento aberto",
@@ -72,6 +73,7 @@ var AutonomyNames = map[string]string{
 	AutoFindingSeparate: "achado de problema anterior registrado como separado, sem decisão de uma pessoa",
 	AutoWhole:           "verificação sem casos que falha inteira também na base: segue com ressalva",
 	AutoConfirm:         "problema anterior já separado, confirmado por outra entrada",
+	AutoArbitrated:      "achado derrubado por arbitragem: registrado como observação",
 }
 
 // States of a reservation of a criterion.

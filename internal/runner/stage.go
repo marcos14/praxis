@@ -232,6 +232,12 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if r.Run.Stage != core.Coordination || r.CodeQuestion {
 		result.Report.Coordination = nil
 	}
+	if r.Arbitration == "" {
+		result.Report.Arbitration = nil
+	} else {
+		result.Report.CodeAnswer, result.Report.Chat, result.Report.Triage = nil, nil, nil
+		return result, Refused(ValidateArbitrationReport(result.Report, r.Arbitration))
+	}
 	if !r.CodeQuestion {
 		result.Report.CodeAnswer = nil
 	} else {
