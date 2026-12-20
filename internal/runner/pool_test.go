@@ -547,3 +547,69 @@ func TestKeptStagePreparationRetryDoesNotStartRecoveryWindow(t *testing.T) {
 		t.Fatal("normal successful collection consumed recovery window")
 	}
 }
+
+// The reopening of a session (repair.go) is a job of the VM that ran the stage: the same VM,
+// the script that keeps the output the report cites, and the request that tells the adapter to
+// continue the conversation. No other VM is taken for it, and a reopening that fails leaves
+// the run as it was.
+func TestKeptVMReopensTheSessionOfItsStage(t *testing.T) {
+	k := keptVM(t)
+	d := keptDemand(t)
+	var scripts, requests, prompts []string
+	exit := 0
+	k.act = func(_, job, _ string) int {
+		for name, list := range map[string]*[]string{"run.cmd": &scripts, "input/request.json": &requests, "input/prompt.txt": &prompts} {
+			b, _ := os.ReadFile(filepath.Join(job, filepath.FromSlash(name)))
+			*list = append(*list, string(b))
+		}
+		if exit != 0 {
+			return exit
+		}
+		if err := os.WriteFile(filepath.Join(job, "output", "report.json"), []byte(fmt.Sprintf(`{"verdict":"passed","summary":"entrega %d"}`, len(scripts))), 0600); err != nil {
+			t.Error(err)
+		}
+		return 0
+	}
+	ctx, _, stop := WithPhaseBudget(context.Background(), d.Product, time.Minute)
+	defer stop()
+	r := Request{Demand: d, Run: core.Run{ID: "etapa-1", Stage: core.Development}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "fixture-credential", Workspace: k.snapshot(d)}
+	if res, err := k.Execute(ctx, r); err != nil || res.Report.Summary != "entrega 1" {
+		t.Fatal(res.Report, err)
+	}
+	// Only the run whose stage ran last has its session there.
+	other := r
+	other.Run.ID = "etapa-0"
+	if _, err := k.Repair(ctx, other, "x"); !errors.Is(err, ErrNoSession) || len(scripts) != 1 {
+		t.Fatal(err, len(scripts))
+	}
+	res, err := k.Repair(ctx, r, "CORREÇÃO DO PARECER: o motivo.")
+	if err != nil || res.Report.Summary != "entrega 2" || len(k.boots) != 1 {
+		t.Fatal(res.Report, err, k.boots)
+	}
+	if !strings.Contains(scripts[0], "for %%D in (input auth out) do") || !strings.Contains(scripts[1], "for %%D in (input auth) do") {
+		t.Fatal("the reopening must keep the output of the stage, and a new stage must not")
+	}
+	for i, script := range scripts {
+		if !strings.Contains(script, `set PRAXIS_SESSION=C:\w\session`) || !strings.Contains(script, `if exist C:\w\out\report.json del /q C:\w\out\report.json`) {
+			t.Fatal("job", i, "without the session folder or with the refused report:", script)
+		}
+	}
+	if strings.Contains(requests[0], "resume") || !strings.Contains(requests[1], `"resume":"1"`) || prompts[1] != "CORREÇÃO DO PARECER: o motivo." || prompts[0] != windowsSessionNote(true) || prompts[0] == "" {
+		t.Fatal(requests, prompts[1])
+	}
+	log, _ := os.ReadFile(filepath.Join(k.Root, "runs", "etapa-1", "run.log"))
+	if _, err := os.Stat(filepath.Join(k.Root, "runs", "etapa-1", "auth")); !os.IsNotExist(err) || log == nil {
+		t.Fatal("credential folder survived the reopening:", err)
+	}
+	// A reopening that fails: its error is not a refusal, the budget of the run is not frozen
+	// by it, and the VM, whose job may still be running, is discarded.
+	exit = 1
+	_, err = k.Repair(ctx, r, "de novo")
+	if err == nil || errors.Is(err, ErrNoSession) || errors.As(err, new(*ReportRefusal)) || BudgetError(ctx, nil) != nil || ctx.Err() != nil {
+		t.Fatal(err, BudgetError(ctx, nil), ctx.Err())
+	}
+	waitFor(t, func() bool { k.mu.Lock(); defer k.mu.Unlock(); return k.dropped[k.boots[0]] })
+	if _, err := k.Repair(ctx, r, "x"); !errors.Is(err, ErrNoSession) || len(k.boots) != 1 {
+		t.Fatal("a reopening booted a VM or found a session in none:", err, k.boots)
+	}
+}

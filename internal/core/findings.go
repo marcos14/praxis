@@ -49,7 +49,9 @@ func ValidateFindings(fs []Finding) error {
 }
 
 // ConsolidateFindings refuses silent demotion and preserves findings omitted by a round.
-// It does not interpret prose from older harnesses as a structured decision.
+// It does not interpret prose from older harnesses as a structured decision. The criterion
+// of a known finding is the registered one, whatever the round wrote, and a resolution
+// "confirmed" by a stage that cannot confirm is recorded as corrected.
 func ConsolidateFindings(previous []Finding, r Report, stage Stage) ([]Finding, error) {
 	if err := ValidateFindings(r.FindingDetails); err != nil {
 		return nil, err
@@ -77,7 +79,10 @@ func ConsolidateFindings(previous []Finding, r Report, stage Stage) ([]Finding, 
 			}
 		}
 		if f.State == "confirmed" && stage != Testing && stage != Review {
-			return nil, errors.New("só testes ou homologação confirmam a resolução de um achado")
+			// Only testing and review confirm a resolution. A stage before them that says
+			// "confirmed" means it corrected the finding and saw it work: that is what goes on
+			// record, and whoever tests still has to confirm it (decision 83).
+			f.State = "corrected"
 		}
 		index := -1
 		for i, old := range result {
@@ -86,9 +91,9 @@ func ConsolidateFindings(previous []Finding, r Report, stage Stage) ([]Finding, 
 				if old.Kind == "defect" && f.Kind != "defect" {
 					return nil, fmt.Errorf("achado %s é defeito conhecido: uma justificativa não dispensa sua resolução", f.ID)
 				}
-				if old.Criterion != f.Criterion {
-					return nil, fmt.Errorf("o critério do achado %s não pode ser trocado", f.ID)
-				}
+				// The criterion of a known finding belongs to the ledger: a round that words it
+				// again does not change it and is not refused for it (decision 83).
+				f.Criterion = old.Criterion
 				if (old.Kind != f.Kind || old.Discovery != f.Discovery || (old.State == "confirmed" && f.State != "confirmed")) && strings.TrimSpace(f.Justification) == "" {
 					return nil, fmt.Errorf("reclassificação do achado %s precisa de justificativa", f.ID)
 				}

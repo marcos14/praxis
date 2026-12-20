@@ -2151,6 +2151,42 @@ Decisão 82. O prompt das etapas de desenvolvimento, testes e homologação diz 
 
 Não validado: um agente real seguindo a regra. O validador não mudou.
 
+## Critério guardado e correção do parecer na sessão — 19/12/2026
+
+Decisões 83 e 84, branch `praxis_v3`. Go e Node rodaram dentro da imagem `praxis-runner:local`
+(Go 1.26.11, Node 24) sobre uma cópia dos arquivos da árvore, porque o host não tem Go nem
+Node e a árvore é um worktree.
+
+Decisão 83 (núcleo):
+
+- `TestKnownFindingKeepsTheRegisteredCriterion`: um defeito conhecido repetido com outro
+  critério e outro título entra no registro com o critério registrado e o título novo; um
+  achado novo no mesmo parecer é acrescentado; virar observação continua recusado.
+- `TestDevelopmentConfirmationIsRecordedAsCorrected`: achado `confirmed` no parecer do
+  desenvolvimento entra como `corrected`, o parecer não é alterado, e a aprovação dos testes
+  continua recusada enquanto quem testa não confirmar.
+- `TestFindingPromptSaysTheCriterionOfAKnownFindingIsCopied`: o prompt diz que o controlador
+  guarda o critério registrado.
+
+Decisão 84:
+
+| Verificação | Resultado |
+|---|---|
+| Adaptador com harness falso (`TestAdapterKeepsTheClaudeSessionAndReopensIt`, `TestAdapterKeepsTheCodexSessionAndReopensIt`, `TestAdapterRefusesToReopenAMissingSession`): etapa nova esvazia a pasta e grava o identificador; reabertura passa `--resume` (Claude) ou `exec resume <id> -` com a política como configuração (Codex); a credencial do Codex é vista pelo harness, volta renovada à pasta de autenticação e não fica na sessão; reabrir sem sessão sai com código 3 sem iniciar harness; sem a pasta, as opções de antes | Aprovado |
+| Claude Code real (2.1.353, modelo Haiku) com as opções do adaptador: `-p --json-schema --session-id <uuid>` e depois `-p --json-schema --resume <uuid>` em outro processo | Aprovado: mesma sessão, parecer estruturado nas duas, e a segunda citou o conteúdo do arquivo que a primeira criou |
+| Codex real (0.171.0) sem credencial: `codex exec resume` com as opções do adaptador | Só a leitura dos argumentos: aceitos (parou em diretório não confiável, depois dos argumentos). A retomada em si não foi exercitada |
+| Motor com executor falso (internal/engine/repair_test.go): recusa por evidência de achado corrigida na sessão e etapa aprovada; duas reaberturas ainda recusadas falham a etapa com a última recusa; recusa do executor corrigida; testador desfaz alteração de produção na sessão; reabertura sem sessão mantém a recusa original; falha que não é do parecer não reabre nada | Aprovado (6 testes) |
+| Orçamento (`TestReopeningHasItsOwnTimeInTheBudget`, `TestPhaseBudgetKeepsWholeAgentAndGateLimits`): a reabertura conta em fase própria depois de o tempo do agente acabar e aparece somada ao tempo do agente | Aprovado |
+| VM mantida simulada (`TestKeptVMReopensTheSessionOfItsStage`): mesma VM, roteiro que preserva a saída, `resume` no pedido, mensagem sem a nota do Windows; outra rodada não tem sessão; reabertura que falha não congela o orçamento, descarta a VM e a seguinte não liga VM nova | Aprovado |
+| Containers reais (`PRAXIS_DOCKER_TEST=1`, imagem `praxis-runner:test` refeita com o adaptador da árvore; a anterior ficou como `praxis-runner:test-antes-v3`), `TestDockerReportCorrectedInTheSession` com Claude e com Codex falsos: o segundo container encontra a conversa e a evidência do primeiro, o parecer corrigido é aceito, a etapa de testes roda uma vez, a pasta da sessão e a credencial não sobrevivem à rodada, log e atividade são contínuos | Aprovado nas duas variantes (cerca de 8 s cada) |
+| `TestDockerPipeline` (fluxo completo em containers reais, regressão) | Aprovado |
+| Suíte completa (gofmt, compilação, `go vet` e `go test ./...`) | Rodada sobre a árvore que já contém a decisão 85; o resultado está na seção seguinte |
+
+Não validado: `codex exec resume` com conta real; a reabertura numa VM Windows real (o
+roteiro `repairScript` e a pasta `C:\w\session` só rodaram na VM simulada); um agente real
+corrigindo uma recusa real; o painel num navegador (`node --check web/app.js` passa). A
+instalação de produção não foi tocada: ela segue na `praxis_v2`.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

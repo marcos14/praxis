@@ -50,6 +50,27 @@ async function subagent(title,work){
 }
 let prompt='';
 for await (const chunk of process.stdin) prompt+=chunk;
+// The session of the stage (deploy/adapter.mjs): a real CLI keeps its conversation in its
+// folder; this one keeps there the report it delivered. A reopening (Claude --resume, Codex
+// exec resume) is a second process, in another container: it finds the report only if the
+// folder outlived the first one, corrects what the controller refused, and delivers again
+// without doing the stage.
+const sessionStore=(req.harness==='claude'?process.env.CLAUDE_CONFIG_DIR:process.env.CODEX_HOME)+'/conversa.json';
+const deliver=report=>{
+  if(process.env.PRAXIS_SESSION)fs.writeFileSync(sessionStore,JSON.stringify(report));
+  if(req.harness==='codex'){fs.writeFileSync('/out/report.json',JSON.stringify(report));emit({type:'turn.completed',usage:{input_tokens:0,output_tokens:0}});}
+  else emit({type:'result',subtype:'success',is_error:false,num_turns:step+1,structured_output:report});
+};
+if(req.harness==='claude'?args.includes('--resume'):args[1]==='resume'){
+  if(req.resume!=='1')throw new Error('reopening without the request of the controller');
+  if(!prompt.includes('CORREÇÃO DO PARECER')||!prompt.includes('evidência do achado TST-01'))throw new Error('reopening without the refusal of the controller');
+  if(fs.existsSync('/out/report.json'))throw new Error('refused report still in the output');
+  const report=JSON.parse(fs.readFileSync(sessionStore,'utf8'));
+  action('cat /out/evidencia-da-etapa.txt',fs.readFileSync('/out/evidencia-da-etapa.txt','utf8'));
+  report.finding_details[0].evidence='node --test';
+  deliver(report);
+  process.exit(0);
+}
 const checkpointMode=/\[checkpoint-mode:(blocked|json|restore)\]/.exec(prompt)?.[1];
 if(process.env.PRAXIS_PROGRESS)fs.writeFileSync(process.env.PRAXIS_PROGRESS+'/andamento.md','Fixture executou a etapa '+req.stage+'; registro sem aprovação.\n');
 if(req.stage==='development'&&checkpointMode==='restore'&&fs.readFileSync('/workspace/checkpoint-work.txt','utf8')!=='unfinished fixture work\n')throw new Error('controller did not restore development checkpoint');
@@ -128,6 +149,12 @@ if(req.stage==='testing'){
     report.tests.push({name:'Navegação web',command:'navegar '+cmd.join(' '),status:'passed'});
   }
   report.evidence=[{criterion:'Somar números',action:'node --test: positivos, negativos e zero',result:'Todos os testes passaram',artifact:''}];
+  // [parecer-recusado] in the request: the tester confirms a finding with an evidence that
+  // names no test and no artifact of the report, which the controller refuses.
+  if(prompt.includes('[parecer-recusado]')){
+    fs.writeFileSync('/out/evidencia-da-etapa.txt','evidência escrita pela etapa, antes da recusa\n');
+    report.finding_details=[{id:'TST-01',title:'Soma de negativos',criterion:'A soma aceita negativos.',reproduce:'node --test',kind:'defect',state:'confirmed',discovery:'regression',justification:'',evidence:'saida/que-nao-existe.log'}];
+  }
 }
 if(req.stage==='review'){
   if(prompt.includes('Implementar soma e testar'))throw new Error('Analysis context leaked to reviewer');
@@ -142,6 +169,8 @@ if(req.harness==='codex'){
     fs.writeFileSync(process.env.PRAXIS_PROGRESS+'/parcial.patch',execFileSync('git',['diff','--binary'],{cwd:'/workspace'}));
     if(checkpointMode==='blocked')report.verdict='blocked';
   }
-  fs.writeFileSync('/out/report.json',req.stage==='development'&&checkpointMode==='json'?'{invalid report':JSON.stringify(report));
-  emit({type:'turn.completed',usage:{input_tokens:0,output_tokens:0}});
-}else emit({type:'result',subtype:'success',is_error:false,num_turns:step+1,structured_output:report});
+  if(req.stage==='development'&&checkpointMode==='json'){
+    fs.writeFileSync('/out/report.json','{invalid report');
+    emit({type:'turn.completed',usage:{input_tokens:0,output_tokens:0}});
+  }else deliver(report);
+}else deliver(report);

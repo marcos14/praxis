@@ -26,11 +26,17 @@ const fixtureReport = `{"verdict":"passed","summary":"Compilou e os testes passa
 
 func runAdapter(t *testing.T, harness, fixture string, extra ...string) adapterRun {
 	t.Helper()
+	return runAdapterIn(t, t.TempDir(), false, harness, fixture, extra...)
+}
+
+// runAdapterIn runs the adapter in root, which a second run of the same stage shares with the
+// first; resume asks it to reopen the session the first one kept.
+func runAdapterIn(t *testing.T, root string, resume bool, harness, fixture string, extra ...string) adapterRun {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	root := t.TempDir()
 	dirs := map[string]string{}
 	for _, d := range []string{"input", "out", "auth", "work", "bin"} {
 		dirs[d] = filepath.Join(root, d)
@@ -38,7 +44,7 @@ func runAdapter(t *testing.T, harness, fixture string, extra ...string) adapterR
 	}
 	mode := map[string]string{"claude": "claude_oauth", "codex": "codex_auth_json"}[harness]
 	files := map[string]string{
-		filepath.Join(dirs["input"], "request.json"):   fmt.Sprintf(`{"harness":%q,"model":"modelo-x","effort":"high","auth_mode":%q,"stage":"testing"}`, harness, mode),
+		filepath.Join(dirs["input"], "request.json"):   fmt.Sprintf(`{"harness":%q,"model":"modelo-x","effort":"high","auth_mode":%q,"stage":"testing","resume":%q}`, harness, mode, map[bool]string{true: "1"}[resume]),
 		filepath.Join(dirs["input"], "schema.json"):    ReportSchema,
 		filepath.Join(dirs["input"], "prompt.txt"):     "Teste o pedido.",
 		filepath.Join(dirs["input"], "mcp.json"):       `{"mcpServers":{}}`,
@@ -280,5 +286,98 @@ func TestAdapterReportsHarnessFailures(t *testing.T) {
 	last := list[len(list)-1]
 	if last != "error/// codex terminou com código 3" {
 		t.Fatal(list)
+	}
+}
+
+// With a session folder the harness keeps its conversation, and a second run of the adapter
+// reopens it by the id the first one recorded. A new stage empties the folder first: the
+// conversation of another run is never there.
+func TestAdapterKeepsTheClaudeSessionAndReopensIt(t *testing.T) {
+	root := t.TempDir()
+	session := filepath.Join(root, "session")
+	os.MkdirAll(filepath.Join(session, "claude", "projects"), 0700)
+	os.WriteFile(filepath.Join(session, "claude", "projects", "outra-rodada.jsonl"), []byte("conversa de outra rodada"), 0600)
+	run := runAdapterIn(t, root, false, "claude", "claude-stream.jsonl", "PRAXIS_SESSION="+session)
+	if run.code != 0 {
+		t.Fatalf("exit %d\n%s\n%s", run.code, run.stdout, run.stderr)
+	}
+	id := strings.TrimSpace(mustRead(t, filepath.Join(session, "session-id")))
+	args := strings.Join(run.args, " ")
+	if len(id) != 36 || !strings.Contains(args, "--session-id "+id) || strings.Contains(args, "--no-session-persistence") || strings.Contains(args, "--resume") {
+		t.Fatal(id, args)
+	}
+	if _, err := os.Stat(filepath.Join(session, "claude", "projects", "outra-rodada.jsonl")); !os.IsNotExist(err) {
+		t.Fatal("a new stage kept the conversation of another run")
+	}
+	if info, err := os.Stat(filepath.Join(session, "claude")); err != nil || !info.IsDir() {
+		t.Fatal("the Claude Code folder is not in the session folder")
+	}
+	// What the session holds stays for the reopening.
+	os.WriteFile(filepath.Join(session, "claude", "conversa.jsonl"), []byte("conversa desta rodada"), 0600)
+	again := runAdapterIn(t, root, true, "claude", "claude-stream.jsonl", "PRAXIS_SESSION="+session)
+	args = strings.Join(again.args, " ")
+	if again.code != 0 || !strings.Contains(args, "--resume "+id) || strings.Contains(args, "--session-id") || strings.Contains(args, "--no-session-persistence") || !strings.Contains(args, "--json-schema") {
+		t.Fatal(again.code, args, again.stderr)
+	}
+	if mustRead(t, filepath.Join(session, "claude", "conversa.jsonl")) != "conversa desta rodada" || strings.TrimSpace(mustRead(t, filepath.Join(session, "session-id"))) != id {
+		t.Fatal("the reopening did not keep the session")
+	}
+	events, _ := again.activity(t)
+	if len(events) == 0 || events[0] != "info/// Sessão Claude Code reaberta · claude-opus-5-5" {
+		t.Fatal(events)
+	}
+	// Without a session folder nothing is kept, as before.
+	plain := runAdapter(t, "claude", "claude-stream.jsonl")
+	if args := strings.Join(plain.args, " "); !strings.Contains(args, "--no-session-persistence") || strings.Contains(args, "--session-id") {
+		t.Fatal(args)
+	}
+}
+
+// Codex keeps its conversations beside its credential file: the home goes to the session
+// folder and the credential only visits it. The reopening is "exec resume", which takes the id
+// and the message last and has no --sandbox.
+func TestAdapterKeepsTheCodexSessionAndReopensIt(t *testing.T) {
+	root := t.TempDir()
+	session, auth := filepath.Join(root, "session"), filepath.Join(root, "auth", "codex", "auth.json")
+	os.MkdirAll(filepath.Dir(auth), 0700)
+	os.WriteFile(auth, []byte(`{"tokens":"antes"}`), 0600)
+	run := runAdapterIn(t, root, false, "codex", "codex-exec.jsonl", "PRAXIS_SESSION="+session, `PRAXIS_FAKE_AUTH={"tokens":"renovada"}`)
+	if run.code != 0 {
+		t.Fatalf("exit %d\n%s\n%s", run.code, run.stdout, run.stderr)
+	}
+	const id = "01a1fcbe-75c2-7ce3-9ea3-da01cb3a0f62"
+	args := strings.Join(run.args, " ")
+	if strings.TrimSpace(mustRead(t, filepath.Join(session, "session-id"))) != id || strings.Contains(args, "--ephemeral") || !strings.HasPrefix(args, "exec --json --ignore-user-config --sandbox danger-full-access") {
+		t.Fatal(args)
+	}
+	// The harness saw the credential in its home, renewed it, and it went back to the auth folder.
+	if got := mustRead(t, filepath.Join(root, "seen-auth.json")); got != `{"tokens":"antes"}` {
+		t.Fatal("codex did not receive the credential in its home:", got)
+	}
+	if mustRead(t, auth) != `{"tokens":"renovada"}` {
+		t.Fatal("renewed credential did not return to the auth folder")
+	}
+	if _, err := os.Stat(filepath.Join(session, "codex", "auth.json")); !os.IsNotExist(err) {
+		t.Fatal("the credential stayed in the session folder")
+	}
+	again := runAdapterIn(t, root, true, "codex", "codex-exec.jsonl", "PRAXIS_SESSION="+session)
+	args = strings.Join(again.args, " ")
+	if again.code != 0 || !strings.HasPrefix(args, `exec resume --json --ignore-user-config -c sandbox_mode="danger-full-access" -c approval_policy="never"`) || strings.Contains(args, "--sandbox") || !strings.HasSuffix(args, `--model modelo-x -c model_reasoning_effort="high" `+id+" -") {
+		t.Fatal(again.code, args, again.stderr)
+	}
+	events, _ := again.activity(t)
+	if len(events) == 0 || events[0] != "info/// Sessão Codex reaberta" {
+		t.Fatal(events)
+	}
+}
+
+// A reopening without the session of the stage says so and starts no harness.
+func TestAdapterRefusesToReopenAMissingSession(t *testing.T) {
+	root := t.TempDir()
+	for _, env := range [][]string{{"PRAXIS_SESSION=" + filepath.Join(root, "session")}, nil} {
+		run := runAdapterIn(t, root, true, "claude", "claude-stream.jsonl", env...)
+		if run.code != 3 || !strings.Contains(run.stderr, "A sessão do agente desta etapa não está mais disponível") || run.args != nil {
+			t.Fatal(run.code, run.stderr, run.args)
+		}
 	}
 }

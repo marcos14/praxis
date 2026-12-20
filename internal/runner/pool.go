@@ -137,13 +137,15 @@ type poolVM struct {
 	what              string // the job in progress, for the resources page
 	busy, doomed      bool
 	jobs              int
-	born, used        time.Time
-	booted            chan struct{} // closed when the boot ended; then err and stop are set
-	err               error
-	stop              func()
-	guest             Guest
-	cancel            context.CancelFunc
-	files             map[string]fileState
+	// session is the run whose stage ran here last: its conversation is in the VM (repair.go).
+	session    string
+	born, used time.Time
+	booted     chan struct{} // closed when the boot ended; then err and stop are set
+	err        error
+	stop       func()
+	guest      Guest
+	cancel     context.CancelFunc
+	files      map[string]fileState
 	// sources are the sources the VM holds intact (in C:\w\fontes, or where the project expects
 	// one of compilation), by slug, with the key of each (stageSources, vmsources.go).
 	sources map[string]string
@@ -689,6 +691,11 @@ func phases(v *poolVM, job string, started, sent time.Time) {
 // run: the VM cannot mount them (it booted before the run existed), so they are copied to the
 // job folder and what the job wrote is copied back.
 func (w *WinVM) executeKept(ctx context.Context, r Request, in, out, auth string, stream io.Writer) error {
+	if r.resume {
+		// Only the VM that ran the stage has the session: there is no other one to try.
+		_, err := w.executeOnce(ctx, r, in, out, auth, stream)
+		return err
+	}
 	reused, err := w.executeOnce(ctx, r, in, out, auth, stream)
 	if what := syncFailed(ctx, reused, err); what != "" {
 		slog.Warn("VM mantida não recebeu "+what+"; etapa repetida numa VM nova", "demanda", r.Demand.ID, "etapa", r.Run.Stage)
@@ -720,7 +727,14 @@ func syncFailed(ctx context.Context, reused bool, err error) string {
 func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string, stream io.Writer) (reused bool, err error) {
 	SetPhase(ctx, "preparation")
 	started := time.Now()
-	v, err := w.acquire(ctx, r.Demand.ID, r.Demand.Product.VMImage)
+	var v *poolVM
+	script := executeScript
+	if r.resume {
+		v, err = w.acquireSession(ctx, r.Demand.ID, r.Run.ID)
+		script = repairScript
+	} else {
+		v, err = w.acquire(ctx, r.Demand.ID, r.Demand.Product.VMImage)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -729,8 +743,13 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 	defer func() { w.release(v, keep) }()
 	w.pmu.Lock()
 	v.what = string(r.Run.Stage)
+	// The adapter empties the session folder for a new stage: from here on the VM holds this one.
+	v.session = ""
+	if keepsSession(r) {
+		v.session = r.Run.ID
+	}
 	w.pmu.Unlock()
-	job, err := w.open(ctx, v, executeScript, r.Demand)
+	job, err := w.open(ctx, v, script, r.Demand)
 	// The folder holds the credential and the raw output of the job.
 	defer os.RemoveAll(job)
 	if err == nil {
@@ -787,6 +806,14 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 	err = sourceFailure(job, sources, w.start(ctx, v, job, 0, stream))
 	stopWatch()
 	SetPhase(ctx, "collection")
+	if r.resume && err != nil {
+		// A reopening that failed leaves standing the refusal it was to correct: nothing is
+		// salvaged from it, the budget of the run is not frozen by it, and the VM, whose job
+		// may still be running, serves no other one.
+		close(notes)
+		<-saved
+		return reused, err
+	}
 	if syncFailed(ctx, reused, err) != "" {
 		// The agent never started. A replacement VM uses the normal preparation
 		// budget and must not inherit a recovery deadline from this attempt.

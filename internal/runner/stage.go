@@ -22,11 +22,16 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 			return
 		}
 	}
+	request := map[string]string{"harness": r.Agent.Harness, "model": r.Agent.Model, "effort": core.DefaultEffort, "auth_mode": r.Agent.AuthMode, "stage": string(r.Run.Stage)}
+	if r.resume {
+		// The adapter reopens the session of the stage instead of starting one (repair.go).
+		request["resume"] = "1"
+	}
 	files := map[string][]byte{
 		filepath.Join(in, "prompt.txt"):   []byte(r.Prompt),
 		filepath.Join(in, "schema.json"):  []byte(r.schema()),
 		filepath.Join(in, "mcp.json"):     []byte(`{"mcpServers":{}}`),
-		filepath.Join(in, "request.json"): []byte(core.JSON(map[string]string{"harness": r.Agent.Harness, "model": r.Agent.Model, "effort": core.DefaultEffort, "auth_mode": r.Agent.AuthMode, "stage": string(r.Run.Stage)})),
+		filepath.Join(in, "request.json"): []byte(core.JSON(request)),
 	}
 	// A stage that does not receive the diff gets no file: an empty change.patch read as "the
 	// diff is missing" and became a file prerequisite nobody could send. Whoever receives it
@@ -91,6 +96,8 @@ func stageAttachment(in string, r Request) error {
 }
 
 // collect finishes the streamed log, picks up a refreshed Codex session and validates the report.
+// A report it cannot accept for its form comes back as a ReportRefusal, with the report read so
+// far: the caller may reopen the session for the agent to correct it (repair.go).
 func collect(root, out, auth string, stream *Stream, runErr error, r Request) (Result, error) {
 	var result Result
 	// The extracted attachment is a copy: the zip stays in the data directory.
@@ -139,22 +146,22 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	}
 	reportFile, err := security.SafeFile(out, "report.json")
 	if err != nil {
-		return result, errors.New("parecer ausente ou fora da pasta de artefatos")
+		return result, Refused(errors.New("parecer ausente ou fora da pasta de artefatos"))
 	}
 	info, err := os.Stat(reportFile)
 	if err != nil || info.Size() > 1<<20 {
-		return result, errors.New("parecer ausente ou excede limite")
+		return result, Refused(errors.New("parecer ausente ou excede limite"))
 	}
 	b, err := os.ReadFile(reportFile)
 	if err != nil {
-		return result, errors.New("harness não produziu parecer estruturado")
+		return result, Refused(errors.New("harness não produziu parecer estruturado"))
 	}
 	if err = json.Unmarshal(b, &result.Report); err != nil {
-		return result, fmt.Errorf("parecer JSON inválido: %w", err)
+		return result, Refused(fmt.Errorf("parecer JSON inválido: %w", err))
 	}
 	clean := security.Redact(core.JSON(result.Report), secrets...)
 	if err = json.Unmarshal([]byte(clean), &result.Report); err != nil {
-		return result, errors.New("parecer contém credencial ou formato inválido")
+		return result, Refused(errors.New("parecer contém credencial ou formato inválido"))
 	}
 	if err = os.WriteFile(filepath.Join(out, "report.json"), []byte(clean), 0600); err != nil {
 		return result, err
@@ -190,7 +197,7 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 		result.Report.CodeAnswer = nil
 	} else {
 		result.Report.Chat, result.Report.Triage = nil, nil
-		return result, core.ValidateCodeReport(result.Report)
+		return result, Refused(core.ValidateCodeReport(result.Report))
 	}
 	// Nor is the answer of the chat: only a turn of a conversation gives one.
 	if r.Run.Stage != core.Chat {
@@ -201,31 +208,31 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 		result.Report.Unverifiable = nil
 	}
 	if r.RequirePrerequisites && core.IsStage(r.Run.Stage) && result.Report.Prerequisites == nil {
-		return result, errors.New("parecer sem conferência estruturada dos pré-requisitos")
+		return result, Refused(errors.New("parecer sem conferência estruturada dos pré-requisitos"))
 	}
 	if r.RequirePrerequisites && core.IsStage(r.Run.Stage) {
 		// A new execution says what it did with each database; only older reports go without.
 		for _, n := range result.Report.Prerequisites.Databases {
 			if n.Status == "" {
-				return result, errors.New("parecer sem o estado da conferência de uma base nos pré-requisitos")
+				return result, Refused(errors.New("parecer sem o estado da conferência de uma base nos pré-requisitos"))
 			}
 		}
 	}
 	if err = findingArtifacts(out, result.Report); err != nil {
-		return result, err
+		return result, Refused(err)
 	}
 	if err = core.ValidateReport(r.Demand.Kind, r.Run.Stage, result.Report); err != nil || result.Report.Verdict != "passed" {
-		return result, err
+		return result, Refused(err)
 	}
 	// A visual proposal asked for and not validly delivered is not an approval; nor is a review
 	// that does not show the comparison with the approved screens.
 	if r.Run.Stage == core.Analysis && r.Demand.Kind == core.Improvement && r.Demand.VisualProposal {
 		if result.Screens, err = visualScreens(out, result.Report.Proposal); err != nil {
-			return result, fmt.Errorf("proposta visual pedida e não entregue de forma válida: %w", err)
+			return result, Refused(fmt.Errorf("proposta visual pedida e não entregue de forma válida: %w", err))
 		}
 	}
 	if n := len(deliveredScreens(r.Demand, core.Review)); r.Run.Stage == core.Review && n > 0 {
-		return result, reviewComparison(out, result.Report, n)
+		return result, Refused(reviewComparison(out, result.Report, n))
 	}
 	return result, nil
 }

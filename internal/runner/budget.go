@@ -55,8 +55,11 @@ func WithPhaseBudget(parent context.Context, p core.Product, minute time.Duratio
 		}
 		gates += 2 * time.Duration(seconds) * minute / 60
 	}
-	limits := map[string]time.Duration{"preparation": stage, "agent": stage, "collection": stage, "gates": gates}
-	global := 3*stage + gates
+	// The reopenings of the session to correct a report (repair.go) have their own time: a stage
+	// that used all of the agent's can still correct what the controller refused.
+	repair := repairLimit(minute)
+	limits := map[string]time.Duration{"preparation": stage, "agent": stage, "collection": stage, "gates": gates, "repair": repair}
+	global := 3*stage + gates + repair
 	outer, outerCancel := context.WithTimeoutCause(parent, global, phaseTimeout{"execução completa"})
 	ctx, cancel := context.WithCancelCause(outer)
 	b := &PhaseBudget{cancel: cancel, used: map[string]time.Duration{}, limits: limits, global: global, stopOuter: outerCancel}
@@ -97,7 +100,7 @@ func (b *PhaseBudget) set(phase string) {
 		b.agentTimer = time.AfterFunc(b.limits["agent"], func() { b.cancel(phaseTimeout{"execução do agente"}) })
 	}
 	left := b.limits[phase] - b.used[phase]
-	names := map[string]string{"preparation": "preparação e transferência", "agent": "execução do agente", "collection": "coleta", "gates": "verificações"}
+	names := map[string]string{"preparation": "preparação e transferência", "agent": "execução do agente", "collection": "coleta", "gates": "verificações", "repair": "correção do parecer"}
 	started := b.started
 	b.timer = time.AfterFunc(left, func() {
 		b.mu.Lock()
@@ -154,7 +157,7 @@ func (b *PhaseBudget) Times(interrupted bool) core.PhaseTimes {
 	if !b.recoveryAt.IsZero() {
 		recovery = time.Since(b.recoveryAt).Milliseconds()
 	}
-	return core.PhaseTimes{PreparationMS: used("preparation"), AgentMS: used("agent"), GatesMS: used("gates"), CollectionMS: used("collection"), RecoveryMS: recovery, GlobalLimitMS: b.global.Milliseconds(), Interrupted: interrupted}
+	return core.PhaseTimes{PreparationMS: used("preparation"), AgentMS: used("agent") + used("repair"), GatesMS: used("gates"), CollectionMS: used("collection"), RecoveryMS: recovery, GlobalLimitMS: b.global.Milliseconds(), Interrupted: interrupted}
 }
 
 // BeginRecovery freezes an already observed failure before a VM salvage copy.
@@ -210,7 +213,7 @@ func watchAgent(ctx context.Context, dir string) func() {
 					return
 				}
 				if _, err := os.Stat(filepath.Join(dir, "agent.started")); err == nil {
-					SetPhase(ctx, "agent")
+					SetPhase(ctx, agentPhase(ctx))
 				}
 			}
 		}

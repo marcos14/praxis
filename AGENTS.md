@@ -2816,3 +2816,69 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Fora desta decisão: a mensagem da recusa continua sem dizer a regra, e o coordenador a
       leu como decisão de escopo e perguntou a uma pessoa.
     Validação em docs/VALIDACAO.md. Não validado com agente real.
+83. 2026-12-19: o controlador guarda o que está registrado em vez de recusar o parecer por
+    duas regras de forma dos achados. Primeira mudança da branch `praxis_v3` (fase 1 do pivot
+    aprovado pelo proprietário em 19/12/2026: parar de perder rodadas).
+    - Motivo: de 14/12 a 19/12 nenhuma das 49 rodadas de testes passou, e boa parte das
+      falhas era recusa de forma do parecer com o trabalho feito. O aviso da decisão 82 não
+      bastou: o agente continuou podendo redigir o critério de novo.
+    - Critério de achado conhecido: `core.ConsolidateFindings` deixa de recusar ("o critério
+      do achado ... não pode ser trocado") e mantém no registro o critério já registrado,
+      qualquer que seja o texto que a rodada mandou. O resto do achado (título, estado,
+      evidência, justificativa) continua vindo da rodada. O prompt diz isso
+      (`runner.findingDetailsNote`). Substitui o item "o validador não muda" da decisão 82.
+    - Confirmação por quem não confirma: um parecer de análise ou desenvolvimento que traz um
+      achado como `confirmed` deixa de ser recusado ("só testes ou homologação confirmam a
+      resolução de um achado"); o achado entra no registro como `corrected`. A regra não
+      muda: a aprovação dos testes continua exigindo a confirmação de quem testa.
+    - Não muda: um defeito conhecido não vira observação, reclassificar exige justificativa,
+      a evidência de uma resolução precisa citar um teste aprovado ou um artefato do parecer.
+    Validação em docs/VALIDACAO.md. Não validado com agente real.
+84. 2026-12-19: o parecer que o controlador não pode aceitar por forma é corrigido pelo
+    agente na sessão da própria etapa, em vez de custar a etapa. Fase 1 do pivot `praxis_v3`.
+    - Motivo: a etapa rodava horas, o agente entregava, e uma recusa de forma (evidência de
+      achado que não cita arquivo da saída, aprovação que lista teste falho, artefato fora da
+      pasta, arquivo alterado fora do permitido) descartava a rodada inteira. No card 2106
+      foram 4,1 h em três rodadas de testes assim.
+    - Sessão da etapa: o adaptador (deploy/adapter.mjs) recebe uma pasta de sessão
+      (`PRAXIS_SESSION`) que sobrevive ao processo do harness. Etapa nova esvazia a pasta e
+      começa uma conversa; reabertura (`resume` em request.json) continua a conversa gravada
+      nela. Claude Code: `--session-id` na etapa e `--resume` na reabertura, com
+      `CLAUDE_CONFIG_DIR` dentro da pasta. Codex: `CODEX_HOME` dentro da pasta e
+      `codex exec resume`; a credencial só visita a pasta (copiada antes, devolvida à pasta de
+      autenticação e apagada dela ao fim). Sem a pasta, nada é guardado, como antes
+      (triagem, coordenação, chat e conferência de conta rodam assim).
+    - A pasta guarda a conversa crua do agente, sem máscara. Em container é
+      `runs/<rodada>/session`, montada em `/session`; existe só enquanto a rodada dura (o
+      motor a remove com as cópias da rodada, e também ao subir depois de uma interrupção) e
+      não entra em artefato, log nem resposta da API. Em VM mantida é `C:\w\session`, dentro
+      da VM; cada etapa nova a esvazia, então a conversa de uma etapa nunca fica para a
+      seguinte (independência entre desenvolvimento, testes e homologação).
+    - Reabertura (`runner.Repairer`, internal/runner/repair.go): em container, um segundo
+      container da mesma rodada, com o mesmo workspace, a mesma saída e a mesma sessão; em VM
+      mantida, um trabalho a mais na VM que rodou a etapa, com um roteiro que preserva
+      `C:\w\out`. Nunca liga outra VM nem pega outra: sem a sessão, devolve
+      `runner.ErrNoSession`. VM de uso único não reabre.
+    - Motor (internal/engine/repair.go): depois da etapa, `reportRefusal` confere a entrega
+      com as mesmas funções que o passo usa para recusar; havendo recusa de forma,
+      `repairReport` reabre a sessão com o motivo (`runner.RepairPrompt`) e valida de novo o
+      que voltar. No máximo `runner.MaxRepairs` (2) reaberturas por rodada, cada uma com até
+      `runner.RepairMinutes` (20) minutos, numa fase própria do orçamento ("correção do
+      parecer"), fora do tempo do agente. As regras de validação não mudam: o que continuar
+      recusado falha a etapa com a última recusa, como antes.
+    - É recusa de forma: o que `runner.collect` recusa depois de o harness entregar
+      (`runner.ReportRefusal`), as decisões e os achados do parecer, os problemas
+      preexistentes declarados, credencial ou valor do ambiente de teste na entrega, código
+      alterado por etapa de leitura, arquivo fora dos padrões de teste alterado pelo testador
+      e análise que pede correções. Não é: falha de máquina, de conta ou de tempo, parecer
+      `blocked` e verificação obrigatória reprovada.
+    - Reabertura que falha (sem sessão, erro do harness, tempo dela) não muda o resultado:
+      vale a recusa original. Em VM mantida, a VM cuja reabertura falhou é descartada.
+    - Registro: cada reabertura fica em `Run.Repairs` (motivo e resultado) e em eventos
+      `report_repair` da demanda; o painel mostra os dois. O log e a atividade da rodada
+      continuam os mesmos arquivos, com a numeração dos eventos seguida.
+    - Fora desta decisão: entrega parcial quando o tempo do agente acaba, sessão mantida
+      entre rodadas e entre etapas do mesmo papel, e reaproveitamento de evidência.
+    Validação em docs/VALIDACAO.md. Não validado: `codex exec resume` com o Codex real e
+    conta real, a reabertura numa VM Windows real e um agente real corrigindo uma recusa
+    real.

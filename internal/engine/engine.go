@@ -1520,7 +1520,9 @@ func gateTimedOut(ctx context.Context, err error) bool {
 // discardCopies removes the repository copies of one run (stage and gates). A failure only
 // leaves disk in use: it is logged and the next start tries again (Recover).
 func discardCopies(run string) {
-	for _, name := range []string{"workspace", "gates", "checkpoint-base", filepath.Join("input", core.PrerequisiteSupplementsDir)} {
+	// The session of the agent (runner.SessionDir) holds its raw conversation: it serves only the
+	// reopenings of this run (repair.go).
+	for _, name := range []string{"workspace", "gates", "checkpoint-base", runner.SessionDir, filepath.Join("input", core.PrerequisiteSupplementsDir)} {
 		if err := os.RemoveAll(filepath.Join(run, name)); err != nil {
 			slog.Warn("cópia de trabalho não removida", "caminho", filepath.Join(run, name), "erro", err)
 		}
@@ -2063,11 +2065,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	checkpointNeeded := checkpointBase != nil
 	checkpointPatchOnly := false
 	var refreshed string
+	// rotated: credentials the harness renewed and then renewed again in a reopening (repair.go).
+	var rotated []string
 	defer func() {
 		// Do not leave the harness's raw patch (possibly containing a secret) in
 		// durable notes. Only the controller's validated artifact survives.
 		if _, e := os.Lstat(progress); e == nil {
-			secrets := append(append(security.CredentialValues(credential), security.CredentialValues(refreshed)...), env.Values()...)
+			secrets := append(append(append(security.CredentialValues(credential), security.CredentialValues(refreshed)...), rotated...), env.Values()...)
 			if e := runner.PrepareProgress(progress, secrets); e != nil {
 				os.RemoveAll(progress)
 			}
@@ -2084,13 +2088,20 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 				recovering = true
 				cancel()
 				started := time.Now()
-				secrets := append(append(security.CredentialValues(credential), security.CredentialValues(refreshed)...), env.Values()...)
+				secrets := append(append(append(security.CredentialValues(credential), security.CredentialValues(refreshed)...), rotated...), env.Values()...)
 				e.captureCheckpoint(ctx, d, &r, original, checkpointBase, workspace, progress, secrets, checkpointPatchOnly)
 				beforeRecovery.RecoveryMS += time.Since(started).Milliseconds()
 			}
 		}()
 	}
 	res, err := e.Runner.Execute(ctx, req)
+	refreshed = res.RefreshedCredential
+	// A report the controller cannot accept for its form is corrected by the agent in the
+	// session of the stage, instead of costing the stage (decision 84, repair.go).
+	res, err, rotated = e.repairReport(ctx, d, &r, a, req, res, err, func(res runner.Result, err error) string {
+		values := append(append(security.CredentialValues(credential), security.CredentialValues(res.RefreshedCredential)...), rotated...)
+		return e.reportRefusal(ctx, *d, res, err, workspace, baseline, values, env)
+	})
 	checkpointPatchOnly = res.CheckpointPatchOnly
 	refreshed = res.RefreshedCredential
 	runner.EndAgent(ctx)
@@ -2183,7 +2194,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		return err
 	}
-	values := append(security.CredentialValues(credential), security.CredentialValues(res.RefreshedCredential)...)
+	values := append(append(security.CredentialValues(credential), security.CredentialValues(res.RefreshedCredential)...), rotated...)
 	for _, value := range values {
 		if len(value) > 12 && strings.Contains(string(patch), value) {
 			return errors.New("a entrega contém uma credencial de execução; alteração recusada")

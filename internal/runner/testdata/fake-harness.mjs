@@ -4,10 +4,17 @@
 // PRAXIS_FAKE_ARGS:    file that receives the arguments, for inspection
 // PRAXIS_FAKE_EXIT:    exit code
 // PRAXIS_FAKE_ENV:     file that receives the subagent and effort settings (CLAUDE_CODE_*) in the environment
+// PRAXIS_FAKE_AUTH:    credential Codex "renews": the one found in CODEX_HOME is copied beside
+//                      the adapter (seen-auth.json) and replaced by this one
 import fs from 'node:fs';
 const args = process.argv.slice(2);
 if (process.env.PRAXIS_FAKE_ARGS) fs.writeFileSync(process.env.PRAXIS_FAKE_ARGS, JSON.stringify(args));
 if (process.env.PRAXIS_FAKE_ENV) fs.writeFileSync(process.env.PRAXIS_FAKE_ENV, JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => /^CLAUDE_CODE_.*(SUBAGENT|BACKGROUND_TASKS|EFFORT)/.test(k)).sort())));
+if (process.env.PRAXIS_FAKE_AUTH) {
+  const file = process.env.CODEX_HOME + '/auth.json';
+  fs.copyFileSync(file, new URL('../seen-auth.json', import.meta.url));
+  fs.writeFileSync(file, process.env.PRAXIS_FAKE_AUTH);
+}
 let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
 if (!prompt) throw new Error('prompt not received on stdin');

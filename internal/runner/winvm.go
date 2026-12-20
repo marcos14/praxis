@@ -170,29 +170,43 @@ func guestScript(evidence, body string) []byte {
 	return []byte(strings.Join(lines, "\r\n"))
 }
 
-var executeScript = guestScript(`C:\w\out\robo`, strings.Join([]string{
-	// The CLIs refuse to write through the share (reparse point): work on local copies.
-	// A VM that served another job still has its folders: nothing of it reaches this one.
-	`for %%D in (input auth out) do if exist C:\w\%%D rmdir /s /q C:\w\%%D`,
-	`robocopy %S%\input C:\w\input /E` + guestCopy,
-	`robocopy %S%\auth C:\w\auth /E` + guestCopy,
-	`if not exist C:\w\out mkdir C:\w\out`,
-	`set PRAXIS_INPUT=C:\w\input`,
-	`set PRAXIS_OUT=C:\w\out`,
-	`set PRAXIS_AUTH=C:\w\auth`,
-	`set PRAXIS_WORKSPACE=C:\w\workspace`,
-	// Always in the root of the share, also for a job of a kept VM: the prompt names the path.
-	`if exist ` + guestShare + `\progress set PRAXIS_PROGRESS=` + guestShare + `\progress`,
-	`copy /y nul %S%\agent.started >nul`,
-	`node %S%\adapter.mjs`,
-	"set ARC=%ERRORLEVEL%",
-	`copy /y nul %S%\agent.done >nul`,
-	`robocopy C:\w\out %S%\output /E` + guestCopy,
-	`if exist C:\w\auth\codex\auth.json copy /y C:\w\auth\codex\auth.json %S%\auth\codex\auth.json >nul`,
-	// The credential does not stay in a VM that goes on to the next job.
-	`if exist C:\w\auth rmdir /s /q C:\w\auth`,
-	"cmd /c exit %ARC%",
-}, "\r\n"))
+// executeScript is the job of a stage; repairScript, the one that reopens its session in the
+// same VM (repair.go): it keeps the output of the stage, whose evidence the report cites.
+var executeScript, repairScript = stageScript("input auth out"), stageScript("input auth")
+
+func stageScript(discard string) []byte {
+	return guestScript(`C:\w\out\robo`, stageJob(discard))
+}
+
+func stageJob(discard string) string {
+	return strings.Join([]string{
+		// The CLIs refuse to write through the share (reparse point): work on local copies.
+		// A VM that served another job still has its folders: nothing of it reaches this one.
+		`for %%D in (` + discard + `) do if exist C:\w\%%D rmdir /s /q C:\w\%%D`,
+		`robocopy %S%\input C:\w\input /E` + guestCopy,
+		`robocopy %S%\auth C:\w\auth /E` + guestCopy,
+		`if not exist C:\w\out mkdir C:\w\out`,
+		// The report the controller refused is not the one of a reopening.
+		`if exist C:\w\out\report.json del /q C:\w\out\report.json`,
+		`set PRAXIS_INPUT=C:\w\input`,
+		`set PRAXIS_OUT=C:\w\out`,
+		`set PRAXIS_AUTH=C:\w\auth`,
+		`set PRAXIS_WORKSPACE=C:\w\workspace`,
+		// The conversation of the harness (repair.go): the adapter empties it for a new stage.
+		`set PRAXIS_SESSION=` + guestSession,
+		// Always in the root of the share, also for a job of a kept VM: the prompt names the path.
+		`if exist ` + guestShare + `\progress set PRAXIS_PROGRESS=` + guestShare + `\progress`,
+		`copy /y nul %S%\agent.started >nul`,
+		`node %S%\adapter.mjs`,
+		"set ARC=%ERRORLEVEL%",
+		`copy /y nul %S%\agent.done >nul`,
+		`robocopy C:\w\out %S%\output /E` + guestCopy,
+		`if exist C:\w\auth\codex\auth.json copy /y C:\w\auth\codex\auth.json %S%\auth\codex\auth.json >nul`,
+		// The credential does not stay in a VM that goes on to the next job.
+		`if exist C:\w\auth rmdir /s /q C:\w\auth`,
+		"cmd /c exit %ARC%",
+	}, "\r\n")
+}
 
 // The evidence folder starts empty: a VM that kept the workspace has the one of the gate before.
 var checkScript = guestScript(`C:\w\workspace\`+core.EvidenceDir, "if exist \"%PRAXIS_EVIDENCE%\" rmdir /s /q \"%PRAXIS_EVIDENCE%\"\r\n"+`call %S%\check.cmd`)
@@ -788,15 +802,30 @@ func diagnosed(parent context.Context, s sessionChannel, out io.Writer, err erro
 }
 
 func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
+	r.resume = false
+	return w.execute(ctx, r)
+}
+
+// execute runs the stage in a VM, or reopens its session in the VM that ran it (r.resume,
+// only a kept one: Repair).
+func (w *WinVM) execute(ctx context.Context, r Request) (Result, error) {
 	SetPhase(ctx, "preparation")
 	r.testEnv = TestEnvFrom(ctx)
-	r.Prompt += windowsSessionNote(w.Channel == ChannelSession)
+	if !r.resume {
+		r.Prompt += windowsSessionNote(w.Channel == ChannelSession)
+	}
 	root := filepath.Join(w.Root, "runs", r.Run.ID)
 	defer os.RemoveAll(filepath.Join(root, "input", core.PrerequisiteSupplementsDir))
 	in, out, auth, err := stage(root, r)
 	defer os.RemoveAll(auth)
 	if err != nil {
 		return Result{}, err
+	}
+	if r.resume {
+		// The report the controller refused is not the one of this reopening.
+		if err = os.Remove(filepath.Join(out, "report.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Result{}, err
+		}
 	}
 	control := filepath.Join(root, "vm")
 	if err = os.MkdirAll(control, 0700); err != nil {
@@ -821,7 +850,11 @@ func (w *WinVM) Execute(ctx context.Context, r Request) (Result, error) {
 	if r.Progress != "" {
 		share.Mounts["progress"] = r.Progress
 	}
-	stream, err := newRunStream(root, r.secrets())
+	open := newRunStream
+	if r.resume {
+		open = appendRunStream
+	}
+	stream, err := open(root, r.secrets())
 	if err != nil {
 		return Result{}, err
 	}

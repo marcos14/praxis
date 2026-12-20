@@ -17,7 +17,9 @@ func TestPhaseBudgetKeepsWholeAgentAndGateLimits(t *testing.T) {
 	p := core.Product{StageTimeoutMinutes: 2, Checks: []core.Check{{TimeoutSeconds: 60}, {TimeoutSeconds: 0}}}
 	ctx, b, stop := WithPhaseBudget(context.Background(), p, time.Minute)
 	defer stop()
-	if b.global != 30*time.Minute || b.limits["agent"] != 2*time.Minute || b.limits["gates"] != 24*time.Minute {
+	// The reopenings of the session (repair.go) have their own time, beside the stage's.
+	repair := time.Duration(MaxRepairs*RepairMinutes+10) * time.Minute
+	if b.global != 30*time.Minute+repair || b.limits["agent"] != 2*time.Minute || b.limits["gates"] != 24*time.Minute || b.limits["repair"] != repair {
 		t.Fatal(b.global, b.limits)
 	}
 	SetPhase(ctx, "agent")
@@ -25,6 +27,31 @@ func TestPhaseBudgetKeepsWholeAgentAndGateLimits(t *testing.T) {
 	SetPhase(ctx, "gates")
 	if ctx.Err() != nil {
 		t.Fatal(ctx.Err())
+	}
+}
+
+// A stage that used all the time of its agent can still correct a refused report: the
+// reopening counts in its own phase, and its time is shown with the agent's.
+func TestReopeningHasItsOwnTimeInTheBudget(t *testing.T) {
+	ctx, b, stop := WithPhaseBudget(context.Background(), core.Product{StageTimeoutMinutes: 1}, 40*time.Millisecond)
+	defer stop()
+	SetPhase(ctx, agentPhase(ctx))
+	time.Sleep(25 * time.Millisecond)
+	EndAgent(ctx)
+	SetPhase(ctx, "collection")
+	reopening := context.WithValue(ctx, repairKey{}, true)
+	if agentPhase(ctx) != "agent" || agentPhase(reopening) != "repair" {
+		t.Fatal(agentPhase(ctx), agentPhase(reopening))
+	}
+	SetPhase(reopening, agentPhase(reopening))
+	// More than what was left of the agent's time (40 ms in all).
+	time.Sleep(60 * time.Millisecond)
+	SetPhase(reopening, "collection")
+	if ctx.Err() != nil {
+		t.Fatal("the reopening was counted in the time of the agent:", context.Cause(ctx))
+	}
+	if times := b.Times(false); times.AgentMS < 80 {
+		t.Fatal("the time of the reopening is not shown with the agent's:", times.AgentMS)
 	}
 }
 

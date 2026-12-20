@@ -726,6 +726,19 @@ type Run struct {
 	// Screens are the validated screens of the visual proposal of this analysis (visual.go): each
 	// analysis that delivered a proposal is one version of it.
 	Screens []Screen `json:"screens,omitempty"`
+	// Repairs are the reopenings of the session of this stage for the agent to correct a report
+	// the controller could not accept (decision 84), in order.
+	Repairs []ReportRepair `json:"repairs,omitempty"`
+}
+
+// ReportRepair is one reopening of the session of a stage. Refusal is what the controller could
+// not accept; Result, what came of it: "corrected" (the report delivered again was accepted),
+// "refused" (it was refused again), "failed" (the reopening itself did not deliver) or
+// "interrupted" (the run ended before the answer was looked at).
+type ReportRepair struct {
+	At      string `json:"at"`
+	Refusal string `json:"refusal"`
+	Result  string `json:"result,omitempty"`
 }
 type Event struct {
 	ID        int64  `json:"id"`

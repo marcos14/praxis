@@ -58,6 +58,8 @@ type Request struct {
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv           TestEnv
 	workspaceReturned *bool // VM host observation, never a guest declaration
+	// resume: the run reopens the session of the stage (Repairer); Prompt is the message.
+	resume bool
 }
 type Result struct {
 	Report              core.Report
@@ -193,7 +195,7 @@ func (d *Docker) container(ctx context.Context, name, image string, labels []str
 		exec.CommandContext(cleanup, "docker", "rm", "-f", name).Run()
 	}()
 	if len(args) > 1 && args[0] == "node" && args[1] == "/opt/praxis/adapter.mjs" {
-		SetPhase(ctx, "agent")
+		SetPhase(ctx, agentPhase(ctx))
 	}
 	cmd = exec.CommandContext(ctx, "docker", "start", "-a", "-i", name)
 	cmd.Stdin = strings.NewReader(input)
@@ -219,11 +221,19 @@ func (d *Docker) container(ctx context.Context, name, image string, labels []str
 	return nil
 }
 func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
+	r.resume = false
+	return d.execute(ctx, r)
+}
+
+// execute runs the stage in a container, or reopens its session in a new one (r.resume): the
+// workspace, the output and the session are folders of the run, so the second container finds
+// what the first one left.
+func (d *Docker) execute(ctx context.Context, r Request) (Result, error) {
 	SetPhase(ctx, "preparation")
 	r.testEnv = TestEnvFrom(ctx)
-	if r.Run.Stage != core.Triage && r.Run.Stage != core.Coordination && r.Run.Stage != core.Chat && !r.Probe {
+	if r.Run.Stage != core.Triage && r.Run.Stage != core.Coordination && r.Run.Stage != core.Chat && !r.Probe && !r.resume {
 		// A triage, a coordination and a turn of the chat only read: they test no screen. Nor does
-		// the check of the franchise of an account.
+		// the check of the franchise of an account. A reopening already has the note.
 		r.Prompt += navegadorNote
 	}
 	root := filepath.Join(d.Root, "runs", r.Run.ID)
@@ -232,6 +242,12 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	defer os.RemoveAll(auth)
 	if err != nil {
 		return Result{}, err
+	}
+	if r.resume {
+		// The report the controller refused is not the one of this reopening.
+		if err = os.Remove(filepath.Join(out, "report.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Result{}, err
+		}
 	}
 	// The web navigation tool (navegador.go), written for this run; its evidence goes to /out.
 	kit := filepath.Join(root, "navegador")
@@ -249,6 +265,16 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	if r.Progress != "" {
 		writable = append(writable, r.Progress)
 	}
+	mounts := stageMounts(r, in, out, auth, kit)
+	if keepsSession(r) {
+		session := filepath.Join(root, SessionDir)
+		if err = os.MkdirAll(session, 0700); err != nil {
+			return Result{}, err
+		}
+		writable = append(writable, session)
+		mounts[sessionMount] = session
+		env = append(env, "PRAXIS_SESSION="+sessionMount)
+	}
 	for _, p := range writable {
 		if err := accessible(p); err != nil {
 			return Result{}, err
@@ -257,11 +283,15 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 	if err = checkBuildPaths(r.Sources); err != nil {
 		return Result{}, err
 	}
-	stream, err := newRunStream(root, r.secrets())
+	open := newRunStream
+	if r.resume {
+		open = appendRunStream
+	}
+	stream, err := open(root, r.secrets())
 	if err != nil {
 		return Result{}, err
 	}
-	err = d.container(ctx, name, r.Demand.Product.RunnerImage, UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.RunnerImage), stageMounts(r, in, out, auth, kit), stageEnv(r, env), r.testEnv, []string{"node", "/opt/praxis/adapter.mjs"}, "", stream)
+	err = d.container(ctx, name, r.Demand.Product.RunnerImage, UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.RunnerImage), mounts, stageEnv(r, env), r.testEnv, []string{"node", "/opt/praxis/adapter.mjs"}, "", stream)
 	SetPhase(ctx, "collection")
 	return collect(root, out, auth, stream, BudgetError(ctx, err), r)
 }
