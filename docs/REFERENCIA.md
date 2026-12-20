@@ -306,16 +306,28 @@ sempre os do commit da etapa, e o que o Git ignora (dependências instaladas, sa
 compilação) volta da entrada anterior, com uma pasta de cache em `/cache`. As verificações
 oficiais continuam numa cópia limpa.
 
+Em produto Windows o workspace é o da VM mantida da demanda, de todos os papéis (decisão 28), e
+o controlador guarda a cada trabalho o que o Git ignora nele, com a compilação (decisão 91).
+Quando a VM é trocada, a VM nova recebe isso antes do trabalho começar ("A VM nova recebe a
+bancada da demanda: N arquivo(s)..." e "Bancada da demanda restaurada na VM nova em X" no log),
+e os arquivos versionados ganham as datas que tinham na VM anterior, para a compilação não
+recomeçar do zero. Arquivos que o Windows não aceita, links e o que o commit agora versiona
+ficam de fora; o log nomeia os primeiros. Se a semente falhar, a etapa segue com a VM fria.
+
 - **Detalhe da execução:** "Sessão: retomou a conversa do papel (testes): conversa 1, entrada
   2." ou "Sessão: começou conversa nova do papel (testes): conversa 2, conta trocada.", seguido
   de "sessão <8 primeiros caracteres do id da conversa>", do contexto da primeira chamada (só
   Claude Code), dos resumos automáticos da conversa, do tamanho, e de "Bancada quente" ou
-  "Bancada fria (motivo)".
+  "Bancada fria (motivo)". Em VM: "Bancada quente (VM nova com a bancada da demanda
+  restaurada)", com "A VM nova recebeu N arquivo(s) da bancada (X MB, extraídos em Y s)" e,
+  quando houver, quantos ficaram de fora.
 - **Página da demanda:** a linha "Sessões dos papéis" e, para quem opera demandas, o botão
   "Recomeçar sessões e bancada" (com confirmação), que apaga as conversas, as notas e as
   bancadas; a próxima entrada de cada papel começa do zero.
 - **Histórico:** eventos `session_resumed` e `session_new` a cada etapa, `bench_trimmed`
-  quando a bancada passa do teto de disco, `bench_removed` quando fica sem uso e `bench_reset`
+  quando a bancada passa do teto de disco (em VM, a saída de compilação guardada da VM é
+  descartada), `bench_vm_skipped`, `bench_vm_seed_failed` e `bench_vm_discarded` na bancada da
+  VM, `bench_removed` quando fica sem uso e `bench_reset`
   quando alguém a recomeça.
 - **Vida:** tudo é apagado quando a demanda termina (PR aberto, cancelada, concluída ou
   encerrada sem conclusão) e depois de 7 dias sem uso. Passando de 20 GB, os workspaces e os
@@ -3551,7 +3563,9 @@ causa com `runs` e `hours`, e `saved`), `demands` (`with_runs`, `with_pr`,
 `passes` (por etapa: `demands`, `mean`, `max`), `sessions` (`resumed`, `new` e `unrecorded`, cada
 um com `finished`, `considered`, `functional`, `functional_rate`, `agent_minutes_median`,
 `check_entries`, `new_findings` e `new_findings_per_entry`; `new_reasons`; `warm` e `cold` com
-`runs` e `preparation_seconds_median`; `cold_reasons`; `demands` com `with_pr` e
+`runs` e `preparation_seconds_median`; `cold_reasons`; `by_reason`, com `runs` e
+`preparation_seconds_median` por motivo da bancada (em VM separa `vm_kept`, `vm_restored` e
+`vm_new`); `demands` com `with_pr` e
 `entries_per_stage` por classe) e `undated_runs`. Valores sem base (nenhuma
 rodada, nenhum PR) vêm `null`. A resposta não traz títulos, textos de erro nem identificadores
 de demanda ou de rodada.

@@ -13,7 +13,7 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 
 |---|---|---|---|
 | 0 | Base de comparação | pequena | Implementada (decisões 87 e 88): medição nas demandas em vez do replay |
 | 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) e em uso na instalação desde 20/12 |
-| 2 | Bancada e sessão persistentes | média | Parte 2a implementada (decisões 89 e 90); 2b em andamento |
+| 2 | Bancada e sessão persistentes | média | Implementada (decisões 89, 90 e 91) |
 | 3 | Livro de evidências e novos papéis das etapas | grande | Espera revisão |
 | 4 | Análise como contrato e autonomia | grande | Espera revisão |
 | 5 | Ambiente isolado | média | Espera revisão |
@@ -124,9 +124,14 @@ proprietário; o resto é implementação.
   7 dias sem uso ou pelo botão "Recomeçar sessões e bancada"; teto de 20 GB por demanda; a tela
   Fluxo compara as rodadas que retomaram, as novas e as de antes da fase. Interruptor em
   Recursos volta ao comportamento anterior.
-- **Parte 2b, em andamento:** a bancada da VM Windows (workspace com a compilação) sobrevivendo
-  à troca de VM, pela transferência que já existe (lista do workspace e `stamps.json`). Limite
-  conhecido: só o workspace; pastas de compilação fora dele não entram.
+- **Parte 2b, implementada (decisão 91):** a bancada da VM Windows sobrevive à troca de VM. O
+  controlador guarda em `benches/<demanda>/vm`, a cada trabalho, o que o Git ignora do que a VM
+  já entregava (linhas `C` e `D` da lista devolvida) e as datas dos versionados
+  (`stamps.json`); a primeira VM nova da demanda recebe essa semente depois do workspace, sem
+  arquivo do commit, link ou nome que o Windows recusa, e o snapshot dá aos versionados as
+  datas da VM anterior. Semente ou gravação que falham não custam a etapa. A rodada registra
+  `vm_restored` e a tela Fluxo compara por motivo da bancada. Limite conhecido: só o
+  workspace; a montagem do sistema de teste e pastas de compilação fora dele são refeitas.
 
 ### Fase 3: livro de evidências e novos papéis das etapas
 

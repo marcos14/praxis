@@ -2404,7 +2404,7 @@ anteriores: harnesses falsos, containers reais com `praxis-runner:test` reconstr
 | Testes Docker que estavam vermelhos antes da fase: `TestDockerPipelineInputs` (desatualizado: esperava as skills em `.claude/skills`; desde a decisão 84 elas ficam em `/session/claude/skills`, conferido também no adaptador por `TestAdapterOffersRepositorySkillsInTheSession`) e `TestDockerBrowserGate` (desatualizado: copiava o produto de exemplo como root sem dar escrita ao uid 1000, o que o snapshot do motor faz em produção) | Aprovados |
 | Todos os `TestDocker` do motor na árvore final, e `TestDockerBrowserGate` do executor | Aprovados |
 | Tamanho da conversa (`TestSessionBytesCountsOnlyTheConversation`, `TestRoleSessionCeilingOfSizeCountsOnlyTheConversation`): conta só `claude/projects/`, `codex/sessions/` e `codex/archived_sessions/`, também na conversa posta de lado; 4 MB de cache do Codex com 100 KB de rollout dão 100 KB e a conversa é retomada com teto de 1 MB; rollout de 1 MB recomeça com `ceiling_size`; o cache continua na pasta | Aprovado |
-| Máscara da conversa sem padrão genérico e sem tocar no que o provedor verifica (`TestMaskSessionKeepsWhatTheProviderVerifies`, `TestMaskSessionKeepsTheConversationValid`), correção de um defeito visto em produção (uma retomada de Codex recusada pelo servidor: "The encrypted content for item rs_... could not be verified"; causa: `security.Redact` trocava "sk-" e 16 caracteres achados por acaso no `encrypted_content` do rollout): o teste confirma que o padrão do log casa com um bloco cifrado de mentira com "Sk-"; num rollout do Codex e numa conversa do Claude Code com esse trecho e um valor exato dentro de `encrypted_content`, do item `reasoning` (resumo incluído), da compactação, de `thinking`/`signature` e de `redacted_thinking`, essas linhas e campos ficam byte a byte; fora deles o valor exato vira `[REDACTED]` no lugar, o resto da linha fica byte a byte (inclusive `<`, `&` e `\u00e7`) e cada linha continua JSON válido; `access_token=...` sem valor exato não é mais trocado na conversa | Aprovado |
+| Máscara da conversa sem padrão genérico e sem tocar no que o provedor verifica (`TestMaskSessionKeepsWhatTheProviderVerifies`, `TestMaskSessionKeepsTheConversationValid`), correção de um defeito visto em produção (uma retomada de Codex recusada pelo servidor: "The encrypted content for item rs_... could not be verified"; causa: `security.Redact` trocava "sk-" e 16 caracteres achados por acaso no `encrypted_content` do rollout): o teste confirma que o padrão do log casa com um bloco cifrado de mentira com "Sk-"; num rollout do Codex e numa conversa do Claude Code com esse trecho e um valor exato dentro de `encrypted_content`, do item `reasoning` (resumo incluído), da compactação, de `thinking`/`signature` e de `redacted_thinking`, essas linhas e campos ficam byte a byte; fora deles o valor exato vira `[REDACTED]` no lugar, o resto da linha fica byte a byte (inclusive `<`, `&` e `\u00e7`) e cada linha continua JSON válido; `access_token=...` sem valor exato não é mais trocado na conversa; um segredo com caractere que o JSON escapa e com `<`, `>` ou `&` (`a"b<c&d\e`) é achado também como o harness o grava, com `JSON.stringify`, que não escapa esses três (`TestMaskSessionFindsASecretAsTheHarnessEscapedIt`) | Aprovado |
 | Containers reais com o CLI falso que sela o raciocínio (`TestDockerRoleSessionsAcrossCycles`, `TestDockerRoleSessionLostAndRestored`, `TestDockerRoleSessionsOffRunAsBefore`): cada turno grava um bloco com "Sk-" e 20 caracteres de base64 e o hash dele, e a retomada falha se o bloco mudou, como no servidor real. Com a máscara corrigida as retomadas valem nos dois harnesses; com a máscara anterior, na mesma imagem, o teste falha | Aprovado com a máscara corrigida (os três, nos dois pareamentos de harness). Com a máscara anterior, numa cópia da árvore com a mesma imagem, `TestDockerRoleSessionsAcrossCycles` falha nos dois pareamentos: as retomadas recusadas caem em conversa nova e a demanda estoura o limite de ciclos |
 | Máscara fora dos caches (`TestMaskSessionSkipsTheCachesOfTheHarness`): mascara rollouts, `history.jsonl`, log, `.claude.json`, conversa do Claude Code e conversa posta de lado; não lê `codex/plugins/` nem `codex/cache/` | Aprovado |
 
@@ -2423,6 +2423,86 @@ porque os valores a mascarar são os da rodada. Os nomes das pastas de conversa 
 das cadeias do binário do Codex 0.171 e da documentação dele, não de uma execução real: se uma
 versão nova mudar a pasta, o tamanho da conversa do Codex cai a zero e só o teto de entradas
 vale; a medição de uma rodada real com Codex deve mostrar "conversa com N MB" acima de zero.
+
+## Publicação da fase 2a e lotes com agentes reais — 20/12/2026
+
+Decisões 89 e 90 na instalação em uso, com o produto de teste (serviço pequeno em container,
+quatro e depois cinco cards: três correções de poucas linhas e duas melhorias) e as contas reais
+de Claude Code e de Codex. Lote F2 logo depois da publicação; lote F2b depois da correção da
+máscara da conversa.
+
+| Verificação | Resultado |
+|---|---|
+| Publicação com backup do banco antes; controlador saudável; cadastro de produtos e de contas de agente preservado | Aprovado |
+| Conta do papel: análise e desenvolvimento na mesma conta nas 9 demandas dos dois lotes; testes e homologação em contas e conversas próprias | Aprovado |
+| Claude Code real retoma a conversa do papel: mesmo identificador de sessão; contexto da primeira chamada de 28 mil tokens na análise para 57 mil no desenvolvimento e crescendo a cada volta (até a 7ª entrada da mesma conversa) | Aprovado, 17 retomadas |
+| Codex real retoma a conversa do papel, antes da correção da máscara | 1 de 2: a outra foi recusada pelo servidor (conteúdo cifrado alterado pela máscara). O plano B funcionou: conversa posta de lado, conversa nova com o prompt completo, etapa aprovada, rodada marcada como conversa perdida |
+| Codex real retoma a conversa do papel, depois da correção | Aprovado, 14 de 14, até a 5ª entrada da mesma conversa, em desenvolvimento, testes e homologação |
+| Volta de testes e de homologação retoma a conversa do próprio papel, nos dois harnesses | Aprovado |
+| Tamanho da conversa do Codex: 0,4 a 5,9 MB depois da correção (39 MB antes, com os caches do harness) | Aprovado |
+| Bancada em container quente a partir da segunda entrada do papel; bancadas removidas depois do PR | Aprovado |
+| Painel num navegador de verdade: linha "Sessão" no detalhe da rodada, tabela "Sessões e bancada" na tela Fluxo, campos novos em Recursos; único erro de console o 401 de antes do login | Aprovado |
+
+Medição dos lotes (os mesmos cards da linha de base da fase 1, em que dois de quatro não
+convergiram em 5 e 6 ciclos e as entradas de testes e de homologação abriram 1,25 achado novo
+cada):
+
+- Lote F2 (4 cards): 4 PRs no ciclo 1, de 5 a 10 minutos de agente por demanda; 2 achados novos
+  em 8 entradas de testes e de homologação.
+- Lote F2b (5 cards): 2 PRs no ciclo 1; 1 PR no ciclo 4, depois de três devoluções da
+  homologação; 1 cancelado no ciclo 6 com 13 achados acumulados; o quinto ainda rodava no ciclo
+  4 quando este registro foi escrito.
+- Achados novos por entrada de testes e de homologação no lote F2b, por harness de quem
+  conferiu: Claude Code, 1 em 12 entradas (nenhum nas 5 entradas retomadas); Codex, 24 em 12
+  entradas (12 nas 9 retomadas). As devoluções repetidas vieram de regressões reais em entradas
+  que o produto não usa e de casos fora do pedido; cada correção criou o achado seguinte.
+
+Conclusão para a fase 3: a conversa por papel funciona e barateia cada volta, mas não faz a
+demanda convergir quando quem confere abre achado novo a cada entrada. Falta uma regra do
+controlador para o que pode devolver a demanda.
+
+Não validado: a fase 2a com agentes reais num produto em VM Windows; o teto de entradas e o de
+tamanho da conversa com agente real (nenhuma conversa chegou a eles); a espera pela conta do
+papel com conta real ocupada.
+
+## Bancada da VM Windows entre trocas de VM — 20/12/2026
+
+Decisão 91 (fase 2, parte 2b), branch `praxis_v3_fase2`: harnesses falsos, `Launch` falso para
+as regras e VMs reais da imagem `win11-leve-v2` (no máximo duas ligadas, com instância própria
+do teste, derrubadas pelo nome no fim), nenhum agente real.
+
+| Verificação | Resultado |
+|---|---|
+| Executor com `Launch` falso (`TestKeptVMBenchFollowsTheVMAndSeedsTheNextOne`): etapa e verificação guardam as linhas `C` ignoradas e tiram as `D`; `stamps.json` com o blob e a data da VM; a VM nova recebe a semente depois do workspace, sem os arquivos que o commit versiona; o motivo é `vm_restored`, o mirror passa à VM nova | Aprovado |
+| Semente que falha (`TestKeptVMSeedThatFailsLeavesTheStageCold`): o trabalho segue frio, a bancada é descartada e a VM serve só esse trabalho | Aprovado |
+| Gravação que falha (`TestKeptVMBenchThatCannotBeSavedIsDiscarded`): a etapa conta, a bancada é descartada e a próxima VM vem fria | Aprovado |
+| Sem a pasta da bancada (`TestKeptVMWithoutTheBenchRunsAsBefore`): o executor não guarda nem semeia, como antes | Aprovado |
+| Escolha da semente (`TestSelectSeed`): só arquivos comuns que o Git ignora; o que o snapshot tem (também em outra caixa de letras) e o que fica sob um arquivo do commit ficam de fora; nome reservado, caractere inválido, ponto ou espaço no fim e caminho longo são contados e nomeados (o link, no teste com VM real) | Aprovado |
+| Motor com executor falso (`TestVMBenchOfTheDemand`, `TestVMBenchFailuresDoNotCostTheStage`, `TestVMBenchOverTheCeilingIsDiscarded`): `vm_kept`, `vm_restored`, `vm_new`, `discarded` e `trimmed` na rodada e no fluxo (`by_reason`); o snapshot usa `stamps.json` sem a VM; os eventos `bench_vm_skipped`, `bench_vm_seed_failed`, `bench_vm_discarded` e `bench_trimmed`; a bancada passa do teto e some, as conversas ficam; o fim da demanda apaga tudo | Aprovado |
+| VM real (`TestWindowsVMBenchSurvivesSwap`): etapa, verificação que gera 250 arquivos ignorados de 2 MB (500 MB), arquivos plantados na bancada (um versionado alterado, `aux.dcu`, `nome:invalido.dcu`, caminho de 300 caracteres, link para fora), VM solta e trocada; na VM nova a saída é a mesma (contagem, bytes e hash), o versionado tem o conteúdo do commit e a data da VM anterior, nada de fora entrou, o log nomeia os 4 arquivos deixados de fora, o mirror segue a VM nova e o alvo do link não foi tocado | Aprovado (629 s) |
+| VM real (`TestWindowsVMRoleSessionSurvivesSwap`): desenvolvimento numa VM, testes na mesma VM (`vm_kept`) com conversa própria, sem ver a do desenvolvimento; VM trocada; o desenvolvimento retoma a própria conversa na VM nova (`resuming`, mesmo id), o que prova a cópia da conversa por `robocopy` para dentro e para fora do trabalho | Aprovado (495 s) |
+| Máscara com o segredo como o harness o escapa (`TestMaskSessionFindsASecretAsTheHarnessEscapedIt`) | Aprovado |
+| Todos os `TestDocker` do motor e do executor na árvore final | Aprovados (motor 376 s, executor 31 s) |
+| Suíte completa na árvore final (`v3suite.sh fase2b`: `gofmt -l` com só os dois arquivos de antes, `node --check`, build, vet, `go test ./...`) | Aprovado, rc=0 (motor 881 s, API 292 s, executor 198 s) |
+
+Tempos medidos na VM real (500 MB em 250 arquivos, disco do servidor de teste, com a instalação
+em uso rodando cards em containers ao mesmo tempo): empacotar a semente no controlador 0,7 s;
+extrair na VM nova 6,8 s; entrada do workspace na VM nova 1 min 29 s com a semente, contra
+52 s a 1 min sem ela (a diferença é a cópia dos 500 MB pela pasta compartilhada); a
+verificação que gerou os 500 MB levou 2 min 12 s, dos quais 1 min 39 s na entrega do que mudou
+(transferência que já existia antes da 2b). O boot da VM (2 min 30 s a 2 min 50 s) não muda.
+
+Verificação oficial: a semente reproduz na VM nova o estado que a VM anterior tinha no último
+trabalho (o que o Git ignora como ela entregou, os versionados do commit, as datas antigas só
+para conteúdo igual), então a verificação vê o que veria sem a troca. Ela pode dar resultado
+diferente de uma VM fria só se a compilação confiar numa saída velha, o mesmo risco que a VM
+mantida já tem desde a decisão 28.
+
+Não validado: o ERP real (DCUs, MSBuild, dezenas de bibliotecas) numa troca de VM e o ganho de
+tempo com agentes reais; uma VM com relógio adiantado em relação ao controlador (as datas da
+semente vêm da VM anterior); a semente acima de alguns GB (o teto da demanda é 20 GB); a
+montagem do sistema de teste fora do workspace, que continua refeita na VM nova; o painel num
+navegador (só `node --check`).
 
 ## O que depende do cadastro real
 

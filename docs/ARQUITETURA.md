@@ -704,8 +704,16 @@ flowchart LR
   sessões por papel ligadas, o workspace da etapa é renomeado ao fim para
   `benches/<demanda>/<papel>/workspace` e, na entrada seguinte do papel, o que o Git ignora
   nele volta para o snapshot novo (decisão 90); os gates continuam em cópia limpa.
-- **Bancada da demanda (decisões 89 e 90, internal/engine/bench.go):** `benches/<demanda>/`
-  tem, por papel, `session`, `notas`, `cache`, `workspace` e `stamps.json`. Engine.openBench
+- **Bancada da demanda (decisões 89, 90 e 91, internal/engine/bench.go):** `benches/<demanda>/`
+  tem, por papel, `session`, `notas`, `cache`, `workspace` e `stamps.json`, e, em produto
+  Windows, `vm/` (decisão 91, internal/runner/vmbench.go), uma para a demanda: `workspace` com
+  o que o Git ignora no workspace da VM mantida, `stamps.json` com as datas dos versionados na
+  VM e `mirror` com o nome da VM que ela segue. WinVM.keepBench guarda, depois de cada
+  trabalho da VM seguida, as linhas `C` ignoradas e as `D` da entrega parcial; no primeiro
+  trabalho de uma VM nova, WinVM.plantSeed manda a semente (`seed.N.tar`, extraída pelo
+  workspace.ps1 com `tar -k` depois do workspace) e Engine.Step usa `vm/stamps.json` no
+  snapshot quando Keeper.Stamps não tem a VM. Result.VMBench diz ao motor como o workspace
+  veio (`vm_kept`, `vm_restored`, `vm_new`) e o que houve com a bancada. Engine.openBench
   decide no começo da etapa se a conversa do papel é retomada (core.SessionPlan) e
   Engine.closeBench, no fim, limpa a credencial, mascara a conversa e conta a entrada. A
   varredura (Engine.sweepBenches, ao subir e a cada 10 minutos) apaga a bancada de demanda

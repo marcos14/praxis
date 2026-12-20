@@ -435,6 +435,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       compilação) e o que está fora do workspace. Credencial e entradas não passam.
       Revisto na decisão 89: a conversa do papel entra e sai da VM a cada trabalho e nunca
       fica nela; o workspace da VM continua um só por demanda, para todos os papéis.
+      Ampliado na decisão 91: o que o Git ignora no workspace da VM também passa para a VM nova
+      da demanda quando a VM é trocada (bancada da VM).
     - VM cujo trabalho não entregou o workspace é descartada: o estado dela é desconhecido.
     - A VM ligada só enxerga trabalho novo porque o Samba sobe sem lease de diretório
       (vmEntry); o laço, o lançador (job.ps1) e os scripts chegam a cada boot, sem imagem nova.
@@ -3220,7 +3222,10 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       escrito dentro de um desses blocos fica na conversa guardada, porque alterá-lo custa a
       conversa; a pasta é 0700, nunca servida e apagada com a demanda. O CLI falso do Codex e
       do Claude Code grava em cada turno um bloco selado com "Sk-" e 20 caracteres e recusa a
-      retomada se ele mudou, para os testes de Docker pegarem esse defeito.
+      retomada se ele mudou, para os testes de Docker pegarem esse defeito. O valor exato é
+      procurado cru e como fica dentro de uma string JSON, nas duas formas: a do Go, que escapa
+      `<`, `>` e `&`, e a dos harnesses (`JSON.stringify`), que não escapa esses três; sem a
+      segunda, um segredo com `"` ou `\` e um desses três ficava na conversa.
     - Registro: `Run.Session` (`role`, `mode` `resumed`/`new`, `reason`, `number`, `entry`,
       `bytes`, `harness_id`, `context_tokens`, `compactions`, `bench`, `bench_reason`),
       `Demand.Bench.Roles` (conta, harness, número da conversa, entradas, tamanho, último
@@ -3258,7 +3263,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       deixou.
     - Onde fica: `benches/<demanda>/<papel>/workspace`, `cache` e `stamps.json`, só em produto
       Linux. Em VM o workspace continua o da VM mantida da demanda, um só para todos os papéis
-      (decisão 28); fazer ele sobreviver à troca de VM é a parte 2b.
+      (decisão 28); a decisão 91 (parte 2b) faz ele sobreviver à troca de VM.
     - Começo da entrada (internal/engine/bench.go, `restore`): o controlador faz o snapshot do
       commit candidato como sempre, com os carimbos de data dos arquivos versionados que não
       mudaram (`stamps.json`), e move para dentro dele, do workspace que o papel deixou, só o
@@ -3287,3 +3292,68 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       dentro do workspace).
     Validação em docs/VALIDACAO.md. Não validado: um produto Linux real com dependências
     pesadas e o ganho de tempo medido com agentes reais.
+91. 2026-12-20: em VM Windows, o que o Git ignora no workspace da VM da demanda (a saída de
+    compilação) sobrevive à troca de VM. Fase 2 do pivot `praxis_v3`, parte 2b.
+    - Motivo: a VM mantida guarda a compilação só enquanto é a mesma VM (decisão 28); numa
+      demanda real a VM foi trocada três vezes num dia e cada troca recompilou o sistema
+      (uns 2 minutos por biblioteca, dezenas delas).
+    - Onde fica: `benches/<demanda>/vm/`, uma por demanda, de todos os papéis, como o
+      workspace da VM: `workspace/` (só o que o Git ignora, como a VM deixou no último
+      trabalho), `stamps.json` (as datas que a VM tinha para os arquivos versionados iguais ao
+      commit) e `mirror` (o nome da VM que a bancada segue). O controlador abre a pasta no
+      começo da etapa com as sessões por papel ligadas; sem a pasta o executor não guarda nada.
+      A conversa de cada papel continua em `benches/<demanda>/<papel>/session` e vai e volta a
+      cada trabalho (decisão 89).
+    - Guardar (internal/runner/vmbench.go, `keepBench`): depois de cada trabalho da VM que a
+      bancada segue (etapa ou verificação) cuja entrega parcial veio completa, entram as linhas
+      `C` da lista devolvida que o Git ignora no workspace do trabalho (link físico para o
+      arquivo entregue quando o disco deixa, cópia senão, nunca através de um link) e saem as
+      linhas `D`; depois, `stamps.json`. Não passa nada novo pela VM: é a entrega que ela já
+      fazia. Falha ao guardar não custa a etapa: a bancada é descartada (evento
+      `bench_vm_discarded`) e a próxima VM nova vem fria (`discarded`).
+    - Semente (`plantSeed`): no primeiro trabalho de uma VM nova para a demanda, numa etapa ou
+      verificação com a bancada ligada, o controlador escolhe da bancada só arquivos comuns que
+      o Git ignora no commit do trabalho, que o snapshot não tem em nenhuma caixa de letras,
+      que não ficam sob um arquivo do commit e que o Windows aceita. Nome reservado (`CON`,
+      `AUX`, `COM1`...), caractere inválido, ponto ou espaço no fim de uma parte, caminho acima
+      de 259 caracteres em `C:\w\workspace` e links ficam de fora: contados na rodada,
+      nomeados no log, evento `bench_vm_skipped`. Os arquivos vão em `seed.N.tar` e entram na
+      lista do workspace; o `workspace.ps1` extrai depois do workspace com `tar -k` (nunca
+      substitui um arquivo) e grava `seed.ok` com o tempo. A bancada passa a ter só o que a VM
+      recebeu e a seguir a VM nova.
+    - Semente que falha não custa a etapa: a VM apaga os arquivos da semente que estão como a
+      semente os trouxe, grava `seed.failed` e o trabalho segue frio. O controlador descarta a
+      bancada (a próxima VM não cai na mesma falha) e a VM serve só esse trabalho, porque a
+      extração pode ter deixado um arquivo cortado. Evento `bench_vm_seed_failed`.
+    - Datas: quando a VM da demanda não existe mais (`Keeper.Stamps` vazio), o snapshot usa
+      `stamps.json`: um versionado com o mesmo blob ganha a data que tinha na VM anterior e a
+      saída de compilação da semente, que mantém as datas dela, não parece velha. Versionado de
+      conteúdo diferente ganha a data do snapshot, mais nova, e é recompilado.
+    - Registro: bancada quente `vm_restored` ("VM nova com a bancada da demanda restaurada"),
+      ao lado de `vm_kept`, e fria `vm_new`, `trimmed` ou `discarded`. O que vale é o que o
+      executor viu (a VM pode ter sido trocada ou a semente pode ter falhado). A rodada guarda
+      `bench_files`, `bench_bytes`, `bench_skipped` e `bench_seed_ms`, que o detalhe da rodada
+      mostra; a tela Fluxo ganhou "Bancada por motivo" (`sessions.by_reason`, rodadas e
+      mediana da preparação por motivo).
+    - Teto e vida: a bancada da VM conta no `bench_max_gb` da demanda. Passou, depois do passo
+      ela é descartada (`Bench.vm_lost: trimmed`, evento `bench_trimmed`); as conversas ficam;
+      a VM em uso continua com o workspace dela, mas a bancada deixa de segui-la, e a próxima
+      VM nova vem fria (`trimmed`). É apagada com o resto da bancada da demanda (decisão 90).
+    - Verificações oficiais: continuam no workspace da VM mantida, como na decisão 28. A semente
+      só reproduz numa VM nova o estado que a anterior tinha (o que o Git ignora como ela
+      deixou, os versionados do commit, as datas da VM anterior só para conteúdo igual), então
+      a verificação vê o que veria se a VM não tivesse sido trocada. Ela pode dar resultado
+      diferente de uma VM fria só se a ferramenta de compilação confiar numa saída velha, o que
+      já vale hoje para a VM mantida; o que fica de fora da semente só pode faltar, e falta
+      força compilação. Para um produto em que isso não seja aceitável: desligar as sessões
+      por papel em Recursos ou recomeçar a bancada da demanda.
+    - Revê a decisão 28 (o que o Git ignora passa para a VM nova da demanda) e completa a 90.
+    - Limites: só o workspace (`Product.BenchPaths` não foi feito: a montagem do sistema de
+      teste e a compilação que ficam fora do workspace são refeitas na VM nova); a VM que já
+      existia quando a fase foi publicada não é seguida (a primeira VM nova depois disso começa
+      fria e passa a ser seguida); a verificação que é o primeiro trabalho de uma VM nova não dá
+      as datas dos versionados (só a etapa sabe que o workspace é o do commit), então só os que
+      uma etapa enviou têm carimbo; o prompt de volta diz "quente" quando a semente está
+      planejada, e se ela falhar o agente só sabe pela compilação (o log da rodada diz).
+    Validação em docs/VALIDACAO.md. Não validado: o ERP real (DCUs, MSBuild) numa troca de VM
+    e o ganho de tempo com agentes reais.
