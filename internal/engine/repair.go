@@ -22,83 +22,122 @@ import (
 // refused, and validates the report delivered again as it validated the first one. The rules
 // do not change: what is refused twice more fails the stage as before.
 
-// reportRefusal says why the controller cannot accept what the stage delivered, when the
+// reportRefusals says why the controller cannot accept what the stage delivered, when the
 // reason is in the report or in the delivery itself: what the agent corrects without doing the
-// stage again. It returns "" for an acceptable delivery and for a failure of another kind (the
-// machine, the account, the time), which no reopening corrects.
+// stage again. It returns no refusal for an acceptable delivery and for a failure of another kind
+// (the machine, the account, the time), which no reopening corrects. The checks that do not depend on
+// one another all run, and their refusals come together: the agent corrects them in one reopening
+// instead of finding each one after the other is corrected (adjustment of the form of the report, 4a1).
+// more says the report came, so the checks of Step after these (decision 95, the book) also run.
 //
 // It decides nothing: Step validates the delivery again, with the same functions, and it is
 // Step that refuses or accepts. So it only has to never refuse what Step would accept.
-func (e *Engine) reportRefusal(ctx context.Context, d core.Demand, runID string, res runner.Result, runErr error, workspace, baseline string, credentials []string, env runner.TestEnv) string {
+func (e *Engine) reportRefusals(ctx context.Context, d core.Demand, runID string, res runner.Result, runErr error, workspace, baseline string, credentials []string, env runner.TestEnv) (list refusals, more bool) {
 	if runErr != nil {
 		var refusal *runner.ReportRefusal
-		if errors.As(runErr, &refusal) {
-			return refusal.Error()
+		if !errors.As(runErr, &refusal) {
+			return nil, false
 		}
-		return ""
+		list.add(refusal.Error())
+		if strings.TrimSpace(res.Report.Verdict) == "" && strings.TrimSpace(res.Report.Summary) == "" {
+			// Nothing of the report came: there is nothing else to check.
+			return list, false
+		}
 	}
 	report := res.Report
+	if separateOn(d) {
+		// Decision 95: a finding of a problem older than the demand waits for no person (Step).
+		report.FindingDetails, _ = core.SeparateFindings(report.FindingDetails)
+		d.FindingsLedger, _ = core.SeparateFindings(d.FindingsLedger)
+	}
 	if d.Stage == core.Analysis && report.Verdict == "blocked" && len(report.Preexisting) > 0 {
 		// Step may take this stop as an approval (decision 35), by what the prerequisites say.
-		return ""
+		return list, true
 	}
 	var round *core.Run
 	if d.Stage == core.Review && d.DecisionValidationRunID != "" {
 		var observed core.Run
 		if e.Store.Get("run", d.DecisionValidationRunID, &observed) != nil || e.validateDecisionRound(&d, &observed) != nil {
-			return ""
+			return list, true
 		}
 		round = &observed
 	}
 	if err := e.validateReportDecisions(d, d.Stage, report, round, d.Stage == core.Development || d.Stage == core.Testing); err != nil {
-		return err.Error()
+		list.add(err.Error())
 	}
 	judged, _, err := e.judge(ctx, d, report, runID)
 	if err != nil {
-		return err.Error()
+		list.add(err.Error())
+		judged = report
 	}
 	if _, err := core.ConsolidateFindingsKeep(d.FindingsLedger, judged, d.Stage, convergenceRule(d), keptConfirmations(d)); err != nil {
-		return err.Error()
+		list.add(err.Error())
 	}
 	held := d.Stage != core.Analysis && report.Verdict == "blocked" && len(report.Preexisting) > 0
 	if held || (d.Stage == core.Analysis && report.Verdict == "passed") {
-		if err := core.ValidatePreexisting(report.Preexisting, d.Product.Checks); err != nil {
-			return "parecer inválido: " + err.Error()
+		if err := core.ValidatePreexisting(append([]core.Preexisting(nil), report.Preexisting...), d.Product.Checks); err != nil {
+			list.add("parecer inválido: " + err.Error())
 		}
 	}
 	if d.Stage == core.Analysis && report.Verdict == "changes_requested" && d.Kind == core.Improvement {
-		return "a análise de uma melhoria não pede correções: entregue a proposta (passed) ou explique o impedimento (blocked)"
+		list.add("a análise de uma melhoria não pede correções: entregue a proposta (passed) ou explique o impedimento (blocked)")
 	}
 	if d.Stage == core.Analysis && report.Verdict == "changes_requested" && d.Kind == core.Bug {
-		return "a análise de uma correção não pede correções: entregue o parecer com a declaração de regra de negócio (passed) ou explique o impedimento (blocked)"
+		list.add("a análise de uma correção não pede correções: entregue o parecer com a declaração de regra de negócio (passed) ou explique o impedimento (blocked)")
 	}
 	if d.Stage == core.Development && report.Verdict == "blocked" {
 		// A development that stopped delivers no change: Step does not look at its files.
-		return ""
+		return list, true
 	}
 	patch, files, err := gitops.Changes(ctx, workspace, baseline)
 	if err != nil {
-		return ""
+		return list, true
 	}
 	for _, value := range credentials {
 		if len(value) > 12 && strings.Contains(string(patch), value) {
-			return "a entrega contém uma credencial de execução; alteração recusada"
+			list.add("a entrega contém uma credencial de execução; alteração recusada")
+			break
 		}
 	}
 	if err = envInPatch(patch, env); err != nil {
-		return err.Error()
+		list.add(err.Error())
 	}
 	if (d.Stage == core.Analysis || d.Stage == core.Review) && len(files) > 0 {
-		return "etapa de leitura alterou o código; parecer recusado (arquivos alterados: " + listed(files) + ")"
+		list.add("etapa de leitura alterou o código; parecer recusado (arquivos alterados: " + listed(files) + ")")
 	}
 	if d.Stage == core.Testing {
 		for _, f := range files {
 			if !core.TestPath(d.Product.TestPatterns, f) {
-				return fmt.Sprintf("testador alterou arquivo fora dos padrões de teste: %s (padrões de teste do produto: %s)", f, strings.Join(d.Product.TestPatterns, ", "))
+				list.add(fmt.Sprintf("testador alterou arquivo fora dos padrões de teste: %s (padrões de teste do produto: %s)", f, strings.Join(d.Product.TestPatterns, ", ")))
+				break
 			}
 		}
 	}
-	return ""
+	return list, true
+}
+
+// refusals are the refusals of the independent checks of one report, without repetition.
+type refusals []string
+
+func (r *refusals) add(s string) {
+	if s = strings.TrimSpace(s); s != "" && !core.Contains(*r, s) {
+		*r = append(*r, s)
+	}
+}
+
+// text is what the reopening says: the refusal, or all of them, numbered, to correct at once.
+func (r refusals) text() string {
+	switch len(r) {
+	case 0:
+		return ""
+	case 1:
+		return r[0]
+	}
+	b := fmt.Sprintf("o controlador encontrou %d problemas independentes neste parecer; corrija todos na mesma correção:", len(r))
+	for i, s := range r {
+		b += fmt.Sprintf("\n%d. %s", i+1, s)
+	}
+	return b
 }
 
 func listed(files []string) string {

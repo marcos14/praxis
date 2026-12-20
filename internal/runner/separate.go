@@ -1,0 +1,122 @@
+package runner
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/marcos14/praxis/internal/core"
+)
+
+// The prompts and the schema of a problem older than the demand found after the analysis, treated
+// without a person (decision 95; core/autonomy.go, engine/separate.go).
+
+// separatePrompt says whether the stage of d declares under the rule.
+func separatePrompt(d core.Demand, stage core.Stage) bool {
+	return d.Separate && core.SeparateApplies(d) && core.SeparateStage(stage)
+}
+
+// separateLaterNote replaces laterPreexistingNote under the rule: the problem does not stop the stage,
+// only the failure of an official check still does.
+const separateLaterNote = "\n\nPROBLEMA ANTERIOR À DEMANDA\nUm problema comprovadamente anterior à demanda, sem relação causal com o que ela muda, não para a etapa nem espera uma pessoa: não o corrija, não o esconda e não peça correção ao desenvolvimento por ele. Termine o trabalho e entregue o parecer com o verdict que ele merece (passed ou changes_requested), declarando o problema em preexisting: problem (o que está errado), where (onde ocorre: tela, rotina, teste ou dado; um arquivo que esta demanda alterou nunca é lugar de problema anterior), reproduce (passo a passo e resultado observado), impact (o que ele atrapalha nesta demanda), criteria (os identificadores, como CA2, dos critérios que ele impede de provar; vazia se nenhum), base_evidence (o nome do arquivo que você gravou na pasta de saída com a reprodução sem as alterações da demanda, por exemplo no commit base) e checks e cases vazios. O controlador confere a reprodução, abre um card de acompanhamento em espera e escreve a decisão no PR/MR; o critério que o problema impede de provar segue com ressalva, para uma pessoa conferir. Sem base_evidence o problema fica só como observação, e o critério precisa ser provado. Arquivo não alterado, área diferente ou descoberta tardia não provam anterioridade; falha causada ou agravada pela demanda é [DEFEITO] e pede changes_requested. A exceção, que ainda para a etapa para uma pessoa decidir, é uma verificação obrigatória do produto que falha por um problema anterior: use verdict=blocked, entregue o resto do trabalho e preencha checks (os nomes exatos, como em VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO) e cases (os casos observados; vazia se não der para separá-los); preserve falhas e evidências, não filtre casos, e só DECISÕES EXATAS delimita o aceite de uma falha. Timeout, execução incompleta e falta de pré-requisito não são problema anterior. Problema que já está em PROBLEMAS PREEXISTENTES DECIDIDOS POR UM HUMANO não é declarado de novo. Fora desses casos, deixe preexisting vazio."
+
+// separateClassNote replaces preexistingClassNote under the rule.
+func separateClassNote(stage core.Stage) string {
+	wide := ""
+	if stage == core.Review {
+		wide = ", mesmo fora do pedido ou em rotina adjacente,"
+	}
+	return "Um problema material comprovadamente anterior à demanda" + wide + " vai em preexisting, como diz a seção PROBLEMA ANTERIOR À DEMANDA, e a avaliação segue até o fim: o que ele impede de provar vai em criteria. Não pare por ele nem peça retrabalho por ele; preferência de estilo ou melhoria opcional é [OBSERVAÇÃO]."
+}
+
+// laterPreexisting is the section of the stages after the analysis about a problem older than the demand.
+func laterPreexisting(d core.Demand, stage core.Stage) string {
+	if separatePrompt(d, stage) {
+		return separateLaterNote
+	}
+	return laterPreexistingNote
+}
+
+// preexistingClassFor is preexistingClassNote, or its replacement under the rule.
+func preexistingClassFor(d core.Demand, stage core.Stage) string {
+	if separatePrompt(d, stage) {
+		return separateClassNote(stage)
+	}
+	return preexistingClassNote(stage)
+}
+
+// findingClassFor is findingClassNote with the class of a problem older than the demand of the rule.
+func findingClassFor(d core.Demand, stage core.Stage) string {
+	if separatePrompt(d, stage) {
+		return strings.TrimSuffix(findingClassNote(stage), preexistingClassNote(stage)) + separateClassNote(stage)
+	}
+	return findingClassNote(stage)
+}
+
+// SeparatedSection gives the stages after the analysis the problems already treated separately in the
+// demand and the reservations of its criteria: testing checks the pending ones itself; review does not
+// reprove a criterion with a reservation for not proving it.
+func SeparatedSection(d core.Demand, stage core.Stage) string {
+	if !separatePrompt(d, stage) || d.Autonomy == nil {
+		return ""
+	}
+	b := strings.Builder{}
+	verified := []core.SeparatedProblem{}
+	for _, p := range d.Autonomy.Problems {
+		if p.Verified {
+			verified = append(verified, p)
+		}
+	}
+	if len(verified) > 0 {
+		b.WriteString("\n\nPROBLEMAS ANTERIORES JÁ TRATADOS SEPARADAMENTE\nO controlador já tratou estes problemas anteriores à demanda, sem uma pessoa. Não peça correção por eles. Se um deles impede você de provar um critério nesta entrada, declare-o de novo em preexisting, com o mesmo where, criteria e o base_evidence desta entrada: o controlador reconhece o mesmo problema e não abre outro card.\n")
+		for _, p := range verified {
+			card := "sem card"
+			if p.FollowRef != "" {
+				card = "card " + p.FollowRef
+			}
+			fmt.Fprintf(&b, "- %s (%s, %s): %s. Onde: %s.\n", p.ID, strings.ToLower(core.StageNames[p.Stage]), card, oneLineClip(p.Problem, 400), oneLineClip(p.Where, 200))
+		}
+	}
+	pending := core.PendingReservations(d)
+	if stage == core.Testing && len(pending) > 0 {
+		b.WriteString("\n\nRESSALVAS PENDENTES DE CONFERÊNCIA\nUma entrada anterior declarou que um problema anterior à demanda impede provar os critérios abaixo. Confira cada um você mesmo: se conseguir provar, a prova vai em evidence e a ressalva cai; se o problema de fato impede, declare-o em preexisting com o critério em criteria e o seu base_evidence, e o critério segue com ressalva; se o que impede é defeito desta demanda, é achado com a base do critério.\n")
+		for _, r := range pending {
+			fmt.Fprintf(&b, "- %s: %s (problema %s, declarado por %s)\n", r.Criterion, oneLineClip(r.Text, 400), r.Problem, strings.ToLower(core.StageNames[r.Stage]))
+		}
+	}
+	reserved := core.ReservedCriteria(d)
+	if stage == core.Review && len(reserved) > 0 {
+		b.WriteString("\n\nCRITÉRIOS COM RESSALVA\nOs testes aprovaram sem provar os critérios abaixo, por um problema anterior à demanda; uma pessoa vai conferi-los no PR/MR. Não reprove nem bloqueie por não prová-los; se conseguir provar algum, a prova vai em evidence.\n")
+		for _, r := range reserved {
+			fmt.Fprintf(&b, "- %s: %s (problema %s)\n", r.Criterion, oneLineClip(r.Text, 400), r.Problem)
+		}
+	}
+	return b.String()
+}
+
+// separateSchemas caches the report schemas with the fields of the rule, by the schema they extend.
+var separateSchemas sync.Map
+
+// separateSchema is base with criteria and base_evidence in each item of preexisting, required as
+// the strict output asks.
+func separateSchema(base string) string {
+	if s, ok := separateSchemas.Load(base); ok {
+		return s.(string)
+	}
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(base), &schema); err != nil {
+		panic(err)
+	}
+	pre := schema["properties"].(map[string]any)["preexisting"].(map[string]any)
+	pre["description"] = "Em desenvolvimento, testes ou homologação (seção PROBLEMA ANTERIOR À DEMANDA): problemas comprovadamente anteriores à demanda; não param a etapa, salvo o de uma verificação obrigatória que falha (checks preenchida, com verdict=blocked). Regressão causada ou agravada pela demanda nunca é anterior; nos demais casos, lista vazia."
+	items := pre["items"].(map[string]any)
+	props := items["properties"].(map[string]any)
+	props["criteria"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Os identificadores (CA1, CA2…) dos critérios que o problema impede de provar; vazia se nenhum."}
+	props["base_evidence"] = map[string]any{"type": "string", "description": "O arquivo da pasta de saída com a reprodução sem as alterações da demanda; vazio sem ela."}
+	required := items["required"].([]any)
+	items["required"] = append(required, "criteria", "base_evidence")
+	out := core.JSON(schema)
+	separateSchemas.Store(base, out)
+	return out
+}

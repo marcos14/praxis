@@ -679,6 +679,9 @@ func keepHuman(d *core.Demand, current core.Demand) {
 	// So are the notes of a give-up and of its reopening (giveup.go), and the report: a stage never
 	// changes them.
 	d.CardNotes, d.GivenUp = current.CardNotes, current.GivenUp
+	// The origins of a follow-up card are written by the demands that declare its problem (decision 95,
+	// separate.go), never by a stage of the card itself.
+	d.FollowUp = current.FollowUp
 }
 
 func (e *Engine) Tick(ctx context.Context) {
@@ -1743,6 +1746,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	d.CommitChecks = e.settings().CommitChecksOn() && core.CommitChecksApply(*d)
 	// The evidence book (decision 94, book.go), as the settings say at this step.
 	d.EvidenceBook, d.Book = e.settings().EvidenceBookOn() && core.EvidenceBookApply(*d), nil
+	// A problem older than the demand found after the analysis, treated without a person (decision 95,
+	// separate.go), as the settings say at this step.
+	d.Separate = e.settings().SeparateOn() && core.SeparateApplies(*d)
 	// Only the typed human reconference can reopen an unmet prerequisite.
 	if core.PrerequisitesOpen(*d) && d.Prerequisites.State != "checking" && !(core.Manual(*d) && d.Stage == core.Publish) {
 		d.Status = core.PrerequisitesPending
@@ -2197,6 +2203,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if d.Book != nil {
 		sections = append(sections, runner.Section{Name: runner.BookSectionName, Text: runner.BookSection(*d, d.Stage)})
 	}
+	// The problems older than the demand already treated separately and the reservations of its
+	// criteria (decision 95, separate.go).
+	if text := runner.SeparatedSection(*d, d.Stage); text != "" {
+		sections = append(sections, runner.Section{Name: "separated", Text: text})
+	}
 	recovery := ""
 	if checkpointBase != nil && r.CheckpointResult != nil {
 		recovery = r.CheckpointResult.Detail
@@ -2296,14 +2307,22 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// session of the stage, instead of costing the stage (decision 84, repair.go).
 	res, err, rotated = e.repairReport(ctx, d, &r, a, req, res, err, func(res runner.Result, err error) string {
 		values := append(append(security.CredentialValues(credential), security.CredentialValues(res.RefreshedCredential)...), rotated...)
-		if refusal := e.reportRefusal(ctx, *d, r.ID, res, err, workspace, baseline, values, env); refusal != "" || err != nil {
-			return refusal
+		// Every refusal of the independent checks at once (adjustment of the form of the report, 4a1).
+		list, more := e.reportRefusals(ctx, *d, r.ID, res, err, workspace, baseline, values, env)
+		if !more {
+			return list.text()
 		}
-		// An approval that does not prove each criterion (decision 94, book.go).
-		if _, err := e.judgeBook(ctx, *d, r.ID, res.Report, workspace, baseline, history); err != nil {
-			return err.Error()
+		// A problem older than the demand that does not stop the stage (decision 95, separate.go).
+		sep := e.separation(ctx, *d, r.ID, res.Report, workspace, baseline, timeLimit != nil)
+		list.add(sep.refusal)
+		// An approval that does not prove each criterion (decision 94, book.go); it depends on the
+		// reservations of the declaration above, so it waits for that one to be accepted.
+		if sep.refusal == "" {
+			if _, err := e.judgeBook(ctx, sep.reserving(*d), r.ID, res.Report, workspace, baseline, history); err != nil {
+				list.add(err.Error())
+			}
 		}
-		return ""
+		return list.text()
 	})
 	checkpointPatchOnly = res.CheckpointPatchOnly
 	refreshed = res.RefreshedCredential
@@ -2324,7 +2343,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		// Only this error says something of the account: its credential, its use left (accounts.go).
 		return &agentError{err}
 	}
-	if timeLimit != nil && res.Report.Verdict == "blocked" && len(res.Report.Preexisting) == 0 && len(res.Report.Unverifiable) == 0 {
+	stops := res.Report.Preexisting
+	if separateOn(*d) {
+		// Under decision 95 only an item of an official check stops a stage.
+		stops, _ = core.SplitPreexisting(stops)
+	}
+	if timeLimit != nil && res.Report.Verdict == "blocked" && len(stops) == 0 && len(res.Report.Unverifiable) == 0 {
 		// The partial report says the agent did not finish, with nothing for a person to
 		// decide: the stage ends by its time limit, as it would without the report, and the
 		// report stays on record for whoever continues.
@@ -2332,6 +2356,16 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		r.Partial.Result = "kept"
 		e.Store.Event(d.ID, "partial_delivery", fmt.Sprintf("%s: o agente entregou o parecer parcial (%s). A etapa termina pelo limite de tempo, com o parecer registrado na rodada.", r.Stage, firstLine(res.Report.Summary)))
 		return timeLimit
+	}
+	// A finding of a problem older than the demand waits for no person under decision 95: separated.
+	var separatedFindings []string
+	if separateOn(*d) {
+		res.Report.FindingDetails, separatedFindings = core.SeparateFindings(res.Report.FindingDetails)
+		var kept []string
+		d.FindingsLedger, kept = core.SeparateFindings(d.FindingsLedger)
+		for _, id := range kept {
+			separatedFindings = core.Add(separatedFindings, id)
+		}
 	}
 	missingPrerequisites, selectedDatabase := e.evaluatePrerequisites(ctx, *d, &r, res.Report)
 	prerequisiteHold := len(missingPrerequisites) > 0 || selectedDatabase != nil
@@ -2375,18 +2409,34 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		return err
 	}
 	e.convergenceEvent(*d, d.Stage, res.Report, convergence)
+	// A problem older than the demand that does not stop the stage (decision 95, separate.go): only
+	// the items of the official checks go on to decision 35.
+	sep := e.separation(ctx, *d, r.ID, res.Report, workspace, baseline, timeLimit != nil)
+	if sep.refusal != "" {
+		return runner.Refused(errors.New(sep.refusal))
+	}
 	// Each criterion proved, by the book, a check of the commit or the entry itself (decision 94).
-	book, err := e.judgeBook(ctx, *d, r.ID, res.Report, workspace, baseline, history)
+	book, err := e.judgeBook(ctx, sep.reserving(*d), r.ID, res.Report, workspace, baseline, history)
 	if err != nil {
 		return runner.Refused(err)
 	}
 	// Preexisting problems are declared by an approved analysis, or by a later stage that stops
-	// only for them (decision 35).
-	held := d.Stage != core.Analysis && res.Report.Verdict == "blocked" && len(res.Report.Preexisting) > 0
+	// only for them (decision 35). Under decision 95, only the items of the official checks.
+	declared := res.Report
+	if separateOn(*d) {
+		declared.Preexisting = withoutRule(sep.gate)
+	}
+	held := d.Stage != core.Analysis && res.Report.Verdict == "blocked" && len(declared.Preexisting) > 0
 	if !held && (d.Stage != core.Analysis || res.Report.Verdict != "passed") {
 		res.Report.Preexisting = nil
-	} else if err = core.ValidatePreexisting(res.Report.Preexisting, d.Product.Checks); err != nil {
+		// The run keeps what the stage declared under the rule.
+		for _, it := range sep.items {
+			res.Report.Preexisting = append(res.Report.Preexisting, it.Preexisting)
+		}
+	} else if err = core.ValidatePreexisting(declared.Preexisting, d.Product.Checks); err != nil {
 		return errors.New("parecer inválido: " + err.Error())
+	} else if !separateOn(*d) {
+		declared = res.Report
 	}
 	// Criteria the platform cannot verify (unverifiable.go): a blocked report that declares them, or
 	// a passed one that lists one no decision accepted, holds the demand for a decision on the new
@@ -2477,6 +2527,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		d.Prerequisites.Revision++
 		e.Store.Event(d.ID, "prerequisites_checked", "A etapa conferiu os pré-requisitos no ambiente e nos arquivos recebidos; as verificações e decisões restantes continuam obrigatórias.")
 	}
+	// What the rule decided without a person (decision 95, separate.go): the problems older than the
+	// demand and their cards, the reservations of the criteria, the findings separated; with no
+	// criterion provable here, the stop for lack of access.
+	if err = e.applySeparation(d, &r, a, sep, res.Report.Verdict, book.Covered, separatedFindings, append(values, env.Values()...)); err != nil {
+		return err
+	}
 	if held {
 		// The stage stopped only for problems older than the demand: a human ignores or resolves
 		// each one. Development keeps its code, and the demand waits before the testing.
@@ -2486,7 +2542,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			}
 			r.OutputSHA = d.CandidateSHA
 		}
-		e.declarePreexisting(d, r, a, res.Report)
+		e.declarePreexisting(d, r, a, declared)
 		return nil
 	}
 	if len(unverifiable) > 0 {

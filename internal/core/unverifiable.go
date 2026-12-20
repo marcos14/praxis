@@ -202,7 +202,9 @@ func PendingUnverifiable(d Demand) []UnverifiableItem {
 
 // HumanCheck reports whether the demand goes on with a criterion accepted without verification:
 // its pull request (or closed branch) needs a human check.
-func HumanCheck(d Demand) bool { return len(AcceptedUnverifiable(d)) > 0 }
+func HumanCheck(d Demand) bool {
+	return len(AcceptedUnverifiable(d)) > 0 || len(ReservedCriteria(d)) > 0
+}
 
 // NotAccepted are the items of a report that no decision accepted (SameUnverifiable): in a
 // passed report they are a new declaration, never an approval.
@@ -414,17 +416,27 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // HumanCheckSection is the list of the accepted items, in Markdown, for the PR/MR and the card.
 func HumanCheckSection(d Demand) string {
 	accepted := AcceptedUnverifiable(d)
-	if len(accepted) == 0 {
+	reserved := reservationLines(d)
+	if len(accepted) == 0 && len(reserved) == 0 {
 		return ""
 	}
 	b := strings.Builder{}
 	b.WriteString("## Não verificado pela plataforma\n\n")
-	b.WriteString("**" + HumanCheckMark + ".** Os critérios abaixo não puderam ser verificados pela plataforma e foram aceitos por decisão humana: confira cada um antes do merge.\n\n")
+	if len(accepted) > 0 {
+		b.WriteString("**" + HumanCheckMark + ".** Os critérios abaixo não puderam ser verificados pela plataforma e foram aceitos por decisão humana: confira cada um antes do merge.\n\n")
+	} else {
+		b.WriteString("**" + HumanCheckMark + ".** Os critérios abaixo não puderam ser provados por causa de um problema anterior à demanda: confira cada um antes do merge.\n\n")
+	}
 	for i, it := range accepted {
 		fmt.Fprintf(&b, "%d. **%s**\n", i+1, oneLine(it.Criterion))
 		for _, line := range humanCheckLines(it) {
 			b.WriteString("   - " + line + "\n")
 		}
+	}
+	// The criteria with a reservation (decision 95, autonomy.go): not proved because of a problem older
+	// than the demand, decided without a person.
+	for i, line := range reserved {
+		fmt.Fprintf(&b, "%d. %s\n", len(accepted)+i+1, line)
 	}
 	return b.String()
 }
@@ -448,11 +460,15 @@ func humanCheckLines(it UnverifiableItem) []string {
 func HumanCheckText(d Demand, name, where string) string {
 	b := strings.Builder{}
 	fmt.Fprintf(&b, "Praxis 2: %s. A demanda %s terminou com critérios que a plataforma não tem como verificar.\n%s\n\nNão verificado pela plataforma (aceito por decisão humana):\n", HumanCheckMark, name, where)
-	for i, it := range AcceptedUnverifiable(d) {
+	accepted := AcceptedUnverifiable(d)
+	for i, it := range accepted {
 		fmt.Fprintf(&b, "\n%d. %s\n", i+1, oneLine(it.Criterion))
 		for _, line := range humanCheckLines(it) {
 			b.WriteString("- " + line + "\n")
 		}
+	}
+	for i, r := range ReservedCriteria(d) {
+		fmt.Fprintf(&b, "\n%d. %s: %s\n- Por quê: um problema anterior à demanda impede prová-lo aqui (decidido sem uma pessoa; veja o PR/MR).\n", len(accepted)+i+1, r.Criterion, oneLine(r.Text))
 	}
 	return strings.TrimSpace(b.String())
 }

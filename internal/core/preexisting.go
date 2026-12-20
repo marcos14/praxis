@@ -55,6 +55,12 @@ type Preexisting struct {
 	// them; empty when they cannot be told apart. Names alone do not authorize an exception;
 	// every case still runs and only exact validated decisions can affect acceptance.
 	Cases []string `json:"cases,omitempty"`
+	// Criteria are the acceptance criteria (CA<n>) the problem keeps a later stage from proving, and
+	// BaseEvidence the file of the output of the run that reproduces it without the demand (decision
+	// 95, autonomy.go). Only a stage after the analysis writes them, with the rule on; empty in the
+	// declarations before it, and left out of the fingerprint of an item when empty.
+	Criteria     []string `json:"criteria,omitempty"`
+	BaseEvidence string   `json:"base_evidence,omitempty"`
 }
 
 // Limits of the cases of one problem.

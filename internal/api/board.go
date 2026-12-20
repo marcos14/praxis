@@ -103,6 +103,10 @@ type boardCard struct {
 	// (engine/waitdeadline.go), in words ("Será encerrada sem conclusão em …"); DeadlineAt, its end.
 	Deadline   string `json:"deadline,omitempty"`
 	DeadlineAt string `json:"deadline_at,omitempty"`
+	// Autonomy is how many decisions the Praxis took without a person in the demand (decision 95), and
+	// FollowUp the mark of a demand it opened on hold for a problem older than another demand.
+	Autonomy int    `json:"autonomy,omitempty"`
+	FollowUp string `json:"follow_up,omitempty"`
 }
 type boardFile struct {
 	Name  string `json:"name"`
@@ -243,6 +247,12 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		}
 		if d.HumanCheck {
 			c.HumanCheck = core.HumanCheckMark
+		}
+		if d.Autonomy != nil {
+			c.Autonomy = len(d.Autonomy.Decisions)
+		}
+		if d.FollowUp != nil {
+			c.FollowUp = core.FollowUpMark
 		}
 		if d.Status == core.GivenUp {
 			c.GivenUp = core.GivenUpMark

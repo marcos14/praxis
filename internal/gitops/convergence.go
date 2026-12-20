@@ -38,6 +38,25 @@ func (g *Git) AddedLines(ctx context.Context, d core.Demand, base string) (map[s
 	return addedLines(out), nil
 }
 
+// ChangedFiles are the files the diff from base to the candidate of d changes (decision 95: the place
+// of a problem older than the demand never is one of them).
+func (g *Git) ChangedFiles(ctx context.Context, d core.Demand, base string) ([]string, error) {
+	if base == "" || d.CandidateSHA == "" || base == d.CandidateSHA {
+		return nil, nil
+	}
+	out, err := Run(ctx, g.repo(d.Product), "", "", nil, "diff", "--name-only", "--no-renames", "--no-color", "--no-ext-diff", base, d.CandidateSHA)
+	if err != nil {
+		return nil, err
+	}
+	files := []string{}
+	for _, l := range strings.Split(string(out), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			files = append(files, l)
+		}
+	}
+	return files, nil
+}
+
 func addedLines(diff []byte) map[string]map[int]bool {
 	lines := map[string]map[int]bool{}
 	file := ""

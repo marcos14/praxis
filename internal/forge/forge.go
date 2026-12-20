@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/security"
 	"io"
 	"net/http"
 	"net/url"
@@ -153,6 +154,10 @@ func body(d core.Demand, runs []core.Run, max int) string {
 	// The criteria accepted without verification come first: a cut never takes them out.
 	if s := core.HumanCheckSection(d); s != "" {
 		b = s + "\n"
+	}
+	// Then the decisions taken without a person (decision 95): also above any cut, masked.
+	if s := core.AutonomySection(d); s != "" {
+		b += security.Redact(s) + "\n"
 	}
 	b += decisionApplicationsSection(d, runs)
 	b += d.Description + "\n\nCritérios de aceite:\n" + d.Acceptance + "\n\nValidação independente\n\nCommit validado: " + d.CandidateSHA + "\nDestino verificado: " + d.TargetSHA + "\nDemanda: " + d.ID + "\n"

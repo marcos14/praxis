@@ -104,6 +104,10 @@ type Settings struct {
 	// EvidenceBook is the evidence book of the demand (decision 94; book.go). Empty, as in the settings
 	// saved before it existed: on. "off" brings back the evidence of each entry, without the book.
 	EvidenceBook string `json:"evidence_book,omitempty"`
+	// PreexistingSeparate is the treatment without a person of a problem older than the demand found
+	// after the analysis (decision 95; autonomy.go). Empty, as in the settings saved before it existed:
+	// on. "off" brings back the stop for a person of decision 35.
+	PreexistingSeparate string `json:"preexisting_separate,omitempty"`
 }
 
 // ChatBy is who answers the chat when a model is configured: AnswerByModel when not set.
@@ -191,6 +195,9 @@ func (s Settings) Validate() error {
 	}
 	if s.EvidenceBook != "" && s.EvidenceBook != "on" && s.EvidenceBook != "off" {
 		return errors.New("livro de evidências: use on ou off")
+	}
+	if s.PreexistingSeparate != "" && s.PreexistingSeparate != "on" && s.PreexistingSeparate != "off" {
+		return errors.New("problema anterior tratado separadamente: use on ou off")
 	}
 	return s.validCoordinator()
 }

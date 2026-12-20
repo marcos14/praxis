@@ -28,6 +28,15 @@ func (r Request) schema() string {
 	if r.Probe {
 		return ProbeSchema
 	}
+	if separatePrompt(r.Demand, r.Run.Stage) {
+		// The criteria and the reproduction of a problem older than the demand (decision 95).
+		return separateSchema(r.stageSchema())
+	}
+	return r.stageSchema()
+}
+
+// stageSchema is the schema of the report of a stage, by the rules on for its demand.
+func (r Request) stageSchema() string {
 	if booked(r.Demand, r.Run.Stage) {
 		// The proof of each criterion (decision 94), with the ground of a finding (decision 92).
 		if r.Demand.Convergence {

@@ -92,7 +92,7 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 		}
 	}
 	if stage != core.Analysis {
-		base += laterPreexistingNote
+		base += laterPreexisting(d, stage)
 	}
 	if core.DeclaresUnverifiable(stage) {
 		base += unverifiableNote
@@ -196,7 +196,7 @@ func testOnlyNote(d core.Demand, out string) string {
 		"4. Execute todas as opções de teste cabíveis ao que mudou: os testes novos e os existentes das áreas direta ou indiretamente afetadas (unitários, API, integração, build, e navegação ou tela quando a alteração tem interface), suficientes para comprovar o comportamento. Os gates oficiais continuam com o controlador; não repita a suíte inteira apenas por constar no cadastro. O que não se aplica ou não pôde rodar vai em findings, com o motivo.\n" +
 		"5. Entregue o parecer. Em evidence, um item por alteração do card e por critério de aceite: criterion é a alteração ou o critério, action é o teste que a cobre (existente ou criado por você, com o arquivo) e o comando executado, result é o resultado real. No resumo, diga quantas alterações já estavam cobertas, quantas receberam teste novo e quantas ficaram sem cobertura, e por quê.\n" +
 		"\nDefeito no que a pessoa desenvolveu (comportamento que contraria o pedido ou os critérios, ou que quebra o que funcionava) pede changes_requested, com reprodução. Não há desenvolvedor na plataforma para esta demanda: quem corrige é a pessoa, na branch dela, a partir do seu resumo e dos seus findings, e depois pede o teste de novo. Um teste que você escreveu e que falha por causa de um defeito do card fica: cite-o no finding, com o arquivo e o caso. Cobertura que falta não é defeito: é o trabalho desta etapa." +
-		allDefectsNote + findingClassNote(core.Testing) +
+		allDefectsNote + findingClassFor(d, core.Testing) +
 		" Com verdict passed, os testes que você criou são publicados na própria branch do card, por cima do commit testado, e passam a rodar com o produto: entregue só testes que passam, determinísticos, que não dependam de dado ou arquivo que só existe nesta máquina, e nada além de testes (sem relatórios, anotações ou arquivos temporários no repositório). Se uma verificação obrigatória não puder ser executada, use blocked. Artefatos de navegador podem ficar em " + out + "."
 	if len(d.Feedback) > 0 {
 		note += "\n\nDEFEITOS APONTADOS NA RODADA ANTERIOR\n" + core.JSON(d.Feedback) + "\nA pessoa pode ter corrigido a branch desde então. Confira cada um no código atual: o que foi corrigido vai em evidence, com o teste que agora o cobre; o que continua é [DEFEITO] de novo."
@@ -209,17 +209,17 @@ func testOnlyNote(d core.Demand, out string) string {
 // defect.
 func testingClassNote(d core.Demand) string {
 	if d.Convergence {
-		return "Confira o diff da demanda (" + map[bool]string{true: `C:\w\input\change.patch`, false: "/input/change.patch"}[d.Product.Windows()] + ") contra o pedido: o que ele muda que o pedido não pede também é avaliado." + convergenceNote + " " + preexistingClassNote(core.Testing)
+		return "Confira o diff da demanda (" + map[bool]string{true: `C:\w\input\change.patch`, false: "/input/change.patch"}[d.Product.Windows()] + ") contra o pedido: o que ele muda que o pedido não pede também é avaliado." + convergenceNote + " " + preexistingClassFor(d, core.Testing)
 	}
-	return "Defeito pede changes_requested com reprodução." + allDefectsNote + findingClassNote(core.Testing)
+	return "Defeito pede changes_requested com reprodução." + allDefectsNote + findingClassFor(d, core.Testing)
 }
 
 // reviewClassNote is the same for the review.
 func reviewClassNote(d core.Demand) string {
 	if d.Convergence {
-		return "Impossibilidade de comprovar pede blocked." + convergenceNote + " " + preexistingClassNote(core.Review)
+		return "Impossibilidade de comprovar pede blocked." + convergenceNote + " " + preexistingClassFor(d, core.Review)
 	}
-	return "Defeito material introduzido pela demanda ou critério não atendido pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + findingClassNote(core.Review)
+	return "Defeito material introduzido pela demanda ou critério não atendido pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + findingClassFor(d, core.Review)
 }
 
 // allDefectsNote asks the tester and the reviewer for the whole list of material defects in one

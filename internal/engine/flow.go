@@ -73,6 +73,9 @@ type FlowReport struct {
 	// EvidenceBook measures the proofs created, cited and fallen per entry (decision 94), against the
 	// entries before it.
 	EvidenceBook FlowEvidenceBook `json:"evidence_book"`
+	// Autonomy measures the decisions taken without a person and the stops after the analysis by cause
+	// (decision 95).
+	Autonomy FlowAutonomy `json:"autonomy"`
 }
 
 // FlowSessions are the stage runs finished in the period by how they used the session of their
@@ -365,6 +368,10 @@ func Flow(in FlowInput) FlowReport {
 	// The stops that wait for a person.
 	var all []float64
 	byKind := map[string][]float64{}
+	// And the ones after the analysis, by cause (decision 95).
+	out.Autonomy = flowAutonomy(demands, runsOf, within)
+	var after []float64
+	byCause := map[string][]float64{}
 	for _, list := range eventsOf {
 		for i, ev := range list {
 			if !core.Contains(core.StopKinds, ev.Kind) {
@@ -377,6 +384,12 @@ func Flow(in FlowInput) FlowReport {
 			k := out.Stops.ByKind[ev.Kind]
 			k.Count++
 			out.Stops.Count++
+			cause := core.StopCause(ev.Kind, ev.Message, afterAnalysis(runsOf[ev.DemandID], at))
+			c := out.Autonomy.After.ByKind[cause]
+			if cause != core.CauseAnalysis {
+				c.Count++
+				out.Autonomy.After.Count++
+			}
 			ended := false
 			for _, next := range list[i+1:] {
 				if !core.Contains(stopEnders, next.Kind) {
@@ -386,6 +399,10 @@ func Flow(in FlowInput) FlowReport {
 					h := end.Sub(at).Hours()
 					all = append(all, h)
 					byKind[ev.Kind] = append(byKind[ev.Kind], h)
+					if cause != core.CauseAnalysis {
+						after = append(after, h)
+						byCause[cause] = append(byCause[cause], h)
+					}
 					ended = true
 				}
 				break
@@ -393,8 +410,15 @@ func Flow(in FlowInput) FlowReport {
 			if !ended {
 				k.Open++
 				out.Stops.Open++
+				if cause != core.CauseAnalysis {
+					c.Open++
+					out.Autonomy.After.Open++
+				}
 			}
 			out.Stops.ByKind[ev.Kind] = k
+			if cause != core.CauseAnalysis {
+				out.Autonomy.After.ByKind[cause] = c
+			}
 		}
 	}
 	out.Sessions = flowSessions(runsOf, prAt, within)
@@ -402,6 +426,11 @@ func Flow(in FlowInput) FlowReport {
 	out.CommitChecks = flowCommitChecks(runsOf, within)
 	out.EvidenceBook = flowEvidenceBook(runsOf, within)
 	out.Stops.MedianHours, out.Stops.MaxHours = median(all), maximum(all)
+	out.Autonomy.After.MedianHours, out.Autonomy.After.MaxHours = median(after), maximum(after)
+	for cause, c := range out.Autonomy.After.ByKind {
+		c.MedianHours, c.MaxHours = median(byCause[cause]), maximum(byCause[cause])
+		out.Autonomy.After.ByKind[cause] = c
+	}
 	for kind, k := range out.Stops.ByKind {
 		k.MedianHours, k.MaxHours = median(byKind[kind]), maximum(byKind[kind])
 		out.Stops.ByKind[kind] = k

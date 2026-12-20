@@ -184,6 +184,9 @@ type BookJudgment struct {
 	New   []BookEntry
 	Cited []string
 	Gates map[string]string
+	// Covered are the criteria an item of the report counted for (a reservation of decision 95 drops
+	// when a later stage proves its criterion).
+	Covered []string
 }
 
 // BookRefusal is an approval that does not cover every criterion: a refusal of form, corrected by
@@ -282,12 +285,16 @@ func JudgeBook(d Demand, stage Stage, r Report, state BookState, facts BookFacts
 		}
 		covered[it.ID] = true
 	}
+	for id := range covered {
+		out.Covered = append(out.Covered, id)
+	}
+	sort.Strings(out.Covered)
 	if !require || r.Verdict != "passed" {
 		return out, nil
 	}
 	missing := []string{}
 	for _, it := range items {
-		if covered[it.ID] || unverifiableAccepted(d, it) {
+		if covered[it.ID] || unverifiableAccepted(d, it) || criterionReserved(d, it.ID) {
 			continue
 		}
 		line := fmt.Sprintf("- %s (“%s”)", it.ID, clipLine(it.Text, 200))
@@ -301,7 +308,13 @@ func JudgeBook(d Demand, stage Stage, r Report, state BookState, facts BookFacts
 	if len(missing) == 0 {
 		return out, nil
 	}
-	return out, &BookRefusal{Text: "livro de evidências: a aprovação não comprova estes critérios:\n" + strings.Join(missing, "\n") + "\nPara cada critério, ponha em evidence um item com criterion_id e basis: proof (ref = o identificador de uma prova válida do LIVRO DE EVIDÊNCIAS que esta etapa pode citar), gate (ref = o nome de uma verificação oficial que passou neste commit), test (ref = o command de um teste passed de tests e test_file = o arquivo de teste) ou run (ref = o command de um teste passed de tests ou um arquivo da pasta de saída). Se o critério não está comprovado, não aprove: execute o que falta, ou use changes_requested ou blocked conforme as regras."}
+	text := "livro de evidências: a aprovação não comprova estes critérios:\n" + strings.Join(missing, "\n") + "\nPara cada critério, ponha em evidence um item com criterion_id e basis: proof (ref = o identificador de uma prova válida do LIVRO DE EVIDÊNCIAS que esta etapa pode citar), gate (ref = o nome de uma verificação oficial que passou neste commit), test (ref = o command de um teste passed de tests e test_file = o arquivo de teste) ou run (ref = o command de um teste passed de tests ou um arquivo da pasta de saída). Se o critério não está comprovado, não aprove: execute o que falta, ou use changes_requested ou blocked conforme as regras."
+	if d.Separate {
+		// Decision 95: a problem older than the demand that keeps the criterion from being proved is
+		// declared, with the file that reproduces it without the demand, and the approval goes on.
+		text += " Se o que impede provar o critério é um problema anterior à demanda, declare-o em preexisting com criteria (o identificador do critério) e base_evidence (o arquivo da pasta de saída que o reproduz sem a demanda), e aprove o resto."
+	}
+	return out, &BookRefusal{Text: text}
 }
 
 // unverifiableAccepted says that a person accepted the criterion as one the platform cannot verify:
@@ -429,7 +442,7 @@ func Uncovered(d Demand, state BookState, runs []Run) []string {
 	}
 	out := []string{}
 	for _, it := range AcceptanceItems(d) {
-		if !covered[it.ID] && !unverifiableAccepted(d, it) {
+		if !covered[it.ID] && !unverifiableAccepted(d, it) && !criterionReserved(d, it.ID) {
 			out = append(out, it.ID)
 		}
 	}

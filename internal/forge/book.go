@@ -24,6 +24,9 @@ func bookSection(d core.Demand, runs []core.Run) string {
 			state := "sem prova válida no commit publicado"
 			if gate := citedGate(d, runs, it.ID); gate != "" {
 				state = "coberto pela verificação oficial " + cell(gate) + ", que passou neste commit"
+			} else if r, ok := reservationOf(d, it.ID); ok {
+				// Decision 95: not proved because of a problem older than the demand, for a person to check.
+				state = "com ressalva: o problema anterior à demanda " + r.Problem + " impede prová-lo aqui; conferência humana"
 			}
 			b += fmt.Sprintf("\n| %s | — | — | — | %s |", criterion, state)
 			continue
@@ -45,8 +48,22 @@ func bookSection(d core.Demand, runs []core.Run) string {
 			}
 			b += fmt.Sprintf("\n| %s | %s | %s | %s | válida |", criterion, cell(what), cell(who), short(p.Commit))
 		}
+		if r, ok := reservationOf(d, it.ID); ok {
+			// The stage that approved could not prove it (decision 95): a person checks it.
+			b += fmt.Sprintf("\n| %s | — | — | — | com ressalva: o problema anterior à demanda %s impediu %s de prová-lo; conferência humana |", criterion, r.Problem, map[core.Stage]string{core.Testing: "os testes", core.Review: "a homologação"}[r.Stage])
+		}
 	}
 	return b
+}
+
+// reservationOf is the reservation that holds for the criterion id of d (decision 95).
+func reservationOf(d core.Demand, id string) (core.CriterionReservation, bool) {
+	for _, r := range core.ReservedCriteria(d) {
+		if strings.EqualFold(r.Criterion, id) {
+			return r, true
+		}
+	}
+	return core.CriterionReservation{}, false
 }
 
 // citedGate is the official check that passed on the published commit and that testing or review

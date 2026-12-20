@@ -51,10 +51,21 @@ func ValidateFindings(fs []Finding) error {
 			return errors.New("achado precisa de identificador único e estável")
 		}
 		seen[f.ID] = true
+		if f.Kind == "observation" {
+			// An observation returns nothing (decision 92): a record for whoever reads the PR/MR, with its
+			// identifier and title; what else it brings is kept (adjustment of the form of the report, 4a1).
+			if strings.TrimSpace(f.Title) == "" {
+				return fmt.Errorf("observação %s precisa de título", f.ID)
+			}
+			if (f.State != "" && !Contains([]string{"open", "corrected", "confirmed", "pending_decision", FindingSeparated}, f.State)) || (f.Discovery != "" && !Contains([]string{"regression", "late_discovery", "observation"}, f.Discovery)) {
+				return fmt.Errorf("achado %s tem classificação ou estado inválido", f.ID)
+			}
+			continue
+		}
 		if strings.TrimSpace(f.Title) == "" || strings.TrimSpace(f.Criterion) == "" || strings.TrimSpace(f.Reproduce) == "" {
 			return fmt.Errorf("achado %s precisa de título, critério e reprodução", f.ID)
 		}
-		if !Contains([]string{"defect", "preexisting", "observation"}, f.Kind) || !Contains([]string{"open", "corrected", "confirmed", "pending_decision"}, f.State) || !Contains([]string{"regression", "late_discovery", "observation"}, f.Discovery) {
+		if !Contains([]string{"defect", "preexisting", "observation"}, f.Kind) || !Contains([]string{"open", "corrected", "confirmed", "pending_decision", FindingSeparated}, f.State) || !Contains([]string{"regression", "late_discovery", "observation"}, f.Discovery) {
 			return fmt.Errorf("achado %s tem classificação ou estado inválido", f.ID)
 		}
 		if (f.State == "corrected" || f.State == "confirmed") && strings.TrimSpace(f.Evidence) == "" {
@@ -103,7 +114,23 @@ func ConsolidateFindingsKeep(previous []Finding, r Report, stage Stage, converge
 			// a known one keeps the registered ground below.
 			f.Basis, f.CriterionID, f.BaseEvidence, f.Usage, f.Location = "", "", "", "", ""
 		}
-		if f.State == "confirmed" || f.State == "corrected" {
+		if f.Kind == "observation" {
+			// Adjustment of the form of the report (4a1): an observation needs no referenced evidence,
+			// and a state or a discovery it left empty is the one it had, or the one of an observation.
+			state, discovery := "open", "observation"
+			for _, old := range result {
+				if old.ID == f.ID {
+					state, discovery = old.State, old.Discovery
+				}
+			}
+			if f.State == "" {
+				f.State = state
+			}
+			if f.Discovery == "" {
+				f.Discovery = discovery
+			}
+		}
+		if (f.State == "confirmed" || f.State == "corrected") && f.Kind != "observation" {
 			found := false
 			for _, test := range r.Tests {
 				found = found || (test.Command == f.Evidence && test.Status == "passed")

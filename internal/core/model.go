@@ -396,6 +396,15 @@ type Demand struct {
 	// never stored nor served with the demand (the book is its own record).
 	EvidenceBook bool       `json:"-"`
 	Book         *BookState `json:"-"`
+	// Autonomy is the record of the decisions taken without a person after the analysis (decision 95;
+	// autonomy.go): the problems older than the demand treated separately and the reservations of its
+	// criteria; nil in the demands before it. FollowUp marks a demand the Praxis opened, on hold, for
+	// such a problem, with the demands it came from; nil in every other demand.
+	Autonomy *AutoDecisions `json:"autonomy,omitempty"`
+	FollowUp *FollowUp      `json:"follow_up,omitempty"`
+	// Separate says that the rule of decision 95 is on for the run being prepared: the engine sets it
+	// from the settings at every step. Never stored nor served.
+	Separate bool `json:"-"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
@@ -789,6 +798,9 @@ type Run struct {
 	// fallen, criteria covered without a proof; nil before it, with it off and in the stages it does
 	// not judge.
 	Book *RunBook `json:"book,omitempty"`
+	// Autonomy is what the rule of decision 95 did with the entry (autonomy.go); nil in the runs before
+	// it or with it off.
+	Autonomy *RunAutonomy `json:"autonomy,omitempty"`
 }
 
 // EnvironmentWait is a demand whose stage waits for the test environment of its product.

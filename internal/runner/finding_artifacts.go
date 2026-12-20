@@ -21,7 +21,8 @@ func findingArtifacts(out string, r core.Report) error {
 		}
 	}
 	for _, finding := range r.FindingDetails {
-		if (finding.State != "corrected" && finding.State != "confirmed") || commands[finding.Evidence] {
+		// An observation needs no evidence of a resolution (adjustment of the form of the report, 4a1).
+		if (finding.State != "corrected" && finding.State != "confirmed") || finding.Kind == "observation" || commands[finding.Evidence] {
 			continue
 		}
 		for _, evidence := range r.Evidence {

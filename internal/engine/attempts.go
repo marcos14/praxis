@@ -68,6 +68,8 @@ func (e *Engine) recordStop(d core.Demand, kind, message string, id int64) {
 		return
 	}
 	stop := core.LedgerStop{EventID: id, Kind: kind, At: ev.CreatedAt, Print: p, CandidateSHA: d.CandidateSHA, Iteration: d.Iteration}
+	// What the stop is for (decision 95): after the analysis, only scope, access and cost are kept.
+	stop.Cause = core.StopCause(kind, message, stage != "" && stage != core.Analysis)
 	stop.Components, stop.ComponentsTotal = stopComponents(d, stage, since, ev.CreatedAt, runs)
 	if stop.ComponentsTotal > 0 {
 		stop.ComponentVersion = core.IncidentContract

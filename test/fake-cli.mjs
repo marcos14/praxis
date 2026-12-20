@@ -135,6 +135,15 @@ if(resuming&&req.resume==='1'){
     deliver(report);
     process.exit(0);
   }
+  // Decision 95: a stage that stopped only for a problem older than the demand ([anterior-para]) is
+  // asked to go on; it delivers the same report approved, with the problem still declared.
+  if(prompt.includes('não para a etapa')){
+    if(!prompt.includes('CORREÇÃO DO PARECER')||!report.preexisting?.length)throw new Error('reopening without the refusal of the controller');
+    report.verdict='passed';
+    report.summary='Avaliação completa; o problema anterior à demanda segue declarado, sem parar a etapa.';
+    deliver(report);
+    process.exit(0);
+  }
   // The rule of what returns the demand (decision 92) refused a report that asks for corrections
   // with no finding that has a ground: the tester registers them as observations and approves, or
   // ([achado-sem-base-insiste]) delivers the same report again until the corrections end.
@@ -295,6 +304,18 @@ if(req.stage==='testing'){
       else report.evidence.push(proofItem(c.id,'test','node --test','independent.test.cjs','node --test com independent.test.cjs'));
     }
   }
+  // [anterior] (decision 95): the tester finds a problem older than the demand, reproduced without it in
+  // a file of the output, and declares it without stopping; [anterior-criterio]: the problem keeps CA2
+  // from being proved; [anterior-para]: the delivery stops for it (blocked) and is corrected in the session.
+  if(has('anterior')){
+    if(!prompt.includes('PROBLEMA ANTERIOR À DEMANDA')||!prompt.includes('base_evidence'))throw new Error('testing without the section of the rule');
+    fs.writeFileSync('/out/anterior-base.txt','tela de relatórios: erro 500 no commit base, sem a demanda\n');
+    action('abrir a tela de relatórios no commit base','erro 500');
+    report.preexisting=[{problem:'A tela de relatórios não abre no ambiente de teste',where:'Tela de relatórios',reproduce:'Abrir a tela de relatórios no commit base: erro 500.',impact:'Não dá para conferir a exportação pela tela.',checks:[],cases:[],criteria:has('anterior-criterio')?['CA2']:[],base_evidence:'anterior-base.txt'}];
+    report.findings.push('[PREEXISTENTE] A tela de relatórios não abre no ambiente de teste.');
+    if(has('anterior-criterio'))report.evidence=report.evidence.filter(e=>e.criterion_id!=='CA2');
+    if(has('anterior-para'))report.verdict='blocked';
+  }
   // [qa-pede-correcao]: the first test asks for a correction; the one after it, in the same
   // conversation, confirms it from the prompt of return.
   if(has('qa-pede-correcao')){
@@ -367,6 +388,8 @@ if(req.stage==='review'){
     let ran=false;
     for(const c of book.criteria){
       const p=citable(c);
+      // [anterior-criterio] (decision 95): the criterion with a reservation is not proved here either.
+      if(has('anterior-criterio')&&c.id==='CA2'){if(!prompt.includes('CRITÉRIOS COM RESSALVA'))throw new Error('review without the criteria with a reservation');continue;}
       if(p){report.evidence.push(proofItem(c.id,'proof',p.id,'','Li a prova '+p.id+' e o diff'));continue;}
       if(gates.length){report.evidence.push(proofItem(c.id,'gate',gates[0],'','Verificação oficial do commit'));continue;}
       if(!ran){action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());ran=true;report.tests.push({name:'Node unit tests',command:'node --test',status:'passed'});}

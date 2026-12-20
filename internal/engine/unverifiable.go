@@ -87,9 +87,14 @@ func (e *Engine) humanCheck(d *core.Demand, where string) bool {
 	for _, it := range accepted {
 		names = append(names, "“"+strings.Join(strings.Fields(it.Criterion), " ")+"” (aceito por "+it.By+")")
 	}
+	// The criteria with a reservation (decision 95): not proved because of a problem older than the demand.
+	reserved := core.ReservedCriteria(*d)
+	for _, r := range reserved {
+		names = append(names, r.Criterion+" (com ressalva por problema anterior à demanda, decidido sem uma pessoa)")
+	}
 	message := fmt.Sprintf("%s. %s. Não verificado pela plataforma: %s.", core.HumanCheckMark, where, strings.Join(names, "; "))
 	e.Store.Event(d.ID, "human_check", message)
-	line := fmt.Sprintf("Não verificado pela plataforma: %d critério(s), a conferir por quem tem o que falta.", len(accepted))
+	line := fmt.Sprintf("Não verificado pela plataforma: %d critério(s), a conferir por quem tem o que falta.", len(accepted)+len(reserved))
 	e.noticeWith(*d, core.NoticeHumanCheck, where, line)
 	e.queueCardCheck(d, where)
 	return true

@@ -42,6 +42,8 @@ type LedgerStop struct {
 	CandidateSHA        string           `json:"candidate_sha,omitempty"`
 	Iteration           int              `json:"iteration,omitempty"`
 	Rebuilt             bool             `json:"rebuilt,omitempty"`
+	// Cause is what the stop is for (decision 95, StopCause); empty in the stops before it.
+	Cause string `json:"cause,omitempty"`
 }
 
 // Strategy is what defines an attempt for its comparison with the ones before it: the action and its
