@@ -16,7 +16,7 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 
 | 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) e em uso na instalação desde 20/12 |
 | 2 | Bancada e sessão persistentes | média | Implementada (decisões 89, 90 e 91) |
 | 3 | Livro de evidências e novos papéis das etapas | grande | Desenho aprovado em três partes. 3a publicada e medida com agentes reais (decisão 92): 5 PRs em 5 demandas de teste, contra 4 em 5 antes, com metade do tempo de agente; 3b publicada e medida (decisão 93): as verificações rodaram depois do desenvolvimento nas 5 demandas de teste e o fim dos testes reaproveitou o resultado sempre que o testador não mudou arquivos; 3c publicada e medida (decisão 94): o desenvolvimento registra uma prova por critério e a homologação cita em média 9 provas por entrada em vez de refazer |
-| 4 | Análise como contrato e autonomia | grande | Desenho aprovado em partes (4a1, 4a2, 4b, depois 4c e 4d). 4a1 publicada e medida (decisão 95): num cenário com agentes reais em que o defeito chega pelo destino depois da análise, as três etapas declararam o problema e a demanda foi publicada sem uma pessoa, com a ressalva no PR; 4a2 implementada (decisão 96), espera o lote |
+| 4 | Análise como contrato e autonomia | grande | Desenho aprovado em partes (4a1, 4a2, 4b, depois 4c e 4d). 4a1 publicada e medida (decisão 95): num cenário com agentes reais em que o defeito chega pelo destino depois da análise, as três etapas declararam o problema e a demanda foi publicada sem uma pessoa, com a ressalva no PR; 4a2 publicada e medida (decisão 96): num cenário com agentes reais em que o destino recebe um teste que falha, a verificação foi comparada com o destino em segundos e a demanda foi publicada sem uma pessoa, com conferência humana no PR |
 | 5 | Ambiente isolado | média | Espera revisão |
 | 6 | Limpeza | média | Espera revisão |
 
@@ -207,7 +207,7 @@ proprietário; o resto é implementação.
     Fluxo. O problema que nomeia uma verificação oficial segue parando, como na decisão 35.
     Junto, o ajuste da forma do parecer: a observação pede só identificador e título, e as recusas
     independentes voltam juntas numa correção. Interruptor `preexisting_separate`.
-  - **4a2, implementada (decisão 96):** a verificação oficial que falha é comparada pelo
+  - **4a2, publicada e medida (decisão 96):** a verificação oficial que falha é comparada pelo
     controlador com o commit de destino, sem a demanda, rodando só as que falharam (o resultado
     serve 24 horas a outras demandas do produto no mesmo destino). O caso que falha lá com a mesma
     assinatura não devolve nem para a demanda: vira problema separado, com card de acompanhamento

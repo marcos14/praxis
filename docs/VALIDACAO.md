@@ -2925,6 +2925,42 @@ saídas, se gravam os trechos certos e se o achado passa pela regra da decisão 
 confere que os trechos gravados pela etapa são os da `verificacoes.json`); saída cortada em 4.000
 bytes num produto real (quanto da comparação sobra); o painel num navegador (só `node --check`).
 
+## Publicação da parte 4a2 e lote com agentes reais — 20/12/2026
+
+Decisão 96 e a nota de 20/12/2026 da decisão 95 (um problema por demanda) na instalação em uso,
+versão `b8e3672`, com o produto de teste e só contas de Claude Code.
+
+| Verificação | Resultado |
+|---|---|
+| Publicação com backup do banco antes; controlador saudável; cadastro de produtos e de contas de agente preservado | Aprovado |
+| Lote F4a2, os cinco cards de sempre | 5 PRs em 5, todos no ciclo 1; 20 rodadas, 36 minutos de agente; nenhuma devolução nem parada em 10 entradas de testes e de homologação |
+| Suíte completa sobre o commit publicado | Um teste antigo de tempo falhou com a máquina carregada (`TestDrainEndsTheLoopWhenTheWaitPasses`, que media a espera depois de iniciá-la); repetido 40 vezes isolado, passou; corrigido no commit seguinte, cuja suíte passou inteira |
+
+Cenário da página repetido (o destino avança, depois da análise, com um defeito numa página que
+a demanda não altera):
+
+| Verificação | Resultado |
+|---|---|
+| As três etapas declaram o mesmo problema; a demanda guarda um problema só e um card | Aprovado: testes e homologação citaram o identificador do problema (`problem_id`) e viraram confirmação |
+| Uma linha por problema e por entrada; critério da proposta junto do critério do pedido que ele repete | Aprovado: três linhas de decisão; conferência humana "CA3 (e CP3, que o repete)" |
+| A demanda nova cita o card de acompanhamento que outra demanda já abriu para o mesmo defeito | Reprovado: outro agente descreveu o defeito com outras palavras e nasceu outro card. Corrigido na segunda nota de 20/12/2026 da decisão 95 (a etapa recebe os cards abertos e cita a ref) |
+| Parecer sem correção de forma | Uma correção: o desenvolvimento listou como reprovado o teste que só falha pelo problema declarado; texto ajustado na mesma nota |
+
+Cenário da verificação oficial (o destino avança, depois da análise, com um teste que falha por
+um defeito antigo do produto):
+
+| Verificação | Resultado |
+|---|---|
+| Na segunda passada a verificação de testes falha no fim do desenvolvimento e o controlador roda no destino só o que falhou, mais a compilação antes dela | Aprovado: 4,8 segundos na base |
+| A verificação falha inteira também sem a demanda (o produto de teste não dá casos): não devolve a demanda nem gasta ciclo | Aprovado |
+| Card de acompanhamento da verificação, decisão registrada e demanda publicada com conferência humana, dizendo que a verificação não foi conferida pela plataforma | Aprovado |
+| Testes e homologação seguem sem recusa de parecer e reaproveitam o resultado do commit | Aprovado |
+| Texto do evento das verificações do commit | Reprovado no texto: disse "passaram" para um commit com verificação coberta pela base; a corrigir |
+
+Não validado com agentes reais: o caso coberto por caso e assinatura (o produto de teste não tem
+verificação com resultado por caso); a comparação das duas saídas pelos testes, pedida no ajuste
+da decisão 96, publicado depois deste lote; VM Windows de verdade; Codex.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
