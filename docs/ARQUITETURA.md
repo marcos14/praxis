@@ -160,6 +160,21 @@ mesmo dos testes: em container, uma cópia limpa do commit; na VM Windows, a VM 
 demanda. Com o interruptor `commit_checks` desligado, as verificações voltam a rodar só no fim
 dos testes.
 
+Livro de evidências (decisão 94; core/book.go, engine/book.go, runner/book.go): um registro do
+controlador por demanda (`evidence_book` no banco, nunca só na VM ou na bancada) guarda, por
+critério, cada prova (teste automatizado ou execução), quem a produziu, o commit e se ainda vale.
+No começo de cada entrada de desenvolvimento, testes e homologação, o controlador derruba as
+provas que não valem para o candidato: pelo diff entre o commit da prova e o candidato (qualquer
+arquivo fora dos padrões de teste, ou o próprio arquivo do teste da prova), pelo commit da
+branch de destino, pelo ambiente de teste e pelo texto do critério. A etapa recebe o livro
+(seção do prompt e `input/livro.json`) e cita, em `evidence`, a prova válida em vez de refazer;
+o controlador confere cada item (o comando de um teste aprovado da própria entrada, o arquivo de
+teste no workspace, a prova do livro, ou a verificação oficial que passou no commit pela chave da
+decisão 93) e recusa, para correção na sessão, a aprovação de testes ou de homologação que deixa
+um critério sem prova. Um achado que devolve a demanda por um critério contesta as provas dele.
+A tabela por critério vai para o PR/MR. Com o interruptor `evidence_book` desligado, nada disso
+acontece.
+
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.
 Gates e teste independente precisam desafiar as hipóteses da implementação.

@@ -2623,6 +2623,81 @@ depois do desenvolvimento roda com a imagem do cadastro e com rede, como uma rod
 da decisão 63, e o fim dos testes copia esse resultado); o painel num navegador (só `node
 --check`).
 
+## Publicação da parte 3b e lote com agentes reais — 20/12/2026
+
+Decisão 93 e o ajuste da decisão 92 na instalação em uso, com o produto de teste (serviço
+pequeno em container, duas verificações oficiais de poucos segundos) e as contas reais de
+Claude Code e de Codex. Lote F3b: os mesmos cinco cards, criados logo depois da publicação, com
+as duas regras ligadas.
+
+| Verificação | Resultado |
+|---|---|
+| Publicação com backup do banco antes; controlador saudável; cadastro de produtos e de contas de agente preservado | Aprovado |
+| Painel num Chromium de verdade: "Verificações por commit" na aba do pedido (commit, resultado, gatilho, rodada, duração), tabela na tela Fluxo, interruptor em Recursos | Aprovado; único erro de console é o 401 de antes do login |
+| As verificações rodam logo depois do desenvolvimento, na mesma execução, e o resultado fica gravado por commit | Aprovado nas 5 demandas |
+| Fim dos testes sem mudança do testador reaproveita o resultado do commit | Aprovado em 3 demandas |
+| Testador que grava teste faz as verificações rodarem de novo | Aprovado em 1 demanda |
+| Decisão humana sobre um problema anterior muda a chave: as verificações rodam no começo dos testes da entrada seguinte, e o fim dessa entrada vale-se dessa rodada | Aprovado em 1 demanda |
+| Verificação que reprova depois do desenvolvimento devolve a demanda sem testador | Não exercido: nenhuma reprovou no lote |
+| Ajuste da rodada na base: aprovação recusada por listar em `tests` a rodada do teste novo sem a correção | Nenhuma em 21 rodadas (3 em 34 no lote F3a) |
+
+Lote F3b contra o lote F3a:
+
+| | F3a | F3b |
+|---|---|---|
+| Demandas com PR | 5 de 5 | 5 de 5 |
+| Ciclo em que cada uma terminou | 1, 1, 1, 5, 2 | 1, 1, 1, 1, 1 |
+| Rodadas | 34 | 21 |
+| Minutos de agente | 89 | 60 |
+| Entradas de testes e de homologação que devolveram a demanda | 5 de 19 | 0 de 11 |
+| Entradas paradas por problema anterior à demanda | 3 | 1 |
+| Entradas de testes e de homologação por harness (Claude Code · Codex) | 6 · 13 | 9 · 2 |
+
+A queda das devoluções não se atribui à decisão 93: no lote F3a as 5 devoluções e as 3 paradas
+vieram das 13 entradas feitas com Codex, e no F3b o sorteio de contas pôs Codex em 2 das 11
+entradas. No produto de teste as verificações levam cerca de 4 segundos, então o tempo poupado
+pelo reuso é desprezível ali; o ganho esperado é no produto cujas verificações compilam o
+sistema e rodam a navegação.
+
+Não validado: produto em VM Windows de verdade, com o custo de uma rodada de verificações a mais
+por ciclo devolvido pelos testes; a devolução sem testador com agente real.
+
+## Livro de evidências da demanda — 20/12/2026
+
+Decisão 94 (fase 3, parte 3c), branch `praxis_v3_fase3`: executor falso no motor, executor da VM
+com `Launch` falso, containers reais com o adaptador da árvore e os harnesses falsos da imagem
+`praxis-runner:test` (reconstruída com a marca nova `[livro]` do `test/fake-cli.mjs`), nenhum
+agente real e nenhuma VM.
+
+| Verificação | Resultado |
+|---|---|
+| Julgamento do parecer (`TestJudgeBookCoversEachCriterion`): a aprovação dos testes precisa de um item por critério; uma execução do desenvolvimento não vale para os testes; prova caída recusada com o motivo e os arquivos; `test` exige o comando de um teste aprovado e um arquivo de teste existente nos padrões; `run` aceita um arquivo da pasta de saída; `gate` só com verificação que passou no commit; prova de outro critério, basis desconhecida e item sem basis recusados, cada um com o motivo; teste do desenvolvimento alterado na própria entrada não pode ser citado; sem exigência (desenvolvimento, pedido de correção) nada é recusado; critério aceito por uma pessoa como não verificável dispensa o item | Aprovado |
+| Quem cita o quê (`TestCitable`): testes citam testes e o teste automatizado do desenvolvimento; homologação cita testes, homologação e o teste automatizado do desenvolvimento; execução do desenvolvimento e prova caída nunca; o desenvolvimento não cita | Aprovado |
+| Registro, contestação e teto (`TestBookRecordContestAndBounds`): provas numeradas `E<n>`, citações guardadas; achado que devolve a demanda por critério contesta as provas dele e nenhuma outra; acima de 300 provas saem primeiro as que já não valem, depois as mais antigas, com `dropped`; acima de 1 MiB sai a mais antiga até caber | Aprovado |
+| Publicação (`TestUncovered`, `TestBodyCarriesTheProofOfEachCriterion`): critérios sem prova nem verificação citada na homologação aprovada; tabela "Provas por critério (livro de evidências)" no PR/MR, com a prova que vale, quem, citações e commit, a verificação oficial citada ou "sem prova válida no commit publicado"; a barra de tabela no texto do critério não quebra a tabela; sem livro, sem tabela | Aprovado |
+| Interruptor (`TestEvidenceBookSwitch`, `TestEvidenceBookInTheAPI`): ligado por padrão, `off` válido, valor desconhecido recusado (400 na API), `PUT /settings` sem o campo mantém o salvo; demanda de teste fora do livro; `GET /demands/{id}` traz `evidence_book` só quando há provas | Aprovado |
+| Confirmação de achado (`TestConsolidateFindingsKeepsTheConfirmationsListed`, `TestEvidenceBookKeepsConfirmationsWithoutNewCode`): um defeito confirmado num commit cujo código não mudou continua confirmado; o de commit com código novo volta a `corrected` | Aprovado |
+| Prompts (`TestBookSection`, `TestBookReturnGivesOnlyTheDifference`, `TestBookFile`): seção "LIVRO DE EVIDÊNCIAS" por critério com a prova citável, a execução do desenvolvimento que não vale, a prova que caiu com os arquivos, a contestada, as verificações citáveis e o caminho de `livro.json` (`C:\w\input` no Windows); no desenvolvimento, o pedido de registrar uma prova por critério; o prompt de volta traz só as provas que caíram desde a última entrada do papel, as novas que ele pode citar e os critérios sem prova, e omite a seção inteira (que volta inteira quando a última entrada é de antes do livro); o arquivo marca o que a etapa pode citar e por que caiu | Aprovado |
+| Schema (`TestBookReportSchema`): os itens de `evidence` ganham `criterion_id`, `basis`, `ref` e `test_file`, todos em `required`; testes com o livro usam `BookReportSchema`, com a regra da decisão 92 `ConvergenceBookReportSchema`, sem o livro o de antes | Aprovado |
+| Motor, citação (`TestEvidenceBookTestingCitesWhatDevelopmentProved`): o desenvolvimento registra uma prova `test` por critério no commit que entregou; os testes, sem gravar teste, citam as duas e não criam nenhuma; a homologação cita as duas e não deixa critério sem prova; a publicação leva ao PR/MR as provas e a verificação do commit | Aprovado |
+| Motor, aprovação sem prova (`TestEvidenceBookApprovalWithoutProofIsCorrected`): testes que citam uma execução do desenvolvimento e esquecem um critério voltam para correção na sessão com cada critério e o motivo; corrigido, o parecer é aceito com uma correção | Aprovado |
+| Motor, queda e contestação (`TestEvidenceBookProofsFallWhenTheCodeChanges`): o achado por CA1 contesta a prova de CA1; o desenvolvimento que volta muda `feature.txt` e prova CA1 de novo; no começo dos testes seguintes a prova de CA2 cai por "o código do produto mudou desde a prova: feature.txt" (evento `evidence_book`), o prompt mostra isso, e os testes provam só CA2 e citam a prova nova de CA1 | Aprovado |
+| Motor, teste novo e teste alterado (`TestEvidenceBookNewTestKeepsProofsChangedTestDropsIt`): o teste que o testador acrescenta não derruba prova; reescrever o arquivo de teste de uma prova a derruba por `test_changed` | Aprovado |
+| Motor, outros motivos (`TestEvidenceBookFallsByTargetEnvironmentAndCriterion`): commit da branch de destino, ambiente de teste, texto do critério e commit que não existe mais derrubam a prova, cada um com o seu motivo | Aprovado |
+| Desligado e demanda em curso (`TestEvidenceBookOffKeepsTheStagesOfBefore`, `TestEvidenceBookDemandInCourseAndTestOnly`): sem seção, arquivo, registro nem `book` nas execuções; demanda testada antes do livro é homologada sem a exigência | Aprovado |
+| Fluxo (`TestFlowEvidenceBook`): provas criadas e citadas por entrada e etapa, quedas por motivo, critérios sem prova na publicação, mediana de minutos com o livro e sem registro; desenvolvimento de antes não conta | Aprovado |
+| VM mantida (`TestKeptVMReceivesTheBook`, `Launch` falso): `input/livro.json` chega ao job da VM | Aprovado |
+| Teste de antes que trocava o relatório inteiro (`TestExactOnlyFailedTestReachesPRWithCanonicalException`): passou a rodar com o livro desligado, porque prova a decisão exata; o ajudante `adoptExactByPolicy` mantém o interruptor | Aprovado |
+| Container real (`TestDockerEvidenceBook`, Claude no desenvolvimento e Codex com `api_key` nos testes, e o contrário): o desenvolvimento prova só CA1 com o teste dele; os primeiros testes provam CA2 com o próprio teste e devolvem a demanda por CA1, contestando a prova; o desenvolvimento que volta muda `sum.cjs` e prova CA1 de novo; os segundos testes, na conversa retomada, recebem "LIVRO DE EVIDÊNCIAS: O QUE MUDOU" com a prova de CA2 caída por `sum.cjs` e a nova de CA1, leem `/input/livro.json`, provam só CA2 e citam CA1; a homologação cita as duas; o PR/MR sai com a tabela por critério | Aprovado (37 s) |
+| Tamanho do prompt inteiro numa demanda de exemplo dos testes do motor (dois critérios, aprovada no primeiro ciclo), em bytes: desenvolvimento, testes, homologação | Antes da fase 3 (cc09d0d): 16.553, 18.961, 19.509. Depois da 3b (8debbf8): 18.325, 23.085, 23.592. Depois da 3c: 19.206, 24.344, 24.920 |
+| Todos os `TestDocker` do motor e do executor na árvore final | Aprovados (motor 538 s, executor 30 s) |
+| Suíte completa (`v3suite.sh fase3c`: `gofmt -l` com só os dois arquivos de antes, `node --check`, build, vet, `go test ./...`) | Aprovado, rc=0 (motor 873 s, API 234 s, executor 205 s) |
+
+Não validado: agentes reais (o lote do orquestrador mostra se Claude Code e Codex preenchem
+`criterion_id` e `basis`, quantas aprovações voltam pela exigência, se testes e homologação
+deixam de refazer o que tem prova e quanto tempo de agente isso poupa); produto em VM Windows de
+verdade (`livro.json` só com `Launch` falso); o painel num navegador (só `node --check`).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

@@ -50,7 +50,8 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
 - Testador recebe pedido original + snapshot (numa melhoria, também a proposta aprovada por um
   humano, com as telas da proposta visual; numa correção, também a mudança de regra que um
   humano aceitou: ambas passam a fazer parte do pedido); não recebe plano, bandeira, as
-  devoluções ou conversa de desenvolvimento.
+  devoluções ou conversa de desenvolvimento. Do livro de evidências (decisão 94) recebe, das
+  provas do desenvolvimento, só o arquivo de teste, o comando e o commit.
 - Desenvolvedor, testador e revisor final têm identidades distintas por demanda.
 - A conversa de um papel nunca é montada na máquina de outro papel, nunca guarda a
   credencial e nunca entra em artefato, log, evento ou resposta da API (decisão 89).
@@ -3597,3 +3598,120 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     VM Windows de verdade (a rodada do fim do desenvolvimento na VM mantida só foi exercitada com
     o executor falso); o custo de uma rodada a mais em cada ciclo devolvido pelos testes num
     produto com navegação; o painel num navegador (só `node --check`).
+94. 2026-12-20: livro de evidências da demanda: o que já foi provado para um critério, num
+    código que não mudou, não é provado de novo por ninguém. Fase 3 do pivot `praxis_v3`, parte
+    3c.
+    - Motivo: testes e homologação refaziam a cada entrada o que o desenvolvimento e a entrada
+      anterior já tinham provado, inclusive depois de uma volta que não tocou o código daquele
+      critério, e o parecer só aceitava evidência produzida na própria rodada.
+    - Onde mora: registro próprio no banco do controlador, `evidence_book` por demanda
+      (`core.EvidenceBook`: `entries`, `next`, `dropped`), nunca só na VM nem na bancada de um
+      papel: sobrevive à troca de VM, à sessão perdida e à troca de conta. Cada prova
+      (`core.BookEntry`): identificador `E<n>`, critério (`criterion_id` e o texto de quando foi
+      provada), tipo (`test`: teste automatizado no repositório, com `test_file`; `run`: comando
+      executado ou arquivo da pasta de saída), `ref`, artefatos, resultado, commit, commit da
+      branch de destino, impressão do ambiente de teste, etapa, execução e ciclo, data, estado
+      (`valid`, `fallen` com motivo e arquivos, `contested` com o achado) e as citações (até 20).
+      `ref`, resultado e arquivo passam por `security.Redact` com as credenciais da execução e os
+      valores do ambiente de teste. Teto: 300 provas e 1 MiB; ao estourar, sai primeiro a prova
+      mais antiga que já não vale, depois a mais antiga, e `dropped` conta quantas saíram (o
+      painel e a medição continuam com o resto; um critério que perdeu a prova é provado de novo).
+    - Quando uma prova cai (`engine.refreshBook`, no começo de cada entrada de desenvolvimento,
+      testes e homologação, antes do prompt): o texto do critério mudou ou ele sumiu (`criterion`);
+      a demanda foi integrada a outro commit da branch de destino (`target`); o ambiente de teste
+      mudou (`environment`: revisão do ambiente do produto, vínculo das entradas reservadas, base
+      selecionada, commits das fontes de compilação); o commit da prova não está mais no
+      repositório (`commit`); entre o commit da prova e o candidato, `git diff --name-status -M`
+      mostra qualquer arquivo fora dos padrões de teste do produto (`production`, com os arquivos);
+      ou o próprio arquivo de teste da prova foi alterado, apagado ou renomeado (`test_changed`).
+      Arquivo de teste novo não derruba nada. Não há cobertura declarada pelo agente: a queda é
+      por qualquer arquivo de produção, o que o controlador sabe sozinho. Derruba mais do que
+      precisa quando a volta muda um arquivo que não tem relação com o critério (outro módulo,
+      documentação, configuração de build) e, num produto sem padrões de teste, em qualquer
+      mudança. Um evento `evidence_book` diz o que caiu e por quê.
+    - O parecer (`core.JudgeBook`, no conserto da sessão da decisão 84 e de novo na consolidação):
+      cada item de `evidence` pode ter `criterion_id`, `basis` (`test`, `run`, `proof`, `gate` ou
+      vazio numa leitura), `ref` e `test_file`. O controlador confere: `test` exige `ref` igual ao
+      comando de um teste `passed` de `tests` e `test_file` existente no workspace entregue e nos
+      padrões de teste; `run` exige o comando de um teste `passed` ou um arquivo da pasta de saída;
+      `proof` exige uma prova do livro do mesmo critério, válida e que a etapa pode citar, cujo
+      arquivo de teste a entrada não alterou; `gate` exige uma verificação oficial que passou no
+      commit (o resultado da decisão 93, pela chave dela, sem cópia no livro: vale enquanto a chave
+      valer). Testes podem citar o que os testes provaram e os testes automatizados do
+      desenvolvimento; homologação, o que testes e homologação provaram e os testes automatizados
+      do desenvolvimento; uma execução (`run`) do desenvolvimento nunca vale para elas, e o
+      desenvolvimento não cita. O que não confere é ignorado, com o motivo.
+    - Exigência: a aprovação dos testes, e a da homologação quando os testes que aprovaram o
+      candidato registraram no livro, precisa de um item válido para cada critério, salvo os que
+      uma pessoa aceitou como não verificáveis; senão o parecer volta para correção na sessão
+      (decisão 84) com cada critério, o motivo de cada item recusado e a saída. No
+      desenvolvimento, nada é recusado: o que confere é registrado. Os testes aceitam pela
+      leitura a prova `test` do desenvolvimento (o prompt pede que leiam o teste): o controlador
+      não confere que a suíte oficial executa aquele teste nem que ele prova o critério, e esse é
+      o risco aceito.
+    - Registro (`engine.recordBook`): as provas novas de uma entrada aceita, com o commit
+      entregue, e a citação das que ela usou. Um `changes_requested` de testes ou de homologação
+      com achado que devolve a demanda por critério (decisão 92) contesta as provas válidas
+      daquele critério (`contested`, com o achado): uma prova válida não impede um achado com base
+      e reprodução, e a correção exige prova nova. `Run.Book` (`book`) guarda, por entrada,
+      provas criadas, citadas, critérios pela verificação do commit, quedas no começo da entrada
+      por motivo, contestações, se a exigência valia e, na homologação aprovada, os critérios sem
+      prova (`uncovered`).
+    - Achados: um defeito confirmado num commit cujo código de produção não mudou desde então
+      continua confirmado na entrada seguinte de testes ou de homologação
+      (`core.ConsolidateFindingsKeep`); antes, toda confirmação voltava a `corrected` a cada
+      entrada.
+    - Prompts (runner/book.go): seção "LIVRO DE EVIDÊNCIAS" em desenvolvimento, testes e
+      homologação e `input/livro.json` (`C:\w\input\livro.json` no Windows), por critério, com as
+      provas, quem produziu, o commit, se valem, por que caíram e se a etapa pode citar. Do
+      desenvolvimento, testes e homologação recebem o teste, o comando e o commit, sem o texto que
+      ele escreveu. Desenvolvimento: registre uma prova por critério, de preferência teste
+      automatizado. Testes e homologação: o que tem prova válida você cita e não refaz; confira o
+      que não tem prova válida, o que caiu e o que o diff mudou; uma prova válida não impede um
+      achado. O texto da etapa de testes ("mapeie cada critério ... contra o livro") e o da
+      homologação ("decida pela leitura do diff, do livro e dos riscos: execute só o que não tem
+      prova válida nem verificação oficial do commit") trocam o pedido de provar tudo de novo. O
+      prompt de volta (decisão 89) não repete a seção: "LIVRO DE EVIDÊNCIAS: O QUE MUDOU" traz as
+      provas que caíram ou foram contestadas desde a última entrada daquele papel (com os
+      arquivos), as provas novas que ele pode citar e os critérios sem prova; o lembrete do
+      parecer diz a forma dos itens. Schema: `runner.BookReportSchema` e
+      `runner.ConvergenceBookReportSchema` acrescentam os quatro campos a cada item de `evidence`,
+      todos em `required` (Codex), vazios quando não se aplicam.
+    - PR/MR (`forge.bookSection`): "Provas por critério (livro de evidências)", tabela com, por
+      critério, a prova que vale no commit publicado (até duas), quem a produziu, o commit e o
+      estado, ou a verificação oficial citada, ou "sem prova válida no commit publicado". Fica ao
+      lado das seções de antes, que não mudam.
+    - Painel: "Livro de evidências" na aba "Pedido e proposta" (`evidence_book` em
+      `GET /demands/{id}`), por critério, cada prova com quem, commit, citações e estado; em
+      Recursos, o interruptor; na tela Fluxo, a tabela "Livro de evidências".
+    - Medição: `evidence_book` em `GET /api/v1/metrics/flow`. Com o registro (`recorded`), por
+      etapa: entradas, provas criadas e citadas (total e por entrada), critérios pela verificação
+      do commit, quedas por motivo, contestações, critérios sem prova nas homologações aprovadas e
+      a mediana de minutos de agente de testes e de homologação. Sem registro (`unrecorded`): as
+      entradas de testes e de homologação de antes ou com o livro desligado, com a mediana de
+      minutos.
+    - Interruptor: `Settings.evidence_book` (`on`/`off`, vazio é ligado; `PUT /settings` sem o
+      campo mantém o salvo), lido a cada passo (`Demand.EvidenceBook`, nunca gravado). Desligado:
+      sem seção, arquivo, schema, exigência, registro, queda ou contestação; confirmação de
+      achado como antes; PR sem a tabela. O que já foi gravado fica. A demanda de teste (decisão
+      54) nunca usa o livro.
+    - Demanda em curso: o livro começa vazio; os testes provam ou citam cada critério na próxima
+      entrada; uma homologação cujos testes aprovaram antes do livro não é obrigada a cobrir os
+      critérios.
+    - VM: o livro é do controlador; `input/livro.json` vai pelo mesmo `runner.stage` para
+      container e VM (conferido com `Launch` falso). Nenhum arquivo da parte 2b mudou.
+    - Revê as decisões 60 (testes e homologação reconfirmavam por rodada: agora a confirmação e a
+      prova valem enquanto o código de produção não muda), 74 (a homologação aproveitava
+      evidência do mesmo commit: agora, a prova válida do livro de qualquer commit cujo código não
+      mudou) e o invariante do testador (ele recebe, do desenvolvimento, o teste e o comando que
+      provam cada critério, sem o texto dele). Convive com a 44 (as verificações oficiais seguem
+      inteiras por commit, sem reteste parcial), a 92 (o achado com base contesta a prova) e a 93
+      (a verificação do commit é prova citável). Mantém a regra de que os testes executam algum
+      comando (`tests` não vazio).
+    - Não faz: cobertura declarada pelo agente (a queda é pelo diff); conferir que a suíte oficial
+      executa o teste citado; separar a observação em outro card (fase 4).
+    Validação em docs/VALIDACAO.md. Não validado: agentes reais (o lote do orquestrador mostra se
+    Claude Code e Codex preenchem `criterion_id` e `basis`, quantas aprovações voltam pela
+    exigência, se testes e homologação deixam de refazer o que tem prova e quanto tempo isso
+    poupa); produto em VM Windows de verdade (só `Launch` falso); o painel num navegador (só
+    `node --check`).

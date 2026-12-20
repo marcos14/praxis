@@ -436,6 +436,48 @@ resultado:
   registra `commit_checks` a cada rodada. `PUT /settings` aceita `commit_checks` (`on` ou
   `off`); sem o campo, o valor salvo fica.
 
+### Livro de evidências
+
+Com o livro de evidências ligado (Recursos, "Livro de evidências"; decisão 94), o controlador
+guarda, por demanda e por critério, o que já foi provado e em que commit, e as etapas citam a
+prova em vez de provar de novo:
+
+- **Desenvolvimento:** registra uma prova por critério em `evidence` (`criterion_id`, `basis`
+  `test` com `ref` = o comando do teste aprovado e `test_file` = o arquivo do teste, de
+  preferência, ou `run`).
+- **Testes e homologação:** recebem a seção "LIVRO DE EVIDÊNCIAS" e o arquivo
+  `input/livro.json` (`C:\w\input\livro.json` no Windows), com as provas de cada critério,
+  quem as produziu, o commit, se valem e por que caíram. O que tem prova válida é citado
+  (`basis` `proof`, `ref` = `E<n>`) ou coberto pela verificação oficial que passou no commit
+  (`basis` `gate`); o resto é provado na entrada (`test` ou `run`). A aprovação dos testes (e a
+  da homologação, quando os testes registraram no livro) precisa de um item válido por
+  critério; senão o parecer volta para correção na sessão, com o motivo. Uma execução do
+  desenvolvimento não vale para elas; o teste automatizado dele vale.
+- **Quando uma prova cai:** quando o código do produto (qualquer arquivo fora dos padrões de
+  teste) muda depois dela, quando o próprio arquivo de teste dela muda, quando a demanda é
+  integrada a outro commit da branch de destino, quando o ambiente de teste muda ou quando o
+  texto do critério muda. Teste novo não derruba prova. Um achado que devolve a demanda por um
+  critério deixa as provas dele "contestadas", e a correção precisa de prova nova.
+- **Volta à demanda:** o prompt de volta de um papel traz só o que mudou no livro desde a
+  última entrada dele (as provas que caíram, com os arquivos, as novas que ele pode citar e os
+  critérios sem prova).
+- **Página da demanda:** "Livro de evidências", na aba "Pedido e proposta", por critério, cada
+  prova com quem, commit, citações e estado.
+- **PR/MR:** a tabela "Provas por critério (livro de evidências)".
+- **Limite:** 300 provas e 1 MiB por demanda; ao passar, saem primeiro as mais antigas que já
+  não valem.
+- **Desligado:** as etapas trabalham como antes, sem seção, arquivo, exigência nem tabela. A
+  demanda de teste (decisão 54) nunca usa o livro.
+- **API:** `GET /demands/{id}` traz `evidence_book` (as provas: `id`, `criterion_id`,
+  `criterion`, `kind`, `ref`, `test_file`, `artifacts`, `result`, `commit`, `target`, `stage`,
+  `run_id`, `iteration`, `at`, `state` `valid`, `fallen` ou `contested`, `fallen_at`,
+  `fallen_reason` `production`, `test_changed`, `target`, `environment`, `criterion` ou
+  `commit`, `fallen_files`, `finding_id`, `uses`); cada execução que o livro julgou traz `book`
+  (`created`, `cited`, `gates`, `fell`, `fell_by`, `contested`, `required`, `uncovered`); cada
+  item de `evidence` pode trazer `criterion_id`, `basis`, `ref` e `test_file`. O histórico
+  registra `evidence_book`. `PUT /settings` aceita `evidence_book` (`on` ou `off`); sem o campo,
+  o valor salvo fica.
+
 ### Proposta visual
 
 Só quando pedida na criação da melhoria (ou numa devolução), porque consome tokens.
@@ -3655,6 +3697,11 @@ os períodos mudam, não a cada poucos segundos.
   devoluções ao desenvolvimento sem testador (das quais no começo dos testes) e rodadas que não
   viraram resultado (interrompidas, ambiente); contra as rodadas de testes de antes ("sem
   registro"), executadas com as horas e as do reuso hermético.
+- **Livro de evidências (decisão 94):** por etapa, as entradas com o livro, as provas criadas e
+  citadas por entrada, os critérios cobertos pela verificação oficial do commit, as provas que
+  caíram por motivo, as contestadas, os critérios sem prova nas homologações aprovadas e a
+  mediana de minutos de agente de testes e de homologação; contra as entradas de testes e de
+  homologação de antes ("sem registro").
 
 A mesma medida está na API:
 
@@ -3682,7 +3729,10 @@ um com `finished`, `considered`, `functional`, `functional_rate`, `agent_minutes
 `blocking_per_entry`, `observations_per_entry` e `agent_minutes_median` por etapa),
 `commit_checks` (`recorded` e `unrecorded`, cada um com `rounds`, `executed`, `reused` e
 `executed_hours` por gatilho, `saved_hours`, `returned_without_tester`, `checks_only`,
-`operational` e `environment`) e `undated_runs`. Valores sem base (nenhuma
+`operational` e `environment`), `evidence_book` (`recorded` e `unrecorded`, cada um com
+`entries`, `created`, `cited`, `gates`, `fell` por etapa, `fell_by`, `contested`,
+`created_per_entry`, `cited_per_entry`, `published`, `uncovered` e `agent_minutes_median` por
+etapa) e `undated_runs`. Valores sem base (nenhuma
 rodada, nenhum PR) vêm `null`. A resposta não traz títulos, textos de erro nem identificadores
 de demanda ou de rodada.
 
@@ -4117,7 +4167,7 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
 | GET | /api/v1/resources | Uso do servidor (processador, memória, disco), histórico da última hora, consumo por demanda, por imagem e por container, e as demandas que aguardam recursos do servidor (`waiting`, com o motivo) |
-| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92); e as verificações uma vez por commit: `commit_checks` (`on`/`off`; vazio é ligado; decisão 93) |
+| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92); e as verificações uma vez por commit: `commit_checks` (`on`/`off`; vazio é ligado; decisão 93); e o livro de evidências: `evidence_book` (`on`/`off`; vazio é ligado; decisão 94) |
 | PUT | /api/v1/settings | Altera os três limites (1 a 64, 1 a 64 e 0 a 50) e os campos das sessões por papel (omitidos ficam como estavam); valem na hora. Exige `settings.manage` |
 | GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
 | POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |
