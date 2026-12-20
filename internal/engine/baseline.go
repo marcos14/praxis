@@ -225,6 +225,15 @@ func (e *Engine) runBase(ctx context.Context, d core.Demand, r *core.Run, env ru
 		cr.Failure = checkFailure(cr, checkErr, r.ID)
 		total += cr.DurationMS
 		b := core.BaseObservation(cr, r.ID, d.ID)
+		if b.Complete && !b.Passed && !b.Granular {
+			// What the stages compare with the candidate when the check fails whole on both sides:
+			// the end of the output, cut and masked as the one of the candidate, and the evidence,
+			// named under the output of the run.
+			b.Output = security.Redact(core.OutputTail(cr.Output, failureTailBytes), env.Values()...)
+			for _, a := range cr.Artifacts {
+				b.Artifacts = append(b.Artifacts, "base/"+a)
+			}
+		}
 		out = append(out, b)
 		e.Store.Event(d.ID, "baseline", fmt.Sprintf("%s no commit de destino %s, sem a demanda: %s.", check.Name, short(target), baseText(b)))
 		if !cr.Passed && check.Kind == "build" {
@@ -344,6 +353,9 @@ func (e *Engine) compareWithBase(ctx context.Context, d *core.Demand, r *core.Ru
 		result, detail, apps := core.CompareWithBase(*c, *b, func(id string) bool { return decided[id] })
 		c.Baseline = &core.CheckBaseline{Result: result, Detail: detail, TargetSHA: target, Key: key, BaseRunID: b.RunID, BaseDemand: b.DemandID, Reused: core.Contains(round.Reused, c.Name), ObservedAt: b.At}
 		c.BaselineApplications = apps
+		if result == core.BaseWhole {
+			c.Baseline.BaseOutput, c.Baseline.BaseArtifacts = b.Output, b.Artifacts
+		}
 		if result != core.BaseWhole {
 			c.Baseline.CoveredCase = len(apps)
 			round.Cases += len(apps)
@@ -377,7 +389,7 @@ func baselineRoundText(round core.BaselineRound) string {
 		parts = append(parts, fmt.Sprintf("falham também na base, com o mesmo caso e assinatura (%d caso(s)), e não devolvem a demanda: %s", round.Cases, strings.Join(round.Covered, ", ")))
 	}
 	if len(round.Whole) > 0 {
-		parts = append(parts, "falham inteiras também na base, sem casos para comparar, e seguem com ressalva: "+strings.Join(round.Whole, ", "))
+		parts = append(parts, "falham inteiras com e sem a demanda, por isso não separam o que é dela, e seguem com ressalva; a comparação das duas saídas fica pedida aos testes e à homologação: "+strings.Join(round.Whole, ", "))
 	}
 	if len(round.NotCovered) > 0 {
 		parts = append(parts, "são da demanda: "+strings.Join(round.NotCovered, ", "))
@@ -480,7 +492,7 @@ func (e *Engine) separateGate(d *core.Demand, r *core.Run, c *core.CheckResult, 
 	}
 	d.Autonomy.Whole = append(d.Autonomy.Whole, core.WholeCoverage{Check: c.Name, SHA: d.CandidateSHA, TargetSHA: target, RunID: r.ID, Problem: p.ID, FollowRef: p.FollowRef, Iteration: d.Iteration})
 	core.AddAutoDecision(d, core.AutoDecision{Kind: core.AutoWhole, Stage: stage, Iteration: d.Iteration, RunID: r.ID, At: now, Problem: p.ID, FollowUp: p.FollowUp, FollowRef: p.FollowRef,
-		Text: fmt.Sprintf("A verificação %s falhou inteira no commit %.12s e também no commit de destino, sem a demanda: ela não mostrou nada sobre esta demanda. A demanda segue, e o PR/MR sai em rascunho para uma pessoa conferir à mão o que ela verificaria.", c.Name, d.CandidateSHA)})
+		Text: fmt.Sprintf("A verificação %s falhou inteira no commit %.12s e também no commit de destino, sem a demanda: ela não separa o que é desta demanda, então não mostrou nada sobre ela. A demanda segue, a comparação das duas saídas fica pedida aos testes e à homologação, e o PR/MR sai em rascunho para uma pessoa conferir à mão o que ela verificaria.", c.Name, d.CandidateSHA)})
 }
 
 // baseFailure is the failure development receives for a check the base did not cover: only the cases

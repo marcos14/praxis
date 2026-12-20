@@ -363,12 +363,29 @@ func (e *Engine) checksEnvironmentStop(d *core.Demand, r *core.Run, down error) 
 // latest of the commit when it passed (of r itself when this run made it), or, for a demand that
 // reached review before decision 93, the checks of the testing that approved the commit. The output
 // of each check is cut to its end and masked again.
+//
+// Development receives it only back from testing or review on a candidate whose check failed whole on
+// both sides (decision 96, adjustment of 4a2): the two outputs the finding that returned it compares.
 func (e *Engine) commitChecksInput(d core.Demand, r *core.Run, env runner.TestEnv, history []core.Run) *runner.CommitChecksInput {
-	if !d.CommitChecks || (d.Stage != core.Testing && d.Stage != core.Review) {
+	back := d.Stage == core.Development && len(d.Feedback) > 0 && d.CandidateSHA != "" && returnedByReview(history, r.ID)
+	if !d.CommitChecks || (d.Stage != core.Testing && d.Stage != core.Review && !back) {
 		return nil
 	}
 	in := &runner.CommitChecksInput{SHA: d.CandidateSHA}
-	if res := core.LatestResult(d, d.CandidateSHA); res != nil && res.Passed {
+	res := core.LatestResult(d, d.CandidateSHA)
+	if back {
+		// The commit the stages that returned it worked on: the newest that passed. Testing may have
+		// recorded its tests on a commit after it, with no round of its own.
+		res = nil
+		for i := len(d.CommitResults) - 1; i >= 0; i-- {
+			if d.CommitResults[i].Passed {
+				res = &d.CommitResults[i]
+				in.SHA = res.SHA
+				break
+			}
+		}
+	}
+	if res != nil && res.Passed {
 		in.RunID, in.Trigger, in.At = res.RunID, res.Trigger, res.At
 		if res.RunID == r.ID {
 			in.Checks = r.Checks
@@ -393,8 +410,32 @@ func (e *Engine) commitChecksInput(d core.Demand, r *core.Run, env runner.TestEn
 	checks := make([]core.CheckResult, 0, len(in.Checks))
 	for _, c := range in.Checks {
 		c.Output = security.Redact(core.OutputTail(c.Output, failureTailBytes), env.Values()...)
+		if c.Baseline != nil && c.Baseline.BaseOutput != "" {
+			b := *c.Baseline
+			b.BaseOutput = security.Redact(core.OutputTail(b.BaseOutput, failureTailBytes), env.Values()...)
+			c.Baseline = &b
+		}
 		checks = append(checks, c)
 	}
 	in.Checks = checks
+	if back && !runner.HasWholeCheck(in) {
+		return nil
+	}
 	return in
+}
+
+// returnedByReview says whether the last run before current was testing or review asking for
+// corrections: only then the result of the commit they worked on is the one development compares.
+func returnedByReview(history []core.Run, current string) bool {
+	var last *core.Run
+	for i := range history {
+		h := &history[i]
+		if h.ID == current || h.StartedAt == "" {
+			continue
+		}
+		if last == nil || earlier(last.StartedAt, h.StartedAt) {
+			last = h
+		}
+	}
+	return last != nil && (last.Stage == core.Testing || last.Stage == core.Review) && last.Status == "changes_requested"
 }

@@ -58,18 +58,24 @@ type BaselineResult struct {
 // that says something about the code), whether the tool gave cases, the cases that failed and why the
 // result says nothing, when it does not.
 type BaselineCheck struct {
-	Name       string         `json:"name"`
-	Command    string         `json:"command"`
-	Passed     bool           `json:"passed"`
-	Complete   bool           `json:"complete"`
-	Granular   bool           `json:"granular"`
-	Failed     []BaselineCase `json:"failed,omitempty"`
-	Truncated  bool           `json:"truncated,omitempty"`
-	Reason     string         `json:"reason,omitempty"`
-	RunID      string         `json:"run_id"`
-	DemandID   string         `json:"demand_id"`
-	DurationMS int64          `json:"duration_ms"`
-	At         string         `json:"at"`
+	Name      string         `json:"name"`
+	Command   string         `json:"command"`
+	Passed    bool           `json:"passed"`
+	Complete  bool           `json:"complete"`
+	Granular  bool           `json:"granular"`
+	Failed    []BaselineCase `json:"failed,omitempty"`
+	Truncated bool           `json:"truncated,omitempty"`
+	Reason    string         `json:"reason,omitempty"`
+	// Output and Artifacts are, for a check without cases that failed on the base, the end of its
+	// output (cut and masked as the one of the candidate) and the names of its evidence under the
+	// output of the run of the base: what the stages compare with the candidate when the check fails
+	// whole on both sides (adjustment of 4a2). Empty in a result from before.
+	Output     string   `json:"output_tail,omitempty"`
+	Artifacts  []string `json:"artifacts,omitempty"`
+	RunID      string   `json:"run_id"`
+	DemandID   string   `json:"demand_id"`
+	DurationMS int64    `json:"duration_ms"`
+	At         string   `json:"at"`
 }
 
 // BaselineCase is a case that failed on the base, with its signature (the type and the masked message
@@ -106,6 +112,11 @@ type CheckBaseline struct {
 	Reused      bool   `json:"reused,omitempty"`
 	ObservedAt  string `json:"observed_at,omitempty"`
 	CoveredCase int    `json:"covered_cases,omitempty"`
+	// BaseOutput and BaseArtifacts are, for a check that failed whole on both sides, the output and the
+	// evidence of the base (BaselineCheck.Output, Artifacts): the stages after it compare them with
+	// the ones of the candidate.
+	BaseOutput    string   `json:"base_output_tail,omitempty"`
+	BaseArtifacts []string `json:"base_artifacts,omitempty"`
 }
 
 // BaseCovered says that the comparison with the base took the failure of c out of the demand.
@@ -336,6 +347,10 @@ func UncoveredCases(c CheckResult) (covered, rest []string) {
 	return covered, rest
 }
 
+// BaseWholeLine says a check without cases that failed whole on both sides: it never says the failure
+// is not of the demand, only that the check cannot tell.
+const BaseWholeLine = "falhou inteira com e sem a demanda (também no commit de destino, sem ela); por isso não separa o que é desta demanda"
+
 // BaselineLine is how the panel, the prompts and the PR/MR say a covered check.
 func BaselineLine(c CheckResult) string {
 	if !c.BaseCovered() {
@@ -350,7 +365,7 @@ func BaselineLine(c CheckResult) string {
 	}
 	text := "falhou também na base (mesmo caso e assinatura)"
 	if c.Baseline.Result == BaseWhole {
-		text = "falhou inteira também na base, sem casos para comparar: segue com ressalva, para uma pessoa conferir"
+		text = BaseWholeLine
 	}
 	if ref != "" {
 		text += "; separado em " + ref

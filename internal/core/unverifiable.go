@@ -474,7 +474,7 @@ func HumanCheckText(d Demand, name, where string) string {
 	}
 	n := len(accepted) + len(ShownReservations(d))
 	for i, w := range WholeCovered(d) {
-		fmt.Fprintf(&b, "\n%d. Verificação %s\n- Por quê: ela já falhava antes desta demanda, no commit de destino, e falhou de novo com ela; como não separa casos, não mostrou nada sobre esta demanda (decidido sem uma pessoa; veja o PR/MR).\n", n+i+1, w.Check)
+		fmt.Fprintf(&b, "\n%d. Verificação %s\n- Por quê: ela falha inteira com e sem a demanda (também no commit de destino) e não separa casos, então não mostrou nada sobre esta demanda; a comparação das duas saídas foi pedida aos testes e à homologação (decidido sem uma pessoa; veja o PR/MR).\n", n+i+1, w.Check)
 	}
 	return strings.TrimSpace(b.String())
 }

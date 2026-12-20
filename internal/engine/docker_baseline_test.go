@@ -79,6 +79,7 @@ func TestDockerSeparateBaseline(t *testing.T) {
 			second.ID, second.Title, second.CreatedAt = core.ID(), "Outra demanda", core.Now()
 			second.Description += ". A soma de dois números. [verificacao-falha-primeiro]"
 			e.Store.Put("demand", second.ID, second)
+			clean := second
 			drive := func(d *core.Demand) []core.Run {
 				var stepErr error
 				for i := 0; i < 14 && d.Status != "pr_open" && stepErr == nil; i++ {
@@ -157,6 +158,36 @@ func TestDockerSeparateBaseline(t *testing.T) {
 			}
 			if p := second.Autonomy.Problems; len(p) != 1 || !p[0].Cited || p[0].FollowUp != card.ID || len(followUps(t, e)) != 1 || len(load(t, e, card.ID).FollowUp.Origins) != 2 || pub.calls != 2 {
 				t.Fatalf("%+v", second.Autonomy)
+			}
+			if name != "dev-claude-qa-codex" {
+				return
+			}
+			// A check without cases that fails whole with and without the demand (adjustment of 4a2):
+			// the output of the base, taken in a real container and masked, reaches testing beside the
+			// one of the candidate, with the instruction to compare them; the PR/MR says so.
+			d.Product.Checks = []core.Check{{Name: "Geral", Kind: "unit", Command: `node -e "console.log('geral: relatorio falhou');process.exit(1)"`, TimeoutSeconds: 60}}
+			e.Store.Put("product", d.ProductID, d.Product)
+			third := clean
+			third.ID, third.Title, third.CreatedAt = core.ID(), "Terceira demanda", core.Now()
+			third.Description, third.Product = d.Description, d.Product
+			e.Store.Put("demand", third.ID, third)
+			runs = drive(&third)
+			var testing core.Run
+			for _, r := range runs {
+				if r.Stage == core.Testing && !r.ChecksOnly {
+					testing = r
+				}
+			}
+			file, err := os.ReadFile(filepath.Join(e.Root, "runs", testing.ID, "input", "verificacoes.json"))
+			if err != nil || !strings.Contains(string(file), `"base_output_tail":"geral: relatorio falhou`) || !strings.Contains(string(file), `"output_tail":"geral: relatorio falhou`) || strings.Contains(string(file), "não é desta demanda") {
+				t.Fatalf("%v %s", err, file)
+			}
+			prompt, _ := os.ReadFile(filepath.Join(e.Root, "runs", testing.ID, "input", "prompt.txt"))
+			if !strings.Contains(string(prompt), "VERIFICAÇÃO QUE FALHOU INTEIRA COM E SEM A DEMANDA") {
+				t.Fatal(string(prompt))
+			}
+			if !third.HumanCheck || !strings.Contains(forge.Body(third, runs), "A comparação das duas saídas, com e sem a demanda, foi pedida aos testes e à homologação.") {
+				t.Fatal(forge.Body(third, runs))
 			}
 		})
 	}

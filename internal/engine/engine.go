@@ -2189,7 +2189,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// The evidence book as it stands for the commit of the stage (decision 94, book.go), before the
 	// prompt: the stages work by it.
 	if bookOn(*d) {
-		state := e.refreshBook(ctx, *d, checksIn)
+		// Development receives the checks only to compare the outputs of a check that failed whole
+		// on both sides: they are of the commit that came back, never of the one it will deliver.
+		bookChecks := checksIn
+		if d.Stage == core.Development {
+			bookChecks = nil
+		}
+		state := e.refreshBook(ctx, *d, bookChecks)
 		d.Book = &state
 	}
 	sections := []runner.Section{{Name: runner.BaseSection, Text: runner.Prompt(*d, d.Stage, analysis)}, {Name: "preexisting", Text: runner.PreexistingSection(*d, d.Stage)}, {Name: "decisions", Text: runner.PreexistingDecisionsSection(*d, decisions)}, {Name: "unverifiable", Text: runner.UnverifiableSection(*d, d.Stage)}, {Name: "history", Text: runner.HistorySection(*d, d.Stage, history)}, {Name: "progress", Text: progressText}, {Name: "guidance", Text: runner.GuidanceSection(*d, d.Stage, guidance, env.Names())}, {Name: "sources", Text: runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))}}

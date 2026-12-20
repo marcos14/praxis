@@ -159,11 +159,13 @@ func TestDrainEndsTheLoopWhenTheWaitPasses(t *testing.T) {
 	t.Cleanup(func() { loopEvery = every })
 	loopEvery = 10 * time.Millisecond
 	e, _, running, _ := drainFixture(t)
+	// The wait counts from the call of Drain: the start is taken before it, or a loaded machine
+	// measures less than the wait that really passed.
+	start := time.Now()
 	if _, err := e.Drain(100*time.Millisecond, true, "Ana"); err != nil {
 		t.Fatal(err)
 	}
 	ended := make(chan struct{})
-	start := time.Now()
 	go func() { e.Loop(context.Background()); close(ended) }()
 	select {
 	case <-ended:

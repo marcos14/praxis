@@ -623,7 +623,7 @@ func wholeLines(d Demand) []string {
 	out := []string{}
 	for _, w := range WholeCovered(d) {
 		line := fmt.Sprintf("**Verificação %s** (falhou inteira também sem a demanda, decidido sem uma pessoa)", oneLine(w.Check))
-		line += fmt.Sprintf("\n   - Por quê: esta verificação não mostrou nada sobre esta demanda, porque já falhava antes dela: no commit de destino (%.12s), sem a demanda, ela falhou do mesmo jeito. Ela não separa casos, então não dá para saber se a demanda quebrou mais alguma coisa que ela verifica.", w.TargetSHA)
+		line += fmt.Sprintf("\n   - Por quê: esta verificação não mostrou nada sobre esta demanda: ela falha inteira com e sem a demanda (também no commit de destino, %.12s, sem ela) e não separa casos, então não dá para saber por ela se a demanda quebrou mais alguma coisa que ela verifica. A comparação das duas saídas, com e sem a demanda, foi pedida aos testes e à homologação.", w.TargetSHA)
 		if w.FollowRef != "" {
 			line += "\n   - Card de acompanhamento: " + w.FollowRef + "."
 		}

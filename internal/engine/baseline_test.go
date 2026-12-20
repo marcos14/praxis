@@ -33,7 +33,9 @@ type baseRunner struct {
 	*bookRunner
 	cases func(base bool, workspace string) map[string]string
 	whole func(base bool, workspace string) bool
-	calls []baseCall
+	// output is the output of a whole check, on the base or on the candidate ("build failed" without it).
+	output func(base bool) string
+	calls  []baseCall
 }
 
 func (g *baseRunner) Check(_ context.Context, d core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
@@ -42,7 +44,11 @@ func (g *baseRunner) Check(_ context.Context, d core.Demand, workspace string, c
 	g.calls = append(g.calls, baseCall{base: base, candidate: d.CandidateSHA, check: c.Name})
 	if g.whole != nil {
 		if g.whole(base, workspace) {
-			return core.CheckResult{Name: c.Name, Kind: c.Kind, Command: c.Command, Output: "build failed"}, errors.New("exit status 1")
+			out := "build failed"
+			if g.output != nil {
+				out = g.output(base)
+			}
+			return core.CheckResult{Name: c.Name, Kind: c.Kind, Command: c.Command, Output: out}, errors.New("exit status 1")
 		}
 		return core.CheckResult{Name: c.Name, Kind: c.Kind, Command: c.Command, Passed: true}, nil
 	}
@@ -265,7 +271,7 @@ func TestBaselineWholeCheckGoesOnAsHumanCheck(t *testing.T) {
 	}
 	runs, _ := e.Store.Runs(d.ID)
 	body := forge.Body(*d, runs)
-	if !strings.Contains(body, "esta verificação não mostrou nada sobre esta demanda, porque já falhava antes dela") || !strings.Contains(body, "falhou inteira também na base") {
+	if !strings.Contains(body, "esta verificação não mostrou nada sobre esta demanda: ela falha inteira com e sem a demanda") || !strings.Contains(body, core.BaseWholeLine) || strings.Contains(body, "não é desta demanda") {
 		t.Fatal(body)
 	}
 	if len(d.Autonomy.Whole) == 0 || d.Autonomy.Decisions[len(d.Autonomy.Decisions)-1].Kind != core.AutoWhole && !hasKind(d.Autonomy.Decisions, core.AutoWhole) {
@@ -387,5 +393,141 @@ func TestBaselineOldRecordsLoadAsBefore(t *testing.T) {
 	var d core.Demand
 	if err := json.Unmarshal([]byte(`{"id":"x","candidate_sha":"c","autonomy":{"decisions":[]}}`), &d); err != nil || core.HumanCheck(d) || len(d.Baselines) != 0 {
 		t.Fatal(err)
+	}
+}
+
+// A whole check that fails with and without the demand shows nothing about it: testing receives the two
+// outputs, compares them and returns the demand by a regression that appears only with it, citing the
+// two excerpts; development sees them; on its next commit the check fails whole on both sides again,
+// is covered again (the base is not run again), testing compares again and approves, and the PR/MR
+// goes as a human check that says the comparison was asked, never that the failure is not of the demand.
+func TestBaselineWholeCheckComparedByTheStages(t *testing.T) {
+	e, d, a, g, pub := baselineFixture(t)
+	g.whole = func(bool, string) bool { return true }
+	baseOut := "FAIL relatorio.test.js (tela de relatórios: erro 500)\ntests 2, failed 1"
+	g.output = func(base bool) string {
+		if base || d.Iteration > 1 {
+			return baseOut
+		}
+		return "FAIL relatorio.test.js (tela de relatórios: erro 500)\nFAIL soma.test.js (esperado 3, recebido 4)\ntests 2, failed 2"
+	}
+	b := g.bookRunner
+	type checks struct {
+		Checks []struct {
+			Name           string   `json:"name"`
+			Result         string   `json:"result"`
+			OutputTail     string   `json:"output_tail"`
+			BaseCommit     string   `json:"base_commit"`
+			BaseRun        string   `json:"base_run"`
+			BaseOutputTail *string  `json:"base_output_tail"`
+			BaseArtifacts  []string `json:"base_artifacts"`
+		} `json:"checks"`
+	}
+	b.shape[core.Testing] = func(req runner.Request, res *runner.Result) {
+		var in checks
+		if err := json.Unmarshal(req.CommitChecks, &in); err != nil || len(in.Checks) != 1 {
+			t.Fatalf("%v %s", err, req.CommitChecks)
+		}
+		c := in.Checks[0]
+		if c.BaseOutputTail == nil || *c.BaseOutputTail != baseOut || c.BaseCommit != targetOf(req.Demand) || c.BaseRun == "" || !strings.Contains(c.Result, core.BaseWholeLine) || strings.Contains(c.Result, "não é desta demanda") {
+			t.Fatalf("%+v", c)
+		}
+		if !strings.Contains(req.Prompt, "VERIFICAÇÃO QUE FALHOU INTEIRA COM E SEM A DEMANDA") || !strings.Contains(req.Prompt, "basis=regression") || !strings.Contains(req.Prompt, "Não rode a verificação de novo nos dois commits") {
+			t.Fatal("testing without the comparison of the two outputs")
+		}
+		res.Report.Evidence = append(res.Report.Evidence, proved("CA1", "CA2")...)
+		if !strings.Contains(c.OutputTail, "soma.test.js") {
+			// The same output on both sides: nothing only of the demand, and the finding confirmed.
+			res.Report.Tests = append(res.Report.Tests, core.TestEvidence{Name: "comparação das saídas", Command: "comparar output_tail e base_output_tail de unit", Status: "passed"})
+			res.Report.FindingDetails = []core.Finding{{ID: "REG-01", Title: "soma.test.js falha só com a demanda", Criterion: "c", Reproduce: "Comparar as duas saídas de unit", Kind: "defect", State: "confirmed", Discovery: "regression", Evidence: "comparar output_tail e base_output_tail de unit"}}
+			return
+		}
+		out := filepath.Join(e.Root, "runs", req.Run.ID, "output")
+		os.MkdirAll(out, 0755)
+		os.WriteFile(filepath.Join(out, "unit-base.txt"), []byte(*c.BaseOutputTail), 0644)
+		os.WriteFile(filepath.Join(out, "unit-candidato.txt"), []byte(c.OutputTail), 0644)
+		res.Report.Verdict, res.Report.Summary = "changes_requested", "A verificação unit falha em soma.test.js só com a demanda."
+		res.Report.FindingDetails = []core.Finding{{ID: "REG-01", Title: "soma.test.js falha só com a demanda", Criterion: "c", Reproduce: "Comparar output_tail e base_output_tail da verificação unit em verificacoes.json", Kind: "defect", State: "open", Discovery: "regression",
+			Basis: core.BasisRegression, BaseEvidence: "unit-base.txt", Evidence: "unit-candidato.txt", Usage: "README.md:1"}}
+		res.Report.Findings = []string{"[DEFEITO] soma.test.js falha só com a demanda"}
+	}
+	runTo(t, e, d, a, core.Publish)
+	step(t, e, d, a)
+	if d.Status != "pr_open" || pub.calls != 1 || !core.HumanCheck(*d) || !d.HumanCheck {
+		t.Fatalf("%s %s %v", d.Status, d.Error, core.HumanCheck(*d))
+	}
+	tests := runsOfStage(t, e, d, core.Testing)
+	devs := runsOfStage(t, e, d, core.Development)
+	if len(tests) != 2 || tests[0].Status != "changes_requested" || tests[1].Status != "passed" || len(devs) != 2 || d.Iteration != 2 {
+		t.Fatalf("testing %d %v, development %d, cycle %d", len(tests), tests[0].Status, len(devs), d.Iteration)
+	}
+	if tests[0].Convergence == nil || tests[0].Convergence.Blocking[core.BasisRegression] != 1 {
+		t.Fatalf("the regression did not return the demand: %+v", tests[0].Convergence)
+	}
+	// Development back from testing sees the finding and the two outputs; its first entry, nothing.
+	reqs := b.requests[core.Development]
+	if len(reqs[0].CommitChecks) != 0 || strings.Contains(reqs[0].Prompt, "FALHOU INTEIRA COM E SEM A DEMANDA") {
+		t.Fatal("development received a comparison before any")
+	}
+	back := reqs[len(reqs)-1]
+	var in checks
+	if err := json.Unmarshal(back.CommitChecks, &in); err != nil || len(in.Checks) != 1 || in.Checks[0].BaseOutputTail == nil || !strings.Contains(in.Checks[0].OutputTail, "soma.test.js") {
+		t.Fatalf("%v %s", err, back.CommitChecks)
+	}
+	if !strings.Contains(back.Prompt, "use os dois para o achado que a cita") || !strings.Contains(strings.Join(back.Demand.Feedback, "\n"), "REG-01") {
+		t.Fatal("development without the two outputs or the finding")
+	}
+	// The base ran once; the check was covered at both ends of development, without a cycle of its own.
+	if len(g.baseRuns()) != 1 {
+		t.Fatalf("the base ran %d times", len(g.baseRuns()))
+	}
+	for _, r := range devs {
+		if r.Baseline == nil || len(r.Baseline.Rounds) == 0 || len(r.Baseline.Rounds[0].Whole) != 1 {
+			t.Fatalf("%+v", r.Baseline)
+		}
+	}
+	runs, _ := e.Store.Runs(d.ID)
+	body := forge.Body(*d, runs)
+	if !strings.Contains(body, "A comparação das duas saídas, com e sem a demanda, foi pedida aos testes e à homologação.") || strings.Contains(body, "não é desta demanda") || strings.Contains(body, "alguém comparou") {
+		t.Fatal(body)
+	}
+	events, _ := e.Store.Events(d.ID, 0)
+	for _, ev := range events {
+		if ev.Kind == "baseline" && strings.Contains(ev.Message, "não é desta demanda") {
+			t.Fatal(ev.Message)
+		}
+	}
+}
+
+// A demand whose regression in a whole check is never corrected is not a loop without end: each entry
+// of testing compares again and returns it, and the limit of cycles stops it as before.
+func TestBaselineWholeCheckComparisonKeepsTheCycleLimit(t *testing.T) {
+	e, d, a, g, pub := baselineFixture(t)
+	g.whole = func(bool, string) bool { return true }
+	g.output = func(base bool) string {
+		if base {
+			return "FAIL relatorio.test.js\ntests 2, failed 1"
+		}
+		return "FAIL relatorio.test.js\nFAIL soma.test.js\ntests 2, failed 2"
+	}
+	g.bookRunner.shape[core.Testing] = func(req runner.Request, res *runner.Result) {
+		out := filepath.Join(e.Root, "runs", req.Run.ID, "output")
+		os.MkdirAll(out, 0755)
+		os.WriteFile(filepath.Join(out, "unit-base.txt"), []byte("FAIL relatorio.test.js"), 0644)
+		os.WriteFile(filepath.Join(out, "unit-candidato.txt"), []byte("FAIL soma.test.js"), 0644)
+		res.Report.Evidence = append(res.Report.Evidence, proved("CA1", "CA2")...)
+		res.Report.Verdict, res.Report.Summary = "changes_requested", "soma.test.js falha só com a demanda."
+		res.Report.FindingDetails = []core.Finding{{ID: "REG-01", Title: "soma.test.js falha só com a demanda", Criterion: "c", Reproduce: "Comparar as duas saídas de unit", Kind: "defect", State: "open", Discovery: "regression",
+			Basis: core.BasisRegression, BaseEvidence: "unit-base.txt", Evidence: "unit-candidato.txt", Usage: "README.md:1"}}
+		res.Report.Findings = []string{"[DEFEITO] soma.test.js falha só com a demanda"}
+	}
+	for i := 0; i < 20 && d.Status != "failed" && d.Status != "pr_open"; i++ {
+		step(t, e, d, a)
+	}
+	if d.Status != "failed" || !d.CycleLimit || pub.calls != 0 || d.Iteration != d.Product.MaxIterations || len(runsOfStage(t, e, d, core.Testing)) != d.Product.MaxIterations {
+		t.Fatalf("%s %v cycle %d, testing %d", d.Status, d.CycleLimit, d.Iteration, len(runsOfStage(t, e, d, core.Testing)))
+	}
+	if len(g.baseRuns()) != 1 {
+		t.Fatalf("the base ran %d times", len(g.baseRuns()))
 	}
 }

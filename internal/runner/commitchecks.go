@@ -32,7 +32,7 @@ func CommitChecksSection(d core.Demand, stage core.Stage, in *CommitChecksInput)
 		return ""
 	}
 	if stage == core.Development {
-		return "\n\nVERIFICAÇÕES OFICIAIS DO COMMIT\nAs verificações oficiais do produto (VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO) rodam logo depois da sua entrega, sobre o commit que o controlador gravar, antes de qualquer teste. Uma falha funcional volta para você, sem passar pelos testes, com o nome de cada verificação reprovada, os casos que falharam, o fim da saída e os nomes dos arquivos de evidência em RESULTADOS ESTRUTURADOS DAS VERIFICAÇÕES: corrija a partir disso, rodando de novo só o que falhou e os testes focados no que mudou.\n"
+		return "\n\nVERIFICAÇÕES OFICIAIS DO COMMIT\nAs verificações oficiais do produto (VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO) rodam logo depois da sua entrega, sobre o commit que o controlador gravar, antes de qualquer teste. Uma falha funcional volta para você, sem passar pelos testes, com o nome de cada verificação reprovada, os casos que falharam, o fim da saída e os nomes dos arquivos de evidência em RESULTADOS ESTRUTURADOS DAS VERIFICAÇÕES: corrija a partir disso, rodando de novo só o que falhou e os testes focados no que mudou.\n" + wholeSection(d, stage, in)
 	}
 	if in == nil {
 		return ""
@@ -47,6 +47,53 @@ func CommitChecksSection(d core.Demand, stage core.Stage, in *CommitChecksInput)
 		b.WriteString(" Depois da sua entrega, o controlador só roda as verificações de novo se você tiver mudado arquivos (testes gravados no repositório); sem mudança, este resultado vale para a sua etapa.")
 	}
 	b.WriteString("\n")
+	b.WriteString(wholeSection(d, stage, in))
+	return b.String()
+}
+
+// wholeChecks are the checks of in without cases that failed whole on the candidate and on the commit
+// of the target (decision 96): they cannot tell what is of the demand.
+func wholeChecks(in *CommitChecksInput) []core.CheckResult {
+	out := []core.CheckResult{}
+	if in == nil {
+		return out
+	}
+	for _, c := range in.Checks {
+		if c.Baseline != nil && c.Baseline.Result == core.BaseWhole {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// HasWholeCheck says whether a check of in failed whole with and without the demand.
+func HasWholeCheck(in *CommitChecksInput) bool { return len(wholeChecks(in)) > 0 }
+
+// wholeSection asks testing and review to compare the two outputs of a check that failed whole with and
+// without the demand, and tells development, back from them, where the two outputs are (adjustment of
+// 4a2). Empty without such a check: the prompt is the one of before.
+func wholeSection(d core.Demand, stage core.Stage, in *CommitChecksInput) string {
+	whole := wholeChecks(in)
+	if len(whole) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\nVERIFICAÇÃO QUE FALHOU INTEIRA COM E SEM A DEMANDA\n")
+	for _, c := range whole {
+		fmt.Fprintf(&b, "- %s: falhou inteira no commit %s e também no commit de destino %s, sem a demanda.\n", c.Name, short(in.SHA), short(c.Baseline.TargetSHA))
+	}
+	file := stagePath(d, "input", CommitChecksFileName)
+	if stage == core.Development {
+		fmt.Fprintf(&b, "Ela não separa o que é desta demanda. Em %s está o fim da saída dela com a demanda (output_tail) e no commit de destino, sem ela (base_output_tail), com os nomes das evidências (artifacts, base_artifacts): use os dois para o achado que a cita e corrija o que falha só com a demanda; o que falha igual nas duas não é para corrigir aqui. Depois da sua entrega ela roda de novo e, se falhar inteira dos dois lados outra vez, os testes comparam as saídas de novo.\n", file)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "Por isso ela não separa o que é desta demanda: isso não quer dizer que a falha não seja dela. Em %s ela traz o fim da saída neste commit (output_tail, artifacts) e no commit de destino (base_commit, base_output_tail, base_artifacts). Compare as duas saídas: um teste ou erro que aparece só com a demanda é defeito desta demanda e pede verdict=changes_requested", file)
+	if d.Convergence {
+		b.WriteString("; registre-o como regressão (basis=regression): grave os dois trechos em arquivos da sua pasta de saída, use o do commit de destino em base_evidence e o deste commit em evidence, e em usage o arquivo:linha desse teste do produto no commit base (o teste que passa sem a demanda)")
+	} else {
+		b.WriteString(", com os dois trechos na reprodução")
+	}
+	b.WriteString(". O que falha igual nas duas saídas não é achado desta demanda. Se as saídas não bastarem para comparar (cortadas, sem os nomes dos testes), diga isso em summary e siga; não conclua além do que elas mostram. Não rode a verificação de novo nos dois commits: compare o que recebeu.\n")
 	return b.String()
 }
 
@@ -59,7 +106,10 @@ func checkLine(c core.CheckResult) string {
 	case c.EffectivePassed != nil && *c.EffectivePassed:
 		text = "falhou, aceita por decisão exata registrada"
 	case c.BaseCovered():
-		text = "falhou, " + core.BaselineLine(c) + "; não é desta demanda"
+		text = "falhou, " + core.BaselineLine(c)
+		if c.Baseline.Result != core.BaseWhole {
+			text += "; não é desta demanda"
+		}
 	case c.Waived:
 		text = "falhou, dispensada por decisão humana"
 	case !c.Passed:
@@ -73,7 +123,7 @@ func checkLine(c core.CheckResult) string {
 
 // CommitChecksFile is input/verificacoes.json; nil when the stage has no result.
 func CommitChecksFile(d core.Demand, stage core.Stage, in *CommitChecksInput) []byte {
-	if !committed(d, stage) || stage == core.Development || in == nil {
+	if !committed(d, stage) || in == nil || stage == core.Development && !HasWholeCheck(in) {
 		return nil
 	}
 	type check struct {
@@ -86,6 +136,12 @@ func CommitChecksFile(d core.Demand, stage core.Stage, in *CommitChecksInput) []
 		FailedCases []string         `json:"failed_cases,omitempty"`
 		Artifacts   []string         `json:"artifacts,omitempty"`
 		OutputTail  string           `json:"output_tail"`
+		// The check that failed whole with and without the demand: the commit of the target, the run
+		// of the base, the end of its output there and its evidence (decision 96, adjustment of 4a2).
+		BaseCommit     string   `json:"base_commit,omitempty"`
+		BaseRun        string   `json:"base_run,omitempty"`
+		BaseOutputTail *string  `json:"base_output_tail,omitempty"`
+		BaseArtifacts  []string `json:"base_artifacts,omitempty"`
 	}
 	file := struct {
 		Commit      string  `json:"commit"`
@@ -103,6 +159,10 @@ func CommitChecksFile(d core.Demand, stage core.Stage, in *CommitChecksInput) []
 		if cr := c.CaseResults; cr != nil {
 			counts := cr.Counts
 			x.Cases, x.FailedCases = &counts, cr.FailedIDs()
+		}
+		if b := c.Baseline; b != nil && b.Result == core.BaseWhole {
+			tail := b.BaseOutput
+			x.BaseCommit, x.BaseRun, x.BaseOutputTail, x.BaseArtifacts = b.TargetSHA, b.BaseRunID, &tail, b.BaseArtifacts
 		}
 		file.Checks = append(file.Checks, x)
 	}
