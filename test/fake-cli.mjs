@@ -20,6 +20,17 @@ const turns=fs.existsSync(convFile)?fs.readFileSync(convFile,'utf8').trim().spli
 // work, like an account without use left.
 if(fs.existsSync('/cache/sem-cota')){process.stderr.write('usage limit reached, try again in 2 hours\n');process.exit(1);}
 if(resuming&&process.env.PRAXIS_SESSION&&(!turns.length||turns[0].id!==argId)){process.stderr.write('No conversation found with session ID: '+argId+'\n');process.exit(1);}
+// The provider verifies the reasoning a conversation keeps (Codex: encrypted_content; Claude Code: the
+// signature of a thinking block): a block changed by one byte makes the resumption fail before any
+// work, as the real servers do (seen in production). The block holds what the generic pattern of
+// keys of the log would take ("Sk-" and 20 characters of base64), so a mask that applied it to the
+// conversation breaks it here.
+const sealed=()=>{const body='gAAAAABn'+crypto.randomBytes(24).toString('base64url')+'Sk-'+crypto.randomBytes(15).toString('base64url')+crypto.randomBytes(24).toString('base64url');return body+'.'+crypto.createHash('sha256').update(body).digest('hex').slice(0,16);};
+const intact=b=>{const i=(b||'').lastIndexOf('.');return i>0&&crypto.createHash('sha256').update(b.slice(0,i)).digest('hex').slice(0,16)===b.slice(i+1);};
+if(resuming&&process.env.PRAXIS_SESSION&&turns.some(t=>t.reasoning&&!intact(t.reasoning.encrypted_content||t.reasoning.signature))){
+  process.stderr.write(req.harness==='codex'?'The encrypted content for item rs_fixture could not be verified. Reason: reasoning hydration failed\n':'messages.1.content.0: Invalid `signature` in `thinking` block\n');
+  process.exit(1);
+}
 const sessionId=resuming?argId:req.harness==='claude'?argId:crypto.randomUUID();
 if(req.harness==='claude'){
   for(const flag of ['stream-json','--verbose','--json-schema'])if(!args.includes(flag))throw new Error('adapter did not pass '+flag);
@@ -85,6 +96,7 @@ const has=m=>markers.includes(m);
 if(process.env.PRAXIS_SESSION){
   fs.mkdirSync(home,{recursive:true});
   fs.appendFileSync(convFile,JSON.stringify({id:sessionId,stage:req.stage,mode:req.resume==='1'?'repair':resuming?'continue':'new',markers,
+    reasoning:req.harness==='codex'?{type:'reasoning',summary:[],encrypted_content:sealed()}:{type:'thinking',thinking:'Pensando na etapa.',signature:sealed()},
     // A value of the test environment that reaches the conversation (FIXTURE_SEGREDO): the controller masks it at rest.
     ...(process.env.FIXTURE_SEGREDO?{eco:'segredo '+process.env.FIXTURE_SEGREDO}:{})})+'\n');
 }

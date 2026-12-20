@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/security"
 )
 
 // The conversation kept for the role is masked like the log: the values of the run leave it, and
@@ -18,7 +19,7 @@ func TestMaskSessionKeepsTheConversationValid(t *testing.T) {
 	conv := filepath.Join(dir, "claude", "projects", "conversa.jsonl")
 	lines := []string{
 		`{"type":"user","message":{"content":"rode o teste com a senha valor-do-teste-42"}}`,
-		`{"type":"assistant","message":{"content":[{"type":"text","text":"ok \"aspas\" \\ e access_token=abc123def456"}]},"n":12345678901234567890}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"ok \"aspas\" \\ e valor-do-teste-42 e access_token=abc123def456"}]},"n":12345678901234567890}`,
 		`{"type":"assistant","message":{"content":"nada a mascarar"},"usage":{"input_tokens":3}}`,
 		`texto que não é JSON com valor-do-teste-42`,
 	}
@@ -28,7 +29,9 @@ func TestMaskSessionKeepsTheConversationValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Split(strings.TrimSuffix(mustRead(t, conv), "\n"), "\n")
-	if len(got) != 4 || strings.Contains(strings.Join(got, "\n"), "valor-do-teste-42") || strings.Contains(got[1], "abc123def456") {
+	// Only exact values: the generic pattern of keys of the log (access_token=...) is not applied to
+	// a conversation (TestMaskSessionKeepsWhatTheProviderVerifies).
+	if len(got) != 4 || strings.Contains(strings.Join(got, "\n"), "valor-do-teste-42") || got[1] != strings.Replace(lines[1], "valor-do-teste-42", "[REDACTED]", 1) {
 		t.Fatal(got)
 	}
 	for _, line := range got[:3] {
@@ -36,7 +39,7 @@ func TestMaskSessionKeepsTheConversationValid(t *testing.T) {
 			t.Fatal("invalid JSON after the mask:", line)
 		}
 	}
-	// The big number keeps its digits; the unchanged line is the same bytes.
+	// The unchanged lines are the same bytes.
 	if !strings.Contains(got[1], "12345678901234567890") || got[2] != lines[2] {
 		t.Fatal(got)
 	}
@@ -46,6 +49,134 @@ func TestMaskSessionKeepsTheConversationValid(t *testing.T) {
 	}
 	if mustRead(t, filepath.Join(dir, "session-id")) != "5f0c2b1e-0000-4000-8000-000000000001" {
 		t.Fatal("the id of the conversation changed")
+	}
+}
+
+// The conversation keeps what the provider verifies (seen in production: a Codex conversation whose
+// encrypted reasoning the mask changed was refused by the server, "encrypted content ... could not
+// be verified"). Only exact values are masked, never a generic pattern, and never inside a block the
+// provider verifies; every other byte of a line stays.
+func TestMaskSessionKeepsWhatTheProviderVerifies(t *testing.T) {
+	dir := t.TempDir()
+	secret := "valor-exato-do-teste-77"
+	// Base64 url-safe with what the generic pattern of keys would take (sk- and 16 characters), and
+	// the exact secret, inside the encrypted and signed blocks.
+	cipher := "gAAAAABn0Sk-AbCdEfGhIjKlMnOpQr_st-uv" + secret + "WxYz012=="
+	// The cause: the mask of the log takes a chance "Sk-" and 16 characters of base64 as a key.
+	if security.Redact("gAAAAABn0Sk-AbCdEfGhIjKlMnOpQr_st-uvWxYz012==") == "gAAAAABn0Sk-AbCdEfGhIjKlMnOpQr_st-uvWxYz012==" {
+		t.Fatal("the generic pattern no longer matches: the test no longer shows the cause")
+	}
+	rollout := []string{
+		`{"timestamp":"2026-12-20T10:00:00.000Z","type":"session_meta","payload":{"id":"0193","cwd":"/workspace"}}`,
+		`{"timestamp":"2026-12-20T10:00:01.000Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"vi ` + secret + `"}],"content":null,"encrypted_content":"` + cipher + `"}}`,
+		`{"timestamp":"2026-12-20T10:00:02.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"a senha é ` + secret + ` e a chave sk-abcdefghijklmnopqrstu fica"}]}}`,
+		`{"timestamp":"2026-12-20T10:00:03.000Z","type":"compacted","payload":{"message":"resumo","replacement_history":[{"type":"compaction","encrypted_content":"` + cipher + `"}]}}`,
+		`{"timestamp":"2026-12-20T10:00:04.000Z","type":"event_msg","payload":{"type":"agent_reasoning","text":"Sk-ABCDEFGHIJKLMNOPQRSTUVWX sem segredo"}}`,
+	}
+	claude := []string{
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"pensei em ` + secret + `","signature":"EqoBCkYIBxgCKkA` + cipher + `"},{"type":"redacted_thinking","data":"` + cipher + `"},{"type":"text","text":"usei ` + secret + `"}]},"uuid":"u1"}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"saída com ` + secret + ` <tag> & \u00e7"}]}}`,
+	}
+	write := func(rel string, lines []string) string {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0700)
+		os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0600)
+		return p
+	}
+	rolloutFile := write("codex/sessions/2026/12/20/rollout-2026-12-20T10-00-00-0193.jsonl", rollout)
+	claudeFile := write("claude/projects/-workspace/5f0c2b1e.jsonl", claude)
+	if err := MaskSession(dir, []string{secret, "curto"}); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSuffix(mustRead(t, rolloutFile), "\n"), "\n")
+	// The reasoning (with its summary), the compaction and a line with no exact secret: byte for byte.
+	for _, i := range []int{0, 1, 3, 4} {
+		if got[i] != rollout[i] {
+			t.Errorf("line %d changed:\n%s\n%s", i, rollout[i], got[i])
+		}
+	}
+	want := strings.Replace(rollout[2], secret, "[REDACTED]", 1)
+	if got[2] != want {
+		t.Errorf("the exact value outside the blocks:\n%s\n%s", want, got[2])
+	}
+	gotClaude := strings.Split(strings.TrimSuffix(mustRead(t, claudeFile), "\n"), "\n")
+	// The thinking block and the redacted one stay; the text beside them is masked in place.
+	wantClaude := strings.Replace(claude[0], "usei "+secret, "usei [REDACTED]", 1)
+	if gotClaude[0] != wantClaude {
+		t.Errorf("claude:\n%s\n%s", wantClaude, gotClaude[0])
+	}
+	if !strings.Contains(gotClaude[0], `"thinking":"pensei em `+secret+`","signature":"EqoBCkYIBxgCKkA`+cipher+`"`) {
+		t.Error("the signed thinking changed")
+	}
+	if !strings.Contains(gotClaude[1], "[REDACTED]") || strings.Contains(gotClaude[1], secret) || !strings.Contains(gotClaude[1], "<tag> &") {
+		t.Errorf("tool result: %s", gotClaude[1])
+	}
+	for _, line := range append(got, gotClaude...) {
+		if !json.Valid([]byte(line)) {
+			t.Fatal("invalid JSON after the mask:", line)
+		}
+	}
+}
+
+// The size of a session is the size of its conversations: the caches Codex downloads into its home
+// (plugins, lists of tools) and the configuration of Claude Code do not count toward the ceiling.
+func TestSessionBytesCountsOnlyTheConversation(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, size int) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0700)
+		os.WriteFile(p, []byte(strings.Repeat("x", size)), 0600)
+	}
+	write("claude/projects/-workspace/5f0c2b1e.jsonl", 500)
+	write("claude/projects/-workspace/5f0c2b1e/subagents/agent-1.jsonl", 70)
+	write("claude/.claude.json", 1800)
+	write("claude/policy-limits.json", 40)
+	write("codex/sessions/2026/12/20/rollout-2026-12-20T10-00-00-0001.jsonl", 300)
+	write("codex/archived_sessions/rollout-2026-12-19T09-00-00-0002.jsonl", 20)
+	write("codex/plugins/cache/modelos/modelo.docx", 36000)
+	write("codex/cache/codex_apps_tools/ferramentas.json", 2500)
+	write("codex/history.jsonl", 9)
+	write("codex/state_5.sqlite", 4000)
+	write(".anterior/claude/projects/-workspace/anterior.jsonl", 6)
+	write(".anterior/codex/plugins/cache/outro.docx", 5000)
+	write("session-id", 36)
+	if got := SessionBytes(dir); got != 500+70+300+20+6 {
+		t.Fatal(got)
+	}
+	if SessionBytes(filepath.Join(dir, "nenhuma")) != 0 {
+		t.Fatal("a missing folder has no conversation")
+	}
+}
+
+// The mask reaches every text file where the conversation of a harness or its traces can be, and
+// skips the caches the harness downloads: they are read at no entry.
+func TestMaskSessionSkipsTheCachesOfTheHarness(t *testing.T) {
+	dir := t.TempDir()
+	secret := "valor-do-teste-42"
+	files := map[string]bool{ // path: masked
+		"codex/sessions/2026/12/20/rollout-1.jsonl":    true,
+		"codex/history.jsonl":                          true,
+		"codex/log/codex-tui.log":                      true,
+		"claude/projects/-workspace/5f0c2b1e.jsonl":    true,
+		"claude/.claude.json":                          true,
+		"claude/shell-snapshots/snapshot.sh":           true,
+		".anterior/codex/sessions/rollout-0.jsonl":     true,
+		"codex/plugins/cache/modelos/leia.txt":         false,
+		"codex/cache/codex_apps_tools/ferramenta.json": false,
+		".anterior/codex/plugins/cache/x.txt":          false,
+	}
+	for rel := range files {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0700)
+		os.WriteFile(p, []byte(`{"text":"`+secret+`"}`+"\n"), 0600)
+	}
+	if err := MaskSession(dir, []string{secret}); err != nil {
+		t.Fatal(err)
+	}
+	for rel, masked := range files {
+		if has := strings.Contains(mustRead(t, filepath.Join(dir, filepath.FromSlash(rel))), secret); has == masked {
+			t.Errorf("%s: masked %v, want %v", rel, !has, masked)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -20,6 +21,9 @@ type sessionRunner struct {
 	requests []runner.Request
 	// fail makes the next run work in its conversation and end with this error.
 	fail error
+	// files are written in the session folder by each run (path: size), as a harness writes its
+	// conversation and its caches.
+	files map[string]int
 }
 
 func (s *sessionRunner) Execute(ctx context.Context, r runner.Request) (runner.Result, error) {
@@ -35,6 +39,11 @@ func (s *sessionRunner) Execute(ctx context.Context, r runner.Request) (runner.R
 		}
 		// The harness repeats the credential in its conversation: the controller masks it at rest.
 		os.WriteFile(filepath.Join(r.Session, "conversa.jsonl"), []byte(`{"text":"vi `+r.Credential+`"}`+"\n"), 0600)
+		for rel, size := range s.files {
+			p := filepath.Join(r.Session, filepath.FromSlash(rel))
+			os.MkdirAll(filepath.Dir(p), 0700)
+			os.WriteFile(p, bytes.Repeat([]byte("x"), size), 0600)
+		}
 		res.Session = &runner.SessionInfo{Mode: mode, HarnessID: "conversa", Worked: true}
 		res.SessionSaved = true
 	}
@@ -183,6 +192,34 @@ func TestRoleSessionCeilingOfEntries(t *testing.T) {
 	}
 	if req := f.last(); !strings.Contains(req.Prompt, "teto de entradas") {
 		t.Fatal(req.Prompt)
+	}
+}
+
+// The ceiling of size counts the conversation of the harness, not the caches it downloads into its
+// folder: a Codex session with tens of megabytes of plugins goes on until its rollouts reach it.
+func TestRoleSessionCeilingOfSizeCountsOnlyTheConversation(t *testing.T) {
+	e, d, a, f := benchFixture(t)
+	set := core.DefaultSettings
+	set.SessionMaxMB = 1
+	e.Store.Put(core.SettingsKind, core.SettingsID, set)
+	f.files = map[string]int{"codex/plugins/cache/modelos.bin": 3 << 20, "codex/cache/codex_apps_tools/x.json": 1 << 20, "codex/sessions/2026/12/20/rollout-1.jsonl": 100 << 10}
+	benchStep(t, e, d, a)
+	run := benchStep(t, e, d, a)
+	if s := run.Session; s.Mode != core.SessionResumed || s.Bytes != 100<<10 {
+		t.Fatalf("the caches counted as conversation: %+v", s)
+	}
+	// They are not counted, and they stay: the resumption may use them.
+	if info, err := os.Stat(filepath.Join(e.Root, "benches", d.ID, "dev", "session", "codex", "plugins", "cache", "modelos.bin")); err != nil || info.Size() != 3<<20 {
+		t.Fatal("the cache of the harness was removed:", err)
+	}
+	// The same session whose rollouts reach the ceiling starts again.
+	e, d, a, f = benchFixture(t)
+	e.Store.Put(core.SettingsKind, core.SettingsID, set)
+	f.files = map[string]int{"codex/sessions/2026/12/20/rollout-1.jsonl": 1 << 20}
+	benchStep(t, e, d, a)
+	run = benchStep(t, e, d, a)
+	if s := run.Session; s.Mode != core.SessionNew || s.Reason != core.SessionCeilingSize {
+		t.Fatalf("%+v", s)
 	}
 }
 

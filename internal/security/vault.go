@@ -127,12 +127,20 @@ func Token() string {
 var secretPattern = regexp.MustCompile(`(?i)(?:sk-ant-[a-z0-9_-]+|sk-[a-z0-9_-]{16,}|(?:praxis|oh)_[a-z0-9_-]{20,}|(?:authorization|access_token|refresh_token|api_key|oauth_token)\s*["']?\s*[:=]\s*["']?[^"'\s,}]+)`)
 
 func Redact(text string, secrets ...string) string {
+	return secretPattern.ReplaceAllString(RedactValues(text, secrets...), "[REDACTED]")
+}
+
+// RedactValues masks only the exact values given, with the same floor as Redact (more than 4
+// characters), and not the generic patterns of keys: for a text that holds content a provider
+// verifies, where a chance match of a pattern would destroy it (the conversation a harness keeps,
+// decision 89).
+func RedactValues(text string, secrets ...string) string {
 	for _, s := range secrets {
 		if len(s) > 4 {
 			text = strings.ReplaceAll(text, s, "[REDACTED]")
 		}
 	}
-	return secretPattern.ReplaceAllString(text, "[REDACTED]")
+	return text
 }
 
 func CredentialValues(value string) []string {
