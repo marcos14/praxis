@@ -1,6 +1,6 @@
 // Package deploy carries the harness adapter and the interface robot into the controller
-// binary. Linux runner images copy the adapter; Windows VMs receive both on every run, so
-// changing them never requires a new VM image.
+// binary. Windows VMs receive both on every run and Linux containers get the adapter mounted on
+// every run (decision 87), so changing them never requires a new VM or runner image.
 package deploy
 
 import "embed"

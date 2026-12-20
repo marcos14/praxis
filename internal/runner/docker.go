@@ -198,14 +198,14 @@ func (d *Docker) container(ctx context.Context, name, image string, labels []str
 		defer cancel()
 		exec.CommandContext(cleanup, "docker", "rm", "-f", name).Run()
 	}()
-	if len(args) > 1 && args[0] == "node" && args[1] == "/opt/praxis/adapter.mjs" {
+	if len(args) > 1 && args[0] == "node" && args[1] == adapterMount {
 		SetPhase(ctx, agentPhase(ctx))
 	}
 	cmd = exec.CommandContext(ctx, "docker", "start", "-a", "-i", name)
 	cmd.Stdin = strings.NewReader(input)
 	cmd.Stdout, cmd.Stderr = splitOutput(out)
 	err = cmd.Run()
-	if len(args) > 1 && args[0] == "node" && args[1] == "/opt/praxis/adapter.mjs" {
+	if len(args) > 1 && args[0] == "node" && args[1] == adapterMount {
 		EndAgent(ctx)
 	}
 	if ctx.Err() != nil {
@@ -259,6 +259,12 @@ func (d *Docker) execute(ctx context.Context, r Request) (Result, error) {
 	if err = writeNavegador(kit); err != nil {
 		return Result{}, err
 	}
+	// The adapter of this controller, over the one the image was built with (decision 87).
+	adapter := filepath.Join(root, AdapterDir)
+	defer os.RemoveAll(adapter)
+	if err = writeAdapter(adapter); err != nil {
+		return Result{}, err
+	}
 	name := "praxis-" + d.Instance + "-" + r.Run.ID
 	env := []string{"PRAXIS_NAVEGADOR=" + navegadorMount, "PRAXIS_EVIDENCE=/out/navegar"}
 	if webProduct(r.Demand.Product) {
@@ -270,6 +276,7 @@ func (d *Docker) execute(ctx context.Context, r Request) (Result, error) {
 		writable = append(writable, r.Progress)
 	}
 	mounts := stageMounts(r, in, out, auth, kit)
+	mounts[adapterMount+":ro"] = filepath.Join(adapter, adapterFile)
 	if keepsSession(r) {
 		session := filepath.Join(root, SessionDir)
 		if err = os.MkdirAll(session, 0700); err != nil {
@@ -295,7 +302,7 @@ func (d *Docker) execute(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	err = d.container(ctx, name, r.Demand.Product.RunnerImage, UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.RunnerImage), mounts, stageEnv(r, env), r.testEnv, []string{"node", "/opt/praxis/adapter.mjs"}, "", stream)
+	err = d.container(ctx, name, r.Demand.Product.RunnerImage, UseLabels(r.Demand.ID, "stage", string(r.Run.Stage), r.Demand.Product.RunnerImage), mounts, stageEnv(r, env), r.testEnv, []string{"node", adapterMount}, "", stream)
 	SetPhase(ctx, "collection")
 	return collect(root, out, auth, stream, BudgetError(ctx, err), r)
 }
@@ -406,6 +413,10 @@ func cleanupAuth(dataRoot string) error {
 			return err
 		}
 		if err := os.RemoveAll(filepath.Join(root, entry.Name(), "input", core.PrerequisiteSupplementsDir)); err != nil {
+			return err
+		}
+		// Nor is the copy of the adapter (decision 87): it holds no secret, it is only clutter.
+		if err := os.RemoveAll(filepath.Join(root, entry.Name(), AdapterDir)); err != nil {
 			return err
 		}
 	}

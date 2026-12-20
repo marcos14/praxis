@@ -14,6 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends tigervnc-standa
  && chmod 755 /usr/local/bin/navegar
 COPY --from=golang /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH HOME=/home/agent NODE_PATH=/usr/local/lib/node_modules
+# Only for whoever runs the image by hand: the controller mounts its own adapter over this copy
+# on every run (decision 87), so an image built before a change of the adapter needs no rebuild.
 COPY deploy/adapter.mjs /opt/praxis/adapter.mjs
 RUN usermod -l agent -d /home/agent node && mkdir -p /home/agent && chown 1000:1000 /home/agent
 USER 1000:1000
