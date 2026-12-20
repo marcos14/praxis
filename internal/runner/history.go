@@ -107,6 +107,9 @@ func historyEntry(r core.Run) string {
 		if c.EffectivePassed != nil && *c.EffectivePassed {
 			state = "falhou; aceite efetivo por decisão exata: " + core.DecisionApplicationsText(c)
 		}
+		if c.BaseCovered() {
+			state = "falhou, " + core.BaselineLine(c) + "; não é desta demanda"
+		}
 		fmt.Fprintf(&b, "Verificação obrigatória %q: %s\n", c.Name, state)
 	}
 	return b.String()

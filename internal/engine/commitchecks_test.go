@@ -26,6 +26,9 @@ type countingRunner struct {
 }
 
 func (x *countingRunner) Check(ctx context.Context, d core.Demand, ws string, c core.Check, live io.Writer) (core.CheckResult, error) {
+	if baseCopy(ws) {
+		return core.CheckResult{Name: c.Name, Command: c.Command, Passed: true}, nil
+	}
 	x.calls[c.Name]++
 	if c.Name == environmentCheckName {
 		if x.envDown {

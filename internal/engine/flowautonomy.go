@@ -20,6 +20,24 @@ type FlowAutonomy struct {
 	Pending    int                  `json:"pending"`
 	Recorded   FlowSeparatedEntries `json:"recorded"`
 	Unrecorded FlowSeparatedEntries `json:"unrecorded"`
+	// Baseline measures decision 96: the comparisons of failed official checks with the base.
+	Baseline FlowBaseline `json:"baseline"`
+}
+
+// FlowBaseline are the comparisons with the base of the period (decision 96): how many, the checks run
+// on the base and the ones answered by a result already observed, the hours the base took, the cases it
+// covered, the checks that stopped returning the demand (covered by cases and whole) and the ones that
+// still returned it, and the comparisons that could not be made.
+type FlowBaseline struct {
+	Rounds      int     `json:"rounds"`
+	Executed    int     `json:"executed"`
+	Reused      int     `json:"reused"`
+	Hours       float64 `json:"hours"`
+	Cases       int     `json:"cases"`
+	Covered     int     `json:"covered"`
+	Whole       int     `json:"whole"`
+	NotCovered  int     `json:"not_covered"`
+	Unavailable int     `json:"unavailable"`
 }
 
 // FlowSeparatedEntries are the entries of testing and review finished in the period: how many, how
@@ -65,14 +83,34 @@ func flowAutonomy(demands map[string]core.Demand, runsOf map[string][]core.Run, 
 			case core.AutoSeparateCited:
 				out.Cited++
 			case core.AutoReserve:
-				out.Reserved++
+				out.Reserved += max(1, len(x.Criteria)) // one decision per entry and problem since 20/12/2026
 			case core.AutoReservePending:
-				out.Pending++
+				out.Pending += max(1, len(x.Criteria))
 			}
 		}
 	}
 	for _, runs := range runsOf {
 		for _, r := range runs {
+			if r.Baseline != nil {
+				for _, x := range r.Baseline.Rounds {
+					at, err := parseTime(x.At)
+					if err != nil || !within(at) {
+						continue
+					}
+					b := &out.Baseline
+					b.Rounds++
+					b.Executed += len(x.Executed)
+					b.Reused += len(x.Reused)
+					b.Hours += float64(x.DurationMS) / 3_600_000
+					b.Cases += x.Cases
+					b.Covered += len(x.Covered)
+					b.Whole += len(x.Whole)
+					b.NotCovered += len(x.NotCovered)
+					if x.Unavailable != "" {
+						b.Unavailable++
+					}
+				}
+			}
 			if r.Report == nil || r.Status == "running" || r.ChecksOnly || (r.Stage != core.Testing && r.Stage != core.Review) {
 				continue
 			}

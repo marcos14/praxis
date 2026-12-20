@@ -61,6 +61,10 @@ type Preexisting struct {
 	// declarations before it, and left out of the fingerprint of an item when empty.
 	Criteria     []string `json:"criteria,omitempty"`
 	BaseEvidence string   `json:"base_evidence,omitempty"`
+	// ProblemID is, in a declaration under decision 95, the identifier (P1, P2...) of a problem the
+	// demand already separated that this one repeats (20/12/2026, autonomy.go); empty otherwise, and
+	// left out of the fingerprint.
+	ProblemID string `json:"problem_id,omitempty"`
 }
 
 // Limits of the cases of one problem.

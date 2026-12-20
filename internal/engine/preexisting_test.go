@@ -177,6 +177,8 @@ func TestWaivableOnlyForTheGateOwnFailure(t *testing.T) {
 // testing; ignored, the testing runs with the gate waived and the demand reaches its PR.
 func TestDevelopmentPreexistingIgnoredGoesOnToTesting(t *testing.T) {
 	e, d, a, f, pub := fixture(t)
+	// The stop of decision 35 for a failing official check: with the rule off (decision 96).
+	setSeparate(e, "off")
 	pr := &preRunner{ruleRunner: &ruleRunner{fakeRunner: f}, problems: []core.Preexisting{failingUnit()}, later: core.Development, left: 1}
 	e.Runner = pr
 	d.Kind = core.Improvement
@@ -218,6 +220,8 @@ func TestDevelopmentPreexistingIgnoredGoesOnToTesting(t *testing.T) {
 // to development, with the problem as the correction asked for.
 func TestTestingPreexistingResolvedGoesBackToDevelopment(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	// The stop of decision 35 for a failing official check: with the rule off (decision 96).
+	setSeparate(e, "off")
 	pr := &preRunner{ruleRunner: &ruleRunner{fakeRunner: f}, problems: []core.Preexisting{failingUnit()}, later: core.Testing, left: 1}
 	e.Runner = pr
 	d.Kind = core.Improvement

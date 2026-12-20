@@ -57,17 +57,36 @@ func (e *Engine) separation(ctx context.Context, d core.Demand, runID string, re
 	}
 	gate, agent := core.SplitPreexisting(report.Preexisting)
 	s.gate = gate
-	if len(agent) == 0 {
+	checks := []separateItem{}
+	if baselineOn(d) && len(gate) > 0 {
+		// Decision 96: the failure of an official check is compared with the base by the controller,
+		// in the round of the checks; what the stage declares about it releases nothing and stops
+		// nothing. It stays as an observation.
+		if err := core.ValidatePreexisting(gate, d.Product.Checks); err != nil {
+			s.refusal = "parecer inválido: " + err.Error()
+			return s
+		}
+		for _, p := range gate {
+			p.Criteria, p.BaseEvidence, p.ProblemID = nil, "", ""
+			checks = append(checks, separateItem{Preexisting: p, why: "cita verificação oficial do produto: o controlador compara a verificação que falha com o commit de destino, sem a demanda, e decide (decisão 96)"})
+		}
+		s.gate = nil
+	}
+	if len(agent) == 0 && len(checks) == 0 {
 		return s
 	}
 	if err := core.ValidatePreexisting(agent, nil); err != nil {
 		s.refusal = "parecer inválido: " + err.Error()
 		return s
 	}
-	if report.Verdict == "blocked" && len(gate) == 0 && len(report.Unverifiable) == 0 && !partial {
+	if report.Verdict == "blocked" && len(s.gate) == 0 && len(report.Unverifiable) == 0 && !partial {
 		s.refusal = separateBlocked + ": o problema que você declarou em preexisting não impede a etapa de seguir. Entregue o parecer completo do seu trabalho, com verdict passed ou changes_requested conforme as regras da etapa, e mantenha o problema em preexisting, com criteria (os critérios que ele impede de provar) e base_evidence (o arquivo da pasta de saída que o reproduz sem a demanda). O controlador trata o problema separadamente e abre o card de acompanhamento; nenhuma pessoa precisa decidir."
+		if len(checks) > 0 {
+			s.refusal += " A falha de uma verificação oficial do produto também não para a etapa: o controlador roda a verificação que falhou no commit de destino, sem a demanda; o que falha lá do mesmo jeito é separado, e o resto volta ao desenvolvimento."
+		}
 		return s
 	}
+	s.items = append(s.items, checks...)
 	items := core.AcceptanceItems(d)
 	changed := e.changedFiles(ctx, d, workspace, baseline)
 	out := filepath.Join(e.Root, "runs", runID, "output")
@@ -239,6 +258,8 @@ func (e *Engine) applySeparation(d *core.Demand, r *core.Run, a core.Agent, s se
 	}
 	approved := verdict == "passed" && d.Stage != core.Development
 	declared := map[string]bool{}
+	// The problems this entry separated or confirmed: one decision each.
+	separated, confirmed := map[string]bool{}, map[string]bool{}
 	for _, it := range s.items {
 		p := core.SeparatedProblem{Preexisting: it.Preexisting, Stage: d.Stage, Iteration: d.Iteration, RunID: r.ID, AgentID: a.ID, At: now, Verified: it.verified, Why: it.why}
 		p.Problem, p.Where, p.Reproduce, p.Impact, p.BaseEvidence = mask(p.Problem), mask(p.Where), mask(p.Reproduce), mask(p.Impact), mask(p.BaseEvidence)
@@ -251,9 +272,29 @@ func (e *Engine) applySeparation(d *core.Demand, r *core.Run, a core.Agent, s se
 			continue
 		}
 		rec.Verified++
-		if old, ok := knownProblem(*d, p); ok {
-			// The same problem, declared again by a later entry: the card and the decision stand.
-			p = old
+		if i, cited := knownProblem(*d, p); i >= 0 {
+			// The same problem, declared again (20/12/2026): no new problem nor card; the entry is
+			// recorded as a confirmation, with its reproduction, and its criteria join the problem's.
+			q := &d.Autonomy.Problems[i]
+			q.Confirmations = append(q.Confirmations, core.ProblemConfirmation{Stage: d.Stage, Iteration: d.Iteration, RunID: r.ID, AgentID: a.ID, At: now, BaseEvidence: p.BaseEvidence, Criteria: p.Criteria, Cited: cited})
+			q.Criteria = core.SortedCriteria(append(append([]string{}, q.Criteria...), p.Criteria...))
+			p = *q
+			if !confirmed[p.ID] && !separated[p.ID] {
+				confirmed[p.ID] = true
+				how := "pela semelhança do problema"
+				if cited {
+					how = "pelo identificador que a etapa citou"
+				}
+				evidence := ""
+				if it.BaseEvidence != "" {
+					evidence = ", com a reprodução " + lineClip(mask(it.BaseEvidence), 200)
+				}
+				card := "sem card"
+				if p.FollowRef != "" {
+					card = "card " + p.FollowRef
+				}
+				add(core.AutoDecision{Kind: core.AutoConfirm, Problem: p.ID, Criteria: it.Criteria, FollowUp: p.FollowUp, FollowRef: p.FollowRef, Text: fmt.Sprintf("Confirmou o problema %s, já separado nesta demanda (%s), reconhecido %s%s; nenhum card novo.", p.ID, card, how, evidence)})
+			}
 		} else {
 			p.ID = nextProblem(d)
 			e.followUpCard(d, &p)
@@ -269,6 +310,7 @@ func (e *Engine) applySeparation(d *core.Demand, r *core.Run, a core.Agent, s se
 				rec.Cards++
 			}
 			d.Autonomy.Problems = append(d.Autonomy.Problems, p)
+			separated[p.ID] = true
 			add(core.AutoDecision{Kind: kind, Problem: p.ID, Criteria: p.Criteria, FollowUp: p.FollowUp, FollowRef: p.FollowRef, Text: text})
 			if p.FollowRef != "" {
 				summary = append(summary, p.ID+" no card "+p.FollowRef)
@@ -276,21 +318,30 @@ func (e *Engine) applySeparation(d *core.Demand, r *core.Run, a core.Agent, s se
 				summary = append(summary, p.ID+" sem card")
 			}
 		}
+		// One decision per problem and entry with the criteria it reserved (20/12/2026).
+		state, kind := core.ReservationPending, core.AutoReservePending
+		if approved {
+			state, kind = core.ReservationAccepted, core.AutoReserve
+		}
+		changed := []string{}
 		for _, id := range it.Criteria {
 			declared[id] = true
-			state, kind := core.ReservationPending, core.AutoReservePending
-			text := "O critério " + id + " não foi provado nesta entrada por causa do problema " + p.ID + "; os testes conferem o critério eles mesmos."
 			if approved {
-				state, kind = core.ReservationAccepted, core.AutoReserve
-				text = "O critério " + id + " seguiu com ressalva, sem prova, por causa do problema " + p.ID + ": o PR/MR sai em rascunho, para uma pessoa conferir."
 				rec.Reserved = append(rec.Reserved, id)
 			} else {
 				rec.Pending = append(rec.Pending, id)
 			}
-			if !reserve(d, core.CriterionReservation{Criterion: id, Text: criterionText(*d, id), Problem: p.ID, Stage: d.Stage, Iteration: d.Iteration, RunID: r.ID, State: state, At: now}) {
-				continue
+			if reserve(d, core.CriterionReservation{Criterion: id, Text: criterionText(*d, id), Problem: p.ID, Stage: d.Stage, Iteration: d.Iteration, RunID: r.ID, State: state, At: now}) {
+				changed = append(changed, id)
 			}
-			add(core.AutoDecision{Kind: kind, Problem: p.ID, Criteria: []string{id}, FollowUp: p.FollowUp, FollowRef: p.FollowRef, Text: text})
+		}
+		if len(changed) > 0 {
+			names := strings.Join(core.CriteriaNames(*d, changed), ", ")
+			text := "Critério(s) " + names + " não provado(s) nesta entrada por causa do problema " + p.ID + "; os testes os conferem eles mesmos."
+			if approved {
+				text = "Critério(s) " + names + " seguiram com ressalva, sem prova, por causa do problema " + p.ID + ": o PR/MR sai em rascunho, para uma pessoa conferir."
+			}
+			add(core.AutoDecision{Kind: kind, Problem: p.ID, Criteria: changed, FollowUp: p.FollowUp, FollowRef: p.FollowRef, Text: text})
 		}
 	}
 	// A reservation a later stage proved drops: testing and review that counted a proof for its
@@ -369,17 +420,28 @@ func nextProblem(d *core.Demand) string {
 	return fmt.Sprintf("P%d", len(d.Autonomy.Problems)+1)
 }
 
-// knownProblem is the verified problem of d that p repeats, by the duplicate rule.
-func knownProblem(d core.Demand, p core.SeparatedProblem) (core.SeparatedProblem, bool) {
+// knownProblem is the place in d.Autonomy.Problems of the verified problem of a stage that p repeats
+// (20/12/2026): the one p cites by its identifier (problem_id), or the first one with the same or a
+// similar problem, whatever place each entry wrote; -1 when none. An identifier that is not of the
+// demand counts as none cited. cited says it was found by the identifier.
+func knownProblem(d core.Demand, p core.SeparatedProblem) (int, bool) {
 	if d.Autonomy == nil {
-		return p, false
+		return -1, false
 	}
-	for _, old := range d.Autonomy.Problems {
-		if old.Verified && core.SameProblem(core.FollowUp{Key: core.FollowUpKey(old.Where), ProblemKey: core.FollowUpKey(old.Problem)}, p.Where, p.Problem) {
-			return old, true
+	ok := func(old core.SeparatedProblem) bool { return old.Verified && old.Gate == nil }
+	if id := strings.ToUpper(strings.TrimSpace(p.ProblemID)); id != "" {
+		for i, old := range d.Autonomy.Problems {
+			if old.ID == id && ok(old) {
+				return i, true
+			}
 		}
 	}
-	return p, false
+	for i, old := range d.Autonomy.Problems {
+		if ok(old) && core.SameDemandProblem(old, p.Problem) {
+			return i, false
+		}
+	}
+	return -1, false
 }
 
 // followUpCard gives the verified problem p of d its follow-up card: the open one of the product the
@@ -402,7 +464,15 @@ func (e *Engine) followUpCard(d *core.Demand, p *core.SeparatedProblem) {
 			continue
 		}
 		open++
-		if !core.SameProblem(*x.FollowUp, p.Where, p.Problem) {
+		if p.Gate != nil {
+			// A failure of an official check (decision 96): the same check, case and signature.
+			if !core.SameGate(x.FollowUp.Gates, p.Gate.Keys()) {
+				continue
+			}
+			for _, k := range p.Gate.Keys() {
+				x.FollowUp.Gates = core.Add(x.FollowUp.Gates, k)
+			}
+		} else if !core.SameProblem(*x.FollowUp, p.Where, p.Problem) {
 			continue
 		}
 		x.FollowUp.Origins = append(x.FollowUp.Origins, origin)
@@ -453,6 +523,17 @@ func (e *Engine) followUpCard(d *core.Demand, p *core.SeparatedProblem) {
 	card.Description = fmt.Sprintf("Aberto pelo Praxis, em espera, a partir da demanda “%s” (%s), na etapa de %s (execução %s): um problema anterior a ela, que ela tratou separadamente sem uma pessoa (decisão 95). Nenhum agente assume este card até uma pessoa liberar.\n\nProblema: %s\n\nOnde: %s\n\nComo reproduzir: %s\n\nImpacto: %s\n\nReprodução sem a demanda: arquivo %s da pasta de saída da execução %s.",
 		d.Title, refOrID(*d), stageLabels[d.Stage], p.RunID, p.Problem, where, p.Reproduce, p.Impact, p.BaseEvidence, p.RunID)
 	card.Acceptance = "- O problema descrito deixa de acontecer, pelo mesmo passo a passo de reprodução."
+	if g := p.Gate; g != nil {
+		// A failure of an official check the controller saw on the target too (decision 96).
+		card.FollowUp.Gates = g.Keys()
+		cases := "a verificação inteira (ela não separa casos)"
+		if !g.Whole {
+			cases = "os casos " + strings.Join(p.Cases, ", ")
+		}
+		card.Description = fmt.Sprintf("Aberto pelo Praxis, em espera, a partir da demanda “%s” (%s), na execução %s: a verificação oficial %s falhou nela e também no commit de destino %s, sem a demanda, em %s, com a mesma assinatura (decisão 96). A demanda seguiu; esta falha é anterior a ela. Nenhum agente assume este card até uma pessoa liberar.\n\nComo reproduzir: %s\n\nA observação da base e as evidências estão na pasta base da execução %s.",
+			d.Title, refOrID(*d), p.RunID, g.Check, short(g.TargetSHA), cases, p.Reproduce, g.BaseRunID)
+		card.Acceptance = fmt.Sprintf("- A verificação %s passa em %s, no commit de destino.", g.Check, cases)
+	}
 	card.Ref = e.followUpRef(*d)
 	card.NameBranch()
 	if _, _, err := e.Store.CreateDemand(card, "", ""); err != nil {
@@ -494,7 +575,7 @@ func refOrID(d core.Demand) string {
 func withoutRule(list []core.Preexisting) []core.Preexisting {
 	out := make([]core.Preexisting, 0, len(list))
 	for _, p := range list {
-		p.Criteria, p.BaseEvidence = nil, ""
+		p.Criteria, p.BaseEvidence, p.ProblemID = nil, "", ""
 		out = append(out, p)
 	}
 	return out

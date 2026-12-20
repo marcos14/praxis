@@ -69,9 +69,18 @@ func (f *fakeRunner) Execute(_ context.Context, r runner.Request) (runner.Result
 	}
 	return runner.Result{Report: report}, nil
 }
-func (f *fakeRunner) Check(_ context.Context, _ core.Demand, _ string, c core.Check, live io.Writer) (core.CheckResult, error) {
+
+// baseCopy says that a check runs on the commit of the target, without the demand (decision 96,
+// baseline.go). The failures of the fakes of the tests before it are of the demand, so their checks
+// pass there; baseline_test.go has its own runner.
+func baseCopy(workspace string) bool { return filepath.Base(workspace) == "base" }
+
+func (f *fakeRunner) Check(_ context.Context, _ core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
 	if live != nil {
 		io.WriteString(live, "fake gate output\n")
+	}
+	if baseCopy(workspace) {
+		return core.CheckResult{Name: c.Name, Command: c.Command, Passed: true}, nil
 	}
 	if f.check != nil {
 		return f.check(c)

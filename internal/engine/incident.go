@@ -90,7 +90,7 @@ func componentsForRun(d core.Demand, r core.Run) []core.CauseComponent {
 	sort.Strings(resources)
 	seen := map[string]bool{}
 	for _, check := range r.Checks {
-		if check.Passed || check.Skipped || check.Waived || check.Reused != nil || check.EffectivePassed != nil && *check.EffectivePassed {
+		if check.Passed || check.Skipped || check.Waived || check.Reused != nil || check.EffectivePassed != nil && *check.EffectivePassed || check.BaseCovered() {
 			continue
 		}
 		base := core.CauseComponent{ProductID: d.ProductID, Check: check.Name, GateIdentity: componentGateIdentity(d.Product, check), Resources: resources, Source: "gate", IdentityState: "absent", Environment: check.Environment, Groupable: true, Evidence: incidentEvidence(d, r, check)}

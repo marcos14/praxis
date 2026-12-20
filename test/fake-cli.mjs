@@ -311,7 +311,7 @@ if(req.stage==='testing'){
     if(!prompt.includes('PROBLEMA ANTERIOR À DEMANDA')||!prompt.includes('base_evidence'))throw new Error('testing without the section of the rule');
     fs.writeFileSync('/out/anterior-base.txt','tela de relatórios: erro 500 no commit base, sem a demanda\n');
     action('abrir a tela de relatórios no commit base','erro 500');
-    report.preexisting=[{problem:'A tela de relatórios não abre no ambiente de teste',where:'Tela de relatórios',reproduce:'Abrir a tela de relatórios no commit base: erro 500.',impact:'Não dá para conferir a exportação pela tela.',checks:[],cases:[],criteria:has('anterior-criterio')?['CA2']:[],base_evidence:'anterior-base.txt'}];
+    report.preexisting=[{problem:'A tela de relatórios não abre no ambiente de teste',where:'Tela de relatórios',reproduce:'Abrir a tela de relatórios no commit base: erro 500.',impact:'Não dá para conferir a exportação pela tela.',checks:[],cases:[],criteria:has('anterior-criterio')?['CA2']:[],base_evidence:'anterior-base.txt',problem_id:''}];
     report.findings.push('[PREEXISTENTE] A tela de relatórios não abre no ambiente de teste.');
     if(has('anterior-criterio'))report.evidence=report.evidence.filter(e=>e.criterion_id!=='CA2');
     if(has('anterior-para'))report.verdict='blocked';
@@ -395,6 +395,14 @@ if(req.stage==='review'){
       if(!ran){action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());ran=true;report.tests.push({name:'Node unit tests',command:'node --test',status:'passed'});}
       report.evidence.push(proofItem(c.id,'run','node --test','','node --test'));
     }
+  }
+  // [anterior-homologa] (decision 95, 20/12/2026): the review declares again the problem the tester
+  // separated, with the place written in other words and the identifier the prompt gave it.
+  if(has('anterior-homologa')){
+    const id=(prompt.match(/\n- (P\d+) \(testes/)||[])[1];
+    if(!id)throw new Error('review without the problems already treated separately');
+    fs.writeFileSync('/out/anterior-homologacao.txt','tela de relatórios: erro 500 no commit de destino, sem a demanda\n');
+    report.preexisting=[{problem:'A tela de relatórios não abre no ambiente de teste',where:'Tela de relatórios do sistema, menu Relatórios',reproduce:'Abrir a tela de relatórios sem a demanda: erro 500.',impact:'Não dá para conferir a exportação pela tela.',checks:[],cases:[],criteria:[],base_evidence:'anterior-homologacao.txt',problem_id:id}];
   }
   // A finding of the tester is confirmed again by the review (a confirmation is per commit).
   for(const [marker,id] of [['achado-misto','MIX-01'],['regressao-uso','REG-01']]){

@@ -69,7 +69,9 @@ func (g *guidanceRunner) Execute(ctx context.Context, r runner.Request) (runner.
 }
 
 func (g *guidanceRunner) Check(ctx context.Context, d core.Demand, ws string, c core.Check, live io.Writer) (core.CheckResult, error) {
-	g.checks = append(g.checks, runner.TestEnvFrom(ctx))
+	if !baseCopy(ws) {
+		g.checks = append(g.checks, runner.TestEnvFrom(ctx))
+	}
 	cr, err := g.fakeRunner.Check(ctx, d, ws, c, live)
 	cr.Output += g.gateOutput
 	return cr, err

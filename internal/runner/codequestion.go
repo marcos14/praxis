@@ -30,7 +30,7 @@ func (r Request) schema() string {
 	}
 	if separatePrompt(r.Demand, r.Run.Stage) {
 		// The criteria and the reproduction of a problem older than the demand (decision 95).
-		return separateSchema(r.stageSchema())
+		return separateSchema(r.stageSchema(), r.Demand.BaseCompare)
 	}
 	return r.stageSchema()
 }

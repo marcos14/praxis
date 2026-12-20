@@ -402,9 +402,15 @@ type Demand struct {
 	// such a problem, with the demands it came from; nil in every other demand.
 	Autonomy *AutoDecisions `json:"autonomy,omitempty"`
 	FollowUp *FollowUp      `json:"follow_up,omitempty"`
+	// Baselines are the newest results of the checks on the commit of the target the demand observed
+	// (decision 96, baseline.go); the product keeps them too, by key.
+	Baselines []BaselineResult `json:"baselines,omitempty"`
 	// Separate says that the rule of decision 95 is on for the run being prepared: the engine sets it
 	// from the settings at every step. Never stored nor served.
 	Separate bool `json:"-"`
+	// BaseCompare says that the failed official checks are compared with the base (decision 96): the
+	// rule on and the product able to run them. Set at every step; never stored nor served.
+	BaseCompare bool `json:"-"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
@@ -727,6 +733,12 @@ type CheckResult struct {
 	Reused      *ReusedCheck            `json:"reused,omitempty"`
 	CaseResults *CaseResults            `json:"case_results,omitempty"`
 	Environment *ObservationEnvironment `json:"environment,omitempty"`
+	// Baseline is the comparison of a failed check with the same check on the commit of the target,
+	// without the demand (decision 96, baseline.go), and BaselineApplications the failures the base
+	// covers: of the controller and of this round only. Nil and empty before it, with it off and for a
+	// check that did not fail.
+	Baseline             *CheckBaseline        `json:"baseline,omitempty"`
+	BaselineApplications []BaselineApplication `json:"baseline_applications,omitempty"`
 }
 
 // EvidenceDir is where a gate leaves evidence files, relative to its workspace. The gate
@@ -801,6 +813,9 @@ type Run struct {
 	// Autonomy is what the rule of decision 95 did with the entry (autonomy.go); nil in the runs before
 	// it or with it off.
 	Autonomy *RunAutonomy `json:"autonomy,omitempty"`
+	// Baseline is what the comparison of the failed checks with the base did in the run (decision 96);
+	// nil when no check failed, before it and with it off.
+	Baseline *RunBaseline `json:"baseline,omitempty"`
 }
 
 // EnvironmentWait is a demand whose stage waits for the test environment of its product.

@@ -281,10 +281,10 @@ func TestSeparateRefusesChangedFileAsPreexisting(t *testing.T) {
 	}
 }
 
-// Decision 95 never releases a failing official check: an item that names a check still stops for a
-// person, alone in the declaration of decision 35 and without the fields of the rule, while the other
-// item of the same report is treated separately; nothing is waived by it.
-func TestSeparateGateItemKeepsTheStopOfDecision35(t *testing.T) {
+// Decision 96 replaces the stop of decision 35 for the item that names a check: a blocked report is
+// corrected in its session, the item is an observation (the controller decides the check by the base),
+// the other item of the same report is treated separately, and nothing is waived by the declaration.
+func TestSeparateGateItemNoLongerStopsUnderDecision96(t *testing.T) {
 	e, d, a, _, pub, b := separateFixture(t)
 	b.shape[core.Testing] = func(req runner.Request, res *runner.Result) {
 		res.Report.Evidence = append(res.Report.Evidence, proved("CA1", "CA2")...)
@@ -295,32 +295,44 @@ func TestSeparateGateItemKeepsTheStopOfDecision35(t *testing.T) {
 		res.Report.Verdict = "blocked"
 		res.Report.Tests = append(res.Report.Tests, core.TestEvidence{Name: "unit", Command: "mvn verify", Status: "failed"})
 	}
-	runTo(t, e, d, a, core.Testing)
+	b.fix = func(_ runner.Request, last runner.Result) runner.Result {
+		last.Report.Verdict, last.Report.Tests = "passed", last.Report.Tests[:len(last.Report.Tests)-1]
+		return last
+	}
+	runTo(t, e, d, a, core.Publish)
 	step(t, e, d, a)
-	if d.Status != core.PreexistingPending || d.Preexisting == nil || len(d.Preexisting.Items) != 1 || d.Preexisting.Items[0].Checks[0] != "unit" || d.Preexisting.Items[0].Criteria != nil || d.Preexisting.Items[0].BaseEvidence != "" {
-		t.Fatalf("%s %+v", d.Status, d.Preexisting)
+	if d.Status != "pr_open" || d.Preexisting != nil || len(b.messages) != 1 || pub.calls != 1 {
+		t.Fatalf("%s %+v %v", d.Status, d.Preexisting, b.messages)
 	}
-	if len(core.WaivedChecks(*d)) != 0 || d.TestedSHA != "" || pub.calls != 0 {
-		t.Fatal("a failing official check was released")
+	if len(core.WaivedChecks(*d)) != 0 || len(core.ReservedCriteria(*d)) != 0 {
+		t.Fatal("the declaration of a check waived or reserved something")
 	}
-	if d.Autonomy == nil || len(d.Autonomy.Problems) != 1 || d.Autonomy.Problems[0].FollowUp == "" || len(followUps(t, e)) != 1 {
+	if d.Autonomy == nil || len(d.Autonomy.Problems) != 2 || d.Autonomy.Problems[0].Verified || d.Autonomy.Problems[1].FollowUp == "" || len(followUps(t, e)) != 1 {
 		t.Fatalf("%+v", d.Autonomy)
 	}
 }
 
-// And a passed report that names a failing check is not approved by it: the check of the controller fails.
+// And a passed report that names a failing check releases nothing by it: the check of the controller
+// fails on the candidate and passes on the base (a failure of the demand), so the demand returns; the
+// item of the stage stays an observation. With the rule off, the same, without the comparison.
 func TestSeparateNeverReleasesFailingOfficialCheck(t *testing.T) {
-	e, d, a, f, pub, b := separateFixture(t)
-	setCommitChecks(e, "off")
-	b.shape[core.Testing] = func(req runner.Request, res *runner.Result) {
-		res.Report.Evidence = append(res.Report.Evidence, proved("CA1", "CA2")...)
-		res.Report.Preexisting = []core.Preexisting{failingUnit()}
-	}
-	runTo(t, e, d, a, core.Testing)
-	f.failCheck = true
-	e.Step(context.Background(), d, stageAgent(a, d.Stage))
-	if d.TestedSHA != "" || d.Stage == core.Review || d.Stage == core.Publish || pub.calls != 0 || (d.Autonomy != nil && len(d.Autonomy.Problems) != 0) || len(followUps(t, e)) != 0 {
-		t.Fatalf("%s %s %+v", d.Stage, d.Status, d.Autonomy)
+	for _, rule := range []string{"on", "off"} {
+		e, d, a, f, pub, b := separateFixture(t)
+		setSeparate(e, rule)
+		setCommitChecks(e, "off")
+		b.shape[core.Testing] = func(req runner.Request, res *runner.Result) {
+			res.Report.Evidence = append(res.Report.Evidence, proved("CA1", "CA2")...)
+			res.Report.Preexisting = []core.Preexisting{failingUnit()}
+		}
+		runTo(t, e, d, a, core.Testing)
+		f.failCheck = true
+		e.Step(context.Background(), d, stageAgent(a, d.Stage))
+		if d.TestedSHA != "" || d.Stage == core.Review || d.Stage == core.Publish || pub.calls != 0 || len(core.WaivedChecks(*d)) != 0 || core.HumanCheck(*d) || len(followUps(t, e)) != 0 {
+			t.Fatalf("%s: %s %s %+v", rule, d.Stage, d.Status, d.Autonomy)
+		}
+		if rule == "on" && (d.Autonomy == nil || len(d.Autonomy.Problems) != 1 || d.Autonomy.Problems[0].Verified) {
+			t.Fatalf("%+v", d.Autonomy)
+		}
 	}
 }
 

@@ -58,6 +58,8 @@ func checkLine(c core.CheckResult) string {
 		return "não se aplica aos arquivos alterados"
 	case c.EffectivePassed != nil && *c.EffectivePassed:
 		text = "falhou, aceita por decisão exata registrada"
+	case c.BaseCovered():
+		text = "falhou, " + core.BaselineLine(c) + "; não é desta demanda"
 	case c.Waived:
 		text = "falhou, dispensada por decisão humana"
 	case !c.Passed:

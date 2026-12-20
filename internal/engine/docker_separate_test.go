@@ -15,8 +15,9 @@ import (
 // adapter of this tree and the fake CLIs of the test image, the tester on each harness. The first
 // demand ([anterior] [anterior-para]): the tester finds the screen of reports that does not open, writes
 // the reproduction in a file of the output and stops for it; asked in its session, it goes on; the
-// controller opens the follow-up card on hold, which no agent takes, and the PR/MR carries the section.
-// The second demand of the product ([anterior-criterio]) finds the same problem, which keeps CA2 from
+// controller opens the follow-up card on hold, which no agent takes, and the PR/MR carries the section;
+// its review ([anterior-homologa]) declares the same problem again, with the place in other words and
+// the identifier P1, and it is a confirmation, not another card. The second demand of the product ([anterior-criterio]) finds the same problem, which keeps CA2 from
 // being proved: it cites the card already open, and its PR/MR is a draft with CA2 under a reservation.
 func TestDockerSeparatePreexisting(t *testing.T) {
 	if os.Getenv("PRAXIS_DOCKER_TEST") != "1" {
@@ -37,7 +38,7 @@ func TestDockerSeparatePreexisting(t *testing.T) {
 				e.Store.Put("agent", x.ID, x)
 			}
 			second := *d
-			d.Description += ". A soma de dois números. [anterior] [anterior-para]"
+			d.Description += ". A soma de dois números. [anterior] [anterior-para] [anterior-homologa]"
 			e.Store.Put("demand", d.ID, d)
 			second.ID, second.Title, second.CreatedAt = core.ID(), "Outra demanda", core.Now()
 			second.Description += ". A soma de dois números. [anterior] [anterior-criterio]"
@@ -73,6 +74,11 @@ func TestDockerSeparatePreexisting(t *testing.T) {
 			cards := followUps(t, e)
 			if len(cards) != 1 || cards[0].Status != "paused" || !core.InBacklog(cards[0]) || cards[0].External != nil || d.HumanCheck {
 				t.Fatalf("%+v", cards)
+			}
+			// The review of the same demand declares the problem again, with the place in other words
+			// and its identifier (20/12/2026): a confirmation of P1, no second problem nor card.
+			if p := d.Autonomy.Problems; len(p) != 1 || len(p[0].Confirmations) != 1 || p[0].Confirmations[0].Stage != core.Review || !p[0].Confirmations[0].Cited || d.Autonomy.Decisions[len(d.Autonomy.Decisions)-1].Kind != core.AutoConfirm {
+				t.Fatalf("%+v", d.Autonomy)
 			}
 			card := cards[0]
 			e.Store.Put("agent", a.ID, a)

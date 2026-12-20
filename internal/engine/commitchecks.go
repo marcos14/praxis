@@ -150,7 +150,7 @@ func (e *Engine) commitRound(ctx context.Context, d *core.Demand, r *core.Run, e
 	r.CommitChecks.Key = key
 	failed := []string{}
 	for _, c := range r.Checks {
-		if !c.Passed && !c.Waived && (c.EffectivePassed == nil || !*c.EffectivePassed) {
+		if !c.Passed && !c.Waived && (c.EffectivePassed == nil || !*c.EffectivePassed) && !c.BaseCovered() {
 			failed = append(failed, c.Name)
 		}
 	}
@@ -158,6 +158,9 @@ func (e *Engine) commitRound(ctx context.Context, d *core.Demand, r *core.Run, e
 		core.RecordResult(d, core.CommitResult{Key: key, SHA: d.CandidateSHA, Tree: tree, RunID: r.ID, Trigger: trigger, Passed: outcome == core.RoundPassed, Failed: failed, DurationMS: rr.durationMS, At: round.At})
 	}
 	e.Store.Event(d.ID, "commit_checks", roundText(round, failed))
+	if r.Baseline != nil && len(r.Baseline.Rounds) > 0 && r.Baseline.Rounds[len(r.Baseline.Rounds)-1].Trigger == "" {
+		r.Baseline.Rounds[len(r.Baseline.Rounds)-1].Trigger = trigger
+	}
 	return rr, outcome, down, nil
 }
 

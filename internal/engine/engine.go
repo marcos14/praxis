@@ -1749,6 +1749,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// A problem older than the demand found after the analysis, treated without a person (decision 95,
 	// separate.go), as the settings say at this step.
 	d.Separate = e.settings().SeparateOn() && core.SeparateApplies(*d)
+	d.BaseCompare = d.Separate && core.BaselineRoundCapability(d.Product) == ""
 	// Only the typed human reconference can reopen an unmet prerequisite.
 	if core.PrerequisitesOpen(*d) && d.Prerequisites.State != "checking" && !(core.Manual(*d) && d.Stage == core.Publish) {
 		d.Status = core.PrerequisitesPending

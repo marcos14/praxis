@@ -118,6 +118,10 @@ func (c *Client) send(ctx context.Context, method, endpoint, provider, token, co
 
 // azureDescription is the longest pull request description Azure DevOps accepts.
 const azureDescription = 4000
+
+// autonomyRoom is what a limited description keeps, after the human check and the decisions taken
+// without a person, for the description of the demand and the rest.
+const autonomyRoom = 1200
 const footer = "\n\nAprovação humana e merge devem ser feitos no provedor. Este sistema não executa merge automático."
 
 // cut shortens text to at most max characters, on a line break when there is one near the end.
@@ -155,8 +159,14 @@ func body(d core.Demand, runs []core.Run, max int) string {
 	if s := core.HumanCheckSection(d); s != "" {
 		b = s + "\n"
 	}
-	// Then the decisions taken without a person (decision 95): also above any cut, masked.
+	// Then the decisions taken without a person (decision 95): also above any cut, masked. When the
+	// provider limits the size and the two sections would leave little room for the rest, the
+	// decisions go without the description of each problem (20/12/2026): what is cut first is the
+	// end of the text (the runs, the book, the sources), never these two sections.
 	if s := core.AutonomySection(d); s != "" {
+		if max > 0 && len([]rune(b+s))+len([]rune(footer)) > max-autonomyRoom {
+			s = core.AutonomySectionShort(d)
+		}
 		b += security.Redact(s) + "\n"
 	}
 	b += decisionApplicationsSection(d, runs)
@@ -186,6 +196,10 @@ func body(d core.Demand, runs []core.Run, max int) string {
 					} else {
 						result += "; ainda bloqueante"
 					}
+				}
+				if line := core.BaselineLine(ch); line != "" {
+					// Decision 96: the failure is older than the demand, observed on the commit of the target.
+					result = "FALHOU, " + line + "; a observação original fica preservada"
 				}
 				if ch.Reused != nil && ch.Reused.Trigger != "" {
 					result = commitReuse(ch, result)
@@ -303,6 +317,9 @@ func preexistingSection(d core.Demand) string {
 	}
 	return b
 }
+
+// AzureBody is the text of the pull request as Azure DevOps receives it, within its limit.
+func AzureBody(d core.Demand, runs []core.Run) string { return body(d, runs, azureDescription) }
 
 // Body is the text of the pull request as a provider without a size limit receives it.
 func Body(d core.Demand, runs []core.Run) string { return body(d, runs, 0) }

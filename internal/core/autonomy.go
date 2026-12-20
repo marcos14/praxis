@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -43,19 +44,21 @@ const (
 
 // Kinds of the decisions taken without a person.
 const (
-	AutoSeparate        = "separate"         // a verified problem, with a follow-up card opened for it
-	AutoSeparateCited   = "separate_cited"   // a verified problem, with the follow-up card already open for it
-	AutoSeparateNoCard  = "separate_no_card" // a verified problem above the limits of the cards: only the PR/MR
-	AutoObservation     = "observation"      // a problem the controller could not verify: an observation of the PR/MR
-	AutoReserve         = "reserve"          // a criterion the approval did not prove for a verified problem: a person checks it
-	AutoReservePending  = "reserve_pending"  // the same, declared by a stage that did not approve: the next testing checks it
-	AutoReserveDropped  = "reserve_dropped"  // a reserved criterion a later stage proved
-	AutoNotStopped      = "not_stopped"      // a stage that stopped only for such a problem was asked, in its session, to go on
-	AutoFindingSeparate = "finding_separate" // a finding of a problem older than the demand: no decision of a person holds it
+	AutoSeparate        = "separate"           // a verified problem, with a follow-up card opened for it
+	AutoSeparateCited   = "separate_cited"     // a verified problem, with the follow-up card already open for it
+	AutoSeparateNoCard  = "separate_no_card"   // a verified problem above the limits of the cards: only the PR/MR
+	AutoObservation     = "observation"        // a problem the controller could not verify: an observation of the PR/MR
+	AutoReserve         = "reserve"            // a criterion the approval did not prove for a verified problem: a person checks it
+	AutoReservePending  = "reserve_pending"    // the same, declared by a stage that did not approve: the next testing checks it
+	AutoReserveDropped  = "reserve_dropped"    // a reserved criterion a later stage proved
+	AutoNotStopped      = "not_stopped"        // a stage that stopped only for such a problem was asked, in its session, to go on
+	AutoFindingSeparate = "finding_separate"   // a finding of a problem older than the demand: no decision of a person holds it
+	AutoConfirm         = "separate_confirmed" // a later entry declared again a problem the demand had already separated
+	AutoWhole           = "whole_check"        // a check without cases that failed whole on the base too: a person checks it (decision 96)
 )
 
 // AutonomyKinds are the kinds in the order the panel and the measure show them, with their names.
-var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoNotStopped, AutoFindingSeparate}
+var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoConfirm, AutoWhole, AutoNotStopped, AutoFindingSeparate}
 
 var AutonomyNames = map[string]string{
 	AutoSeparate:        "problema anterior tratado separadamente, com card de acompanhamento aberto",
@@ -67,6 +70,8 @@ var AutonomyNames = map[string]string{
 	AutoReserveDropped:  "ressalva retirada: o critério foi provado",
 	AutoNotStopped:      "etapa que parou só por problema anterior seguiu, corrigida na sessão",
 	AutoFindingSeparate: "achado de problema anterior registrado como separado, sem decisão de uma pessoa",
+	AutoWhole:           "verificação sem casos que falha inteira também na base: segue com ressalva",
+	AutoConfirm:         "problema anterior já separado, confirmado por outra entrada",
 }
 
 // States of a reservation of a criterion.
@@ -82,6 +87,9 @@ type AutoDecisions struct {
 	Decisions    []AutoDecision         `json:"decisions,omitempty"`
 	Problems     []SeparatedProblem     `json:"problems,omitempty"`
 	Reservations []CriterionReservation `json:"reservations,omitempty"`
+	// Whole are the checks without cases that failed whole on a candidate and on the base (decision 96):
+	// the one of the current candidate makes the delivery a human check.
+	Whole []WholeCoverage `json:"whole,omitempty"`
 }
 
 // AutoDecision is one decision taken without a person.
@@ -118,6 +126,25 @@ type SeparatedProblem struct {
 	FollowRef string `json:"follow_up_ref,omitempty"`
 	Cited     bool   `json:"cited,omitempty"`
 	NoCard    string `json:"no_card,omitempty"`
+	// Gate is, for a problem the controller found by comparing a failed official check with the base
+	// (decision 96), the check and the cases; nil for the problems a stage declared.
+	Gate *GateProblem `json:"gate,omitempty"`
+	// Confirmations are the later entries of the demand that declared this same problem again
+	// (20/12/2026): no new problem nor card, their criteria added to the ones of the problem.
+	Confirmations []ProblemConfirmation `json:"confirmations,omitempty"`
+}
+
+// ProblemConfirmation is an entry that declared again a problem the demand had already separated:
+// the stage, the run, the agent, its reproduction and the criteria it named.
+type ProblemConfirmation struct {
+	Stage        Stage    `json:"stage"`
+	Iteration    int      `json:"iteration"`
+	RunID        string   `json:"run_id"`
+	AgentID      string   `json:"agent_id,omitempty"`
+	At           string   `json:"at"`
+	BaseEvidence string   `json:"base_evidence,omitempty"`
+	Criteria     []string `json:"criteria,omitempty"`
+	Cited        bool     `json:"cited,omitempty"` // by problem_id, not by the duplicate rule
 }
 
 // CriterionReservation is a criterion of the demand not proved because of a verified problem.
@@ -158,6 +185,9 @@ type FollowUp struct {
 	Key        string           `json:"key"`
 	ProblemKey string           `json:"problem_key,omitempty"`
 	Origins    []FollowUpOrigin `json:"origins"`
+	// Gates are the failures of an official check the card is about (decision 96): check, case and
+	// signature (GateProblem.Keys), the rule of duplicates of that path.
+	Gates []string `json:"gates,omitempty"`
 }
 
 // FollowUpOrigin is a demand that declared the problem of a follow-up card.
@@ -245,23 +275,36 @@ func problemWords(s string) map[string]bool {
 	return out
 }
 
-// SameProblem is the duplicate rule (decision 95): the same normalized place (where) and, of the
-// words of four letters or more of the two problems, at least half in common (Jaccard), or the
-// same normalized problem. Without a place, only the same normalized problem. It escapes the same
-// problem written with another place (a file in one, a screen in the other) and with other words;
-// it joins two problems of the same place with the same words.
+// SameProblem is the duplicate rule between demands of a product (decision 95, revised on
+// 20/12/2026): the same normalized problem; or problems with at least half of their words of four
+// letters or more in common (Jaccard) in places that share at least half of the words of the shorter
+// one (the place is written in many ways: a later wording of the same screen, file and line still
+// matches). Without a place on either side, only the same normalized problem. The same place with
+// another problem, and a similar problem in a place without words in common, are not the same.
 func SameProblem(f FollowUp, where, problem string) bool {
-	key, pkey := FollowUpKey(where), FollowUpKey(problem)
-	if key == "" || f.Key == "" {
-		return pkey != "" && f.ProblemKey == pkey
-	}
-	if key != f.Key {
-		return false
-	}
+	pkey := FollowUpKey(problem)
 	if pkey != "" && f.ProblemKey == pkey {
 		return true
 	}
-	a, b := problemWords(problem), problemWords(f.ProblemKey)
+	if FollowUpKey(where) == "" || f.Key == "" {
+		return false
+	}
+	return similarWords(problemWords(problem), problemWords(f.ProblemKey)) && placeWords(problemWords(where), problemWords(f.Key))
+}
+
+// SameDemandProblem is the rule inside one demand: a later entry that declares a problem the demand
+// already separated, by the same normalized problem or half of the words in common, whatever place it
+// writes (20/12/2026). The identifier it cites (problem_id) is checked before, by the caller.
+func SameDemandProblem(old SeparatedProblem, problem string) bool {
+	pkey := FollowUpKey(problem)
+	if pkey != "" && FollowUpKey(old.Problem) == pkey {
+		return true
+	}
+	return similarWords(problemWords(problem), problemWords(old.Problem))
+}
+
+// similarWords: at least half of the words of the two in common (Jaccard).
+func similarWords(a, b map[string]bool) bool {
 	if len(a) == 0 || len(b) == 0 {
 		return false
 	}
@@ -272,6 +315,74 @@ func SameProblem(f FollowUp, where, problem string) bool {
 		}
 	}
 	return float64(common)*2 >= float64(len(a)+len(b)-common)
+}
+
+// placeWords: at least half of the words of the shorter place in the other one.
+func placeWords(a, b map[string]bool) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	common := 0
+	for w := range a {
+		if b[w] {
+			common++
+		}
+	}
+	return common*2 >= min(len(a), len(b))
+}
+
+// RepeatOf is the criterion of the request that a criterion of the proposal only repeats: the same
+// words, in the same order, after an optional "CA<n>" at its start (quotes, punctuation and case do
+// not count). The model of decision 92 has no link from CP to CA; this is only to show them together.
+func RepeatOf(d Demand, id string) (string, bool) {
+	items := AcceptanceItems(d)
+	it, ok := AcceptanceItemOf(items, id)
+	if !ok || it.Source != "proposal" {
+		return "", false
+	}
+	words := criterionWords(it.Text)
+	if len(words) > 0 && len(words[0]) > 2 && words[0][:2] == "ca" && strings.Trim(words[0][2:], "0123456789") == "" {
+		words = words[1:]
+	}
+	text := strings.Join(words, " ")
+	for _, x := range items {
+		if x.Source == "request" && text != "" && strings.Join(criterionWords(x.Text), " ") == text {
+			return x.ID, true
+		}
+	}
+	return "", false
+}
+
+func criterionWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
+// CriteriaNames are criteria ids as a line shows them: a criterion of the proposal that only repeats
+// one of the request goes with it, "CA3 (e CP3, que o repete)", and not alone.
+func CriteriaNames(d Demand, ids []string) []string {
+	in := map[string]bool{}
+	for _, id := range ids {
+		in[id] = true
+	}
+	repeats := map[string][]string{}
+	skip := map[string]bool{}
+	for _, id := range ids {
+		if ca, ok := RepeatOf(d, id); ok && in[ca] {
+			repeats[ca] = append(repeats[ca], id)
+			skip[id] = true
+		}
+	}
+	out := []string{}
+	for _, id := range ids {
+		if skip[id] {
+			continue
+		}
+		if r := repeats[id]; len(r) > 0 {
+			id += " (e " + strings.Join(r, ", ") + ", que o repete)"
+		}
+		out = append(out, id)
+	}
+	return out
 }
 
 // FollowUpOpen says whether a follow-up card can still receive another origin: not finished.
@@ -313,7 +424,86 @@ func AddAutoDecision(d *Demand, x AutoDecision) AutoDecision {
 
 // AutonomySection is the section of the PR/MR with the decisions taken without a person, in
 // Markdown, after the human check: a cut of the body never takes it out. Empty without decisions.
-func AutonomySection(d Demand) string {
+func AutonomySection(d Demand) string { return autonomySection(d, false) }
+
+// AutonomySectionShort is the section without the description and the place of each problem, for a
+// PR/MR whose provider limits the size (forge.body): the decisions themselves are never the ones cut.
+func AutonomySectionShort(d Demand) string { return autonomySection(d, true) }
+
+// autonomyLine is one line of the section: the decisions of one entry about one problem (the
+// separation or the confirmation and the reservation of its criteria), or one decision alone.
+type autonomyLine struct {
+	head     AutoDecision
+	ids      []string
+	pending  []string
+	accepted []string
+	findings []string
+}
+
+// autonomyLines groups the decisions (20/12/2026): one line per problem and per entry, with the
+// criteria of its reservation in a list; a finding recorded as separated in the same entry goes with
+// that line. The record keeps every decision.
+func autonomyLines(d Demand) []*autonomyLine {
+	grouped := map[string]bool{AutoSeparate: true, AutoSeparateCited: true, AutoSeparateNoCard: true, AutoConfirm: true, AutoReserve: true, AutoReservePending: true}
+	lines := []*autonomyLine{}
+	byKey := map[string]*autonomyLine{}
+	firstOfRun := map[string]*autonomyLine{}
+	findings := map[string][]AutoDecision{}
+	for _, x := range d.Autonomy.Decisions {
+		if x.Kind == AutoFindingSeparate && x.RunID != "" {
+			findings[x.RunID] = append(findings[x.RunID], x)
+			continue
+		}
+		key := ""
+		if grouped[x.Kind] && x.Problem != "" {
+			key = x.RunID + "|" + x.Problem
+		}
+		l := byKey[key]
+		if l == nil || key == "" {
+			l = &autonomyLine{head: x}
+			lines = append(lines, l)
+			if key != "" {
+				byKey[key] = l
+				if firstOfRun[x.RunID] == nil {
+					firstOfRun[x.RunID] = l
+				}
+			}
+		}
+		l.ids = append(l.ids, x.ID)
+		switch x.Kind {
+		case AutoReserve:
+			l.accepted = append(l.accepted, x.Criteria...)
+		case AutoReservePending:
+			l.pending = append(l.pending, x.Criteria...)
+		}
+		if (x.Kind != AutoReserve && x.Kind != AutoReservePending) && (l.head.Kind == AutoReserve || l.head.Kind == AutoReservePending) {
+			l.head = x
+		}
+	}
+	for run, list := range findings {
+		l := firstOfRun[run]
+		for _, x := range list {
+			if l == nil {
+				lines = append(lines, &autonomyLine{head: x, ids: []string{x.ID}})
+				continue
+			}
+			l.ids = append(l.ids, x.ID)
+			l.findings = append(l.findings, x.Text)
+		}
+	}
+	for _, l := range lines {
+		sort.SliceStable(l.ids, func(i, j int) bool { return decisionNumber(l.ids[i]) < decisionNumber(l.ids[j]) })
+	}
+	sort.SliceStable(lines, func(i, j int) bool { return decisionNumber(lines[i].ids[0]) < decisionNumber(lines[j].ids[0]) })
+	return lines
+}
+
+func decisionNumber(id string) int {
+	n, _ := strconv.Atoi(strings.TrimPrefix(id, "D"))
+	return n
+}
+
+func autonomySection(d Demand, short bool) string {
 	if d.Autonomy == nil || len(d.Autonomy.Decisions) == 0 {
 		return ""
 	}
@@ -324,19 +514,43 @@ func AutonomySection(d Demand) string {
 	for _, p := range d.Autonomy.Problems {
 		problems[p.ID] = p
 	}
-	list := d.Autonomy.Decisions
+	lines := autonomyLines(d)
 	extra := 0
-	if len(list) > MaxAutonomyInPR {
-		extra, list = len(list)-MaxAutonomyInPR, list[len(list)-MaxAutonomyInPR:]
+	if len(lines) > MaxAutonomyInPR {
+		extra, lines = len(lines)-MaxAutonomyInPR, lines[len(lines)-MaxAutonomyInPR:]
 	}
-	for _, x := range list {
-		fmt.Fprintf(&b, "- **%s · %s, ciclo %d · %s.** %s", x.ID, StageNames[x.Stage], x.Iteration, AutonomyNames[x.Kind], clipLine(x.Text, 600))
+	described := map[string]bool{}
+	for _, l := range lines {
+		x := l.head
+		text := x.Text
+		if x.Kind == AutoReserve || x.Kind == AutoReservePending {
+			text = ""
+		}
+		fmt.Fprintf(&b, "- **%s · %s, ciclo %d · %s.**", strings.Join(l.ids, ", "), StageNames[x.Stage], x.Iteration, AutonomyNames[x.Kind])
+		if text != "" {
+			b.WriteString(" " + clipLine(text, 600))
+		}
+		if len(l.pending) > 0 {
+			fmt.Fprintf(&b, " Critério(s) %s não provado(s) nesta entrada: os testes os conferem.", strings.Join(CriteriaNames(d, l.pending), ", "))
+		}
+		if len(l.accepted) > 0 {
+			fmt.Fprintf(&b, " Critério(s) %s com ressalva, sem prova: o PR/MR sai em rascunho, para uma pessoa conferir.", strings.Join(CriteriaNames(d, l.accepted), ", "))
+		}
+		if len(l.findings) > 0 {
+			b.WriteString(" " + clipLine(strings.Join(l.findings, " "), 300))
+		}
 		if p, ok := problems[x.Problem]; ok && x.Kind != AutoReserveDropped {
-			fmt.Fprintf(&b, " Problema %s: %s", p.ID, clipLine(p.Problem, 300))
-			if w := clipLine(p.Where, 200); w != "" {
-				b.WriteString(" (onde: " + w + ")")
+			switch {
+			case described[p.ID] || short:
+				fmt.Fprintf(&b, " Problema %s.", p.ID)
+			default:
+				fmt.Fprintf(&b, " Problema %s: %s", p.ID, clipLine(p.Problem, 300))
+				if w := clipLine(p.Where, 200); w != "" {
+					b.WriteString(" (onde: " + w + ")")
+				}
+				b.WriteString(".")
 			}
-			b.WriteString(".")
+			described[p.ID] = true
 		}
 		if x.FollowRef != "" {
 			fmt.Fprintf(&b, " Card de acompanhamento: %s (em espera, aberto pelo Praxis).", x.FollowRef)
@@ -344,7 +558,7 @@ func AutonomySection(d Demand) string {
 		b.WriteString("\n")
 	}
 	if extra > 0 {
-		fmt.Fprintf(&b, "- e mais %d decisão(ões) anteriores, no painel da demanda.\n", extra)
+		fmt.Fprintf(&b, "- e mais %d linha(s) de decisões anteriores, no painel da demanda.\n", extra)
 	}
 	return b.String()
 }
@@ -358,7 +572,7 @@ func reservationLines(d Demand) []string {
 			problems[p.ID] = p
 		}
 	}
-	for _, r := range ReservedCriteria(d) {
+	for _, r := range ShownReservations(d) {
 		line := fmt.Sprintf("**%s: %s** (com ressalva, decidido sem uma pessoa)", r.Criterion, oneLine(r.Text))
 		if p, ok := problems[r.Problem]; ok {
 			line += fmt.Sprintf("\n   - Por quê: o problema anterior à demanda %s impede prová-lo aqui: %s", p.ID, clipLine(p.Problem, 300))
@@ -368,6 +582,52 @@ func reservationLines(d Demand) []string {
 			}
 		}
 		line += "\n   - Como conferir: confira o critério à mão antes do merge, ou depois que o problema for resolvido."
+		out = append(out, line)
+	}
+	return out
+}
+
+// ShownReservations are the reservations that hold, as the PR/MR and the notices show them: a
+// criterion of the proposal that only repeats a reserved one of the request goes in its line
+// (Criterion becomes "CA3 (e CP3, que o repete)").
+func ShownReservations(d Demand) []CriterionReservation {
+	reserved := ReservedCriteria(d)
+	ids := []string{}
+	for _, r := range reserved {
+		ids = append(ids, r.Criterion)
+	}
+	names := CriteriaNames(d, ids)
+	out := []CriterionReservation{}
+	for _, r := range reserved {
+		if name, ok := criterionName(names, r.Criterion); ok {
+			r.Criterion = name
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// criterionName is the name of id among names (CriteriaNames): false when it goes in another line.
+func criterionName(names []string, id string) (string, bool) {
+	for _, n := range names {
+		if n == id || strings.HasPrefix(n, id+" (") {
+			return n, true
+		}
+	}
+	return "", false
+}
+
+// wholeLines list, in the section of the human check, the checks without cases that failed whole on
+// the base too (decision 96): in simple words, they showed nothing about this demand.
+func wholeLines(d Demand) []string {
+	out := []string{}
+	for _, w := range WholeCovered(d) {
+		line := fmt.Sprintf("**Verificação %s** (falhou inteira também sem a demanda, decidido sem uma pessoa)", oneLine(w.Check))
+		line += fmt.Sprintf("\n   - Por quê: esta verificação não mostrou nada sobre esta demanda, porque já falhava antes dela: no commit de destino (%.12s), sem a demanda, ela falhou do mesmo jeito. Ela não separa casos, então não dá para saber se a demanda quebrou mais alguma coisa que ela verifica.", w.TargetSHA)
+		if w.FollowRef != "" {
+			line += "\n   - Card de acompanhamento: " + w.FollowRef + "."
+		}
+		line += "\n   - Como conferir: rode à mão o que a verificação cobre, na parte que a demanda alterou, antes do merge."
 		out = append(out, line)
 	}
 	return out

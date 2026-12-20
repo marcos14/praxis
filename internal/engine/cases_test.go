@@ -23,6 +23,9 @@ type observedCaseRunner struct {
 }
 
 func (g *observedCaseRunner) Check(ctx context.Context, d core.Demand, workspace string, c core.Check, live io.Writer) (core.CheckResult, error) {
+	if baseCopy(workspace) {
+		return core.CheckResult{Name: c.Name, Kind: c.Kind, Command: c.Command, Passed: true}, nil
+	}
 	row := runner.GuestCase{File: "tests/suite.robot", Suite: []string{"Suite"}, Name: "known", SourceDigest: strings.Repeat("a", 64), Status: "failed", Attempts: []runner.GuestAttempt{{Status: "failed", FailureType: "assertion", Message: "expected 12, received 13", DurationMS: 10, DurationComplete: true, Evidence: []string{"observed.txt"}}}}
 	if g.file != "" {
 		row.File = g.file

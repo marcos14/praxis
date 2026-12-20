@@ -203,7 +203,7 @@ func PendingUnverifiable(d Demand) []UnverifiableItem {
 // HumanCheck reports whether the demand goes on with a criterion accepted without verification:
 // its pull request (or closed branch) needs a human check.
 func HumanCheck(d Demand) bool {
-	return len(AcceptedUnverifiable(d)) > 0 || len(ReservedCriteria(d)) > 0
+	return len(AcceptedUnverifiable(d)) > 0 || len(ReservedCriteria(d)) > 0 || len(WholeCovered(d)) > 0
 }
 
 // NotAccepted are the items of a report that no decision accepted (SameUnverifiable): in a
@@ -416,7 +416,7 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // HumanCheckSection is the list of the accepted items, in Markdown, for the PR/MR and the card.
 func HumanCheckSection(d Demand) string {
 	accepted := AcceptedUnverifiable(d)
-	reserved := reservationLines(d)
+	reserved := append(reservationLines(d), wholeLines(d)...)
 	if len(accepted) == 0 && len(reserved) == 0 {
 		return ""
 	}
@@ -424,8 +424,10 @@ func HumanCheckSection(d Demand) string {
 	b.WriteString("## Não verificado pela plataforma\n\n")
 	if len(accepted) > 0 {
 		b.WriteString("**" + HumanCheckMark + ".** Os critérios abaixo não puderam ser verificados pela plataforma e foram aceitos por decisão humana: confira cada um antes do merge.\n\n")
-	} else {
+	} else if len(ReservedCriteria(d)) > 0 {
 		b.WriteString("**" + HumanCheckMark + ".** Os critérios abaixo não puderam ser provados por causa de um problema anterior à demanda: confira cada um antes do merge.\n\n")
+	} else {
+		b.WriteString("**" + HumanCheckMark + ".** As verificações abaixo não mostraram nada sobre esta demanda, porque já falhavam antes dela: confira à mão o que elas verificariam antes do merge.\n\n")
 	}
 	for i, it := range accepted {
 		fmt.Fprintf(&b, "%d. **%s**\n", i+1, oneLine(it.Criterion))
@@ -467,8 +469,12 @@ func HumanCheckText(d Demand, name, where string) string {
 			b.WriteString("- " + line + "\n")
 		}
 	}
-	for i, r := range ReservedCriteria(d) {
+	for i, r := range ShownReservations(d) {
 		fmt.Fprintf(&b, "\n%d. %s: %s\n- Por quê: um problema anterior à demanda impede prová-lo aqui (decidido sem uma pessoa; veja o PR/MR).\n", len(accepted)+i+1, r.Criterion, oneLine(r.Text))
+	}
+	n := len(accepted) + len(ShownReservations(d))
+	for i, w := range WholeCovered(d) {
+		fmt.Fprintf(&b, "\n%d. Verificação %s\n- Por quê: ela já falhava antes desta demanda, no commit de destino, e falhou de novo com ela; como não separa casos, não mostrou nada sobre esta demanda (decidido sem uma pessoa; veja o PR/MR).\n", n+i+1, w.Check)
 	}
 	return strings.TrimSpace(b.String())
 }

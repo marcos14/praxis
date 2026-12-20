@@ -138,6 +138,9 @@ func (e *Engine) officialRound(ctx context.Context, d *core.Demand, r *core.Run,
 		}
 		return e.Runner.Check(ctx, gated, gateDir, check, live)
 	}
+	// The checks that failed, by their place in r.Checks: their failures are counted after the
+	// comparison with the base (decision 96, baseline.go), which may take some out of the demand.
+	failing, functional := []int{}, []int{}
 	checksToRun := d.Product.Checks
 	if reused {
 		checksToRun = nil // whole round only: no remaining gate can need skipped build outputs
@@ -216,14 +219,32 @@ func (e *Engine) officialRound(ctx context.Context, d *core.Demand, r *core.Run,
 			e.Store.Event(d.ID, "check", check.Name+": falhou; aceite efetivo por decisão exata: "+core.DecisionApplicationsText(cr))
 			continue
 		}
-		if checkErr != nil || !cr.Passed {
-			if cr.Failure != nil {
-				out.structured = append(out.structured, pendingDecisionFailure(cr))
-				out.operational = out.operational || cr.Failure.Reason == "timeout" || cr.Failure.Reason == "infrastructure"
-				out.functional = out.functional || cr.Failure.Reason == "functional"
-				out.failures = append(out.failures, check.Name+": "+cr.Failure.Message+". Consulte os resultados e as evidências da execução.")
+		if (checkErr != nil || !cr.Passed) && cr.Failure != nil {
+			failing = append(failing, len(r.Checks)-1)
+			if cr.Failure.Reason == "functional" {
+				functional = append(functional, len(r.Checks)-1)
 			}
 		}
+	}
+	if len(functional) > 0 {
+		// The VM of the demand serves the base next: the session of the round lets it go.
+		if session != nil {
+			session.Close()
+			session = nil
+		}
+		e.compareWithBase(ctx, d, r, env, functional)
+	}
+	for _, i := range failing {
+		cr := r.Checks[i]
+		if cr.BaseCovered() {
+			e.Store.Event(d.ID, "check", cr.Name+": "+core.BaselineLine(cr))
+			continue
+		}
+		f, note := baseFailure(pendingDecisionFailure(cr), cr)
+		out.structured = append(out.structured, f)
+		out.operational = out.operational || cr.Failure.Reason == "timeout" || cr.Failure.Reason == "infrastructure"
+		out.functional = out.functional || cr.Failure.Reason == "functional"
+		out.failures = append(out.failures, cr.Name+": "+cr.Failure.Message+note+". Consulte os resultados e as evidências da execução.")
 	}
 	_, changed, err := gitops.Changes(ctx, gateDir, gateBase)
 	if err != nil {
