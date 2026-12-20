@@ -555,6 +555,45 @@ demanda:
   histórico registra `self_decision`, `follow_up_opened` e `follow_up_cited`. `PUT /settings`
   aceita `preexisting_separate` (`on` ou `off`); sem o campo, o valor salvo fica.
 
+### Teto de custo e arbitragem de achado
+
+Decisões 97 e 98 (fase 4, parte 4b). Interruptores em Recursos: "Teto de custo por demanda"
+(`cost_ceiling`) e "Arbitragem de achado" (`arbitration`), os dois ligados por padrão; a demanda
+de teste e a manual nunca usam as regras.
+
+- **Teto de custo:** depois da análise, o limite de ciclos do produto não para a demanda. Ela
+  segue até 12 ciclos ou 24 horas de execução (no cadastro do produto, "Teto de ciclos por
+  demanda", `cost_cycles`, de 3 a 30, e "Teto de horas de execução por demanda", `cost_hours`, de
+  2 a 72; vazio é o padrão). As horas são o tempo de agente, de verificações oficiais (com as
+  rodadas na base) e de recuperação de cada execução de etapa depois da análise, mais as
+  arbitragens; fila, esperas e preparação (VM subindo, cópia) não contam. No teto, a demanda para
+  com a causa custo ("Teto de custo atingido: …"), e a página mostra o gasto e uma linha por
+  ciclo (quem devolveu e por quê). Só uma pessoa amplia, em "Ampliar o teto" (até 10 ciclos e 48
+  horas por vez, com orientação), ou encerra; o coordenador nunca, em nenhum nível de confiança.
+  Parada nas horas antes de uma etapa volta àquela etapa sem gastar ciclo.
+- **Arbitragem:** na terceira devolução de testes ou homologação pelo mesmo critério, ou num
+  impasse, uma conta com o papel coordenação que não agiu no achado (de outro harness, ou outra
+  conta do mesmo) decide uma vez se o achado vale pelo critério, em até 10 minutos, só lendo o
+  código. Vale: o desenvolvimento recebe o que falta. Não vale: o achado vira observação, fica em
+  "Decisões tomadas sem uma pessoa" e não volta, nem com outro identificador (mesmo critério e
+  título parecido). As etapas seguintes recebem "LEITURA DOS CRITÉRIOS (decidida por
+  arbitragem)". Sem conta livre ou com falha do árbitro, a demanda segue contando ciclos, sem
+  parar. Com a arbitragem ligada, o impasse não espera uma pessoa.
+- **PR/MR:** "Arbitragens de achados (decididas sem uma pessoa)", uma linha por arbitragem.
+- **API:** `GET /demands/{id}` traz `cost` (`cycle`, `hours`, `cycle_ceiling`, `hour_ceiling`,
+  `at`, `reached` `cycles`, `hours` ou `both`, `cycle_lines`, `extended_by`, `stopped_at`,
+  `resume` `development` ou `stage`, `stop_event_id`) e `arbitrations` (`id`, `trigger`
+  `repeated` ou `impasse`, `finding_id`, `finding_title`, `criterion_id`, `criterion_text`,
+  `returns`, `stage`, `iteration`, `run_id`, `finder_agent`, `finder_harness`, `arbiter_agent`,
+  `arbiter_name`, `arbiter_harness`, `arbiter_run`, `choice`, `result` `upheld`, `overturned`,
+  `failed` ou `no_account`, `reason`, `missing`, `evidence`, `why`, `duration_ms`, `at`,
+  `finished_at`); a decisão sem pessoa `finding_arbitrated`; o achado rebaixado com `demoted`
+  `arbitrated`; o parecer do árbitro em `report.arbitration` (`holds`, `criterion_id`, `reason`,
+  `missing`, `evidence`). `POST /demands/{id}/cycles` aceita `hours` (só numa demanda parada no
+  teto). O resultado das verificações do commit traz `covered` e `whole` (as que falharam e não
+  devolveram a demanda). O histórico registra `arbitration`. `PUT /settings` aceita
+  `cost_ceiling` e `arbitration` (`on` ou `off`); sem o campo, o valor salvo fica.
+
 ### Proposta visual
 
 Só quando pedida na criação da melhoria (ou numa devolução), porque consome tokens.
@@ -3822,7 +3861,10 @@ etapa), `autonomy` (`after`, as paradas depois da análise com `count`, `open`, 
 `max_hours` e `by_kind` por causa `scope`, `access`, `cost`, `platform` e `other`; `decisions` por
 tipo; `cards`; `cited`; `reserved`; `pending`; `recorded` e `unrecorded`, cada um com `entries`,
 `blocked`, `declared` e `not_stopped`; `baseline` com `rounds`, `executed`, `reused`, `hours`,
-`cases`, `covered`, `whole`, `not_covered` e `unavailable`) e `undated_runs`. Valores sem base (nenhuma
+`cases`, `covered`, `whole`, `not_covered` e `unavailable`), `cost` (decisões 97 e 98: `stops`
+com `count`, `open`, `median_hours` e `max_hours`; `extensions`; `arbitrations` por
+resultado `upheld`, `overturned`, `failed` e `no_account`; `triggers` por gatilho; `arbiter_hours`)
+e `undated_runs`. Valores sem base (nenhuma
 rodada, nenhum PR) vêm `null`. A resposta não traz títulos, textos de erro nem identificadores
 de demanda ou de rodada.
 
@@ -4265,7 +4307,7 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | POST | /api/v1/demands/{id}/retry | Liberar demanda pausada ou retomar com nova sessão |
 | POST | /api/v1/demands/{id}/prioritize | Ligar a prioridade |
 | POST | /api/v1/demands/{id}/deprioritize | Desligar a prioridade |
-| POST | /api/v1/demands/{id}/cycles | Permitir mais ciclos após o limite ou decidir um impasse ({"additional": N, "text": "orientação"}) |
+| POST | /api/v1/demands/{id}/cycles | Permitir mais ciclos após o limite ou decidir um impasse ({"additional": N, "text": "orientação"}); no teto de custo, ampliar ({"additional": N, "hours": H, "text": "orientação"}) |
 | POST | /api/v1/demands/{id}/limits | Trazer para a demanda os limites de tempo atuais do cadastro |
 | POST | /api/v1/demands/{id}/sources | Atualizar as fontes de consulta: resolve de novo o commit de cada fonte pelo cadastro atual; com mudança, invalida os aceites de teste e homologação (200 com a demanda); sem mudança, 409 dizendo que nada foi alterado (demands.operate) |
 | POST | /api/v1/demands/{id}/sources/include | Incluir uma fonte "quando pedida" que a demanda não recebeu ({"product_id"} ou {"slug"}): resolve só ela, invalida os aceites de teste e homologação (200 com a demanda); 409 no Backlog, com etapa em execução, fora das fontes do produto ou já entregue (demands.operate) |

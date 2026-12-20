@@ -2961,6 +2961,61 @@ Não validado com agentes reais: o caso coberto por caso e assinatura (o produto
 verificação com resultado por caso); a comparação das duas saídas pelos testes, pedida no ajuste
 da decisão 96, publicado depois deste lote; VM Windows de verdade; Codex.
 
+## Correções da fase 4a publicadas e cenários repetidos — 20/12/2026
+
+As duas notas de 20/12/2026 da decisão 95 (um problema por demanda; citação do card aberto pela
+ref) e o ajuste da decisão 96 (as duas saídas da verificação que falha inteira) na instalação em
+uso, versão `4447e49`, com o produto de teste e só contas de Claude Code. Suíte completa com
+`rc=0` e sem `FAIL` e os 27 testes com containers de verdade aprovados numa cópia do commit.
+
+| Cenário | Verificação | Resultado |
+|---|---|---|
+| Página: o destino avança com um defeito numa página que a demanda não altera | A demanda nova cita o card de acompanhamento aberto por outra demanda | Aprovado: o desenvolvimento preencheu `open_card` com a ref; nenhum card novo; o card ganhou a segunda origem; testes e homologação confirmaram por `problem_id` |
+| Página | O teste que só falha pelo problema declarado fica fora de `tests` | Aprovado: nenhuma correção de parecer por isso |
+| Verificação oficial: o destino avança com um teste que falha | O card de acompanhamento da verificação não se repete entre demandas | Aprovado: citado pela verificação; o resultado da base foi reaproveitado para a mesma árvore do destino |
+| Verificação oficial | Resultado da base guardado antes do ajuste | A saída da base chega vazia até ele vencer (24 horas); testes e homologação disseram que as saídas não bastavam e conferiram a saída do candidato |
+| Verificação oficial, com teste de conteúdo novo | Testes e homologação recebem as duas saídas e comparam | Aprovado: a base rodou de novo (4,5 segundos) e as duas etapas registraram a comparação no parecer |
+| Os três | Demanda publicada sem uma pessoa, sem gastar ciclo, com conferência humana no PR | Aprovado |
+| Painel num Chromium de verdade | Decisões em uma linha por problema e por entrada, card citado, linhas da comparação com a base na tela Fluxo | Aprovado; único erro de console é o 401 de antes do login |
+
+Não validado com agentes reais: a demanda que quebra outro teste com o destino já vermelho (o
+achado de regressão pelas duas saídas só tem teste automatizado); o caso coberto por caso e
+assinatura; VM Windows de verdade; Codex.
+
+## Teto de custo e arbitragem de achado — 20/12/2026
+
+Decisões 97 e 98 (fase 4, parte 4b), branch `praxis_v3_fase4`: executor falso no motor,
+containers reais com o adaptador da árvore e os harnesses falsos da imagem `praxis-runner:test`
+(reconstruída: o `test/fake-cli.mjs` ganhou o árbitro e o testador que devolve a cada entrada),
+nenhum agente real.
+
+| Verificação | Resultado |
+|---|---|
+| Teto (`TestCostCeilingDefaultsAndBounds`, `TestCostReachedByCyclesHoursOrBoth`, `TestExtendCostFromWhereTheDemandIs`): 12 ciclos e 24 h por padrão, limites do cadastro, interruptores; atingido por ciclos, horas ou os dois, com o texto da parada; a ampliação sobe a partir do ciclo atual e das horas gastas e recusa ampliar o que não foi atingido | Aprovado |
+| Motor, ciclos (`TestCostCeilingGoesPastTheLimitOfCycles`): produto com limite de 1 ciclo e teto de 4; os testes devolvem a cada entrada; a demanda passa do limite antigo e para no ciclo 4 com "Teto de custo atingido", evento `cycle_limit`, causa `cost` e 4 linhas por ciclo (quem devolveu, por qual critério e achado); o coordenador não amplia, não encerra nem orienta; horas sozinhas no teto de ciclos são recusadas; uma pessoa amplia 2 ciclos e a demanda volta ao desenvolvimento com a orientação; medição: 1 parada, 1 ampliação, causa `cost` em "Depois da análise" | Aprovado |
+| Motor, horas (`TestCostCeilingOfHoursStopsBeforeTheStage`): execução de 1 h de preparação, 1,5 h de agente, 0,5 h de verificações e 10 min de coleta conta 2 h; com teto de 2 h os testes não começam e a demanda para com retomada na etapa; 3 h a mais a devolvem aos testes sem gastar ciclo | Aprovado |
+| Motor, coordenador (`TestCostCeilingTheCoordinatorNeverExtends`): em confiança plena com tetos acima do pedido, e com autorização "sempre" de mais ciclos, a recomendação de mais ciclos com confiança alta não é aplicada; `autonomy_skipped` com "só uma pessoa amplia o teto ou encerra a demanda" | Aprovado |
+| Motor, desligado (`TestCostCeilingOffKeepsTheLimitOfCycles` e os testes de antes do limite de ciclos, com o interruptor desligado): para em "Limite de ciclos atingido." como antes, sem `cost`, e "mais ciclos" funciona como antes | Aprovado |
+| Arbitragem, regras (`TestValidateArbitrationAnswer`, `TestSameFindingAfterAnArbitration`, `TestJudgeFindingsDemotesAnOverturnedFinding`, `TestArbitrationLinesForThePR`): parecer com critério errado, motivo curto, "vale" sem o que falta ou sem evidência é recusado; mesmo achado por identificador ou por critério e título parecido, outro critério não; o achado derrubado que volta vira observação `arbitrated`, só com o interruptor ligado; linhas do PR/MR | Aprovado |
+| Prompts (`TestArbitrationReadingInThePrompts`, `TestArbitrationPromptAndReport`): desligada, ou sem arbitragem decidida, desenvolvimento, testes e homologação têm os bytes de antes; com uma decidida, a leitura chega às três etapas e à volta, fora da base estável; prompt do árbitro com 3.135 bytes no caso do teste e 26.396 no limite de tudo; schema fechado | Aprovado |
+| Motor, derrubado (`TestArbitrationOverturnsAtTheThirdReturn`): duas devoluções pelo CA1 sem arbitragem; na terceira, a conta de coordenação de outro harness arbitra numa execução própria (`<demanda>#A1`, Linux, só leitura, conversa nova, evidência do achado no dossiê, histórico das devoluções no prompt); o achado vira observação no parecer e no livro, decisão `finding_arbitrated`, os testes rodam de novo sem gastar ciclo, recebem a leitura e aprovam; PR/MR com as duas seções | Aprovado |
+| Motor, mantido (`TestArbitrationUpheldGoesToDevelopmentOnce`): o desenvolvimento recebe "Arbitragem A1: … O que falta para o critério: …" e gasta ciclo; o mesmo achado devolvendo de novo só gasta ciclo, sem segunda arbitragem | Aprovado |
+| Motor, contas (`TestArbitrationAccountChoice`): só Claude Code, outra conta do mesmo harness arbitra; sem conta livre fora das que agiram, nenhuma arbitragem, `no_account` uma vez por achado, a demanda segue contando ciclos sem parar | Aprovado |
+| Motor, falha (`TestArbitrationFailureLeavesTheDemandAsWithoutIt`): árbitro que passa do tempo (limite encurtado no teste) ou parecer fora do formato: `failed` com o motivo, a demanda volta ao desenvolvimento como sem arbitragem, e a devolução seguinte tenta de novo | Aprovado |
+| Motor, impasse (`TestArbitrationDecidesTheImpasseAndOffKeepsTheStop`): com a arbitragem ligada o impasse é arbitrado na primeira devolução e a demanda não para; desligada, o impasse para como antes | Aprovado |
+| API (`TestCostCeilingAndArbitrationInTheAPI`): os dois interruptores em `PUT /settings`, guardados num salvamento sem eles, valor inválido recusado; `hours` fora do teto recusado; no teto, `hours` sozinho amplia e a demanda volta à etapa; `max_iterations` do quadro mostra o teto; `cost` na rota de fluxo | Aprovado |
+| Texto das verificações do commit (`TestBaselineCoveredCaseGoesOnWithoutCycle`, `TestBaselineWholeCheckGoesOnAsHumanCheck`, `TestCommitChecksWithoutAWholeCheckKeepTheirBytes`): o evento diz "não devolveram a demanda: unit falhou só em casos que também falham sem a demanda, no commit de destino" ou "… falhou inteira com e sem a demanda", nunca "passaram" com uma verificação que falhou; a seção dos testes e da homologação com verificação coberta muda só nessa frase (resumos novos no teste) | Aprovado |
+| Container real (`TestDockerArbitration`, 81 s): o testador devolve pelo CA1 um achado novo a cada entrada; na terceira, a conta árbitro roda num container com `/fontes` não gravável, lê a evidência e o diff e decide. Codex nos testes e árbitro Claude ("outro harness") derrubando: os testes rodam de novo sem ciclo, a demanda chega ao PR no ciclo 3 com a arbitragem e a decisão sem pessoa. Claude nos testes e outra conta Claude ("outra conta do mesmo harness") mantendo: o desenvolvimento recebe o que falta, a demanda chega ao PR no ciclo 4 | Aprovado |
+| Container real (`TestDockerCostCeiling`, 39 s): limite do produto 1 e teto 3, arbitragem desligada; para no ciclo 3 com causa `cost` e 3 linhas por ciclo; uma pessoa amplia 2 ciclos com orientação e a demanda chega ao PR no ciclo 4 | Aprovado |
+| Todos os `TestDocker` do motor e do executor na árvore final | Aprovados (motor 796 s, executor 30 s) |
+| Suíte completa (`v3suite.sh fase4b`) | Aprovado: rc=0 e nenhum `FAIL` no log; `gofmt -l` com só os dois arquivos de antes; motor 1.186 s, API 277 s, executor 213 s |
+
+Não validado: agentes reais (quantos ciclos as demandas usam sem o limite antigo; quanto custa uma
+hora de execução real; se o árbitro lê bem o critério e se o testador respeita a leitura; se a
+semelhança de títulos reconhece o mesmo achado reescrito por outro agente); o árbitro com Codex de
+verdade (as contas do Codex estão desligadas na instalação); o painel num navegador (só `node
+--check`).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

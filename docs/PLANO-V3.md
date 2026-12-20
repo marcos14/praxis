@@ -214,8 +214,14 @@ proprietário; o resto é implementação.
     e linha no PR; o que passa lá é defeito da demanda, como antes. A verificação sem casos que
     falha inteira dos dois lados segue com ressalva (PR em rascunho). O item que a etapa declara
     sobre uma verificação vira observação. Mesmo interruptor.
-  - **4b:** árbitro do achado contestado e teto de custo por demanda (24 h e 12 ciclos), que
-    passa a ser a parada por custo.
+  - **4b, implementada (decisões 97 e 98):** o limite de ciclos do produto deixa de parar; a
+    demanda segue até o teto de custo (12 ciclos ou 24 horas de execução, por produto), para com
+    a causa custo e mostra uma linha por ciclo, e só uma pessoa amplia ou encerra (o coordenador
+    nunca, em nenhum nível). A terceira devolução pelo mesmo critério, e o impasse, vão a um
+    árbitro: uma conta de coordenação de outro harness (ou outra conta do mesmo), conversa nova,
+    só leitura, 10 minutos, uma vez por achado; derrubado, o achado vira observação e decisão sem
+    pessoa no PR; mantido, o desenvolvimento recebe o que falta. Sem conta livre, não há
+    arbitragem e a demanda segue contando ciclos. Interruptores `cost_ceiling` e `arbitration`.
   - **4c e 4d:** juntar todas as perguntas na análise e a análise que prova que dá para testar;
     o não verificável descoberto tarde vira ressalva. Escopo a rever depois da 4b.
 

@@ -202,6 +202,25 @@ verificação sem casos que falha inteira dos dois lados segue com ressalva (PR/
 item que a etapa declara sobre uma verificação vira observação: a decisão é do controlador. Mesmo
 interruptor `preexisting_separate`.
 
+Teto de custo (decisão 97; core/cost.go, engine/cost.go): depois da análise, o limite de ciclos do
+produto não para mais a demanda. Ela segue até o teto da demanda (ciclos ou horas de execução, por
+produto): as horas somam agente, verificações oficiais, rodadas na base e recuperação de cada
+execução de etapa, mais as arbitragens, sem fila, esperas nem preparação. No retrabalho e no começo
+de cada etapa, o controlador confere o teto; atingido, a demanda para com a causa custo e uma
+linha por ciclo, e só uma pessoa amplia (`POST /demands/{id}/cycles` com `hours`) ou encerra. O
+coordenador nunca amplia: a recusa está em `run()`, antes de qualquer autorização ou nível de
+confiança. Interruptor `cost_ceiling`.
+
+Arbitragem de achado (decisão 98; core/arbitration.go, engine/arbitration.go,
+runner/arbitration.go): na terceira devolução de testes ou homologação pelo mesmo critério, ou no
+impasse, o controlador escolhe uma conta de coordenação livre que não agiu no achado (outro
+harness primeiro, senão outra conta do mesmo) e roda, dentro do passo da etapa e com limite de 10
+minutos, uma execução só leitura (o mesmo caminho da pergunta de código: fontes só leitura, diff
+no dossiê, sem credencial de escrita) com parecer de esquema fechado. Mantido, o desenvolvimento
+recebe o que falta; derrubado, o achado vira observação, decisão sem pessoa e linha no PR/MR, e o
+controlador o rebaixa se voltar (`core.SameFinding`). Falha ou falta de conta não param a demanda.
+Interruptor `arbitration`.
+
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.
 Gates e teste independente precisam desafiar as hipóteses da implementação.

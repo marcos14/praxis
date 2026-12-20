@@ -4019,3 +4019,125 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     tempo custam, se as assinaturas reais se repetem entre a base e o candidato e se as etapas
     deixam de declarar a verificação); VM Windows de verdade (só `Launch` falso); o painel num
     navegador (só `node --check`).
+97. 2026-12-20: o limite de ciclos do produto deixa de parar a demanda; ela segue até o teto de
+    custo da demanda, e só uma pessoa amplia o teto ou encerra. Fase 4 do pivot `praxis_v3`,
+    parte 4b.
+    - Motivo: o proprietário quer mais ciclos, sabendo quantas vezes o card foi e voltou, e que,
+      depois da análise, só escopo, acesso e custo parem. Em dezembro, `cycle_limit` parou 60
+      vezes (mediana 1,2 h), e o coordenador em confiança plena já liberava ciclos sozinho.
+    - Teto (core/cost.go): 12 ciclos ou 24 horas de execução por demanda, os dois por produto
+      (`Product.cost_cycles`, de 3 a 30; `Product.cost_hours`, de 2 a 72; zero é o padrão). O
+      `max_iterations` do produto continua gravado e volta a valer com o interruptor desligado.
+      Tentativa de integração com o destino não conta ciclo, como antes.
+    - Regra das horas (`engine/cost.go`, `costHours`): soma, em cada execução de etapa da demanda
+      depois da análise, o tempo do agente (com as reaberturas da sessão), das verificações
+      oficiais (com as rodadas na base da decisão 96) e da recuperação depois de um limite de
+      tempo (`Run.times`: `agent_ms + gates_ms + recovery_ms`), mais a duração de cada
+      arbitragem (decisão 98). Não conta: fila, espera por pessoa, por conta ou pelo ambiente de
+      teste, preparação (VM subindo, cópia do repositório) e coleta. Execução sem os tempos por
+      fase conta pelo relógio (início ao fim); execução em curso conta até agora. Demanda em curso
+      quando a regra liga conta o que já gastou.
+    - Onde para: no retrabalho (`rework` → `costRework`), no lugar do limite de ciclos, quando o
+      ciclo seguinte passaria do teto de ciclos ou as horas chegaram ao teto; e no começo de
+      desenvolvimento, testes ou homologação (`costBeforeStage`) quando as horas já chegaram ao
+      teto (a execução que já começou termina; o teto é conferido antes da seguinte). A parada é a de limite de ciclos
+      (`status failed`, `cycle_limit`, evento `cycle_limit`, causa `cost` na medição), com o
+      texto "Teto de custo atingido: …" e `Demand.cost` (ciclo, horas, tetos, o que foi
+      atingido, onde retoma, quando parou, uma linha por ciclo: quem devolveu, por qual
+      critério ou verificação, e as horas daquele ciclo).
+    - Só uma pessoa amplia: o coordenador não amplia nem encerra, em nenhum nível de confiança e
+      com nenhuma autorização (`run()` recusa a ação do coordenador numa demanda parada no teto,
+      e a recusa vira `autonomy_skipped` com o motivo; só "perguntar a uma pessoa" e a prioridade
+      continuam). A pessoa usa o mesmo `POST /demands/{id}/cycles` com `hours` além de
+      `additional` (até 10 ciclos e 48 horas por vez): ciclos sobem a partir do ciclo atual e
+      horas a partir do que já foi gasto; ampliar o que não foi atingido é recusado. Parada nas
+      horas antes de uma etapa volta àquela etapa sem gastar ciclo; parada nos ciclos volta ao
+      desenvolvimento, como antes. A orientação da pessoa vai para `HumanNotes`.
+    - Painel: o cabeçalho da demanda mostra "ciclo n de m · x h de y h de execução"; na parada, a
+      seção do motivo traz o gasto, as linhas por ciclo e o botão de ampliar (ciclos, horas,
+      orientação). Cadastro do produto ganha os dois campos; Recursos, "Teto de custo por
+      demanda". Na tela Fluxo, "Teto de custo e arbitragem": paradas no teto (quantas, mediana
+      de horas, abertas) e ampliações (`cost` em `GET /api/v1/metrics/flow`). O quadro, o
+      prompt do coordenador, a conversa e a escada mostram "ciclo n de <teto>" (`CycleCeiling`:
+      o teto medido, ou o limite do produto sem ele).
+    - Interruptor `cost_ceiling` (Recursos), ligado por padrão; vale para demanda que não é de
+      teste nem manual. Desligado, o limite de ciclos é o de antes, sem nenhum campo novo.
+      Registros antigos carregam sem `cost` e se comportam como antes.
+    - Correção de texto feita junto: o evento `commit_checks`, a seção das verificações do commit
+      e o painel diziam "passaram" quando uma verificação tinha falhado e estava coberta pela base
+      (decisão 96). Agora dizem "não devolveram a demanda: <nome> falhou inteira com e sem a
+      demanda" ou "<nome> falhou só em casos que também falham sem a demanda" (`CommitResult`
+      ganha `covered` e `whole`). O reaproveitamento no fim dos testes não usava a palavra.
+    - Revê as decisões 60 (o limite de ciclos para a demanda; o orçamento de execuções e
+      tentativas não muda), 55 na fase D (o coordenador em confiança plena dava ciclos; no teto
+      de custo não dá mais, e o teto de ciclos da confiança plena deixa de ter o que liberar
+      enquanto a regra está ligada) e 49 (a autorização de "mais ciclos" não vale no teto).
+      A decisão 88 não muda: as passagens por etapa continuam como eram.
+    Validação em docs/VALIDACAO.md. Não validado: agentes reais (quantos ciclos as demandas usam
+    sem o limite antigo, quanto custa uma hora de execução real); o painel num navegador (só
+    `node --check`).
+98. 2026-12-20: o achado que volta pelo mesmo critério, e o impasse, são decididos por um árbitro,
+    uma vez por achado, sem esperar uma pessoa. Fase 4 do pivot `praxis_v3`, parte 4b.
+    - Motivo: nos lotes da fase 3, uma demanda voltou quatro vezes pelo mesmo critério, um defeito
+      por entrada, e o último era discutível frente ao texto do critério; o controlador confere
+      que o critério existe e que há reprodução, não se a leitura está certa. O impasse (decisão
+      27) esperava uma pessoa.
+    - Gatilhos (engine/arbitration.go, no retorno de testes ou homologação, dentro da execução que
+      devolveu): a terceira devolução pelo mesmo critério (`core.ArbitrationReturns`), contada
+      desde a última arbitragem decidida naquele critério e incluindo a entrada atual; e o
+      impasse declarado (sem esperar a terceira). O achado arbitrado é o primeiro defeito aberto,
+      com base no critério (decisão 92), que ainda não foi arbitrado.
+    - Mesmo achado (`core.SameFinding`): o mesmo identificador; ou o mesmo critério e o título com
+      a mesma chave do card de acompanhamento (`FollowUpKey`) ou com as mesmas palavras de
+      problema (a semelhança da decisão 95). É assim que um achado derrubado não volta com outro
+      identificador.
+    - Quem arbitra (`chooseArbiter`): uma conta com o papel coordenação, livre, que não achou o
+      achado, não é autora da demanda e não devolveu a demanda por aquele critério; de outro
+      harness quando houver, senão outra conta do mesmo harness (em ordem de nome). Sem nenhuma:
+      não há arbitragem, o motivo fica gravado uma vez por achado (`no_account`) e a demanda
+      segue contando ciclos até o teto da decisão 97; não é erro nem parada.
+    - Execução: conversa nova, prompt próprio (`runner.ArbitrationPrompt`), parecer de esquema
+      fechado (`report.arbitration`: `holds`, `criterion_id`, `reason`, `missing`, `evidence`),
+      limite de 10 minutos (`arbitrationTimeout`), dona `<demanda>#A<n>` (não aparece entre as
+      execuções da demanda; aparece na arbitragem). Recebe: o critério com o texto, o achado com
+      reprodução e evidência, até 5 arquivos da evidência (64 KB cada, mascarados, em
+      `input/dossie/achado`), o diff (`change.patch`), as devoluções por aquele critério e as
+      entregas depois delas (até 12 linhas) e as provas do critério no livro de evidências (até
+      10). Sem credencial de escrita: código em `/fontes` só leitura e `/workspace` uma pasta de
+      rascunho vazia, descartada. Prompt: uns 3 KB num caso típico, 26 KB no limite de tudo.
+    - Resultado: `upheld` (vale) diz o que falta ao critério em termos que o desenvolvimento
+      executa, e o desenvolvimento recebe esse texto junto dos achados (gasta ciclo, como toda
+      volta). `overturned` (não vale) diz por quê, com critério e evidência: o achado vira
+      observação (`demoted: arbitrated` no parecer e no livro de achados), a decisão vai para
+      `autonomy` (`finding_arbitrated`) e para o PR/MR, e o controlador rebaixa o mesmo achado se
+      ele voltar (`JudgeFindings`). Se nada mais devolve a demanda, a mesma etapa roda de novo sem
+      gastar ciclo. Depois de arbitrado, uma nova devolução pelo mesmo achado só gasta ciclo.
+    - Falha do árbitro (tempo, parecer fora do formato, sem cota, credencial recusada): sem
+      resultado (`failed`, com o motivo); a demanda segue como se não houvesse arbitragem, a
+      conta entra em quarentena ou pausa como em qualquer execução, e a próxima devolução tenta
+      de novo. Só um parecer válido conta como a arbitragem do achado.
+    - Impasse com a arbitragem ligada: depois da tentativa de arbitragem, a demanda volta ao
+      desenvolvimento gastando ciclo, sem esperar uma pessoa (ou a etapa roda de novo, se o
+      árbitro derrubou o que devolvia).
+    - Prompts: com uma arbitragem decidida, desenvolvimento, testes e homologação recebem "LEITURA
+      DOS CRITÉRIOS (decidida por arbitragem)" com uma linha por arbitragem; testes e homologação
+      ouvem que achado derrubado não volta. A volta (`ReturnPrompt`) a leva fora da base estável.
+      Sem arbitragem decidida, ou com o interruptor desligado, os bytes são os de antes (teste).
+    - PR/MR: seção "Arbitragens de achados (decididas sem uma pessoa)", uma linha por arbitragem
+      (gatilho, critério, achado, resultado, motivo, conta e harness do árbitro); a derrubada
+      também em "Decisões tomadas sem uma pessoa". Painel: as arbitragens no detalhe da demanda,
+      evento "Arbitragem de achado". Tela Fluxo e `cost.arbitrations` / `cost.triggers` /
+      `cost.arbiter_hours` na rota de fluxo: disparadas, mantidas, derrubadas, falhas e não feitas
+      por falta de conta.
+    - Interruptor `arbitration` (Recursos), ligado por padrão; vale com a regra da decisão 92
+      ligada, em demanda que não é de teste nem manual. Desligado, o impasse para como antes e
+      nada muda. Demanda em curso: as devoluções anteriores contam para a terceira; um impasse
+      que já espera uma pessoa continua esperando. Registros antigos carregam sem `arbitrations`.
+    - Revê as decisões 27 (impasse decidido por uma pessoa), 92 (o item "árbitro do achado
+      contestado fica para a fase 4") e 55 (o coordenador não é o árbitro: o modelo dele só
+      recomenda; a arbitragem é uma execução de agente com prova no código).
+    - Não faz: o campo para o desenvolvimento contestar um achado (o gatilho é a repetição e o
+      impasse); arbitrar achado de regressão ou de segurança; arbitragem fora do passo da etapa.
+    Validação em docs/VALIDACAO.md. Não validado: agentes reais (se o árbitro lê bem o critério,
+    se a semelhança reconhece o mesmo achado reescrito, quanto tempo leva); o painel num
+    navegador (só `node --check`).
