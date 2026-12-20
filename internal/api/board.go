@@ -163,7 +163,8 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.SliceStable(demands, func(i, j int) bool { return engine.Before(demands[i], demands[j]) })
 	now, resourceWaits := time.Now(), s.Engine.Waits()
-	staleDays := engine.LoadSettings(s.Store, s.Defaults).Stale()
+	settings := engine.LoadSettings(s.Store, s.Defaults)
+	staleDays, costOn := settings.Stale(), settings.CostCeilingOn()
 	coordinated := s.boardCoordinations()
 	// The turn of each person (decision 41, phase 1.5): a stop with a question is the turn of the
 	// people its ladder reached; every other one, of whoever has the permission, as before. The count
@@ -176,7 +177,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		list := byDemand[d.ID]
 		sort.SliceStable(list, func(i, j int) bool { return list[i].StartedAt < list[j].StartedAt })
 		agentID, active := live[d.ID]
-		c := boardCard{ID: d.ID, Title: d.Title, Kind: d.Kind, ProductID: d.ProductID, Product: d.Product.Name, Ref: d.Ref, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: core.CycleCeiling(d), Priority: d.Priority, Score: d.Score, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
+		c := boardCard{ID: d.ID, Title: d.Title, Kind: d.Kind, ProductID: d.ProductID, Product: d.Product.Name, Ref: d.Ref, Column: core.Column(d), Status: d.Status, Stage: d.Stage, Iteration: d.Iteration, MaxIterations: core.CycleCeiling(core.CostPreview(d, costOn)), Priority: d.Priority, Score: d.Score, Paused: d.Status == "paused", RequestedBy: d.RequestedBy, CreatedAt: d.CreatedAt, WaitingSince: d.CreatedAt, PRURL: d.PRURL, Steps: []boardStep{}}
 		if _, ok := deadlines[d.ID]; ok {
 			if w, ok := s.Engine.WaitDeadlineOf(d); ok {
 				c.Deadline, c.DeadlineAt = core.DeadlineText(w, now), w.DueAt
@@ -359,6 +360,9 @@ func attention(d core.Demand, agents []core.Agent, enabled map[string]bool) *boa
 	switch {
 	case d.Status == core.PrerequisitesPending:
 		return &boardAttention{core.PrerequisitesPending, core.PrerequisiteBrief(d) + " Abra as pendências: cada item diz o que fazer. Depois peça uma nova conferência; nada aqui aprova nem libera a demanda."}
+	case core.ContractWaiting(d):
+		// The contract of the analysis (decision 99): every question at once.
+		return &boardAttention{"awaiting_approval", contractBrief(d)}
 	case d.Status == core.AwaitingApproval:
 		return &boardAttention{"awaiting_approval", "A análise propôs como atender a melhoria. Um humano aprova a proposta para o desenvolvimento começar ou a devolve dizendo o que faltou."}
 	case d.Status == core.RuleBlocked && d.Stage == core.Review:
@@ -467,7 +471,9 @@ func actions(d core.Demand, active bool) []string {
 	if !active && core.CycleLimitReached(d) {
 		out = append(out, "cycles")
 	}
-	if !active && d.Status == core.AwaitingApproval && d.Proposal != nil {
+	if !active && core.ContractWaiting(d) {
+		out = append(out, "answer_contract")
+	} else if !active && d.Status == core.AwaitingApproval && d.Proposal != nil {
 		out = append(out, "approve_proposal", "return_proposal")
 	}
 	if !active && d.Status == core.RuleBlocked && d.RuleBlock != nil {

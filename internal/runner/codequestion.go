@@ -31,11 +31,19 @@ func (r Request) schema() string {
 	if r.Probe {
 		return ProbeSchema
 	}
+	s := r.stageSchema()
 	if separatePrompt(r.Demand, r.Run.Stage) {
 		// The criteria and the reproduction of a problem older than the demand (decision 95).
-		return separateSchema(r.stageSchema(), r.Demand.BaseCompare, r.Demand.OpenFollowUps > 0)
+		s = separateSchema(s, r.Demand.BaseCompare, r.Demand.OpenFollowUps > 0)
+	} else if contractSeparate(r.Demand, r.Run.Stage) {
+		// The same in the analysis under the contract (decision 99).
+		s = separateSchema(s, false, r.Demand.OpenFollowUps > 0)
 	}
-	return r.stageSchema()
+	if contractPrompt(r.Demand, r.Run.Stage) {
+		// The questions of the analysis and the premises of development (decision 99).
+		s = contractSchema(s, r.Run.Stage)
+	}
+	return s
 }
 
 // stageSchema is the schema of the report of a stage, by the rules on for its demand.

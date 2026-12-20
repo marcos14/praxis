@@ -77,6 +77,10 @@ func resumeLink(d *core.Demand) (kind, message string) {
 	d.Link.Then = ""
 	d.Error = ""
 	switch {
+	case then == core.AwaitingApproval && d.Contract != nil && d.Contract.State == core.ContractPending:
+		// The contract of the analysis (decision 99) waits after the linked demand.
+		d.Status = core.AwaitingApproval
+		return core.AwaitingApproval, contractMessage(*d)
 	case then == core.AwaitingApproval && d.Proposal != nil && !d.Approved():
 		d.Status = core.AwaitingApproval
 		return core.AwaitingApproval, "Proposta da análise aguardando aprovação de um humano."

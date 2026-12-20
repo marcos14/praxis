@@ -83,6 +83,7 @@ func untilPR(t *testing.T, e *Engine, d *core.Demand, a core.Agent) {
 func TestBugAnalysisThatChangesARuleBlocksBeforeDevelopment(t *testing.T) {
 	for _, answer := range []string{core.RuleYes, core.RuleUncertain} {
 		e, d, a, f, pub := fixture(t)
+		setContract(e, "off") // the stops of before the contract of the analysis (decision 99)
 		rr := &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: changesRule(answer, "atacado passa a 15%"), core.Review: keepsRule()}}
 		e.Runner = rr
 		d.Kind = core.Bug
@@ -132,6 +133,7 @@ func TestBugAnalysisThatChangesARuleBlocksBeforeDevelopment(t *testing.T) {
 // human decides, the demand does not fail. Blocked while keeping the rule is still a failure.
 func TestBugAnalysisBlockedByTheRuleWaitsForAHuman(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	setContract(e, "off") // the stops of before the contract of the analysis (decision 99)
 	e.Runner = &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: changesRule(core.RuleYes, "muda a projeção")}, verdicts: map[core.Stage]string{core.Analysis: "blocked"}}
 	d.Kind = core.Bug
 	step(t, e, d, a)
@@ -142,6 +144,7 @@ func TestBugAnalysisBlockedByTheRuleWaitsForAHuman(t *testing.T) {
 		t.Fatal(eventKinds(t, e, d.ID))
 	}
 	e, d, a, f, _ = fixture(t)
+	setContract(e, "off")
 	e.Runner = &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: keepsRule()}, verdicts: map[core.Stage]string{core.Analysis: "blocked"}}
 	d.Kind = core.Bug
 	// A blocked analysis is a decision for a human even without a declaration that blocks
@@ -282,6 +285,7 @@ func TestBugReviewRequestingChangesReworks(t *testing.T) {
 // proposal flow of phase 1 takes it to development.
 func TestConvertBugBlockedInTheAnalysis(t *testing.T) {
 	e, d, a, f, pub := fixture(t)
+	setContract(e, "off") // the stops of before the contract of the analysis (decision 99)
 	e.Runner = &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: changesRule(core.RuleYes, "atacado passa a 15%")}}
 	d.Kind = core.Bug
 	step(t, e, d, a)
@@ -533,6 +537,7 @@ func (p pauseDuring) Execute(ctx context.Context, r runner.Request) (runner.Resu
 // A block that reaches a human while someone paused the stage keeps waiting for the human.
 func TestRuleBlockDuringPauseKeepsWaiting(t *testing.T) {
 	e, base, _ := boardFixture(t)
+	setContract(e, "off") // the stops of before the contract of the analysis (decision 99)
 	e.Runner = pauseDuring{&ruleRunner{fakeRunner: &fakeRunner{}, rules: map[core.Stage]*core.BusinessRule{core.Analysis: changesRule(core.RuleYes, "x")}}, e}
 	putDemand(t, e, base, "bug", func(d *core.Demand) { d.Kind = core.Bug })
 	tickAndWait(e)

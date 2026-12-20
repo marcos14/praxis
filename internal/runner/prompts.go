@@ -101,7 +101,7 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 	case core.Analysis:
 		base += "\nAnalise o pedido e o código. Produza plano de implementação, critérios verificáveis e suposições. Não implemente. Não peça aprovação de plano. Se viável, verdict=passed."
 		base += criteriaReviewNote(d)
-		base += preexistingNote
+		base += analysisPreexistingNote(d)
 		base += phasedPlanNote
 		if d.Kind == core.Improvement {
 			base += improvementProposalNote
@@ -116,6 +116,7 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 			base += bugAnalysisRuleNote + bugCriteriaNote
 		}
 		base += TriageOriginSection(d)
+		base += contractNote(d, stage)
 	case core.Development:
 		base += "\nImplemente a demanda completa, incluindo testes unitários. Execute testes focados nas áreas alteradas e valide você mesmo a integração do conjunto. O controlador executará os gates oficiais sobre o commit entregue: não repita a suíte completa apenas por ela constar no cadastro. Uma falha conhecida continua exigindo correção; não enfraqueça nem altere os gates para contorná-la. Não salve conversas, plano ou relatórios de coordenação no código. Não altere configurações de CI para enfraquecer verificações."
 		if d.Approved() {
@@ -131,6 +132,7 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 		if d.Kind == core.Bug {
 			base += bugDevelopmentRuleNote + acceptedRulesSection(d)
 		}
+		base += contractNote(d, stage)
 	case core.Testing:
 		if core.TestOnly(d) {
 			base += testOnlyNote(d, out)

@@ -55,6 +55,10 @@ func (e *Engine) DecideUnverifiable(id string, choices []string, text, by string
 	if err := e.Store.Get("demand", id, &d); err != nil {
 		return d, err
 	}
+	if _, ok := e.active[id]; !ok && core.ContractWaiting(d) {
+		// Under the contract (decision 99) the route answers its part; the demand waits for the rest.
+		return e.contractPart(d, core.QuestionUnverifiable, choices, text, by)
+	}
 	if _, ok := e.active[id]; ok || d.Status != core.UnverifiablePending || !core.UnverifiableUndecided(d) {
 		return d, ErrNoUnverifiable
 	}

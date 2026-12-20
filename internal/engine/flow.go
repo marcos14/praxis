@@ -78,6 +78,8 @@ type FlowReport struct {
 	Autonomy FlowAutonomy `json:"autonomy"`
 	// Cost measures the stops at the cost ceiling and the arbitrations of findings (decisions 97, 98).
 	Cost FlowCost `json:"cost"`
+	// Contract measures the questions of the analysis and the stops before its answer (decision 99).
+	Contract FlowContract `json:"contract"`
 }
 
 // FlowSessions are the stage runs finished in the period by how they used the session of their
@@ -424,6 +426,7 @@ func Flow(in FlowInput) FlowReport {
 		}
 	}
 	out.Cost = flowCost(demands, eventsOf, within)
+	out.Contract = flowContract(demands, eventsOf, within)
 	out.Sessions = flowSessions(runsOf, prAt, within)
 	out.Convergence = flowConvergence(runsOf, within)
 	out.CommitChecks = flowCommitChecks(runsOf, within)

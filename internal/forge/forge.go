@@ -173,6 +173,10 @@ func body(d core.Demand, runs []core.Run, max int) string {
 	if s := core.ArbitrationSection(d); s != "" {
 		b += security.Redact(s) + "\n"
 	}
+	// The answers and the premises of the contract of the analysis (decision 99).
+	if s := core.ContractPRSection(d); s != "" {
+		b += security.Redact(s) + "\n"
+	}
 	b += decisionApplicationsSection(d, runs)
 	b += d.Description + "\n\nCritérios de aceite:\n" + d.Acceptance + "\n\nValidação independente\n\nCommit validado: " + d.CandidateSHA + "\nDestino verificado: " + d.TargetSHA + "\nDemanda: " + d.ID + "\n"
 	b += "\nProveniência e escopo da entrega\n\n" + core.ScopeSummary(d)

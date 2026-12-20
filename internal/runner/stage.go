@@ -248,8 +248,9 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if r.Run.Stage != core.Chat {
 		result.Report.Chat = nil
 	}
-	// Only development, testing and review declare criteria the platform cannot verify.
-	if !core.DeclaresUnverifiable(r.Run.Stage) {
+	// Only development, testing and review declare criteria the platform cannot verify; the analysis
+	// too under the contract (decision 99), for the person to decide with its questions.
+	if !core.DeclaresUnverifiable(r.Run.Stage) && !(r.Run.Stage == core.Analysis && contractPrompt(r.Demand, r.Run.Stage)) {
 		result.Report.Unverifiable = nil
 	}
 	if r.RequirePrerequisites && core.IsStage(r.Run.Stage) && result.Report.Prerequisites == nil {

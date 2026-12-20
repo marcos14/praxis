@@ -1397,6 +1397,10 @@ func (e *Engine) ApproveProposal(id, by string, choices []string) (core.Demand, 
 	if err != nil {
 		return d, err
 	}
+	if core.ContractWaiting(d) {
+		// Under the contract (decision 99) the route answers its part; the demand waits for the rest.
+		return e.contractParts(d, core.QuestionProposal, core.OptApprove, choices, "", by)
+	}
 	if err := e.validatePreexistingChoices(&d, choices); err != nil {
 		return d, err
 	}
@@ -1444,6 +1448,10 @@ func (e *Engine) ReturnProposal(id string, ret core.ProposalReturn, visual bool)
 		message += ", pedindo proposta visual a partir da próxima rodada"
 	}
 	d.ProposalReturns = append(d.ProposalReturns, ret)
+	if d.Contract != nil && d.Contract.State == core.ContractPending {
+		// The analysis delivers a new contract with the new proposal (decision 99).
+		d.Contract.State = core.ContractReturned
+	}
 	d.Status, d.Error = "queued", ""
 	d.UpdatedAt = core.Now()
 	if err = e.Store.Put("demand", id, d); err != nil {
@@ -1469,7 +1477,7 @@ func (e *Engine) ruleBlocked(id string) (core.Demand, error) {
 	if err := e.Store.Get("demand", id, &d); err != nil {
 		return d, err
 	}
-	if _, ok := e.active[id]; ok || d.Status != core.RuleBlocked || d.RuleBlock == nil {
+	if _, ok := e.active[id]; ok || (d.Status != core.RuleBlocked && !core.ContractWaiting(d)) || d.RuleBlock == nil {
 		return d, ErrNoRuleBlock
 	}
 	return d, nil
@@ -1504,6 +1512,10 @@ func (e *Engine) AcceptRule(id, text, by string, choices []string) (core.Demand,
 	d, err := e.ruleBlocked(id)
 	if err != nil {
 		return d, err
+	}
+	if core.ContractWaiting(d) {
+		// Under the contract (decision 99) the route answers its part; the demand waits for the rest.
+		return e.contractParts(d, core.QuestionRule, core.OptAccept, choices, text, by)
 	}
 	at := d.Stage
 	switch at {
@@ -1586,6 +1598,10 @@ func (e *Engine) ConvertRule(id string, keep *bool, text, by string) (core.Deman
 		return d, ErrNoRuleBlock
 	}
 	d.RuleDecisions = append(d.RuleDecisions, decision)
+	if d.Contract != nil && d.Contract.State == core.ContractPending {
+		// The analysis of the improvement delivers a new contract (decision 99).
+		d.Contract.State = core.ContractConverted
+	}
 	d.Kind, d.Stage, d.Status, d.Error = core.Improvement, core.Analysis, "queued", ""
 	// Nothing was pushed yet: the branch takes the improvement's name (core.BranchName).
 	d.NameBranch()
@@ -1781,6 +1797,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// arbitration.go), as the settings say at this step.
 	d.CostCeiling = e.settings().CostCeilingOn() && core.CostApplies(*d)
 	d.Arbitrate = e.settings().ArbitrationOn() && d.Convergence && core.CostApplies(*d)
+	// The contract of the analysis (decision 99, contract.go), as the settings say at this step: in
+	// the analysis, and after it only for a demand whose analysis delivered one (a demand in course
+	// keeps the rules of before).
+	d.ContractRule = e.settings().ContractOn() && core.ContractApplies(*d) && (d.Stage == core.Analysis || d.Contract != nil && d.Contract.State == core.ContractAnswered)
 	if e.costBeforeStage(d) {
 		// Its hours reached the ceiling: a person extends it or ends the demand.
 		return nil
@@ -2257,6 +2277,15 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if text := runner.SeparatedSection(*d, d.Stage); text != "" {
 		sections = append(sections, runner.Section{Name: "separated", Text: text})
 	}
+	// The contract of the analysis and what development assumed after it (decision 99, contract.go).
+	if d.Stage != core.Analysis {
+		if text := core.ContractSection(*d); text != "" {
+			sections = append(sections, runner.Section{Name: "contract", Text: text})
+		}
+		if text := core.PremisesSection(*d, d.Stage); text != "" {
+			sections = append(sections, runner.Section{Name: "premises", Text: text})
+		}
+	}
 	recovery := ""
 	if checkpointBase != nil && r.CheckpointResult != nil {
 		recovery = r.CheckpointResult.Detail
@@ -2372,6 +2401,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 				list.add(err.Error())
 			}
 		}
+		// The contract of the analysis (decision 99, contract.go): its form, and the questions once.
+		if err := contractReportError(*d, res.Report); err != nil {
+			list.add(err.Error())
+		}
+		list.add(contractRefusal(*d, res.Report, r.Repairs))
 		return list.text()
 	})
 	checkpointPatchOnly = res.CheckpointPatchOnly
@@ -2446,6 +2480,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			invalidateDecisionValidation(d)
 		}
 		return err
+	}
+	if err = contractReportError(*d, res.Report); err != nil {
+		return runner.Refused(err)
 	}
 	// Only a finding with a ground returns the demand; the rest becomes an observation (decision 92).
 	judged, convergence, err := e.judge(ctx, *d, res.Report, r.ID)
@@ -2605,6 +2642,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			r.OutputSHA = d.CandidateSHA
 		}
 		r.Status = "blocked"
+		if e.contractUnverifiable(d, r, a, unverifiable) {
+			// Under the contract (decision 99): a reservation, and the stage again, without a person.
+			return nil
+		}
 		e.declareUnverifiable(d, r, a, unverifiable, res.Report)
 		return nil
 	}
@@ -2620,6 +2661,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		r.Status, r.OutputSHA = "passed", d.CandidateSHA
 		e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+		if contractOn(*d) {
+			// One stop for the whole contract (decision 99): the rule is one of its questions.
+			_, err := e.holdContract(d, &r, a, res.Report, rule, nil, core.QuestionRefusals(*d, res.Report.Questions), append(values, env.Values()...))
+			return err
+		}
 		e.blockRule(d, r, *rule)
 		return nil
 	}
@@ -2733,6 +2779,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		// The proposal waits for a human; development starts only once it is approved.
 		d.Proposal = &core.DemandProposal{Proposal: *res.Report.Proposal, RunID: r.ID, AgentID: a.ID, CreatedAt: core.Now(), Screens: res.Screens}
 		e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+		if contractOn(*d) {
+			// The proposal is one question of the contract (decision 99).
+			_, err := e.holdContract(d, &r, a, res.Report, nil, link, core.QuestionRefusals(*d, res.Report.Questions), append(values, env.Values()...))
+			return err
+		}
 		if link != nil {
 			// The linked demand is decided before the proposal.
 			e.declareLink(d, link, core.AwaitingApproval)
@@ -2745,6 +2796,23 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	bug, rule := d.Kind == core.Bug, res.Report.BusinessRule
 	switch d.Stage {
 	case core.Analysis:
+		if contractOn(*d) {
+			// Every question at once, in one stop (decision 99); nothing to ask, the demand goes on.
+			var blocks *core.BusinessRule
+			if bug && rule.Blocks() {
+				blocks = rule
+			}
+			held, err := e.holdContract(d, &r, a, res.Report, blocks, link, core.QuestionRefusals(*d, res.Report.Questions), append(values, env.Values()...))
+			if err != nil {
+				return err
+			}
+			if held {
+				e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+				return nil
+			}
+			d.Stage = core.Development
+			break
+		}
 		if bug && rule.Blocks() {
 			// Before any development is spent: a human decides, first on the linked demand.
 			e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
@@ -2770,6 +2838,15 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	case core.Development:
 		if d.CandidateSHA == d.BaseSHA {
 			return unfinished("desenvolvimento não produziu alterações")
+		}
+		if contractOn(*d) {
+			// What development assumed after the analysis (decision 99): in the PR, to testing and review;
+			// what changes what the demand delivers is scope, for a person.
+			if scope := core.RecordPremises(d, res.Report.Premises, r.ID); len(scope) > 0 {
+				e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+				e.contractStop(d, scope)
+				return nil
+			}
 		}
 		if bug && rule.Blocks() {
 			// The flag never holds the demand: the review weighs it against the real diff.
@@ -2865,9 +2942,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		d.ReviewedSHA = d.CandidateSHA
 		d.ReviewedInputs = r.InputBinding
-		if bug && rule.Blocks() {
+		if bug && rule.Blocks() && !e.contractRule(d, r, *rule) {
 			// Reviewed, but not published: a human accepts the rule change (the same commit is
-			// published) or converts the demand.
+			// published) or converts the demand. Accepted in the contract, it goes on (decision 99).
 			e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
 			e.blockRule(d, r, *rule)
 			return nil

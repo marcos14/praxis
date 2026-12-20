@@ -196,6 +196,7 @@ func TestEveryHumanWaitSendsANoticeWithItsReason(t *testing.T) {
 // not repeat it. The PR notice carries the link of the PR.
 func TestNoticesFollowTheFlowOncePerTransition(t *testing.T) {
 	e, d, a, f, c := notifyFixture(t)
+	setContract(e, "off") // the stops of before the contract of the analysis (decision 99)
 	e.Runner = &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: changesRule(core.RuleYes, "atacado passa a 15%"), core.Review: keepsRule()}}
 	d.Kind = core.Bug
 	step(t, e, d, a)

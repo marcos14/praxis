@@ -49,6 +49,7 @@ func failingUnit() core.Preexisting {
 // failure is recorded and the demand reaches its PR.
 func TestBugLegacyPreexistingDecisionIsHistoryWithoutExactWaiver(t *testing.T) {
 	e, d, a, f, pub := fixture(t)
+	setContract(e, "off") // the stops of before the contract of the analysis (decision 99)
 	pr := &preRunner{ruleRunner: &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: keepsRule(), core.Review: keepsRule()}}, problems: []core.Preexisting{failingUnit()}}
 	e.Runner = pr
 	d.Kind = core.Bug
@@ -111,6 +112,7 @@ func TestBugLegacyPreexistingDecisionIsHistoryWithoutExactWaiver(t *testing.T) {
 // gate still holds the demand.
 func TestImprovementPreexistingDecidedWithTheProposal(t *testing.T) {
 	e, d, a, f, _ := fixture(t)
+	setContract(e, "off") // the stops of before the contract of the analysis (decision 99)
 	pr := &preRunner{ruleRunner: &ruleRunner{fakeRunner: f}, problems: []core.Preexisting{failingUnit()}, verdict: "blocked"}
 	e.Runner = pr
 	d.Kind = core.Improvement

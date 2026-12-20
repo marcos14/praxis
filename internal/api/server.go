@@ -138,6 +138,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/sources", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.refreshSources)))
 	m.Handle("POST /api/v1/demands/{id}/sources/include", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.includeSource)))
 	m.Handle("POST /api/v1/demands/{id}/proposal/approve", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.approveProposal)))
+	m.Handle("POST /api/v1/demands/{id}/contract", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.answerContract)))
 	m.Handle("POST /api/v1/demands/{id}/scope/accept", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.acceptScope)))
 	m.Handle("POST /api/v1/demands/{id}/proposal/return", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.returnProposal)))
 	m.Handle("GET /api/v1/demands/{id}/proposal/returns/{rid}/{name}", s.auth("", http.HandlerFunc(s.returnImage)))
@@ -723,6 +724,10 @@ func (s *Server) demands(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		problem(w, 500, err)
 		return
+	}
+	on := engine.LoadSettings(s.Store, s.Defaults).CostCeilingOn()
+	for i := range ds {
+		ds[i] = core.CostPreview(ds[i], on)
 	}
 	respond(w, 200, ds)
 }

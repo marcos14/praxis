@@ -114,6 +114,9 @@ type Settings struct {
 	// Arbitration is the arbitration of a finding that keeps returning a demand (decision 98;
 	// arbitration.go). Empty: on. "off": no arbitration, and an impasse stops for a person.
 	Arbitration string `json:"arbitration,omitempty"`
+	// AnalysisContract is the switch of the contract of the analysis (decision 99): "on" or "off";
+	// empty is on.
+	AnalysisContract string `json:"analysis_contract,omitempty"`
 }
 
 // ChatBy is who answers the chat when a model is configured: AnswerByModel when not set.
@@ -210,6 +213,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Arbitration != "" && s.Arbitration != "on" && s.Arbitration != "off" {
 		return errors.New("arbitragem de achado: use on ou off")
+	}
+	if s.AnalysisContract != "" && s.AnalysisContract != "on" && s.AnalysisContract != "off" {
+		return errors.New("contrato da análise: use on ou off")
 	}
 	return s.validCoordinator()
 }

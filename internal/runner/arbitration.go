@@ -64,6 +64,10 @@ REGRAS
 	}
 	b += fmt.Sprintf("\nDEMANDA\nTítulo: %s\nPedido:\n%s\n", oneLineClip(d.Title, 300), cut(orNone(d.Description), promptDemandText))
 	b += fmt.Sprintf("\nCRITÉRIO ARBITRADO\n%s: %s\n", in.CriterionID, clip(in.Criterion, arbTextBytes))
+	// The answers of the contract are part of the request (decision 99); without one, the bytes of before.
+	if s := core.ContractSection(d); s != "" {
+		b += "\n" + strings.TrimLeft(s, "\n")
+	}
 	b += fmt.Sprintf("\nACHADO (de %s)\nIdentificador: %s\nTítulo: %s\nO que o critério pediria, segundo quem achou: %s\nComo reproduzir: %s\nEvidência citada: %s\n",
 		strings.ToLower(core.StageNames[in.Stage]), f.ID, oneLineClip(f.Title, 300), clip(orNone(f.Criterion), arbTextBytes), clip(orNone(f.Reproduce), arbTextBytes), oneLineClip(orNone(f.Evidence), 300))
 	if strings.TrimSpace(f.Justification) != "" {

@@ -215,6 +215,32 @@ if(req.stage==='coordination'&&prompt.includes('Você é o árbitro de um achado
 }
 // A bug: the analysis and the review declare that the fix keeps the business rule.
 if(['analysis','review'].includes(req.stage)&&prompt.includes('REGRA DE NEGÓCIO (CORREÇÃO)'))report.business_rule={changes:'no',current_rule:'A soma devolve a soma aritmética dos dois números.',source:'O próprio pedido.',change:'Não muda: a correção só faz o código cumprir a regra pedida.'};
+// The contract of the analysis (decision 99): the analysis under it answers its questions (none by
+// default); development its premises. [contrato]: the analysis of the fix declares a rule change, a
+// criterion the platform cannot verify and a question, all at once; development reads the answers and
+// assumes one thing; testing and review read the premise, and the review flags the accepted rule again.
+const printer={criterion:'O comprovante sai na impressora térmica da loja',needs:'physical_peripheral',tried:'Gerar o arquivo de impressão da soma.',proven:'O arquivo de impressão sai com a soma em 80 colunas.'};
+if(req.stage==='analysis'&&prompt.includes('CONTRATO DA DEMANDA')){
+  report.questions=[];
+  if(has('contrato')){
+    if(prompt.includes('REGRA DE NEGÓCIO (CORREÇÃO)'))report.business_rule={changes:'yes',current_rule:'A soma recusa negativos.',source:'A rotina da soma.',change:'A soma passa a aceitar negativos.'};
+    report.unverifiable=[printer];
+    report.questions=[{question:'A soma de negativos aparece no comprovante com sinal ou entre parênteses?',options:[{id:'sinal',text:'Com sinal de menos',effect:'o comprovante mostra -5'},{id:'parenteses',text:'Entre parênteses',effect:'o comprovante mostra (5)'}],recommended:'sinal',assumes:'o comprovante mostra o sinal de menos',searched:'pedido, critérios, instruções do repositório e sum.cjs'}];
+  }
+}
+if(req.stage==='development'&&prompt.includes('ASSUMIDO DEPOIS DA ANÁLISE')){
+  report.premises=[];
+  if(has('contrato')){
+    if(!prompt.includes('CONTRATO DA ANÁLISE')||!prompt.includes('Entre parênteses')||!prompt.includes('O financeiro prefere parênteses.'))throw new Error('development without the answers of the contract');
+    report.premises=[{premise:'O zero sai sem sinal no comprovante',why:'Nem o pedido nem o contrato dizem como o zero aparece.',scope:false}];
+  }
+}
+if(['testing','review'].includes(req.stage)&&has('contrato')){
+  if(!prompt.includes('ASSUMIDO DEPOIS DA ANÁLISE')||!prompt.includes('PD1 (ciclo 1): O zero sai sem sinal'))throw new Error(req.stage+' without the premises of development');
+  if(!prompt.includes('CRITÉRIOS ACEITOS SEM VERIFICAÇÃO'))throw new Error(req.stage+' without the criterion accepted in the contract');
+  report.unverifiable=[printer];
+  if(req.stage==='review'&&prompt.includes('REGRA DE NEGÓCIO (CORREÇÃO)'))report.business_rule={changes:'yes',current_rule:'A soma recusa negativos.',source:'O diff de sum.cjs.',change:'A soma passa a aceitar negativos.'};
+}
 // Linked demands (decision 31, phase 5): an analysis whose request carries [ligada:<slug>] declares
 // the change in that source, unless the prompt says the demand already has a declaration.
 if(req.stage==='analysis'){

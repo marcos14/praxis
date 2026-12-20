@@ -46,6 +46,8 @@ type separation struct {
 	items   []separateItem
 	reserve []string
 	refusal string
+	// analysis says the items are of the analysis under the contract (decision 99, contract.go).
+	analysis bool
 }
 
 // separation reads the declaration of report, the report of run runID of d; partial says the report is
@@ -232,7 +234,7 @@ func wordIn(s, w string, folders bool) bool {
 // here: it returns the stop for lack of access. secrets are masked in what the agent wrote. The caller
 // saves the demand and the run.
 func (e *Engine) applySeparation(d *core.Demand, r *core.Run, a core.Agent, s separation, verdict string, covered, findings []string, secrets []string) error {
-	if !separateOn(*d) {
+	if !separateOn(*d) && !(s.analysis && analysisSeparate(*d)) {
 		return nil
 	}
 	rec := &core.RunAutonomy{Declared: len(s.items), Gate: len(s.gate), Findings: len(findings)}
@@ -617,7 +619,7 @@ func withoutRule(list []core.Preexisting) []core.Preexisting {
 // cite the one of a problem it declares (20/12/2026): the cards a stage declared (not the ones of an
 // official check), other than d, the newest first, up to the limit of open cards of a product.
 func (e *Engine) openFollowUps(d core.Demand) []core.OpenFollowUp {
-	if !separateOn(d) {
+	if !separateOn(d) && !analysisSeparate(d) {
 		return nil
 	}
 	ds, err := store.List[core.Demand](e.Store, "demand")

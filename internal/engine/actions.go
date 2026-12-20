@@ -113,7 +113,7 @@ var actionEvents = map[string][]string{
 	core.ActApplyLimits: {"limits"}, core.ActMoreCycles: {"cycles"}, core.ActGuide: {"guided"},
 	core.ActDecidePreexisting: {"preexisting_decided"}, core.ActRefreshSources: {"sources"}, core.ActIncludeSource: {"source_included"},
 	core.ActProvePreexisting: {"proof_requested"}, core.ActDecideUnverifiable: {"unverifiable_decided"},
-	core.ActMove: {"moved"}, core.ActApproveProposal: {"proposal_approved"}, core.ActReturnProposal: {"proposal_returned"},
+	core.ActMove: {"moved"}, core.ActApproveProposal: {"proposal_approved", "contract_partial", "contract_answered", "rule_accepted", "preexisting_decided", "unverifiable_decided"}, core.ActReturnProposal: {"proposal_returned"},
 	core.ActAcceptRule: {"rule_accepted"}, core.ActConvertRule: {"converted"}, core.ActCreateLink: {"link_created"}, core.ActSkipLink: {"link_skipped"},
 	core.ActGiveUp: {"given_up"}, core.ActReopen: {"reopened"}, core.ActAskPerson: {"person_asked"},
 	core.ActNextRoute: {"route_changed"},

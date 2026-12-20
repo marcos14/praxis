@@ -334,6 +334,7 @@ func (f *exactReportRunner) Execute(ctx context.Context, req runner.Request) (ru
 
 func TestExactOnlyFailedTestReachesPRWithCanonicalException(t *testing.T) {
 	e, d, a, f, pub := fixture(t)
+	setContract(e, "off") // the stops of before the contract of the analysis (decision 99)
 	// The report of this runner keeps only the test of the decision: the evidence book is not what
 	// this proves.
 	setEvidenceBook(e, "off")

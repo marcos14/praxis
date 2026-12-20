@@ -39,27 +39,30 @@ const (
 	FollowUpRequestedBy    = "Praxis"
 	FollowUpMark           = "Em espera, aberto pelo Praxis"
 	AccessStopPrefix       = "Falta de acesso: "
+	ScopeStopPrefix        = "Mudança de escopo: "
 	SeparateRefusalHeading = "PROBLEMA ANTERIOR À DEMANDA"
 )
 
 // Kinds of the decisions taken without a person.
 const (
-	AutoSeparate        = "separate"           // a verified problem, with a follow-up card opened for it
-	AutoSeparateCited   = "separate_cited"     // a verified problem, with the follow-up card already open for it
-	AutoSeparateNoCard  = "separate_no_card"   // a verified problem above the limits of the cards: only the PR/MR
-	AutoObservation     = "observation"        // a problem the controller could not verify: an observation of the PR/MR
-	AutoReserve         = "reserve"            // a criterion the approval did not prove for a verified problem: a person checks it
-	AutoReservePending  = "reserve_pending"    // the same, declared by a stage that did not approve: the next testing checks it
-	AutoReserveDropped  = "reserve_dropped"    // a reserved criterion a later stage proved
-	AutoNotStopped      = "not_stopped"        // a stage that stopped only for such a problem was asked, in its session, to go on
-	AutoFindingSeparate = "finding_separate"   // a finding of a problem older than the demand: no decision of a person holds it
-	AutoConfirm         = "separate_confirmed" // a later entry declared again a problem the demand had already separated
-	AutoWhole           = "whole_check"        // a check without cases that failed whole on the base too: a person checks it (decision 96)
-	AutoArbitrated      = "finding_arbitrated" // the arbiter decided a finding does not hold: an observation (decision 98)
+	AutoSeparate        = "separate"              // a verified problem, with a follow-up card opened for it
+	AutoSeparateCited   = "separate_cited"        // a verified problem, with the follow-up card already open for it
+	AutoSeparateNoCard  = "separate_no_card"      // a verified problem above the limits of the cards: only the PR/MR
+	AutoObservation     = "observation"           // a problem the controller could not verify: an observation of the PR/MR
+	AutoReserve         = "reserve"               // a criterion the approval did not prove for a verified problem: a person checks it
+	AutoReservePending  = "reserve_pending"       // the same, declared by a stage that did not approve: the next testing checks it
+	AutoReserveDropped  = "reserve_dropped"       // a reserved criterion a later stage proved
+	AutoNotStopped      = "not_stopped"           // a stage that stopped only for such a problem was asked, in its session, to go on
+	AutoFindingSeparate = "finding_separate"      // a finding of a problem older than the demand: no decision of a person holds it
+	AutoConfirm         = "separate_confirmed"    // a later entry declared again a problem the demand had already separated
+	AutoWhole           = "whole_check"           // a check without cases that failed whole on the base too: a person checks it (decision 96)
+	AutoArbitrated      = "finding_arbitrated"    // the arbiter decided a finding does not hold: an observation (decision 98)
+	AutoUnverifiable    = "unverifiable_reserved" // a criterion a stage could not verify after the analysis goes on with a reservation (decision 99)
+	AutoRuleContract    = "rule_contract"         // review flagged the rule change a person accepted in the contract (decision 99)
 )
 
 // AutonomyKinds are the kinds in the order the panel and the measure show them, with their names.
-var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoConfirm, AutoWhole, AutoNotStopped, AutoFindingSeparate, AutoArbitrated}
+var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoConfirm, AutoWhole, AutoNotStopped, AutoFindingSeparate, AutoArbitrated, AutoUnverifiable, AutoRuleContract}
 
 var AutonomyNames = map[string]string{
 	AutoSeparate:        "problema anterior tratado separadamente, com card de acompanhamento aberto",
@@ -74,6 +77,8 @@ var AutonomyNames = map[string]string{
 	AutoWhole:           "verificação sem casos que falha inteira também na base: segue com ressalva",
 	AutoConfirm:         "problema anterior já separado, confirmado por outra entrada",
 	AutoArbitrated:      "achado derrubado por arbitragem: registrado como observação",
+	AutoUnverifiable:    "critério não verificável depois da análise: seguiu com ressalva",
+	AutoRuleContract:    "mudança de regra já aceita no contrato da análise",
 }
 
 // States of a reservation of a criterion.
@@ -728,6 +733,9 @@ func StopCause(kind, message string, afterAnalysis bool) string {
 		return CauseCost
 	case "impasse", PreexistingPending, UnverifiablePending:
 		return CauseOther
+	}
+	if strings.HasPrefix(lower, strings.ToLower(ScopeStopPrefix)) {
+		return CauseScope
 	}
 	if strings.HasPrefix(lower, strings.ToLower(AccessStopPrefix)) || strings.Contains(lower, "pré-requisito") || strings.Contains(lower, "ambiente de teste do produto") {
 		return CauseAccess

@@ -292,6 +292,12 @@ type Demand struct {
 	Arbitrate   bool       `json:"-"`
 	// Arbitrations are the arbitrations of the findings of the demand (decision 98; arbitration.go).
 	Arbitrations []Arbitration `json:"arbitrations,omitempty"`
+	// Contract is what the analysis asked and a person answered (decision 99; contract.go), and
+	// ContractRule says the rule is on at this step (Step; not stored).
+	Contract     *Contract `json:"contract,omitempty"`
+	ContractRule bool      `json:"-"`
+	// Premises are what development assumed after the analysis (decision 99).
+	Premises []Premise `json:"premises,omitempty"`
 	// Attachment is the optional support zip of the request (see attachment.go).
 	Attachment *Attachment `json:"attachment,omitempty"`
 	// AttachmentRemoved is set when a human removed the attachment after the backlog.
@@ -722,6 +728,10 @@ type Report struct {
 	// Arbitration, only in the run of the arbiter of a finding (decision 98; arbitration.go), is its
 	// answer; null elsewhere.
 	Arbitration *ArbitrationAnswer `json:"arbitration,omitempty"`
+	// Questions, only in the analysis under the contract (decision 99; contract.go), are the questions
+	// for a person; Premises, only in development, what it assumed after the analysis.
+	Questions []ReportQuestion `json:"questions,omitempty"`
+	Premises  []ReportPremise  `json:"premises,omitempty"`
 	// Chat, only in the run of a turn of the chat (chat.go), is its answer; null elsewhere.
 	Chat *ChatAnswer `json:"chat,omitempty"`
 }

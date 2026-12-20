@@ -47,6 +47,8 @@ func (s *Server) demandView(id string, after int64) (map[string]any, error) {
 		return nil, err
 	}
 	// link: the other demand of a link (decision 31, phase 5), so the page follows it too.
+	// The ceiling of cost from the start (decision 97): a view, nothing saved.
+	d = core.CostPreview(d, engine.LoadSettings(s.Store, s.Defaults).CostCeilingOn())
 	view := map[string]any{"demand": d, "column": core.Column(d), "runs": runs, "events": events, "screen": s.Screens.ForDemand(d.ID), "link": s.linkFor(d)}
 	// How many times the demand entered each stage (decision 88), counted here, not on the page.
 	view["passes"] = core.StagePasses(runs)

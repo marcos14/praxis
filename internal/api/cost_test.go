@@ -59,3 +59,38 @@ func TestCostCeilingAndArbitrationInTheAPI(t *testing.T) {
 		t.Fatal(code, body)
 	}
 }
+
+// Under the ceiling, a demand in the analysis or in the queue shows its ceiling and nothing spent, in
+// the demand and on the board, without saving anything; out of the ceiling, as before.
+func TestCostCeilingShownFromTheStart(t *testing.T) {
+	ts, s := apiFixture(t)
+	p := createProduct(t, ts)
+	_, body := req(t, ts, "POST", "/demands", "requester", core.JSON(map[string]any{"product_id": p.ID, "kind": "bug", "ref": core.ID(), "title": "T", "description": "D"}), nil)
+	var d core.Demand
+	json.Unmarshal([]byte(body), &d)
+	code, body := req(t, ts, "GET", "/demands/"+d.ID, "viewer", "", nil)
+	if code != 200 || !strings.Contains(body, `"cost":{"cycle":1,"hours":0,"cycle_ceiling":12,"hour_ceiling":24`) {
+		t.Fatal(code, body)
+	}
+	if c := card(getBoard(t, ts, "viewer"), d.ID); c.MaxIterations != 12 {
+		t.Fatalf("board: %d", c.MaxIterations)
+	}
+	if _, body := req(t, ts, "GET", "/demands", "viewer", "", nil); !strings.Contains(body, `"cycle_ceiling":12`) {
+		t.Fatal(body)
+	}
+	var stored core.Demand
+	s.Get("demand", d.ID, &stored)
+	if stored.Cost != nil {
+		t.Fatal("the preview was saved")
+	}
+	req(t, ts, "PUT", "/settings", "admin", `{"max_concurrent":4,"max_vms":2,"reserve_percent":10,"cost_ceiling":"off"}`, nil)
+	if _, body := req(t, ts, "GET", "/demands/"+d.ID, "viewer", "", nil); strings.Contains(body, `"cost":`) {
+		t.Fatal("ceiling with the switch off:", body)
+	}
+	if c := card(getBoard(t, ts, "viewer"), d.ID); c.MaxIterations != p.MaxIterations {
+		t.Fatalf("board off: %d", c.MaxIterations)
+	}
+	if core.CostPreview(core.Demand{Kind: core.Test, Product: p}, true).Cost != nil {
+		t.Fatal("a test of a card under the ceiling")
+	}
+}

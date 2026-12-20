@@ -163,3 +163,20 @@ func CycleCeiling(d Demand) int {
 	}
 	return d.Product.MaxIterations
 }
+
+// CostPreview is d as the screens show it before its first measure (20/12/2026): a demand under the
+// ceiling (on: the switch) that is still in the analysis or in the queue shows its ceiling and nothing
+// spent, instead of the old limit of cycles of its product. It is only a view: nothing is saved. A
+// demand out of the ceiling, already measured, or ended, comes as it is.
+func CostPreview(d Demand, on bool) Demand {
+	if !on || d.Cost != nil || !CostApplies(d) || Contains([]string{"pr_open", Closed, "cancelled", GivenUp}, d.Status) {
+		return d
+	}
+	cycles, hours := d.Product.CostCeiling()
+	cycle := d.Iteration
+	if cycle < 1 {
+		cycle = 1
+	}
+	d.Cost = &CostState{Cycle: cycle, CycleLimit: cycles, HourLimit: hours}
+	return d
+}

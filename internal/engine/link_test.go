@@ -95,6 +95,7 @@ func lastEvent(t *testing.T, e *Engine, id, kind string) core.Event {
 // refresh keeps it there, development reads it, and the PR text cites the linked one.
 func TestLinkedDemandCreatedFollowedAndCited(t *testing.T) {
 	e, d, a, lr, target, commit := linkFixture(t, core.Improvement)
+	setContract(e, "off") // the stops of before the contract of the analysis (decision 99)
 	ctx := context.Background()
 	lr.link.Source = "outro"
 	if err := e.Step(ctx, d, a); err == nil || !strings.Contains(err.Error(), "parecer inválido") || !strings.Contains(err.Error(), "@outro") {
@@ -294,6 +295,7 @@ func TestLinkedDemandSkippedAndReferenceOnly(t *testing.T) {
 // a business rule decides the linked demand first and the rule next.
 func TestLinkedDemandCancelledGivesTheDecisionBack(t *testing.T) {
 	e, d, a, lr, _, _ := linkFixture(t, core.Bug)
+	setContract(e, "off") // the stops of before the contract of the analysis (decision 99)
 	lr.rules = map[core.Stage]*core.BusinessRule{core.Analysis: changesRule(core.RuleYes, "Desconto passa a 15%")}
 	step(t, e, d, a)
 	if d.Status != core.LinkPending || d.Link.Then != core.RuleBlocked || d.RuleBlock == nil || d.Stage != core.Analysis {

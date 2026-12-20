@@ -55,6 +55,8 @@ func scannerCriterion() core.Unverifiable {
 func unvFixture(t *testing.T, replies map[core.Stage][]unvReply) (*Engine, *core.Demand, core.Agent, *fakeRunner, *fakePublisher, *unvRunner) {
 	t.Helper()
 	e, d, a, f, pub := fixture(t)
+	// The stop of decision 55, as before the contract of the analysis (decision 99, contract_test.go).
+	setContract(e, "off")
 	u := &unvRunner{ruleRunner: &ruleRunner{fakeRunner: f, rules: map[core.Stage]*core.BusinessRule{core.Analysis: keepsRule(), core.Review: keepsRule()}}, replies: replies}
 	e.Runner = u
 	d.Kind = core.Bug

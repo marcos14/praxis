@@ -325,6 +325,7 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/pause", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/prioritize", ""},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/proposal/approve", ""},
+	{core.PermDemandsDecide, "POST", "/demands/nao-existe/contract", `{"all_recommended":true}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/scope/accept", `{"text":"escopo conferido"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/proposal/return", `{"text":"falta"}`},
 	{core.PermDemandsDecide, "POST", "/demands/nao-existe/rule/accept", ""},
