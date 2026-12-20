@@ -478,6 +478,53 @@ prova em vez de provar de novo:
   registra `evidence_book`. `PUT /settings` aceita `evidence_book` (`on` ou `off`); sem o campo,
   o valor salvo fica.
 
+### Problema anterior à demanda tratado separadamente
+
+Com a regra ligada (Recursos, "Problema anterior tratado separadamente"; decisão 95), um
+problema anterior à demanda achado no desenvolvimento, nos testes ou na homologação não para a
+demanda:
+
+- **O agente:** declara o problema em `preexisting` com `criteria` (os critérios, pelo
+  identificador, que ele impede de provar; vazio se nenhum) e `base_evidence` (o arquivo da pasta
+  de saída com a reprodução sem a demanda) e não para por ele. Um parecer `blocked` só por isso
+  volta na sessão para seguir.
+- **O controlador:** confere a reprodução (arquivo da saída) e que o lugar citado em `where` não é
+  um arquivo que a demanda alterou; nos testes e na homologação isso é defeito e o parecer volta
+  pedindo o achado com base. Sem reprodução conferida, o problema fica como observação, sem card.
+- **Card de acompanhamento:** para cada problema com reprodução conferida, uma demanda nova do
+  mesmo produto, do tipo correção, em espera no Backlog ("Em espera, aberto pelo Praxis"),
+  pedida por "Praxis", com a referência `<referência da origem>-A<n>`. Nenhum agente a assume até
+  uma pessoa liberá-la; nada é escrito no provedor. Se já há um card aberto do produto com o
+  mesmo lugar e o mesmo problema, ele é citado e ganha a origem. No máximo 5 cards por demanda e
+  30 abertos por produto; acima disso, só o PR lista o problema.
+- **Critério com ressalva:** o critério que o problema impede de provar, nos testes ou na
+  homologação que aprovam, fica com ressalva no ciclo: o livro de evidências não o exige, a
+  homologação não precisa prová-lo e o PR/MR vai em rascunho, como conferência humana. Declarado
+  pelo desenvolvimento, fica pendente: os testes o conferem e, se o provam, a ressalva cai. Se
+  nenhum critério pode ser provado, a demanda para por falta de acesso.
+- **Ainda param:** o problema que faz falhar uma verificação oficial ou um caso (`checks` ou
+  `cases`) segue a decisão humana de antes.
+- **Página da demanda:** "Decisões tomadas sem uma pessoa" (decisões, problemas com o card e
+  ressalvas) e, no card aberto pelo Praxis, "Card de acompanhamento" com as origens.
+- **Quadro:** o card de acompanhamento tem a marca "Em espera, aberto pelo Praxis"; a demanda
+  com decisões mostra quantas.
+- **PR/MR:** "Decisões tomadas sem uma pessoa", logo depois da seção de conferência humana.
+- **Desligado:** a parada de antes. A demanda de teste nunca usa a regra.
+- **API:** `GET /demands/{id}` traz `autonomy` (`decisions`: `id`, `kind` `separate`,
+  `separate_cited`, `separate_no_card`, `observation`, `reserve`, `reserve_pending`,
+  `reserve_dropped`, `not_stopped` ou `finding_separate`, `stage`, `iteration`, `run_id`, `at`,
+  `problem`, `criteria`, `follow_up`, `follow_up_ref`, `text`; `problems`: `id`, os campos do
+  problema, `stage`, `iteration`, `run_id`, `agent_id`, `at`, `verified`, `why`, `follow_up`,
+  `follow_up_ref`, `cited`, `no_card`; `reservations`: `criterion`, `text`, `problem`, `stage`,
+  `iteration`, `run_id`, `state` `accepted`, `pending` ou `dropped`, `at`, `reason`) e, no card
+  aberto pelo Praxis, `follow_up` (`key`, `problem_key`, `origins` com `demand_id`, `ref`,
+  `title`, `problem`, `text`, `stage`, `run_id`, `at`); cada execução julgada traz `autonomy`
+  (`declared`, `verified`, `cards`, `cited`, `no_card`, `observations`, `reserved`, `pending`,
+  `dropped`, `gate`, `not_stopped`, `findings`); `GET /board` traz `autonomy` (quantas decisões)
+  e `follow_up` (a marca). Um achado tratado separadamente tem o estado `separated`. O
+  histórico registra `self_decision`, `follow_up_opened` e `follow_up_cited`. `PUT /settings`
+  aceita `preexisting_separate` (`on` ou `off`); sem o campo, o valor salvo fica.
+
 ### Proposta visual
 
 Só quando pedida na criação da melhoria (ou numa devolução), porque consome tokens.
@@ -3702,6 +3749,12 @@ os períodos mudam, não a cada poucos segundos.
   caíram por motivo, as contestadas, os critérios sem prova nas homologações aprovadas e a
   mediana de minutos de agente de testes e de homologação; contra as entradas de testes e de
   homologação de antes ("sem registro").
+- **Depois da análise (decisão 95):** as paradas depois da análise por causa (escopo, acesso,
+  custo, falha do Praxis, outra), com quantas, abertas, mediana e máximo de horas; as decisões
+  tomadas sem uma pessoa por tipo; os cards de acompanhamento abertos e citados; os critérios
+  com ressalva aceita e pendente; e as entradas de testes e de homologação com o registro contra
+  as de antes (quantas, quantas terminaram `blocked` por problema anterior, quantas declararam,
+  quantas foram devolvidas na sessão).
 
 A mesma medida está na API:
 
@@ -3732,7 +3785,10 @@ um com `finished`, `considered`, `functional`, `functional_rate`, `agent_minutes
 `operational` e `environment`), `evidence_book` (`recorded` e `unrecorded`, cada um com
 `entries`, `created`, `cited`, `gates`, `fell` por etapa, `fell_by`, `contested`,
 `created_per_entry`, `cited_per_entry`, `published`, `uncovered` e `agent_minutes_median` por
-etapa) e `undated_runs`. Valores sem base (nenhuma
+etapa), `autonomy` (`after`, as paradas depois da análise com `count`, `open`, `median_hours`,
+`max_hours` e `by_kind` por causa `scope`, `access`, `cost`, `platform` e `other`; `decisions` por
+tipo; `cards`; `cited`; `reserved`; `pending`; `recorded` e `unrecorded`, cada um com `entries`,
+`blocked`, `declared` e `not_stopped`) e `undated_runs`. Valores sem base (nenhuma
 rodada, nenhum PR) vêm `null`. A resposta não traz títulos, textos de erro nem identificadores
 de demanda ou de rodada.
 
@@ -4167,7 +4223,7 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
 | GET | /api/v1/resources | Uso do servidor (processador, memória, disco), histórico da última hora, consumo por demanda, por imagem e por container, e as demandas que aguardam recursos do servidor (`waiting`, com o motivo) |
-| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92); e as verificações uma vez por commit: `commit_checks` (`on`/`off`; vazio é ligado; decisão 93); e o livro de evidências: `evidence_book` (`on`/`off`; vazio é ligado; decisão 94) |
+| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92); e as verificações uma vez por commit: `commit_checks` (`on`/`off`; vazio é ligado; decisão 93); e o livro de evidências: `evidence_book` (`on`/`off`; vazio é ligado; decisão 94); e o problema anterior tratado separadamente: `preexisting_separate` (`on`/`off`; vazio é ligado; decisão 95) |
 | PUT | /api/v1/settings | Altera os três limites (1 a 64, 1 a 64 e 0 a 50) e os campos das sessões por papel (omitidos ficam como estavam); valem na hora. Exige `settings.manage` |
 | GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
 | POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |

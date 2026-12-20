@@ -2921,6 +2921,17 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       do papel retoma a conversa em vez de esvaziar a pasta. Em VM mantida a conversa entra
       em `C:\w\session` no começo do trabalho e volta ao controlador no fim; não fica na VM.
       A reabertura desta decisão e a entrega parcial da 85 continuam na mesma conversa.
+    - Ajustado em 20/12/2026 (fase 4, parte 4a1), depois do lote da parte 3c: uma homologação
+      perdeu a rodada por três recusas de forma seguidas, cada uma descoberta só depois de a
+      anterior ser corrigida, e esgotou as duas correções. As conferências independentes do
+      parecer (o que `runner.collect` recusou, decisões, regra da decisão 92, achados, problemas
+      anteriores, credencial ou valor do ambiente na entrega, código alterado por etapa de
+      leitura, arquivo fora dos padrões de teste, a declaração da decisão 95 e, depois dela, o
+      livro da 94) rodam todas e as recusas voltam juntas, numeradas, numa correção só
+      (`engine.reportRefusals`). Continuam em sequência: o que depende de outra conferência (o
+      livro espera a declaração da 95, que define as ressalvas) e o que para no primeiro erro
+      dentro de um mesmo validador (`core.ValidateReport`, `core.ValidateFindings`). Quando o
+      parecer nem chegou (JSON inválido, ausente), só essa recusa volta.
     Validação em docs/VALIDACAO.md. Não validado: `codex exec resume` com o Codex real e
     conta real, a reabertura numa VM Windows real e um agente real corrigindo uma recusa
     real.
@@ -3480,6 +3491,15 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       citado em `evidence`; na regressão (testes e homologação), a rodada na base é a que passa e
       pode ir em `tests` como passed, citada em `base_evidence`. A recusa de `core.ValidateReport`
       diz o mesmo; quando ela recusa não mudou.
+    - Ajustado em 20/12/2026 (fase 4, parte 4a1): uma observação (`kind=observation`) não devolve
+      a demanda e passa a exigir só identificador e título (`core.ValidateFindings`); critério,
+      reprodução e evidência, quando vêm, são guardados, e estado e descoberta vazios ficam os de
+      antes do achado ou `open` e `observation`. A evidência referenciada (teste aprovado ou
+      artefato da saída) deixa de ser exigida da observação resolvida
+      (`core.ConsolidateFindingsKeep`, `runner.findingArtifacts`). Defeito e problema anterior
+      exigem tudo, como antes. Motivo: "achado ... precisa de título, critério e reprodução" foi a
+      correção de parecer mais frequente nos três lotes da fase 3 (6 em 84 rodadas), quase sempre
+      numa observação. O painel e o PR já omitiam critério e reprodução vazios da observação.
     Validação em docs/VALIDACAO.md. Não validado: agentes reais (o lote do orquestrador mostra se
     Codex e Claude preenchem a base, a taxa de recusas pela regra e se a convergência melhora);
     produto em VM Windows de verdade (o julgamento é do controlador, o mesmo código; só os
@@ -3715,3 +3735,118 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     exigência, se testes e homologação deixam de refazer o que tem prova e quanto tempo isso
     poupa); produto em VM Windows de verdade (só `Launch` falso); o painel num navegador (só
     `node --check`).
+95. 2026-12-20: o problema anterior à demanda achado depois da análise não para a demanda: o
+    controlador confere, registra, abre o card de acompanhamento em espera e escreve a decisão no
+    PR. Toda parada passa a ter uma causa. Fase 4 do pivot `praxis_v3`, parte 4a1.
+    - Motivo: em dezembro, 102 paradas `preexisting_pending` (mediana de 3,6 h de espera, máximo
+      78 h), 74 delas no desenvolvimento; nos lotes da fase 3, 3 de 19 e depois 1 de 11 entradas
+      de testes e homologação terminaram `blocked` por um problema anterior e esperaram uma
+      pessoa, quase sempre telas que não abrem no ambiente de teste, sem relação com a entrega. O
+      proprietário quer que, depois da análise, a demanda só pare por mudança de escopo, falta de
+      acesso ou teto de custo.
+    - Dois caminhos convivem (`core.SplitPreexisting`): o item que declara `checks` ou `cases`
+      (uma verificação oficial que falha) segue o caminho da decisão 35, com a parada e a decisão
+      humana, até a parte 4a2; o item sem eles (`core.AgentPreexisting`) é do agente e segue por
+      esta decisão. Só `Demand.Preexisting` dispensa verificação (decisão 35) ou entra na chave da
+      decisão 93, e o caminho novo nunca grava nela: o registro dele é `Demand.Autonomy`. Os itens
+      do caminho de hoje vão para a declaração sem os campos novos, então a impressão de cada item
+      não muda. Uma aprovação com verificação oficial que falha continua recusada pelo controlador.
+    - Declarar sem parar (prompts em runner/separate.go): desenvolvimento, testes e homologação
+      recebem "PROBLEMA ANTERIOR À DEMANDA" reescrita (`separateLaterNote` no lugar de
+      `laterPreexistingNote`, e `separateClassNote` no lugar de `preexistingClassNote`): declare o
+      problema em `preexisting`, com `criteria` (os critérios que ele impede de provar, pelo
+      identificador) e `base_evidence` (arquivo da pasta de saída com a reprodução sem a demanda),
+      e não pare por ele. Os dois campos entram em `required` no schema (Codex). Bytes, com a
+      regra ligada contra desligada: desenvolvimento 11.499 contra 11.730; testes 12.192 contra
+      12.375 (15.732 contra 15.915 com a regra da decisão 92); homologação 14.104 contra 14.666
+      (17.747 contra 18.309).
+    - Conferência do controlador (`engine.separation`, no conserto da sessão da decisão 84 e de
+      novo na consolidação): critério que não existe é recusado; `where` que cita um arquivo que
+      a demanda alterou (`git diff --name-only` desde a base, mais o que a entrada mudou) é, em
+      testes e homologação, recusado como defeito (a recusa pede o achado em `finding_details`
+      com a base da decisão 92) e, no desenvolvimento, vira observação sem card; `base_evidence`
+      vazio ou que não é arquivo regular da saída também vira observação sem card. Parecer
+      `blocked` só por itens do agente, sem critério não verificável e fora da entrega parcial
+      (decisão 85), é devolvido na sessão ("problema anterior à demanda não para a etapa") e, se
+      a correção falhar, recusado. Achado `preexisting` que esperava decisão vira `separated`.
+    - Registro (`core.AutoDecisions` em `Demand.autonomy`): problemas `P<n>` (o item mascarado
+      com as credenciais e os valores do ambiente, etapa, execução, agente, se a reprodução
+      confere e por quê, o card), ressalvas por critério e decisões `D<n>` por tipo (`separate`,
+      `separate_cited`, `separate_no_card`, `observation`, `reserve`, `reserve_pending`,
+      `reserve_dropped`, `not_stopped`, `finding_separate`), até 200. O mesmo problema declarado
+      de novo na demanda reaproveita o `P`. `Run.autonomy` resume a entrada; evento
+      `self_decision`.
+    - Card de acompanhamento (`engine.followUpCard`): para cada problema com reprodução conferida,
+      afete ou não um critério, uma demanda nova do mesmo produto, correção (`bug`), na análise,
+      `paused` (o Backlog a mostra "Em espera, aberto pelo Praxis"; a fila nunca pega `paused`,
+      então nenhum agente a assume até uma pessoa liberar), pedida por "Praxis", ref
+      `<ref da origem>-A<n>` (ou o começo do identificador), sem nada escrito no provedor nem
+      webhook; descrição com a origem, o problema, onde, a reprodução, o impacto e o arquivo da
+      prova; critério "o problema deixa de acontecer, pelo mesmo passo a passo". `follow_up`
+      guarda a chave e as origens. Teto: 5 cards por demanda e 30 abertos por produto; acima
+      dele, só o PR lista o problema (`separate_no_card`).
+    - Duplicado (`core.SameProblem`): um card aberto do produto (nem concluído nem desistido)
+      com o mesmo `where` normalizado (caixa, espaços, barras, pontuação nas pontas, `./`) e o
+      mesmo problema normalizado ou metade das palavras de 4 letras ou mais em comum; sem
+      `where` nos dois, só o problema igual. É citado (`separate_cited`), ganha a origem e os dois
+      recebem `follow_up_cited`. Escapa: o mesmo problema descrito em outro lugar ("Tela de
+      relatórios" e "src/relatorios/tela.js") ou com outras palavras; um card já concluído não é
+      reaberto, abre outro.
+    - Ressalva por critério: o problema que impede provar um critério, declarado por testes ou
+      homologação que aprovam, dá ressalva aceita (`accepted`) para o ciclo: o livro (decisão 94)
+      dispensa o critério (como o não verificável aceito), a homologação recebe "CRITÉRIOS COM
+      RESSALVA" e não precisa prová-lo, e a entrega é de conferência humana (PR em rascunho,
+      título, aviso e retorno ao card da decisão 55, com o critério e o problema). Declarada pelo
+      desenvolvimento, é pendente de conferência: os testes recebem "RESSALVAS PENDENTES DE
+      CONFERÊNCIA" e conferem eles mesmos; se provam o critério (o livro o cobre), a ressalva cai
+      (`reserve_dropped`); se acham defeito, é achado com base; se confirmam o problema, declaram
+      de novo e a ressalva é aceita. A ressalva vale no ciclo em que foi aceita
+      (`Demand.Iteration`), porque o commit muda com o que os testes aplicam. No livro, o
+      critério aparece "com ressalva" na tabela do PR, sem prova inventada.
+    - Falta de acesso: se nenhum critério tem prova (todos com ressalva ou não verificáveis
+      aceitos, ao menos uma ressalva), a aprovação não vale e a demanda para com
+      "Falta de acesso: nenhum critério de aceite pôde ser provado ...", causa `access`.
+    - Causa de cada parada (`core.StopCause`, gravada em `LedgerStop.cause` e calculada na
+      medição): `analysis` (dentro da análise, a aprovação da proposta e o vínculo), `scope`
+      (regra de negócio), `access` (pré-requisito, conta, credencial, ambiente de teste do
+      produto, o prefixo acima), `cost` (limite de ciclos, de tentativas, de tempo da etapa e da
+      verificação), `platform` (falha do Praxis: parecer recusado, harness, container) e `other`
+      (problema anterior pelo caminho de hoje, não verificável, impasse, entrega não comprovada,
+      conflito com o destino). Só registra e mede; não muda nenhuma parada.
+    - PR/MR (`core.AutonomySection`, `forge.body`): "Decisões tomadas sem uma pessoa" logo depois
+      da seção de conferência humana, antes do corte de tamanho e mascarada: as últimas 30
+      decisões, com etapa, ciclo, tipo, problema, onde e o card. PR em rascunho só quando há
+      ressalva por critério.
+    - Painel: na demanda, "Card de acompanhamento" (no card aberto pelo Praxis: a marca e as
+      origens com link) e "Decisões tomadas sem uma pessoa" (decisões, problemas com o card e as
+      ressalvas), a parada e as idas e voltas por etapa como antes; no quadro, a marca do card de
+      acompanhamento e a contagem de decisões; em Recursos, o interruptor; na tela Fluxo, a tabela
+      "Depois da análise".
+    - Medição: `autonomy` em `GET /api/v1/metrics/flow`: paradas depois da análise por causa
+      (quantas, abertas, mediana e máximo de horas), decisões por tipo, cards abertos e citados,
+      critérios com ressalva aceita e pendente, e entradas de testes e homologação registradas
+      contra as de antes (quantas, quantas `blocked` por problema anterior, quantas declararam,
+      quantas foram devolvidas na sessão).
+    - Interruptor: `Settings.preexisting_separate` (`on`/`off`, vazio é ligado; `PUT /settings`
+      sem o campo mantém o salvo), lido a cada passo (`Demand.Separate`, nunca gravado). Vale em
+      qualquer nível de confiança do produto: é regra do controlador, não ação do coordenador.
+      Desligado: prompt, schema, parada e registro de antes. A demanda de teste (decisão 54) nunca
+      usa a regra.
+    - Demanda em curso: a que já espera em `preexisting_pending` continua esperando e a decisão
+      humana funciona como antes; a próxima entrada usa a regra. Registros antigos carregam sem
+      `autonomy` nem `follow_up` e se comportam como antes.
+    - Revê as decisões 35 (problema anterior achado depois da análise parava a demanda: agora só
+      o que nomeia uma verificação oficial, até a 4a2), 55 (a resposta por regra do coordenador
+      pedia a prova no commit de destino para decidir o problema anterior: o caminho do agente não
+      passa pelo coordenador nem dispensa nada; e a conferência humana do não verificável, com PR
+      em rascunho, ganha a ressalva por critério), 92 (o problema anterior nunca vira defeito pela
+      porta do critério, e o que cita arquivo alterado é defeito) e 94 (a ressalva dispensa o
+      critério do livro no ciclo). Mantém a 35 inteira para a análise.
+    - Não faz: rodada na base para as verificações que falharam (4a2), árbitro do achado
+      contestado e teto de custo (4b), juntar as perguntas na análise (fases seguintes), escrever
+      o card de acompanhamento no provedor.
+    Validação em docs/VALIDACAO.md. Não validado: agentes reais (o lote do orquestrador mostra se
+    Claude Code e Codex declaram `criteria` e `base_evidence`, quantas entradas param ou voltam
+    por isso, quantos cards duplicados escapam da regra e se as ressalvas são justas); produto em
+    VM Windows de verdade (os caminhos são os mesmos do controlador; só o prompt muda); o painel
+    num navegador (só `node --check`).

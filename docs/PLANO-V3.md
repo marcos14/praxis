@@ -6,7 +6,7 @@ fica como estava, para preservar o que existia.
 Este documento tem três partes: o plano como foi aprovado, o que já foi feito e o que ainda
 espera a revisão do proprietário. As decisões técnicas de cada fase entram no `AGENTS.md`
 quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 87 e 88; a parte
-2a da fase 2, as 89 e 90; a 2b, a 91; as partes 3a, 3b e 3c da fase 3, a 92, a 93 e a 94).
+2a da fase 2, as 89 e 90; a 2b, a 91; as partes 3a, 3b e 3c da fase 3, a 92, a 93 e a 94; a parte 4a1 da fase 4, a 95).
 
 ## Situação
 
@@ -15,8 +15,8 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 
 | 0 | Base de comparação | pequena | Implementada (decisões 87 e 88): medição nas demandas em vez do replay |
 | 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) e em uso na instalação desde 20/12 |
 | 2 | Bancada e sessão persistentes | média | Implementada (decisões 89, 90 e 91) |
-| 3 | Livro de evidências e novos papéis das etapas | grande | Desenho aprovado em três partes. 3a publicada e medida com agentes reais (decisão 92): 5 PRs em 5 demandas de teste, contra 4 em 5 antes, com metade do tempo de agente; 3b publicada e medida (decisão 93): as verificações rodaram depois do desenvolvimento nas 5 demandas de teste e o fim dos testes reaproveitou o resultado sempre que o testador não mudou arquivos; 3c implementada (decisão 94), espera o lote |
-| 4 | Análise como contrato e autonomia | grande | Espera revisão |
+| 3 | Livro de evidências e novos papéis das etapas | grande | Desenho aprovado em três partes. 3a publicada e medida com agentes reais (decisão 92): 5 PRs em 5 demandas de teste, contra 4 em 5 antes, com metade do tempo de agente; 3b publicada e medida (decisão 93): as verificações rodaram depois do desenvolvimento nas 5 demandas de teste e o fim dos testes reaproveitou o resultado sempre que o testador não mudou arquivos; 3c publicada e medida (decisão 94): o desenvolvimento registra uma prova por critério e a homologação cita em média 9 provas por entrada em vez de refazer |
+| 4 | Análise como contrato e autonomia | grande | Desenho aprovado em partes (4a1, 4a2, 4b, depois 4c e 4d). 4a1 implementada (decisão 95), espera o lote |
 | 5 | Ambiente isolado | média | Espera revisão |
 | 6 | Limpeza | média | Espera revisão |
 
@@ -171,7 +171,7 @@ proprietário; o resto é implementação.
     reprovação só vale como resultado do commit com a conferência do ambiente do produto aprovada
     depois dela. A tela Fluxo compara as rodadas executadas e reaproveitadas por gatilho com as de
     antes. Interruptor `commit_checks`.
-  - **3c, implementada (decisão 94):** o livro de evidências, registro do controlador por
+  - **3c, publicada e medida (decisão 94):** o livro de evidências, registro do controlador por
     demanda: por critério, a prova (teste automatizado ou execução), quem a produziu, o commit e
     se ainda vale. A prova cai quando o diff desde ela toca código do produto ou o próprio teste
     dela, quando a demanda vai para outro commit da branch de destino, quando o ambiente de teste
@@ -194,6 +194,25 @@ proprietário; o resto é implementação.
   relação com a entrega) hoje para o card e espera uma pessoa. Passaria a ser separado em
   outro card pelo próprio Praxis, com a demanda seguindo e o fato escrito no PR.
 - **Risco:** mais liberdade ao agente. A conferência do proprietário passa a ser no PR.
+- **Partes, publicadas e medidas uma a uma, cada uma com o seu interruptor em Recursos, ligado
+  por padrão e valendo em qualquer nível de confiança do produto:**
+  - **4a1, implementada (decisão 95):** o problema anterior à demanda achado no desenvolvimento,
+    nos testes ou na homologação, sem verificação oficial ou caso nomeado, não para a demanda: o
+    agente declara os critérios que ele impede de provar e o arquivo que o reproduz sem a
+    demanda; o controlador confere; com a reprodução conferida, abre o card de acompanhamento (em
+    espera no Backlog, que nenhum agente assume até uma pessoa liberar) ou cita o aberto; o
+    critério impedido fica com ressalva e o PR vai em rascunho; nada provado é falta de acesso.
+    Toda decisão sem pessoa vai para o painel e para "Decisões tomadas sem uma pessoa" no PR;
+    toda parada ganha uma causa (escopo, acesso, custo, falha do Praxis, outra), medida na tela
+    Fluxo. O problema que nomeia uma verificação oficial segue parando, como na decisão 35.
+    Junto, o ajuste da forma do parecer: a observação pede só identificador e título, e as recusas
+    independentes voltam juntas numa correção. Interruptor `preexisting_separate`.
+  - **4a2:** a verificação oficial que falha também no commit base, conferida pelo controlador só
+    nas verificações que falharam, segue com ressalva em vez de parar.
+  - **4b:** árbitro do achado contestado e teto de custo por demanda (24 h e 12 ciclos), que
+    passa a ser a parada por custo.
+  - **4c e 4d:** juntar todas as perguntas na análise e a análise que prova que dá para testar;
+    o não verificável descoberto tarde vira ressalva. Escopo a rever depois da 4b.
 
 ### Fase 5: ambiente isolado
 

@@ -175,6 +175,21 @@ um critério sem prova. Um achado que devolve a demanda por um critério contest
 A tabela por critério vai para o PR/MR. Com o interruptor `evidence_book` desligado, nada disso
 acontece.
 
+Problema anterior à demanda tratado separadamente (decisão 95; core/autonomy.go,
+engine/separate.go, runner/separate.go): depois da análise, um problema anterior que não nomeia
+verificação oficial nem caso não para a etapa. O agente o declara em `preexisting` com os
+critérios que ele impede de provar e o arquivo da saída que o reproduz sem a demanda; o
+controlador confere que o critério existe, que o arquivo está na saída e que o lugar citado não é
+um arquivo que a demanda alterou (senão é defeito, pela regra da decisão 92). Com a reprodução
+conferida, abre um card de acompanhamento (demanda nova do mesmo produto, correção, em espera no
+Backlog, que nenhum agente assume até uma pessoa liberar) ou cita o card aberto com o mesmo
+problema; o critério que o problema impede de provar fica com ressalva e a entrega vira de
+conferência humana. Cada decisão vai para `Demand.autonomy`, para o painel e para a seção
+"Decisões tomadas sem uma pessoa" do PR/MR. O item que nomeia verificação oficial ou caso segue a
+parada da decisão 35, e só ele dispensa verificação. Cada parada ganha uma causa
+(`core.StopCause`: análise, escopo, acesso, custo, falha do Praxis ou outra) no registro de causas
+e na medição. Com o interruptor `preexisting_separate` desligado, a parada é a de antes.
+
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.
 Gates e teste independente precisam desafiar as hipóteses da implementação.

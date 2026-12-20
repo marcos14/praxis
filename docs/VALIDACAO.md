@@ -2698,6 +2698,93 @@ Não validado: agentes reais (o lote do orquestrador mostra se Claude Code e Cod
 deixam de refazer o que tem prova e quanto tempo de agente isso poupa); produto em VM Windows de
 verdade (`livro.json` só com `Launch` falso); o painel num navegador (só `node --check`).
 
+## Publicação da parte 3c e lote com agentes reais — 20/12/2026
+
+Decisão 94 na instalação em uso, com o produto de teste (serviço pequeno em container, padrão de
+teste `test/**`) e as contas reais de Claude Code e de Codex. Lote F3c: os mesmos cinco cards,
+criados logo depois da publicação, com as três regras da fase 3 ligadas.
+
+| Verificação | Resultado |
+|---|---|
+| Publicação com backup do banco antes; controlador saudável; cadastro de produtos e de contas de agente preservado | Aprovado |
+| Painel num Chromium de verdade: "Livro de evidências" na aba do pedido, por critério, com a prova, a etapa, a execução, o commit, as citações e o estado (válida, ou caída e por qual arquivo) | Aprovado; único erro de console é o 401 de antes do login |
+| O desenvolvimento real registra uma prova por critério (Claude Code e Codex) | Aprovado: 68 provas em 8 entradas |
+| Testes e homologação reais citam provas em vez de refazer | Aprovado: testes 42 citadas e 43 criadas em 8 entradas; homologação 63 citadas e 7 criadas em 7 entradas |
+| Aprovação recusada por não cobrir um critério | Nenhuma em 15 entradas de testes e de homologação |
+| A queda por mudança de código num retrabalho | 54 provas caíram, todas pelo motivo `production`; uma mudança numa página derrubou também as provas dos critérios da API (a regra conservadora) |
+| Achado com base contesta a prova do critério | Aprovado: 2 provas contestadas |
+| As 5 demandas publicadas sem critério descoberto | Aprovado |
+| Base `regression` da decisão 92 com agente real | Exercida uma vez: recusada sem uso conhecido do produto, aceita na entrada seguinte com o uso |
+
+Lote F3c contra o lote F3b:
+
+| | F3b | F3c |
+|---|---|---|
+| Demandas com PR | 5 de 5 | 5 de 5 |
+| Ciclo em que cada uma terminou | 1, 1, 1, 1, 1 | 1, 1, 1, 2, 3 |
+| Rodadas | 21 | 29 |
+| Minutos de agente | 60 | 77 |
+| Entradas de testes e de homologação que devolveram a demanda | 0 de 11 | 3 de 15 |
+| Entradas paradas por problema anterior à demanda | 1 | 0 |
+| Entradas de testes e de homologação por harness (Claude Code · Codex) | 9 · 2 | 7 · 8 |
+| Mediana de minutos de agente por entrada: testes · homologação | 3,0 · 2,0 | 3,0 · 2,3 |
+
+As 3 devoluções do F3c vieram das 8 entradas feitas com Codex; a mistura de harness nas entradas
+de conferência pesa mais na comparação entre lotes do que a mudança de uma parte para a outra.
+No produto de teste provar um critério leva segundos, então o livro quase não muda o tempo por
+entrada ali; o ganho esperado é no produto em que a prova é cara.
+
+Uma rodada de homologação foi perdida por três recusas de forma seguidas, cada uma vista só
+depois de a anterior ser corrigida (observação sem título, critério e reprodução; regressão sem
+uso conhecido; evidência da mesma observação sem referência), esgotando as duas correções do
+parecer. O coordenador, em confiança plena, orientou e retomou a etapa em 27 segundos e a
+demanda chegou ao PR. O ajuste está nas notas de 20/12/2026 das decisões 84 e 92.
+
+Não validado: produto em VM Windows de verdade; o custo da queda conservadora num produto real;
+se o testador lê de fato o teste do desenvolvimento antes de citá-lo.
+
+## Problema anterior à demanda tratado separadamente — 20/12/2026
+
+Decisão 95 (fase 4, parte 4a1), branch `praxis_v3_fase4`, com o ajuste da forma do parecer
+(notas nas decisões 84 e 92): executor falso no motor, containers reais com o adaptador da árvore
+e os harnesses falsos da imagem `praxis-runner:test` (reconstruída com as marcas novas
+`[anterior]`, `[anterior-para]` e `[anterior-criterio]` do `test/fake-cli.mjs`), nenhum agente
+real e nenhuma VM.
+
+| Verificação | Resultado |
+|---|---|
+| Interruptor e escopo (`TestSeparateSwitch`, `TestSeparateInTheAPI`): ligado por padrão, `off` válido, valor desconhecido recusado (400 na API), `PUT /settings` sem o campo mantém o salvo; demanda de teste fora da regra; só desenvolvimento, testes e homologação | Aprovado |
+| Dois caminhos (`TestSplitPreexisting`): o item com `checks` ou `cases` vai para a parada da decisão 35; o sem eles, para a regra | Aprovado |
+| Duplicado (`TestSameProblem`): mesmo lugar normalizado (caixa, espaços, barras, pontuação, `./`) e problema igual ou com metade das palavras em comum é o mesmo; outro problema no mesmo lugar, o mesmo problema em outro lugar e, sem lugar, outro texto não são | Aprovado |
+| Achado anterior (`TestSeparateFindings`): o que esperava decisão vira `separated`, é válido e não segura a aprovação | Aprovado |
+| Ressalva (`TestReservationHoldsInItsCycle`): vale no ciclo em que foi aceita, faz a entrega de conferência humana, entra na seção e no texto do retorno com o card; em outro ciclo não vale; tudo com ressalva é "nada provado" | Aprovado |
+| Seção do PR/MR (`TestAutonomySection`): sem decisões, nenhuma; com elas, etapa, ciclo, tipo, problema, lugar e card; acima de 30, as últimas e quantas ficaram de fora | Aprovado |
+| Causa de cada parada (`TestStopCause`, `TestSeparateStopCauseInLedger`): análise, escopo, acesso, custo, falha do Praxis e outra, por tipo e pelo texto do erro; a causa gravada no registro de causas | Aprovado |
+| Prompts (`TestPromptsOfTheSeparation`, `TestSeparatedSection`): com a regra, a seção do problema anterior e a classe do achado são reescritas (a de antes não aparece), com e sem a regra da decisão 92; a análise não muda; a demanda de teste não recebe; os testes recebem os problemas já tratados e as ressalvas pendentes, a homologação os critérios com ressalva | Aprovado |
+| Bytes do prompt, ligada contra desligada (`go test -v -run TestPromptsOfTheSeparation`): desenvolvimento, testes, homologação | Sem a regra da 92: 11.499 contra 11.730, 12.192 contra 12.375, 14.104 contra 14.666. Com ela: 12.733 contra 12.964, 15.732 contra 15.915, 17.747 contra 18.309 |
+| Schema (`TestSchemaOfTheSeparation`): `criteria` e `base_evidence` nos itens de `preexisting`, em `required`; desligada e na análise, o schema de antes | Aprovado |
+| Motor, seguir com card (`TestSeparateTestingGoesOnWithFollowUpCard`): os testes declaram a tela que não abre e aprovam; o card nasce em espera, correção, do produto, no Backlog, sem nada no provedor, com a referência `-A1` e a origem; `tickAndWait` não o pega; o PR/MR começa por "Decisões tomadas sem uma pessoa" com o card e não é rascunho; a execução guarda `autonomy`; a medição conta a decisão e as entradas | Aprovado |
+| Motor, card citado (`TestSeparateCitesOpenFollowUpCard`): a segunda demanda com o mesmo problema escrito de outro jeito cita o card aberto, que ganha a segunda origem e o evento | Aprovado |
+| Motor, ressalva e rascunho (`TestSeparateReservationMakesDraftPR`): o problema que impede CA2 dá ressalva aceita; a homologação recebe "CRITÉRIOS COM RESSALVA" e não prova CA2; o PR/MR é de conferência humana, com o critério na seção e "com ressalva" na tabela do livro | Aprovado |
+| Motor, nada provado (`TestSeparateNothingProvedStopsForAccess`): com o único critério com ressalva, a aprovação não vale e a parada é "Falta de acesso", causa `access` | Aprovado |
+| Motor, ressalva do desenvolvimento (`TestSeparateDevelopmentReservationCheckedByTesting`): fica pendente, os testes a recebem para conferir, provam o critério e ela cai, sem PR em rascunho | Aprovado |
+| Motor, parada corrigida na sessão (`TestSeparateBlockedIsCorrectedInSession`): testes `blocked` só pelo problema anterior voltam na sessão e aprovam com uma correção; decisão `not_stopped` | Aprovado |
+| Motor, arquivo alterado (`TestSeparateRefusesChangedFileAsPreexisting`): `where` que cita `feature.txt`, alterado pela demanda, é recusado como defeito, pedindo a base da decisão 92; nenhum card | Aprovado |
+| Motor, verificação oficial (`TestSeparateGateItemKeepsTheStopOfDecision35`, `TestSeparateNeverReleasesFailingOfficialCheck`): o item que nomeia `unit` para a demanda sozinho na declaração da decisão 35, sem os campos novos e sem dispensa, enquanto o outro item do mesmo parecer ganha card; uma aprovação que declara a verificação que falha não é aprovada nem publicada | Aprovado |
+| Demanda em curso e registros antigos (`TestSeparateDemandWaitingForPersonKeepsWaiting`, `TestSeparateOldRecordsLoadAsBefore`): a demanda em `preexisting_pending` continua esperando com a regra ligada e a decisão humana funciona; demanda e execução antigas carregam sem `autonomy`, sem conferência humana nem seção, e a impressão de um item declarado não muda | Aprovado |
+| Desligada (`TestSeparateSwitchOffStopsAsBefore`, `TestReviewMaterialPreexistingWithoutGateWaitsForHuman` com a regra desligada): prompt de antes, parada `preexisting_pending`, nenhum registro nem card | Aprovado |
+| Ajuste da forma, observação (`TestObservationAsksOnlyIDAndTitle`, `TestObservationWithOnlyTitleIsAccepted`): observação só com identificador e título é aceita e resolvida sem evidência referenciada; sem título é recusada; defeito sem critério e reprodução, ou confirmado sem evidência, continua recusado | Aprovado |
+| Ajuste da forma, recusas juntas (`TestRefusalsOfIndependentChecksComeTogether`): um defeito sem reprodução e um arquivo de produção alterado pelo testador voltam numa recusa só, numerada, e são corrigidos numa correção | Aprovado |
+| Container real (`TestDockerSeparatePreexisting`, Claude no desenvolvimento e Codex com `api_key` nos testes, e o contrário): os testes da primeira demanda param pela tela que não abre, com a reprodução em `/out/anterior-base.txt`; reabertos na sessão, seguem; o card nasce em espera e nenhum agente o pega; o PR/MR traz a seção com o card. A segunda demanda do produto acha o mesmo problema impedindo CA2: cita o card (duas origens), CA2 fica com ressalva, a homologação não o prova e o PR/MR sai em rascunho com a ressalva na tabela | Aprovado (42 s) |
+| Todos os `TestDocker` do motor e do executor na árvore final | Aprovados (motor 463 s, executor 28 s) |
+| Suíte completa (`v3suite.sh fase4a1`: `gofmt -l` com só os dois arquivos de antes, `node --check`, build, vet, `go test ./...`) | Aprovado, rc=0 (motor 901 s, API 233 s, executor 205 s). O `gofmt -l` da suíte apontou `internal/core/model.go` (alinhamento de campo novo); formatado depois, e `gofmt -l`, build e testes do pacote `core` rodados de novo: só os dois arquivos de antes |
+
+Não validado: agentes reais (o lote do orquestrador mostra se Claude Code e Codex declaram
+`criteria` e `base_evidence`, quantas entradas ainda param ou voltam por isso, quantos cards
+duplicados escapam da regra, se as ressalvas são justas e se as recusas juntas poupam correções);
+produto em VM Windows de verdade (o julgamento é do controlador; só o prompt muda); o painel num
+navegador (só `node --check`).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
