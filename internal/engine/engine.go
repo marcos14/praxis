@@ -475,6 +475,9 @@ func (e *Engine) Recover(ctx context.Context) error {
 	for _, r := range runs {
 		if r.Status == "running" {
 			r.Status = "interrupted"
+			if core.StageRun(r) {
+				r.Lost = core.LostRestart
+			}
 			r.FinishedAt = core.Now()
 			if err = e.Store.Put("run", r.ID, r); err != nil {
 				return err
@@ -1944,6 +1947,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if stepErr = timedOut(stepErr); stepErr != nil {
 			r.Status = "failed"
 			r.Error = security.Redact(stepErr.Error())
+			// Why the stage gave no result, from the kind of its error (flow.go, decision 88).
+			r.Lost = lostOf(stepErr, r, parent.Err() != nil)
 		}
 		persistErr := e.Store.Put("run", r.ID, r)
 		if persistErr != nil && stepErr == nil {
@@ -2241,7 +2246,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if d.Stage == core.Development && res.Report.Verdict == "blocked" && !held && len(unverifiable) == 0 && !prerequisiteHold {
 		// Ordinary blocked development has no canonical delivery. Recovery uses
 		// the private pre-run Git base, never the .git returned by the harness.
-		return errors.New("agente não conseguiu comprovar a entrega: " + res.Report.Summary)
+		return unfinished("agente não conseguiu comprovar a entrega: " + res.Report.Summary)
 	}
 	patch, files, err := gitops.Changes(ctx, workspace, baseline)
 	if err != nil {
@@ -2343,10 +2348,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		return nil
 	}
 	if res.Report.Verdict == "blocked" && d.Stage == core.Analysis {
-		return errors.New("a análise não seguiu com o pedido: " + res.Report.Summary)
+		return unfinished("a análise não seguiu com o pedido: " + res.Report.Summary)
 	}
 	if res.Report.Verdict == "blocked" {
-		return errors.New("agente não conseguiu comprovar a entrega: " + res.Report.Summary)
+		return unfinished("agente não conseguiu comprovar a entrega: " + res.Report.Summary)
 	}
 	if d.Stage == core.Development || d.Stage == core.Testing {
 		message := fmt.Sprintf("%s: %s (ciclo %d)", d.Stage, d.Title, d.Iteration)
@@ -2447,7 +2452,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		d.Stage = core.Development
 	case core.Development:
 		if d.CandidateSHA == d.BaseSHA {
-			return errors.New("desenvolvimento não produziu alterações")
+			return unfinished("desenvolvimento não produziu alterações")
 		}
 		if bug && rule.Blocks() {
 			// The flag never holds the demand: the review weighs it against the real diff.
@@ -2642,7 +2647,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			// checks that failed from this run (attempts.go); the deferred save writes it again at the end.
 			e.Store.Put("run", r.ID, r)
 			if operational && !functional {
-				r.Status = "failed"
+				r.Status, r.Lost = "failed", core.LostGates
 				e.Store.Put("run", r.ID, r)
 				e.stopOperational(d, structured)
 			} else {

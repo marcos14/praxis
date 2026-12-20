@@ -41,6 +41,7 @@ const icons = {
  back:'<path d="M15 6l-6 6 6 6"/>'
 };
 icons.clip='<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1L13.3 4a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>';
+icons.flow='<path d="M4 8h13l-3-3M20 16H7l3 3"/>';
 icons.monitor='<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>';
 icons.book='<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5v-15Z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19M9 7h6"/>';
 icons.image='<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>';
@@ -253,7 +254,7 @@ function brand(){return `<div class="brand"><span class="brandmark">${icon('laye
 // The menu (Praxis 2 DS, MenuLateral): [page, icon, name, group] in its fixed order. An item shows only
 // to whom may open its page (pagePerms), Triagem only when a product triages cards or it is the page
 // open; a group without items shows no label. An address of no page of these opens "Sua vez".
-const sideItems=[['sua-vez','inbox','Sua vez',''],['board','columns','Quadro',''],['demands','list','Demandas',''],['triage','layers','Triagem',''],['overview','grid','Visão geral','Operação'],['team','team','Equipe','Operação'],['resources','gauge','Recursos','Operação'],['products','box','Produtos','Configuração'],['agents','bot','Agentes','Configuração'],['coordenador','compass','Coordenador','Configuração'],['integrations','plug','Integrações','Configuração'],['users','user','Usuários','Configuração']];
+const sideItems=[['sua-vez','inbox','Sua vez',''],['board','columns','Quadro',''],['demands','list','Demandas',''],['triage','layers','Triagem',''],['overview','grid','Visão geral','Operação'],['team','team','Equipe','Operação'],['resources','gauge','Recursos','Operação'],['fluxo','flow','Fluxo','Operação'],['products','box','Produtos','Configuração'],['agents','bot','Agentes','Configuração'],['coordenador','compass','Coordenador','Configuração'],['integrations','plug','Integrações','Configuração'],['users','user','Usuários','Configuração']];
 const loginStory=()=>`<section class="login-story">${brand()}<h1>Uma demanda.<br>Um time inteiro<br>trabalhando nela.</h1><p>Da ideia ao código validado, com agentes independentes em cada etapa.</p><div class="login-steps"><span>Analisar</span><span>Desenvolver</span><span>Testar</span><span>Homologar</span></div></section>`;
 // People enter with e-mail and password; access keys (integrations, first use) are the other way in.
 let loginMode='password';
@@ -337,6 +338,9 @@ async function refresh(){
     else if(onList&&$('#list-panel'))drawDemands();
     else if(onYou&&$('#you-main'))drawYou();
     else if(onOverview&&$('#overview-stats'))drawOverview();
+    // Fluxo is measured when it opens and when the periods change (the address), not every few
+    // seconds: the dates being edited stay.
+    else if(!state.detail&&!state.detailError&&state.page==='fluxo'&&$('#flow-board')&&flowShown===location.hash){}
     // Any other page already on screen is drawn again in place too (data-page): what was open, the
     // scroll and the focus stay. A page that was not on screen is drawn from the top.
     else if(!modal.open&&!ask.open){if(state.detail&&watch.id===state.detail.demand.id&&$('#content')){if(moreOpen())watch.stale=true;else renderKeeping();}else if(!state.detail&&!state.detailError&&$('#content')?.dataset.page===state.page)renderKeeping();else render();}
@@ -349,13 +353,13 @@ async function refresh(){
 // The shell is drawn once per sign-in: the menu stays (with the focus a keyboard put on it) and only
 // the main area is drawn again.
 function render(){
-  const pageTitle=state.detail||state.detailError?'Detalhes da demanda':({'sua-vez':'Sua vez',overview:'Visão geral',board:'Quadro',triage:'Triagem',demands:'Demandas',rooms:'Sala da equipe',team:'Equipe',resources:'Recursos',products:'Produtos',agents:'Agentes',coordenador:'Coordenador',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Sua vez');
+  const pageTitle=state.detail||state.detailError?'Detalhes da demanda':({'sua-vez':'Sua vez',overview:'Visão geral',board:'Quadro',triage:'Triagem',demands:'Demandas',rooms:'Sala da equipe',team:'Equipe',resources:'Recursos',fluxo:'Fluxo',products:'Produtos',agents:'Agentes',coordenador:'Coordenador',integrations:'Integrações e acessos',users:'Usuários e papéis'}[state.page]||'Sua vez');
   if(!$('#side'))$('#app').innerHTML='<div class="shell"><nav class="px px-side side" id="side" aria-label="Principal"></nav><main class="main" id="main"></main><aside class="chat-rail" id="chat-rail" aria-label="Conversa com o Praxis" hidden></aside></div>';
   drawSide();
   $('#main').innerHTML=`<header class="topbar"><div class="topbar-left">Espaço de trabalho <span>/</span> <strong>${pageTitle}</strong></div><div class="topbar-right"><span class="pill">WORKSPACE LOCAL</span>${icon('layers')}</div></header><div class="content drain-note" id="drain-note" hidden></div><div class="content" id="content" data-page="${state.detail||state.detailError?'':esc(state.page)}"></div>`;
   drawDrain();
   const allowed=p=>state.page===p&&(can(pagePerms[p])||p==='coordenador'&&ownsProduct());
-  if(state.detail)detailView();else if(state.detailError)detailErrorView();else if(state.page==='rooms')sharedRoomLanding();else if(state.page==='board')boardView();else if(state.page==='triage')triageView();else if(state.page==='team')teamView();else if(state.page==='resources')resourcesView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('coordenador'))coordinatorView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else if(state.page==='overview')overviewView();else youView();
+  if(state.detail)detailView();else if(state.detailError)detailErrorView();else if(state.page==='rooms')sharedRoomLanding();else if(state.page==='board')boardView();else if(state.page==='triage')triageView();else if(state.page==='team')teamView();else if(state.page==='resources')resourcesView();else if(state.page==='fluxo')flowView();else if(allowed('products'))productsView();else if(allowed('agents'))agentsView();else if(allowed('coordenador'))coordinatorView();else if(allowed('integrations'))integrationsView();else if(allowed('users'))usersView();else if(state.page==='demands')demandsView();else if(state.page==='overview')overviewView();else youView();
 }
 // The menu is drawn again only when its links change (permissions, triage, the user), so a link keeps
 // the focus across refreshes; the open page (aria-current; the page of a demand is under Demandas)
@@ -2123,6 +2127,11 @@ function lastRunHTML(d,r){
     (sum?`<div class="px-clamp detail-clamp"><p class="px-clamp__text">${esc(sum)}</p><button type="button" class="px-clamp__toggle" aria-expanded="false" data-label="Ver o resumo inteiro (${esc(lineSize(sum))})">Ver o resumo inteiro (${esc(lineSize(sum))})</button></div>`:'')+
     (marks?`<div class="px-row">${marks}</div>`:''));
 }
+// How many times the demand entered each stage (decision 88), as the server counted them.
+function flowPassesText(d){
+  const p=state.detail?.demand?.id===d.id?state.detail.passes||{}:{};
+  return (d.kind==='test'?['testing']:flowStages).map(s=>`${esc(stageNames[s])} ${esc(p[s]||0)}`).join(' · ');
+}
 // The rail: the data of the demand (Praxis 2 DS, px-facts). Technical values break, never cut.
 function factsHTML(d,c){
   const x=d.external,url=x&&/^https?:\/\//.test(x.url||'')?x.url:'',col=boardPlace(c);
@@ -2131,6 +2140,7 @@ function factsHTML(d,c){
     ['Produto',esc(d.product.name)+' '+productHealthButton(d.product_id)],
     ['Tipo',esc(demandKinds[d.kind]||'Não informado')+(d.kind==='improvement'?` · proposta visual ${d.visual_proposal?'pedida':'não pedida'}`:'')],
     d.kind==='test'?['Rodada',esc(d.iteration)]:['Ciclo',`${esc(d.iteration)} de ${esc(d.product.max_iterations)}`],
+    ['Passagens por etapa',flowPassesText(d)],
     d.execution_budget?.attempts&&['Execuções',esc(d.execution_budget.attempts)+' de '+esc(d.execution_budget.attempt_limit)],
     d.execution_budget?.integrations&&['Integrações com o destino',esc(d.execution_budget.integrations)+' de '+esc(d.execution_budget.integration_limit)],
     Object.keys(d.execution_budget?.operational||{}).length>0&&['Interrupções operacionais',esc(Object.values(d.execution_budget.operational).reduce((a,n)=>a+n,0))+' · sem gastar ciclo funcional'],
@@ -4739,12 +4749,16 @@ function stageDots(c){
   const ls=state.board?.lanes||[],i=ls.findIndex(l=>l.id===(c.lane||c.stage));if(i<0)return '';
   return `<span class="px-dots" role="img" aria-label="Etapa ${i+1} de ${ls.length}: ${esc(ls[i].name)}">${ls.map((_,j)=>`<i${j<i?' class="is-done"':j===i?' class="is-now"':''}></i>`).join('')}</span>`;
 }
+// The stages a card entered more than once (decision 88): none when every one was entered once.
+const stageShort={analysis:'Análise',development:'Desenv.',testing:'Testes',review:'Homolog.'};
+const cardPasses=c=>(c.steps||[]).filter(x=>x.entries>1).map(x=>`${stageShort[x.stage]||x.stage} ${x.entries}×`).join(' · ');
 // Marks a demand already had on the board: kind, priority, score of the triage, pause, attachment, link.
 function cardMarks(c){
   const tag=(ic,text,title='')=>`<span class="px-tag"${title?` title="${esc(title)}"`:''}>${ic?icon(ic):''}${esc(text)}</span>`;
   return [demandKinds[c.kind]&&tag(kindIcon(c.kind),demandKinds[c.kind]),c.priority&&tag('flag','Prioridade'),
     c.score&&tag('','Score '+scoreText(c.score),'Score da triagem: ordena a fila entre demandas da mesma prioridade'),c.paused&&tag('pause','Pausada'),
     c.attachment&&tag('clip','Anexo','Anexo: '+c.attachment.name),c.link&&!c.waiting_link&&tag('layers',c.link.role==='origin'?'Demanda ligada':'Com demanda ligada'),
+    cardPasses(c)&&tag('flow',cardPasses(c),'Passagens por etapa: quantas vezes o card entrou em cada etapa (aparecem as que passam de uma)'),
     c.human_check&&tag('alert','Conferência humana',c.human_check),c.given_up&&tag('alert',c.given_up,'Encerrada sem conclusão: reabra com uma orientação para ela voltar a andar')].filter(Boolean).join('');
 }
 // The card of a demand (Praxis 2 DS, CartaoQuadro): number, product and how long it waits; the
@@ -5756,6 +5770,76 @@ function resourcesView(){
   live.resourcesHTML=resourcesBoard();
   $('#content').innerHTML=head('Recursos','O que o servidor e cada demanda estão usando agora. Atualização automática a cada 5 segundos.')+`<div id="resources-board">${live.resourcesHTML}</div><div id="resources-settings"></div>`;
   live.resourcesAt=0;livePoll();drawSettings();
+}
+// Fluxo (decision 88): the flow metrics of two periods side by side (GET /metrics/flow), to compare
+// before and after a publication. Read-only; the periods and the product stay in the address
+// (#/fluxo?a=AAAA-MM-DD..AAAA-MM-DD&b=...&produto=ID). Tables, no chart.
+const flowStages=['analysis','development','testing','review'];
+let flowAsked=0,flowShown='';
+const flowNum=n=>(n||0).toLocaleString('pt-BR');
+const flowHours=v=>v==null?'—':v.toLocaleString('pt-BR',{maximumFractionDigits:1})+' h';
+const flowRate=v=>v==null?'—':Math.round(v*100)+'%';
+const flowDate=s=>s.split('-').reverse().join('/');
+function flowPeriods(){
+  const q=new URLSearchParams(location.hash.split('?')[1]||'');
+  const day=n=>{const d=new Date();d.setDate(d.getDate()-n);return d.toLocaleDateString('sv-SE');};
+  const per=(v,from,to)=>{const m=/^(\d{4}-\d\d-\d\d)\.\.(\d{4}-\d\d-\d\d)$/.exec(v||'');return m?{from:m[1],to:m[2]}:{from:day(from),to:day(to)};};
+  return {a:per(q.get('a'),13,7),b:per(q.get('b'),6,0),product:q.get('produto')||''};
+}
+// One table: a row per measure, a column per period.
+function flowTable(title,note,rows,a,b){
+  return `<section class="panel"><div class="panel-head"><div><h2>${title}</h2>${note?`<p class="small muted">${note}</p>`:''}</div></div><div class="table-wrap"><table><thead><tr><th></th><th class="num">Período A · ${esc(flowDate(a.from))} a ${esc(flowDate(a.to))}</th><th class="num">Período B · ${esc(flowDate(b.from))} a ${esc(flowDate(b.to))}</th></tr></thead><tbody>`+
+    rows.map(([label,cell])=>`<tr><td>${label}</td><td class="num">${cell(a)}</td><td class="num">${cell(b)}</td></tr>`).join('')+`</tbody></table></div></section>`;
+}
+function flowTables(a,b){
+  const t=m=>m.total,functional=f=>`${flowNum(f.functional)} de ${flowNum(f.considered)} (${flowRate(f.functional_rate)})`;
+  const summary=[
+    ['Rodadas de etapa iniciadas',m=>flowNum(t(m).started)+(t(m).running?` (${flowNum(t(m).running)} em curso)`:'')],
+    ['Rodadas terminadas',m=>flowNum(t(m).finished)],
+    ['Rodadas com resultado funcional, sem contar etapas que não começaram por ambiente fora',m=>functional(t(m))],
+    ['Horas de rodada (do início ao fim de cada rodada)',m=>flowHours(t(m).hours)],
+    ['Demandas com execução',m=>flowNum(m.demands.with_runs)],
+    ['Demandas que chegaram a PR',m=>flowNum(m.demands.with_pr)+(m.demands.pr_without_event?` (${flowNum(m.demands.pr_without_event)} sem o registro do PR)`:'')],
+    ['Horas de rodada do período por PR',m=>flowHours(m.demands.hours_per_pr)],
+    ['Horas de toda a vida das demandas por PR',m=>flowHours(m.demands.hours_per_pr_demand)],
+    ['Da criação da demanda ao PR: mediana · máximo',m=>flowHours(m.demands.lead_hours_median)+' · '+flowHours(m.demands.lead_hours_max)],
+    ['Paradas esperando uma pessoa',m=>flowNum(m.stops.count)+(m.stops.open?` (${flowNum(m.stops.open)} ainda abertas)`:'')],
+    ['Espera por uma pessoa: mediana · máximo',m=>flowHours(m.stops.median_hours)+' · '+flowHours(m.stops.max_hours)]];
+  const stages=flowStages.map(s=>[esc(stageNames[s]),m=>{const f=m.stages[s];return `${functional(f)} · ${flowHours(f.hours)}`;}]);
+  const classes=(a.classes||[]).map(c=>[esc(c.label)+(c.key==='environment'?' <span class="small muted">(fora da taxa)</span>':''),m=>{const l=m.total.lost[c.key]||{};return `${flowNum(l.runs)} · ${flowHours(l.hours)}`;}]);
+  const saved=[
+    ['Parecer recusado e corrigido na sessão do agente (decisão 84)',m=>`${flowNum(t(m).saved.repair_corrected)} de ${flowNum(t(m).saved.repair_tried)} tentadas`],
+    ['Entrega parcial aceita quando o tempo acabou (decisão 85)',m=>`${flowNum(t(m).saved.partial_delivered)} de ${flowNum(t(m).saved.partial_tried)} tentadas`],
+    ['Entrega parcial registrada sem nada a decidir',m=>flowNum(t(m).saved.partial_kept)],
+    ['Entrega parcial sem parecer',m=>flowNum(t(m).saved.partial_failed)]];
+  const kinds=[...new Set([...Object.keys(a.stops.by_kind||{}),...Object.keys(b.stops.by_kind||{})])].sort();
+  const stops=kinds.map(k=>[esc(eventTitles[k]||k),m=>{const x=m.stops.by_kind?.[k];return x?`${flowNum(x.count)}${x.open?` (${flowNum(x.open)} abertas)`:''} · ${flowHours(x.median_hours)}`:'0';}]);
+  const passes=flowStages.map(s=>[esc(stageNames[s]),m=>{const p=m.passes[s]||{};return p.demands?`média ${p.mean.toLocaleString('pt-BR',{maximumFractionDigits:1})} · máximo ${flowNum(p.max)} · ${flowNum(p.demands)} demanda(s)`:'—';}]);
+  return flowTable('Resumo','',summary,a,b)+
+    flowTable('Por etapa','Rodadas com resultado funcional, de quantas contam na taxa, e horas de rodada.',stages,a,b)+
+    flowTable('Rodadas sem resultado, por causa','Quantas rodadas terminaram sem um parecer aceito sobre o trabalho, e as horas delas.',classes,a,b)+
+    flowTable('Rodadas salvas pela fase 1','',saved,a,b)+
+    flowTable('Paradas esperando uma pessoa, por tipo','Quantas e a mediana da espera, até a demanda voltar a andar.',stops.length?stops:[['Nenhuma parada',()=>'0']],a,b)+
+    flowTable('Passagens por etapa','Quantas vezes cada demanda entrou na etapa: novas tentativas da mesma etapa em seguida contam uma vez.',passes,a,b);
+}
+async function flowView(){
+  const {a,b,product}=flowPeriods(),asked=++flowAsked;
+  flowShown=location.hash;
+  const options=`<option value="">Todos os produtos</option>`+(state.products||[]).map(p=>`<option value="${esc(p.id)}"${p.id===product?' selected':''}>${esc(p.name)}</option>`).join('');
+  const dates=(name,label,p)=>`<fieldset class="flow-period"><legend>${label}</legend><div class="form-grid">${field('De',name+'_from',p.from,'','date')}${field('Até',name+'_to',p.to,'','date')}</div></fieldset>`;
+  $('#content').innerHTML=head('Fluxo','Quantas rodadas das etapas deram resultado, quanto custaram e quantas vezes as demandas foram e voltaram, em dois períodos lado a lado. Os dias são do fuso da instalação.')+
+    `<section class="panel"><form class="panel-body" id="flow-form">${dates('a','Período A',a)}${dates('b','Período B',b)}<label class="field"><span>Produto</span><select name="produto">${options}</select></label><button class="btn primary" type="submit">Comparar</button></form></section><div id="flow-board"><section class="panel"><div class="empty"><h3>Medindo…</h3></div></section></div>`;
+  $('#flow-form').addEventListener('submit',e=>{
+    e.preventDefault();const f=new FormData(e.target),q=new URLSearchParams();
+    q.set('a',f.get('a_from')+'..'+f.get('a_to'));q.set('b',f.get('b_from')+'..'+f.get('b_to'));if(f.get('produto'))q.set('produto',f.get('produto'));
+    const to='#/fluxo?'+q.toString();if(location.hash===to)flowView();else location.hash=to;
+  });
+  const get=p=>request(`/metrics/flow?from=${encodeURIComponent(p.from)}&to=${encodeURIComponent(p.to)}`+(product?'&product='+encodeURIComponent(product):''));
+  try{
+    const [ma,mb]=await Promise.all([get(a),get(b)]);
+    if(asked!==flowAsked||!$('#flow-board'))return;
+    $('#flow-board').innerHTML=flowTables(ma,mb);
+  }catch(err){if(asked===flowAsked&&$('#flow-board'))$('#flow-board').innerHTML=pxNotice(esc(err.message),'alert',' px-banner--fail');}
 }
 function drawResources(){
   const board=$('#resources-board');if(!board)return;

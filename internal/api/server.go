@@ -166,6 +166,7 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/demands/{id}/prerequisites/dismiss", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.dismissPrerequisites)))
 	m.Handle("GET /api/v1/limits", s.auth("", http.HandlerFunc(s.limits)))
 	m.Handle("GET /api/v1/board", s.auth("", http.HandlerFunc(s.board)))
+	m.Handle("GET /api/v1/metrics/flow", s.auth("", http.HandlerFunc(s.flowMetrics)))
 	m.Handle("GET /api/v1/runs/{id}/artifacts", s.auth("", http.HandlerFunc(s.artifacts)))
 	m.Handle("GET /api/v1/runs/{id}/artifacts/{path...}", s.auth("", http.HandlerFunc(s.artifact)))
 	m.Handle("GET /api/v1/runs/{id}/activity", s.auth("", http.HandlerFunc(s.activity)))

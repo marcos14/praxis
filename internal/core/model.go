@@ -742,6 +742,10 @@ type Run struct {
 	// Partial says that the agent of this stage ran out of time and its session was reopened
 	// for a partial report (decision 85).
 	Partial *PartialDelivery `json:"partial,omitempty"`
+	// Lost is why this stage ended without a result on the work (LostClasses), recorded from the
+	// kind of its error when it ended (decision 88); empty in a run with a result and in the runs
+	// recorded before the field, which the flow metrics classify by their text.
+	Lost string `json:"lost,omitempty"`
 }
 
 // EnvironmentWait is a demand whose stage waits for the test environment of its product.

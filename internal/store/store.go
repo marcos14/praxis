@@ -196,6 +196,32 @@ func (s *Store) LastEvents(id string, n int) ([]core.Event, error) {
 	}
 	return out, rows.Err()
 }
+
+// EventsOfKinds returns every event of the given kinds, of any demand, oldest first, without its
+// message: the flow metrics (engine.Flow) read only when and of which kind each one was.
+func (s *Store) EventsOfKinds(kinds ...string) ([]core.Event, error) {
+	out := []core.Event{}
+	if len(kinds) == 0 {
+		return out, nil
+	}
+	marks, args := make([]string, len(kinds)), make([]any, len(kinds))
+	for i, k := range kinds {
+		marks[i], args[i] = "?", k
+	}
+	rows, err := s.DB.Query("SELECT id,demand_id,kind,created FROM events WHERE kind IN ("+strings.Join(marks, ",")+") ORDER BY id", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e core.Event
+		if err = rows.Scan(&e.ID, &e.DemandID, &e.Kind, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
 func (s *Store) Events(id string, after int64) ([]core.Event, error) {
 	rows, err := s.DB.Query("SELECT id,demand_id,kind,message,created,actor,via FROM events WHERE demand_id=? AND id>? ORDER BY id LIMIT 1000", id, after)
 	if err != nil {

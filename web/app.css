@@ -181,3 +181,4 @@ dialog.px-dialog{margin:auto;padding:0;width:min(var(--dialog),calc(100% - 2*var
 #prerequisite-upload,#prerequisite-recheck{border-top:1px solid var(--line);margin-top:1.5rem;padding-top:1rem}
 #prerequisite-upload fieldset{border:0;padding:0;margin:1rem 0}
 #prerequisite-upload .check{display:flex;align-items:start;gap:.5rem;margin:.5rem 0;overflow-wrap:anywhere}
+#flow-form{display:grid;grid-template-columns:1fr 1fr;gap:0 24px;align-items:end}#flow-form .btn{margin-bottom:20px;justify-self:start}.flow-period{border:0;padding:0;margin:0}.flow-period legend{font-size:.9rem;font-weight:600;margin-bottom:12px}@media(max-width:720px){#flow-form{grid-template-columns:1fr}}

@@ -30,6 +30,8 @@ type boardStep struct {
 	Stage  core.Stage `json:"stage"`
 	Agents []string   `json:"agents"` // who did this stage, in order, without repetition
 	Status string     `json:"status"` // verdict of the latest finished run of the stage
+	// Entries is how many times the demand entered the stage (core.StagePasses, decision 88).
+	Entries int `json:"entries"`
 }
 type boardAttention struct {
 	Kind   string `json:"kind"` // awaiting_approval, rule_blocked, link_pending, preexisting_pending, unverifiable_pending, cycle_limit, impasse, publish_failed, failed, no_agent, product_disabled
@@ -197,8 +199,10 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			}
 			step.Status = run.Status
 		}
+		passes := core.StagePasses(list)
 		for _, st := range core.AgentStages {
 			if step := steps[st]; step != nil {
+				step.Entries = passes[st]
 				c.Steps = append(c.Steps, *step)
 			}
 		}
