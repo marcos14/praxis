@@ -29,7 +29,7 @@ import (
 //
 // It decides nothing: Step validates the delivery again, with the same functions, and it is
 // Step that refuses or accepts. So it only has to never refuse what Step would accept.
-func (e *Engine) reportRefusal(ctx context.Context, d core.Demand, res runner.Result, runErr error, workspace, baseline string, credentials []string, env runner.TestEnv) string {
+func (e *Engine) reportRefusal(ctx context.Context, d core.Demand, runID string, res runner.Result, runErr error, workspace, baseline string, credentials []string, env runner.TestEnv) string {
 	if runErr != nil {
 		var refusal *runner.ReportRefusal
 		if errors.As(runErr, &refusal) {
@@ -53,7 +53,11 @@ func (e *Engine) reportRefusal(ctx context.Context, d core.Demand, res runner.Re
 	if err := e.validateReportDecisions(d, d.Stage, report, round, d.Stage == core.Development || d.Stage == core.Testing); err != nil {
 		return err.Error()
 	}
-	if _, err := core.ConsolidateFindings(d.FindingsLedger, report, d.Stage); err != nil {
+	judged, _, err := e.judge(ctx, d, report, runID)
+	if err != nil {
+		return err.Error()
+	}
+	if _, err := core.ConsolidateFindingsRule(d.FindingsLedger, judged, d.Stage, convergenceRule(d)); err != nil {
 		return err.Error()
 	}
 	held := d.Stage != core.Analysis && report.Verdict == "blocked" && len(report.Preexisting) > 0

@@ -64,6 +64,9 @@ type FlowReport struct {
 	// Sessions compare the runs that resumed the conversation of their role with the ones that
 	// started one, and with the ones before the record (decision 89).
 	Sessions FlowSessions `json:"sessions"`
+	// Convergence measures the entries of testing and review by the rule of what returns a demand
+	// (decision 92), against the ones before it.
+	Convergence FlowConvergence `json:"convergence"`
 }
 
 // FlowSessions are the stage runs finished in the period by how they used the session of their
@@ -389,6 +392,7 @@ func Flow(in FlowInput) FlowReport {
 		}
 	}
 	out.Sessions = flowSessions(runsOf, prAt, within)
+	out.Convergence = flowConvergence(runsOf, within)
 	out.Stops.MedianHours, out.Stops.MaxHours = median(all), maximum(all)
 	for kind, k := range out.Stops.ByKind {
 		k.MedianHours, k.MaxHours = median(byKind[kind]), maximum(byKind[kind])

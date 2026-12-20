@@ -191,6 +191,8 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if err = json.Unmarshal([]byte(clean), &result.Report); err != nil {
 		return result, Refused(errors.New("parecer contém credencial ou formato inválido"))
 	}
+	// What only the controller writes of a finding (decision 92) never comes from a report.
+	core.ClearControllerFields(result.Report.FindingDetails)
 	if err = os.WriteFile(filepath.Join(out, "report.json"), []byte(clean), 0600); err != nil {
 		return result, err
 	}

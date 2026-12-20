@@ -76,6 +76,14 @@ async function subagent(title,work){
   if(req.harness==='claude')emit({type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:id,content:[{type:'text',text:summary},{type:'text',text:'agentId: '+id}]}]},parent_tool_use_id:null,session_id:'fixture'});
   else emit({type:'item.completed',item:{id:id+'_wait',type:'collab_tool_call',tool:'wait',sender_thread_id:'fixture',receiver_thread_ids:[thread],prompt:null,agents_states:{[thread]:{status:'completed',message:summary}},status:'completed'}});
 }
+// A finding with the ground of the rule of what returns the demand (decision 92), as the strict schema
+// asks it: every field present, the ones of another basis empty.
+function grounded(id,over){
+  const f={id,title:'Soma de negativos',criterion:'A soma aceita negativos.',reproduce:'node -e "require(\'./sum.cjs\').sum(-2,-3)"',kind:'defect',state:'open',discovery:'late_discovery',justification:'',evidence:'reproducao.txt',
+    basis:'criterion',criterion_id:'CA1',base_evidence:'',usage:'',location:''};
+  if(id==='REG-01')Object.assign(f,{discovery:'regression',basis:'regression',criterion_id:'',base_evidence:'base.txt',usage:has('regressao-uso')?'pedido: a soma de dois números aceita negativos':''});
+  return Object.assign(f,over);
+}
 let prompt='';
 for await (const chunk of process.stdin) prompt+=chunk;
 // The session of the stage (deploy/adapter.mjs): a real CLI keeps its conversation in its
@@ -118,7 +126,21 @@ if(resuming&&req.resume==='1'){
   if(prompt.includes('O TEMPO DESTA ETAPA ACABOU')){
     action('cat /out/evidencia-da-etapa.txt',fs.readFileSync('/out/evidencia-da-etapa.txt','utf8'));
     Object.assign(report,{verdict:'changes_requested',summary:'Parcial: a soma de negativos falhou; o restante do roteiro não foi conferido.',findings:['A soma de negativos devolve o valor errado.']});
-    report.finding_details=[{id:'TST-01',title:'Soma de negativos',criterion:'A soma aceita negativos.',reproduce:'node --test',kind:'defect',state:'open',discovery:'regression',justification:'',evidence:'evidencia-da-etapa.txt'}];
+    report.finding_details=[{id:'TST-01',title:'Soma de negativos',criterion:'A soma aceita negativos.',reproduce:'node --test',kind:'defect',state:'open',discovery:'regression',justification:'',evidence:'evidencia-da-etapa.txt',
+      basis:'criterion',criterion_id:'CA1',base_evidence:'',usage:'',location:''}];
+    deliver(report);
+    process.exit(0);
+  }
+  // The rule of what returns the demand (decision 92) refused a report that asks for corrections
+  // with no finding that has a ground: the tester registers them as observations and approves, or
+  // ([achado-sem-base-insiste]) delivers the same report again until the corrections end.
+  if(prompt.includes('regra de convergência')){
+    if(!prompt.includes('CORREÇÃO DO PARECER'))throw new Error('reopening without the refusal of the controller');
+    if(!has('achado-sem-base-insiste')){
+      Object.assign(report,{verdict:'passed',summary:'Nenhum achado viola critério de aceite nem é regressão no uso conhecido do produto: registrados como observação.'});
+      report.findings=report.findings.map(f=>f.replace('[DEFEITO]','[OBSERVAÇÃO]'));
+      report.finding_details=report.finding_details.map(f=>({...f,kind:'observation',justification:'Não viola critério de aceite nem é regressão no uso conhecido do produto.'}));
+    }
     deliver(report);
     process.exit(0);
   }
@@ -196,6 +218,13 @@ if(req.stage==='development'){
     report.finding_details=[{id:'QA-01',title:'Soma sem comentário',criterion:'A soma documenta que aceita negativos.',reproduce:'node --test',kind:'defect',state:'corrected',discovery:'late_discovery',justification:'Comentário acrescentado em sum.cjs.',evidence:'node --test'}];
     report.tests=[{name:'Node unit tests',command:'node --test',status:'passed'}];
   }
+  // [achado-misto] / [regressao-uso]: the second development corrects only what returned the demand.
+  for(const [marker,id] of [['achado-misto','MIX-01'],['regressao-uso','REG-01']]){
+    if(!has(marker)||!prompt.includes(id))continue;
+    fs.writeFileSync('/workspace/sum.cjs','// soma de dois números, inclusive negativos\nexports.sum = (a,b) => a+b;\n');
+    report.finding_details=[{...grounded(id,{state:'corrected',discovery:'late_discovery',justification:'Corrigido em sum.cjs.',evidence:'node --test'})}];
+    report.tests=[{name:'Node unit tests',command:'node --test',status:'passed'}];
+  }
   // A linked demand creates what the contract of its request asks for ([criar-arquivo:<name>]).
   if(prompt.includes('Demanda ligada: a análise da demanda'))for(const [,name] of prompt.matchAll(/\[criar-arquivo:([\w.-]+)\]/g)){
     fs.writeFileSync('/workspace/'+name,'contrato entregue pela demanda ligada\n');action('echo contrato > '+name,'criado');
@@ -237,12 +266,44 @@ if(req.stage==='testing'){
     if(before===0){
       report.verdict='changes_requested';
       report.findings=['[DEFEITO] sum.cjs não documenta que a soma aceita negativos.'];
-      report.finding_details=[{id:'QA-01',title:'Soma sem comentário',criterion:'A soma documenta que aceita negativos.',reproduce:'head -1 sum.cjs',kind:'defect',state:'open',discovery:'late_discovery',justification:'',evidence:'node --test'}];
+      // Reproduced by an artifact and tied to the criterion CA1 (decision 92).
+      fs.writeFileSync('/out/reproducao.txt','sum.cjs sem o comentário\n');
+      report.finding_details=[{id:'QA-01',title:'Soma sem comentário',criterion:'A soma documenta que aceita negativos.',reproduce:'head -1 sum.cjs',kind:'defect',state:'open',discovery:'late_discovery',justification:'',evidence:'reproducao.txt',
+        basis:'criterion',criterion_id:'CA1',base_evidence:'',usage:'',location:''}];
     }else{
       if(!prompt.includes('RESPOSTA A CADA ACHADO QUE VOCÊ ABRIU')||!prompt.includes('QA-01'))throw new Error('the tester came back without the answer to its finding');
       if(!fs.readFileSync('/input/volta.patch','utf8').includes('soma de dois números'))throw new Error('volta.patch without the correction');
       report.finding_details=[{id:'QA-01',title:'Soma sem comentário',criterion:'A soma documenta que aceita negativos.',reproduce:'head -1 sum.cjs',kind:'defect',state:'confirmed',discovery:'late_discovery',justification:'Comentário conferido.',evidence:'node --test'}];
     }
+  }
+  // The rule of what returns the demand (decision 92). [achado-sem-base]: a finding without a ground
+  // asks for corrections (the controller refuses it in the session). [achado-misto]: one finding
+  // violates CA1, another has no ground. [regressao] / [regressao-uso]: a regression shown at the base,
+  // without and with a known use of the product. The second entry confirms what returned the demand.
+  for(const marker of ['achado-sem-base','achado-sem-base-insiste','achado-misto','regressao','regressao-uso']){
+    if(!has(marker))continue;
+    const before=turns.filter(t=>t.stage==='testing').length;
+    if(before===0||marker.startsWith('achado-sem-base')||marker==='regressao'){
+      fs.writeFileSync('/out/reproducao.txt','resultado observado no candidato\n');
+      fs.writeFileSync('/out/base.txt','resultado observado na base\n');
+      report.verdict='changes_requested';
+      report.findings=[];report.finding_details=[];
+      if(marker.startsWith('achado-sem-base')){report.findings.push('[DEFEITO] A soma de 0.1 e 0.2 perde precisão.');report.finding_details.push(grounded('SB-01',{title:'Precisão da soma',basis:''}));}
+      if(marker==='achado-misto'){
+        report.findings.push('[DEFEITO] A soma não documenta negativos (CA1).','[DEFEITO] A soma aceita texto.');
+        report.finding_details.push(grounded('MIX-01',{}),grounded('MIX-02',{title:'Soma com texto',basis:'',criterion_id:''}));
+      }
+      if(marker.startsWith('regressao')){
+        report.findings.push('[DEFEITO] A soma de negativos deixou de funcionar.');
+        report.finding_details.push(grounded('REG-01',{}));
+      }
+      report.evidence.push({criterion:'Reprodução',action:'node -e',result:'falha',artifact:'reproducao.txt'});
+      break;
+    }
+    if(!prompt.includes('OBSERVAÇÕES JÁ REGISTRADAS')&&marker==='achado-misto')throw new Error('the tester came back without the observations on record');
+    const id=marker==='achado-misto'?'MIX-01':'REG-01';
+    report.finding_details=[grounded(id,{state:'confirmed',justification:'Correção conferida.',evidence:'node --test'})];
+    break;
   }
   // [agente-sem-fim] in the request: the tester writes its evidence and never delivers; only
   // the time limit of the stage ends it. The conversation it keeps is what a reopening finds.
@@ -264,6 +325,12 @@ if(req.stage==='review'){
   if(!patch.includes('exports.sum'))throw new Error('Missing implementation diff');
   report.evidence=[{criterion:'Soma implementada e testada',action:'Inspeção do código e diff',result:'Implementação presente com testes independentes',artifact:''}];
   // A finding of the tester is confirmed again by the review (a confirmation is per commit).
+  for(const [marker,id] of [['achado-misto','MIX-01'],['regressao-uso','REG-01']]){
+    if(!has(marker))continue;
+    action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
+    report.tests=[{name:'Node unit tests',command:'node --test',status:'passed'}];
+    report.finding_details=[grounded(id,{state:'confirmed',justification:'Conferido na homologação.',evidence:'node --test'})];
+  }
   if(has('qa-pede-correcao')){
     action('node --test',execFileSync('node',['--test'],{cwd:'/workspace'}).toString());
     report.tests=[{name:'Node unit tests',command:'node --test',status:'passed'}];

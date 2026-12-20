@@ -93,6 +93,9 @@ func keepBench(in *core.Settings, saved core.Settings) {
 	if in.RoleSessions == "" {
 		in.RoleSessions = saved.RoleSessions
 	}
+	if in.Convergence == "" {
+		in.Convergence = saved.Convergence
+	}
 	for _, f := range []struct{ in, saved *int }{{&in.SessionMaxEntries, &saved.SessionMaxEntries}, {&in.SessionMaxMB, &saved.SessionMaxMB}, {&in.RoleAccountWaitMinutes, &saved.RoleAccountWaitMinutes}, {&in.BenchMaxGB, &saved.BenchMaxGB}, {&in.BenchIdleDays, &saved.BenchIdleDays}} {
 		if *f.in == 0 {
 			*f.in = *f.saved

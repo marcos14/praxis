@@ -28,6 +28,10 @@ func (r Request) schema() string {
 	if r.Probe {
 		return ProbeSchema
 	}
+	if r.Demand.Convergence && core.IsStage(r.Run.Stage) {
+		// The ground of a finding that returns the demand (decision 92).
+		return ConvergenceReportSchema
+	}
 	return schemaFor(r.Run.Stage)
 }
 

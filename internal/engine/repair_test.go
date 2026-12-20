@@ -278,6 +278,7 @@ func partialEvents(t *testing.T, e *Engine, d *core.Demand) []string {
 func TestStageOutOfTimeGoesOnWithThePartialReport(t *testing.T) {
 	report := core.Report{Verdict: "changes_requested", Summary: "A soma de negativos devolve zero.", Findings: []string{"soma(-1, -1) devolve 0 em vez de -2"},
 		Evidence: []core.Evidence{{Criterion: "C1", Action: "node --test", Result: "falhou"}}, Tests: []core.TestEvidence{{Name: "unit", Command: "node --test", Status: "failed"}}}
+	groundedRequest(&report)
 	e, d, r, err := outOfTime(t, &report, nil)
 	if err != nil {
 		t.Fatal(err)

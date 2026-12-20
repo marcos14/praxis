@@ -201,6 +201,7 @@ func body(d core.Demand, runs []core.Run, max int) string {
 			}
 		}
 	}
+	b += convergenceSection(d)
 	b += sourcesSection(d)
 	b += linkSection(d)
 	b += ruleSection(d, runs)

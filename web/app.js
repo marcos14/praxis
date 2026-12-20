@@ -2193,12 +2193,27 @@ function requestTabHTML(d,c,runs){
   const sources=sourcesBlock(d,can('demands.operate')&&sourcesChangeable(d));
   return pxPanel('request-panel','Pedido original',backlog?'EDITÁVEL NO BACKLOG':'PRESERVADO',decide('edit')?'<button type="button" class="px-btn px-btn--sm" data-request-edit>Editar</button>':'',
       `<div class="detail-label">O que precisa mudar</div><div class="prose">${esc(d.description)}</div><div class="detail-label">Critérios de aceite</div><div class="prose">${esc(d.acceptance||'Não informados. O time derivará critérios do pedido e registrará suas suposições.')}</div>${requestKind(d)}<div class="detail-label">Harness por etapa</div><dl class="px-facts">${harness}</dl>`)+
+    criteriaPanel(d)+findingsPanel(d)+
     (d.proposal?pxPanel('proposal-panel','Proposta',proposalPill(d),'',proposalBlock(d,decide('approve_proposal')||decide('return_proposal'),runs)):'')+
     (hasRule(d)?pxPanel('rule-panel','Regra de negócio',rulePill(d),'',ruleBlock(d,decide('accept_rule')&&!!d.rule_block)):'')+
     (hasLink(d)?pxPanel('link-panel','Demanda ligada',linkPill(d),'',linkBlock(d,state.detail.link,decide('skip_link')||decide('create_link'),decide('create_link'))):'')+
     (hasPre(d)?pxPanel('pre-panel','Problemas preexistentes',prePill(d),'',preBlock(d,decide('decide_preexisting')&&preUndecided(d).length>0)):'')+
     (hasUnv(d)?pxPanel('unv-panel','Não verificado pela plataforma',unvPill(d),'',unvBlock(d,decide('decide_unverifiable')&&unvUndecided(d).length>0)):'')+
     (sources?pxPanel('sources-panel','Fontes de consulta',sourcesPill(d),'',`<div class="att">${sources}</div>`):'');
+}
+// The acceptance criteria with the IDs the stages and the controller use, and the findings under the
+// rule of what returns the demand (decision 92), as the server derived them.
+const criteriaSources={request:'pedido',proposal:'proposta aprovada',preexisting:'problema anterior mandado resolver'};
+function criteriaPanel(d){
+  const items=state.detail?.demand?.id===d.id?state.detail.criteria||[]:[];if(!items.length)return '';
+  return pxPanel('criteria-panel','Critérios da demanda',count(items.length,'critério','critérios').toUpperCase(),'',
+    `<p class="px-muted small">Os identificadores que as etapas citam. Com a regra do que devolve a demanda ligada, um achado só devolve a demanda quando viola um destes critérios, é regressão no uso conhecido do produto ou risco de segurança introduzido pela demanda.</p><ul class="proposal-list">${items.map(i=>`<li><span class="px-mono">${esc(i.id)}</span> · ${esc(i.text)} <span class="px-muted small">(${esc(criteriaSources[i.source]||i.source)})</span></li>`).join('')}</ul>`);
+}
+function findingsPanel(d){
+  const f=state.detail?.demand?.id===d.id?state.detail.findings:null;if(!f)return '';
+  const line=x=>`<li><span class="px-mono">${esc(x.id)}</span> · ${esc(x.title)}${x.ground?` <span class="small">· ${esc(x.ground)}</span>`:''}${x.note?` <span class="px-muted small">(${esc(x.note)})</span>`:''}</li>`;
+  const group=(t,l)=>l?.length?`<div class="detail-label">${esc(t)}</div><ul class="proposal-list">${l.map(line).join('')}</ul>`:'';
+  return pxPanel('findings-panel','Achados e observações','','',group('Devolvem a demanda',f.blocking)+group('Devolveram a demanda e foram corrigidos',f.fixed)+group('Observações registradas (não devolvem a demanda)',f.observations)+group('Possíveis regressões fora do uso conhecido do produto (não devolvem a demanda)',f.outside));
 }
 function bindRequestTab(d,runs){
   const b=$('[data-request-edit]');if(b)b.onclick=()=>demandAction('edit',d,runs,{button:b});
@@ -5790,11 +5805,13 @@ async function drawSettings(){
     field('Demandas ao mesmo tempo','max_concurrent',s.max_concurrent,'','number')+field('VMs Windows ao mesmo tempo','max_vms',s.max_vms,'','number')+field('Reserva do servidor (%)','reserve_percent',s.reserve_percent,'','number')+field('Parada antiga a partir de (dias)','stale_days',s.stale_days,'','number')+field('Fuso horário','timezone',s.timezone||'America/Sao_Paulo','America/Sao_Paulo')+
     // The sessions per role and the bench of each demand (decisions 89 and 90).
     select('Sessões por papel e bancada','role_sessions',[['on','Ligadas'],['off','Desligadas']],s.role_sessions==='off'?'off':'on')+field('Teto de entradas da conversa','session_max_entries',s.session_max_entries||8,'8','number')+field('Teto de tamanho da conversa (MB)','session_max_mb',s.session_max_mb||64,'64','number')+field('Espera pela conta do papel (minutos)','role_account_wait_minutes',s.role_account_wait_minutes||15,'15','number')+field('Teto de disco da bancada por demanda (GB)','bench_max_gb',s.bench_max_gb||20,'20','number')+field('Bancada sem uso removida após (dias)','bench_idle_days',s.bench_idle_days||7,'7','number')+
-    `</div><p class="form-hint">Valem na hora, sem reiniciar: o que está em execução não é interrompido e a fila passa a seguir os novos limites. Cada produto ainda tem o próprio limite de demandas simultâneas. Antes de ligar cada VM, o servidor confere se, com ela, memória, processador e disco continuam com a reserva livre; sem folga, a demanda espera na fila. Uma demanda falha ou em espera sem atividade a partir dos dias de parada antiga ganha a marca de tempo em destaque e entra no resumo diário enviado pelo webhook do produto; nada é cancelado sozinho. As horas dos avisos e das esperas (por exemplo, até quando uma conta está sem cota) e a hora do resumo diário usam o fuso horário, um nome como America/Sao_Paulo ou America/Manaus.</p><p class="form-hint">Com as sessões por papel ligadas, cada papel da demanda (desenvolvimento, testes, homologação) fica com a mesma conta e retoma a própria conversa a cada volta, e num container guarda o workspace e o cache entre as entradas. Passado o teto de entradas ou de tamanho, a conversa recomeça com notas de passagem. Se a conta do papel estiver ocupada ou sem cota por pouco tempo, a etapa espera por ela até o limite e depois segue noutra conta. A bancada é apagada quando a demanda termina, após os dias sem uso ou ao passar do teto de disco. Desligadas, cada etapa começa do zero, como antes.</p><button class="btn primary" type="submit">Salvar limites</button></form></section>`;
+    // The rule of what returns a demand to development (decision 92).
+    select('Regra do que devolve a demanda','convergence',[['on','Ligada'],['off','Desligada']],s.convergence==='off'?'off':'on')+
+    `</div><p class="form-hint">Valem na hora, sem reiniciar: o que está em execução não é interrompido e a fila passa a seguir os novos limites. Cada produto ainda tem o próprio limite de demandas simultâneas. Antes de ligar cada VM, o servidor confere se, com ela, memória, processador e disco continuam com a reserva livre; sem folga, a demanda espera na fila. Uma demanda falha ou em espera sem atividade a partir dos dias de parada antiga ganha a marca de tempo em destaque e entra no resumo diário enviado pelo webhook do produto; nada é cancelado sozinho. As horas dos avisos e das esperas (por exemplo, até quando uma conta está sem cota) e a hora do resumo diário usam o fuso horário, um nome como America/Sao_Paulo ou America/Manaus.</p><p class="form-hint">Com as sessões por papel ligadas, cada papel da demanda (desenvolvimento, testes, homologação) fica com a mesma conta e retoma a própria conversa a cada volta, e num container guarda o workspace e o cache entre as entradas. Passado o teto de entradas ou de tamanho, a conversa recomeça com notas de passagem. Se a conta do papel estiver ocupada ou sem cota por pouco tempo, a etapa espera por ela até o limite e depois segue noutra conta. A bancada é apagada quando a demanda termina, após os dias sem uso ou ao passar do teto de disco. Desligadas, cada etapa começa do zero, como antes.</p><p class="form-hint">Com a regra do que devolve a demanda ligada, um achado de testes ou de homologação só devolve a demanda ao desenvolvimento quando viola um critério de aceite da demanda, é regressão causada por ela no uso conhecido do produto ou risco de segurança numa linha que ela acrescentou, com a reprodução na própria entrada; o controlador confere a base. O resto vira observação: fica registrado, aparece no painel e no PR/MR e não devolve a demanda. Desligada, qualquer defeito apontado devolve a demanda, como antes.</p><button class="btn primary" type="submit">Salvar limites</button></form></section>`;
   $('#settings-form').addEventListener('submit',async e=>{
     e.preventDefault();
     const data=Object.fromEntries(new FormData(e.target));
-    for(const k of Object.keys(data))if(k!=='timezone'&&k!=='role_sessions')data[k]=Number(data[k]);
+    for(const k of Object.keys(data))if(k!=='timezone'&&k!=='role_sessions'&&k!=='convergence')data[k]=Number(data[k]);
     try{await send('/settings',data,'PUT');toast('Limites salvos. Já estão valendo.');live.resourcesAt=0;drawSettings();}catch(err){toast(err.message)}
   });
 }
@@ -5868,12 +5885,28 @@ function flowTables(a,b){
     ['Bancada quente · fria (rodadas)',m=>{const x=m.sessions;return x&&(x.warm.runs||x.cold.runs)?`${flowNum(x.warm.runs)} · ${flowNum(x.cold.runs)}`:'sem registro';}],
     ['Preparação, mediana em segundos: quente · fria',m=>{const x=m.sessions;return x&&(x.warm.runs||x.cold.runs)?`${one(x.warm.preparation_seconds_median)} · ${one(x.cold.preparation_seconds_median)}`:'sem registro';}],
     ['Bancada por motivo: rodadas (preparação, mediana em segundos)',m=>{const r=Object.entries(m.sessions?.by_reason||{}).map(([k,b])=>`${benchReasonNames[k]||esc(k)}: ${flowNum(b.runs)} (${one(b.preparation_seconds_median)})`).join('; ');return r||'sem registro';}]];
+  // The rule of what returns a demand (decision 92): the entries it judged against the ones before it.
+  const conv=(f,rec)=>m=>{const x=m.convergence?.[rec?'recorded':'unrecorded'];return x&&x.entries?f(x):'sem registro';};
+  const both=f=>m=>[conv(f,true)(m),conv(f,false)(m)].join(' · ');
+  const demotedNames={no_basis:'sem base',not_reproduced:'sem reprodução',outside_usage:'fora do uso conhecido'},basisNames={criterion:'critério',regression:'regressão',security:'segurança'};
+  const convergence=[
+    ['Entradas de testes e de homologação: com a regra · sem registro',both(x=>flowNum(x.entries))],
+    ['Devolveram a demanda, por entrada: com a regra · sem registro',both(x=>`${one(x.returned_per_entry)} (${flowNum(x.returned)})`)],
+    ['Defeitos novos por entrada: com a regra · sem registro',both(x=>`${one(x.new_defects_per_entry)} (${flowNum(x.new_defects)})`)],
+    ['Achados que devolvem a demanda, por entrada e por base',conv(x=>`${one(x.blocking_per_entry)} (${Object.entries(x.blocking_by_basis||{}).map(([k,n])=>`${basisNames[k]||esc(k)}: ${flowNum(n)}`).join('; ')||'nenhum'})`,true)],
+    ['Observações declaradas pelas etapas, por entrada',conv(x=>`${one(x.observations_per_entry)} (${flowNum(x.observations)})`,true)],
+    ['Defeitos registrados como observação pelo controlador, por motivo',conv(x=>Object.entries(x.demoted||{}).map(([k,n])=>`${demotedNames[k]||esc(k)}: ${flowNum(n)}`).join('; ')||'nenhum',true)],
+    ['Observações reabertas como defeito',conv(x=>flowNum(x.reopened),true)],
+    ['Entradas perdidas pela regra (parecer recusado depois das correções)',conv(x=>flowNum(x.refused),true)],
+    ['Tempo do agente, mediana em minutos, testes · homologação: com a regra',conv(x=>`${one(x.agent_minutes_median?.testing)} · ${one(x.agent_minutes_median?.review)}`,true)],
+    ['Tempo do agente, mediana em minutos, testes · homologação: sem registro',conv(x=>`${one(x.agent_minutes_median?.testing)} · ${one(x.agent_minutes_median?.review)}`,false)]];
   return flowTable('Resumo','',summary,a,b)+
     flowTable('Por etapa','Rodadas com resultado funcional, de quantas contam na taxa, e horas de rodada.',stages,a,b)+
     flowTable('Rodadas sem resultado, por causa','Quantas rodadas terminaram sem um parecer aceito sobre o trabalho, e as horas delas.',classes,a,b)+
     flowTable('Rodadas salvas pela fase 1','',saved,a,b)+
     flowTable('Paradas esperando uma pessoa, por tipo','Quantas e a mediana da espera, até a demanda voltar a andar.',stops.length?stops:[['Nenhuma parada',()=>'0']],a,b)+
     flowTable('Passagens por etapa','Quantas vezes cada demanda entrou na etapa: novas tentativas da mesma etapa em seguida contam uma vez.',passes,a,b)+
+    flowTable('O que devolve a demanda','Entradas de testes e de homologação julgadas pela regra do que devolve a demanda (decisão 92) contra as de antes dela ou com ela desligada, que aparecem como “sem registro”.',convergence,a,b)+
     flowTable('Sessões e bancada','Rodadas que retomaram a conversa do papel contra as que começaram outra (decisão 89), e como veio o workspace (decisão 90). Rodadas de antes da fase aparecem como “sem registro”.',sessions,a,b);
 }
 async function flowView(){

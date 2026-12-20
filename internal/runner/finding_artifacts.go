@@ -28,34 +28,51 @@ func findingArtifacts(out string, r core.Report) error {
 			if evidence.Artifact == "" || evidence.Artifact != finding.Evidence {
 				continue
 			}
-			invalid := fmt.Errorf("artefato da resolução do achado %s precisa ser um arquivo regular dentro da saída, sem links nem o próprio report.json", finding.ID)
-			name := strings.ReplaceAll(evidence.Artifact, `\`, "/")
-			if strings.HasPrefix(name, "/out/") {
-				name = strings.TrimPrefix(name, "/out/")
-			} else if strings.HasPrefix(strings.ToLower(name), "c:/w/out/") {
-				name = name[len("c:/w/out/"):]
-			}
-			if strings.Contains(name, ":") || strings.HasPrefix(name, "/") || strings.EqualFold(path.Clean(name), "report.json") {
-				return invalid
-			}
-			for _, part := range strings.Split(name, "/") {
-				if part == ".." {
-					return invalid
-				}
-			}
-			file, err := security.SafeFile(out, name)
-			if err != nil {
-				return invalid
-			}
-			info, err := os.Stat(file)
-			if err != nil {
-				return invalid
-			}
-			report, err := os.Stat(filepath.Join(out, "report.json"))
-			if err != nil || os.SameFile(info, report) {
-				return invalid
+			if info, ok := outputFile(out, evidence.Artifact); !ok || !notReport(out, info, false) {
+				return fmt.Errorf("artefato da resolução do achado %s precisa ser um arquivo regular dentro da saída, sem links nem o próprio report.json", finding.ID)
 			}
 		}
 	}
 	return nil
+}
+
+// OutputArtifact says whether name is a regular file of the output folder out of a run, as an agent
+// cites it (relative, or under /out or C:\w\out), without links, without leaving the folder and
+// other than the report itself (decision 92: the evidence of a finding that returns the demand).
+func OutputArtifact(out, name string) bool {
+	info, ok := outputFile(out, strings.TrimSpace(name))
+	return ok && info.Mode().IsRegular() && notReport(out, info, true)
+}
+
+// outputFile is the file name in the output folder out, without links and without leaving it.
+func outputFile(out, name string) (os.FileInfo, bool) {
+	name = strings.ReplaceAll(name, `\`, "/")
+	if strings.HasPrefix(name, "/out/") {
+		name = strings.TrimPrefix(name, "/out/")
+	} else if strings.HasPrefix(strings.ToLower(name), "c:/w/out/") {
+		name = name[len("c:/w/out/"):]
+	}
+	if name == "" || strings.Contains(name, ":") || strings.HasPrefix(name, "/") || strings.EqualFold(path.Clean(name), "report.json") {
+		return nil, false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == ".." {
+			return nil, false
+		}
+	}
+	file, err := security.SafeFile(out, name)
+	if err != nil {
+		return nil, false
+	}
+	info, err := os.Stat(file)
+	return info, err == nil
+}
+
+// notReport says the file is not the report of the output; without a report there, it is absent.
+func notReport(out string, info os.FileInfo, absent bool) bool {
+	report, err := os.Stat(filepath.Join(out, "report.json"))
+	if err != nil {
+		return absent
+	}
+	return !os.SameFile(info, report)
 }

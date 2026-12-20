@@ -504,6 +504,7 @@ func TestPrerequisiteChangesRequestedFollowsReworkWithVerifiedDatabase(t *testin
 					out.Verdict = "changes_requested"
 					out.Summary = "A gravação do pedido falha na navegação."
 					out.Tests = []core.TestEvidence{{Name: "navegação", Command: "npx playwright test pedido", Status: "failed"}}
+					groundedRequest(out)
 					if !proof {
 						need.CheckCommand, need.CheckResult = "", ""
 					}

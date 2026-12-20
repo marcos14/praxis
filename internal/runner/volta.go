@@ -151,8 +151,11 @@ func ReturnPrompt(in ReturnInput) string {
 	default:
 		checkReturn(&b, in, since, input)
 	}
-	if len(d.FindingsLedger) > 0 {
-		b.WriteString("\nACHADOS CONHECIDOS (registro atual; preserve o identificador e o critério de cada um; omitir não resolve)\n" + core.JSON(d.FindingsLedger) + "\n")
+	if known := knownFindings(d); len(known) > 0 {
+		b.WriteString("\nACHADOS CONHECIDOS (registro atual; preserve o identificador e o critério de cada um; omitir não resolve)\n" + core.JSON(known) + "\n")
+	}
+	if d.Convergence && !core.TestOnly(d) && stage != core.Analysis {
+		b.WriteString(observationsSection(d, stage))
 	}
 	b.WriteString(focus(in, role))
 	b.WriteString(reportReminder(d, stage))
@@ -283,7 +286,8 @@ func checkReturn(b *strings.Builder, in ReturnInput, since []core.Run, input str
 		b.WriteString("\nRESPOSTA A CADA ACHADO QUE VOCÊ ABRIU\n")
 		for _, id := range mine {
 			f := ledgerEntry(d, id)
-			if f == nil {
+			if f == nil || (d.Convergence && f.Kind == "observation") {
+				// An observation is listed with the others (OBSERVAÇÕES JÁ REGISTRADAS).
 				continue
 			}
 			fmt.Fprintf(b, "- %s (%s): estado %s", id, clip(f.Criterion, 300), findingStates[f.State])
@@ -301,7 +305,7 @@ func checkReturn(b *strings.Builder, in ReturnInput, since []core.Run, input str
 	}
 	others := []string{}
 	for _, f := range d.FindingsLedger {
-		if !core.Contains(mine, f.ID) && f.State != "confirmed" {
+		if !core.Contains(mine, f.ID) && f.State != "confirmed" && !(d.Convergence && f.Kind == "observation") {
 			others = append(others, fmt.Sprintf("- %s (%s): estado %s", f.ID, clip(f.Criterion, 300), findingStates[f.State]))
 		}
 	}
@@ -356,8 +360,16 @@ func focus(in ReturnInput, role string) string {
 		return "\nFOCO DESTA ENTRADA\nRevise a análise só no que mudou acima (a devolução, a orientação ou o fato novo). O resto da sua análise continua valendo: não a refaça do zero.\n"
 	case role == core.RoleDev && in.Last.Stage == core.Analysis:
 		return "\nFOCO DESTA ENTRADA\nImplemente o plano aprovado, seguindo as instruções do desenvolvimento do texto acima. O que você já leu e concluiu na análise continua valendo: não refaça a análise.\n"
+	case role == core.RoleDev && in.Demand.Convergence:
+		return "\nFOCO DESTA ENTRADA\nCorrija só o que está em CORREÇÕES SOLICITADAS: cada achado ali devolveu a demanda por violar um critério (o texto dele está ao lado), por regressão no uso conhecido do produto ou por risco de segurança que o diff introduziu. As observações registradas estão fora do escopo desta demanda: não as corrija. O resto da sua entrega já foi examinado: não refaça a análise, não reescreva o que não tem relação com as correções e não reintroduza o que outra etapa recusou. Para cada achado, diga no parecer o que fez (corrected, com a evidência) ou por que discorda.\n"
 	case role == core.RoleDev:
 		return "\nFOCO DESTA ENTRADA\nCorrija só o que está acima. O resto da sua entrega já foi examinado: não refaça a análise, não reescreva o que não tem relação com as correções e não reintroduza o que outra etapa recusou. Para cada achado, diga no parecer o que fez (corrected, com a evidência) ou por que discorda.\n"
+	case in.Demand.Convergence:
+		return "\nFOCO DESTA ENTRADA\n" +
+			"1. Confira cada achado aberto acima no commit novo, com o teste que o reproduzia ou outro que prove a correção.\n" +
+			"2. Teste o que o diff mudou e os efeitos diretos e indiretos dessa mudança.\n" +
+			"3. O que você já examinou nas entradas anteriores e o diff não tocou não precisa ser examinado de novo: não recomece a varredura da demanda nem refaça testes que já passaram.\n" +
+			"4. Um achado novo só devolve a demanda pela regra de O QUE DEVOLVE A DEMANDA: critério violado (com o identificador), regressão no uso conhecido do produto ou risco de segurança numa linha acrescentada pelo diff, reproduzido nesta entrada. O resto vai como observação. As observações já registradas não devolvem a demanda e não são abertas de novo.\n"
 	}
 	return "\nFOCO DESTA ENTRADA\n" +
 		"1. Confira cada achado acima no commit novo, com o teste que o reproduzia ou outro que prove a correção.\n" +
@@ -369,6 +381,9 @@ func focus(in ReturnInput, role string) string {
 // reportReminder is the short reminder of the report: the conversation may have been summarized.
 func reportReminder(d core.Demand, stage core.Stage) string {
 	text := "\nLEMBRETE DO PARECER\nA resposta final é o parecer no schema JSON desta chamada, completo (todos os campos, não só o que mudou), com os textos em português. verdict: passed só com tudo comprovado; changes_requested com defeito; blocked quando algo impede comprovar. tests: só comandos que você executou nesta entrada, com o resultado real. As evidências citam arquivos da pasta de saída desta entrada ou comandos de tests desta entrada. Preserve o identificador e o critério dos achados conhecidos; omitir um achado não o resolve."
+	if d.Convergence && (stage == core.Testing || stage == core.Review) {
+		text += " changes_requested só com achado que devolve a demanda (basis criterion, regression ou security, com reprodução nesta entrada); o resto é kind=observation e acompanha passed."
+	}
 	switch stage {
 	case core.Testing:
 		text += " Você só pode alterar arquivos nestes padrões de teste: " + core.JSON(d.Product.TestPatterns) + "."

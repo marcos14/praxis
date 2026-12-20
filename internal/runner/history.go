@@ -63,6 +63,19 @@ func historyEntry(r core.Run) string {
 			b.WriteString("- " + clip(f, 800) + "\n")
 		}
 	}
+	if r.Convergence != nil {
+		// The text of findings is the agent's: say which of them the rule of what returns the
+		// demand made observations (decision 92), so that no stage takes them for corrections.
+		demoted := []string{}
+		for _, f := range r.Report.FindingDetails {
+			if f.Demoted != "" {
+				demoted = append(demoted, f.ID+" ("+clip(f.Title, 160)+")")
+			}
+		}
+		if len(demoted) > 0 {
+			b.WriteString("Registrados pelo controlador como observação (não devolvem a demanda e não são correção pedida): " + strings.Join(demoted, ", ") + "\n")
+		}
+	}
 	if r.Stage != core.Analysis && len(r.Report.Tests) > 0 {
 		b.WriteString("Testes executados:\n")
 		for i, t := range r.Report.Tests {
@@ -149,12 +162,21 @@ func HistorySection(d core.Demand, stage core.Stage, runs []core.Run) string {
 	case core.Testing:
 		b.WriteString("\nTESTES COM FOCO\nConcentre-se no pedido, nas mudanças e nos seus efeitos diretos e indiretos, inclusive em arquivos não alterados. Num ciclo de correção, confira o que mudou desde a rodada anterior, seus impactos e os defeitos conhecidos. Não repita trabalho apenas por existir no histórico: uma evidência anterior só continua válida se você conferir que o comportamento coberto, suas dependências e o contexto não mudaram. Identifique em evidence a etapa, o ciclo, o commit e a evidência consultada, com o motivo da validade; arquivo intocado sozinho não basta. Teste por conta própria o que ninguém testou, o que mudou e o que você tiver motivo para duvidar. Em tests, registre somente comandos executados nesta rodada. Os gates oficiais continuam sob o controlador, conforme o cadastro e paths.\n")
 	case core.Review:
-		b.WriteString("\nHOMOLOGAÇÃO DO FLUXO COMPLETO\nParta do que já foi testado e amplie a avaliação para o fluxo completo, rotinas adjacentes e integrações relevantes. Leia o diff integral, os testes e as evidências diretamente e decida se concorda: o histórico não substitui seu juízo independente. Não refaça a suíte inteira já comprovada sobre o mesmo commit e contexto; execute os complementos necessários para lacunas, riscos e dúvidas. O que aceitar dos testes anteriores deve aparecer em evidence com etapa, ciclo, commit e evidência consultada. Mudança de candidato, base, arquivos de entrada, configuração ou contexto exige reavaliar a validade das provas. Em tests, registre somente comandos executados nesta rodada. Problema material comprovadamente preexistente fora do pedido vai para decisão humana, mesmo sem gate; regressão causada pela demanda continua sendo defeito. A aprovação continua sendo sua e vinculada ao commit; os gates oficiais não são transferidos para esta etapa.\n")
+		b.WriteString("\nHOMOLOGAÇÃO DO FLUXO COMPLETO\nParta do que já foi testado e amplie a avaliação para o fluxo completo, rotinas adjacentes e integrações relevantes. Leia o diff integral, os testes e as evidências diretamente e decida se concorda: o histórico não substitui seu juízo independente. Não refaça a suíte inteira já comprovada sobre o mesmo commit e contexto; execute os complementos necessários para lacunas, riscos e dúvidas. O que aceitar dos testes anteriores deve aparecer em evidence com etapa, ciclo, commit e evidência consultada. Mudança de candidato, base, arquivos de entrada, configuração ou contexto exige reavaliar a validade das provas. Em tests, registre somente comandos executados nesta rodada. Problema material comprovadamente preexistente fora do pedido vai para decisão humana, mesmo sem gate; " + reviewRegressionNote(d) + " A aprovação continua sendo sua e vinculada ao commit; os gates oficiais não são transferidos para esta etapa.\n")
 	}
 	if stage == core.Testing || stage == core.Review {
 		b.WriteString(impasseNote)
 	}
 	return b.String()
+}
+
+// reviewRegressionNote is what a regression of the demand is for the review: under the rule of what
+// returns the demand (decision 92), a defect only in the known use of the product.
+func reviewRegressionNote(d core.Demand) string {
+	if d.Convergence {
+		return "regressão causada pela demanda no uso conhecido do produto continua sendo defeito (O QUE DEVOLVE A DEMANDA)."
+	}
+	return "regressão causada pela demanda continua sendo defeito."
 }
 
 // impasseNote tells the tester and the reviewer what to do when their request would only

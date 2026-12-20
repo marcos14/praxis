@@ -21,6 +21,22 @@ type Finding struct {
 	Evidence      string `json:"evidence"`
 	RunID         string `json:"run_id,omitempty"`
 	CandidateSHA  string `json:"candidate_sha,omitempty"`
+	// The ground on which an open defect of testing or review returns the demand (decision 92;
+	// convergence.go): Basis is BasisCriterion (CriterionID names an item of AcceptanceItems),
+	// BasisRegression (BaseEvidence shows it worked at the base, Usage where the input appears in the
+	// product) or BasisSecurity (Location is a line the diff of the demand added). Empty in the
+	// findings recorded before them and in the ones without a ground.
+	Basis        string `json:"basis,omitempty"`
+	CriterionID  string `json:"criterion_id,omitempty"`
+	BaseEvidence string `json:"base_evidence,omitempty"`
+	Usage        string `json:"usage,omitempty"`
+	Location     string `json:"location,omitempty"`
+	// Demoted and DemotedNote are written by the controller only: why a defect the stage reported
+	// became an observation (DemotedNoBasis, DemotedNotReproduced, DemotedOutsideUsage). Reopened counts
+	// the times an observation came back as a defect with a valid ground. A report cannot set them.
+	Demoted     string `json:"demoted,omitempty"`
+	DemotedNote string `json:"demoted_note,omitempty"`
+	Reopened    int    `json:"reopened,omitempty"`
 }
 
 var findingID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
@@ -53,6 +69,15 @@ func ValidateFindings(fs []Finding) error {
 // of a known finding is the registered one, whatever the round wrote, and a resolution
 // "confirmed" by a stage that cannot confirm is recorded as corrected.
 func ConsolidateFindings(previous []Finding, r Report, stage Stage) ([]Finding, error) {
+	return ConsolidateFindingsRule(previous, r, stage, false)
+}
+
+// ConsolidateFindingsRule is ConsolidateFindings with the rule of what returns the demand (decision
+// 92) on or off. On, testing and review may make a known defect an observation with a justification
+// (it never had a ground, it was the stage's own judgment, or development disputed it), the
+// controller makes one an observation when it has no ground (JudgeFindings sets Demoted), and the
+// ground and the demotion of a known finding stay when a later round does not write them.
+func ConsolidateFindingsRule(previous []Finding, r Report, stage Stage, convergence bool) ([]Finding, error) {
 	if err := ValidateFindings(r.FindingDetails); err != nil {
 		return nil, err
 	}
@@ -66,6 +91,11 @@ func ConsolidateFindings(previous []Finding, r Report, stage Stage) ([]Finding, 
 		}
 	}
 	for _, f := range r.FindingDetails {
+		if stage != Testing && stage != Review {
+			// Only testing and review give a finding the ground that returns the demand (decision 92);
+			// a known one keeps the registered ground below.
+			f.Basis, f.CriterionID, f.BaseEvidence, f.Usage, f.Location = "", "", "", "", ""
+		}
 		if f.State == "confirmed" || f.State == "corrected" {
 			found := false
 			for _, test := range r.Tests {
@@ -88,13 +118,36 @@ func ConsolidateFindings(previous []Finding, r Report, stage Stage) ([]Finding, 
 		for i, old := range result {
 			if old.ID == f.ID {
 				index = i
-				if old.Kind == "defect" && f.Kind != "defect" {
+				// Under the rule, testing and review take out of the corrections only a known defect
+				// that has no ground (recorded before the rule, or never grounded), as an observation
+				// with a justification; the controller does it when the ground fails. A grounded
+				// defect is resolved, and none becomes a preexisting problem this way.
+				checking := convergence && (stage == Testing || stage == Review)
+				reclassified := checking && f.Kind == "observation" && (f.Demoted != "" || (old.Basis == "" && strings.TrimSpace(f.Justification) != ""))
+				if old.Kind == "defect" && f.Kind != "defect" && !reclassified {
+					if checking && f.Kind == "observation" && old.Basis != "" {
+						return nil, fmt.Errorf("achado %s é defeito conhecido com base registrada (%s): confirme a correção (state=confirmed) ou mantenha-o aberto com a reprodução desta entrada", f.ID, old.Basis)
+					}
+					if checking && f.Kind == "observation" {
+						return nil, fmt.Errorf("achado %s é defeito conhecido: para tirá-lo das correções desta demanda, explique em justification por que ele não viola critério de aceite nem é regressão no uso conhecido do produto", f.ID)
+					}
 					return nil, fmt.Errorf("achado %s é defeito conhecido: uma justificativa não dispensa sua resolução", f.ID)
+				}
+				if f.Basis == "" {
+					f.Basis, f.CriterionID, f.BaseEvidence, f.Usage, f.Location = old.Basis, old.CriterionID, old.BaseEvidence, old.Usage, old.Location
+				}
+				if f.Demoted == "" && f.Kind == "observation" && old.Kind == "observation" {
+					f.Demoted, f.DemotedNote = old.Demoted, old.DemotedNote
+				}
+				if f.Reopened == 0 {
+					f.Reopened = old.Reopened
 				}
 				// The criterion of a known finding belongs to the ledger: a round that words it
 				// again does not change it and is not refused for it (decision 83).
 				f.Criterion = old.Criterion
-				if (old.Kind != f.Kind || old.Discovery != f.Discovery || (old.State == "confirmed" && f.State != "confirmed")) && strings.TrimSpace(f.Justification) == "" {
+				// Under the rule, a demotion is the controller's and a ground is the reason of a reopening.
+				explained := strings.TrimSpace(f.Justification) != "" || (convergence && (f.Demoted != "" || (f.Kind == "defect" && f.Basis != "")))
+				if (old.Kind != f.Kind || old.Discovery != f.Discovery || (old.State == "confirmed" && f.State != "confirmed")) && !explained {
 					return nil, fmt.Errorf("reclassificação do achado %s precisa de justificativa", f.ID)
 				}
 				break
@@ -112,6 +165,9 @@ func ConsolidateFindings(previous []Finding, r Report, stage Stage) ([]Finding, 
 	if r.Verdict == "passed" && (stage == Testing || stage == Review) {
 		for _, f := range result {
 			if f.State == "pending_decision" || (f.Kind == "defect" && f.State != "confirmed") {
+				if convergence && f.State != "pending_decision" {
+					return nil, fmt.Errorf("achado %s ainda não tem resolução confirmada: confirme a correção (state=confirmed, com a evidência deste parecer) ou, se ele não viola critério de aceite nem é regressão no uso conhecido do produto, mande-o como kind=observation com a justificativa em justification", f.ID)
+				}
 				return nil, fmt.Errorf("achado %s ainda não tem resolução confirmada", f.ID)
 			}
 		}

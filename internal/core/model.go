@@ -382,6 +382,9 @@ type Demand struct {
 	Bench *Bench `json:"bench,omitempty"`
 	// RoleWait: the demand waits for the account of the role of its stage (bench.go); nil otherwise.
 	RoleWait *RoleAccountWait `json:"role_wait,omitempty"`
+	// Convergence says that the rule of what returns the demand (decision 92) is on for the run being
+	// prepared: the engine sets it from the settings at every step. Never stored nor served.
+	Convergence bool `json:"-"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
@@ -754,6 +757,9 @@ type Run struct {
 	// Session says how this run used the session of its role (decision 89; bench.go); nil in the runs
 	// before the field and in the ones without a role.
 	Session *RunSession `json:"session,omitempty"`
+	// Convergence is what the rule of what returns the demand (decision 92) did with the findings of
+	// this entry of testing or review; nil in the runs before it and with the rule off.
+	Convergence *RunConvergence `json:"convergence,omitempty"`
 }
 
 // EnvironmentWait is a demand whose stage waits for the test environment of its product.

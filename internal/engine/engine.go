@@ -1737,6 +1737,9 @@ func earlier(a, b string) bool {
 var stageMinute = time.Minute
 
 func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (stepErr error) {
+	// The rule of what returns the demand (decision 92), as the settings say at this step: the
+	// prompt, the inputs, the judgment of the report and the PR follow it.
+	d.Convergence = e.settings().ConvergenceOn() && core.ConvergenceApplies(*d)
 	// Only the typed human reconference can reopen an unmet prerequisite.
 	if core.PrerequisitesOpen(*d) && d.Prerequisites.State != "checking" && !(core.Manual(*d) && d.Stage == core.Publish) {
 		d.Status = core.PrerequisitesPending
@@ -2261,7 +2264,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// session of the stage, instead of costing the stage (decision 84, repair.go).
 	res, err, rotated = e.repairReport(ctx, d, &r, a, req, res, err, func(res runner.Result, err error) string {
 		values := append(append(security.CredentialValues(credential), security.CredentialValues(res.RefreshedCredential)...), rotated...)
-		return e.reportRefusal(ctx, *d, res, err, workspace, baseline, values, env)
+		return e.reportRefusal(ctx, *d, r.ID, res, err, workspace, baseline, values, env)
 	})
 	checkpointPatchOnly = res.CheckpointPatchOnly
 	refreshed = res.RefreshedCredential
@@ -2321,10 +2324,18 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		return err
 	}
-	ledger, err := core.ConsolidateFindings(d.FindingsLedger, res.Report, d.Stage)
+	// Only a finding with a ground returns the demand; the rest becomes an observation (decision 92).
+	judged, convergence, err := e.judge(ctx, *d, res.Report, r.ID)
+	r.Convergence = convergence
+	if err != nil {
+		return runner.Refused(err)
+	}
+	res.Report = judged
+	ledger, err := core.ConsolidateFindingsRule(d.FindingsLedger, res.Report, d.Stage, convergenceRule(*d))
 	if err != nil {
 		return err
 	}
+	e.convergenceEvent(*d, d.Stage, res.Report, convergence)
 	// Preexisting problems are declared by an approved analysis, or by a later stage that stops
 	// only for them (decision 35).
 	held := d.Stage != core.Analysis && res.Report.Verdict == "blocked" && len(res.Report.Preexisting) > 0
@@ -2519,6 +2530,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			return errors.New("a análise de uma correção não pede correções: entregue o parecer com a declaração de regra de negócio (passed) ou explique o impedimento (blocked)")
 		}
 		findings := append([]string{res.Report.Summary}, res.Report.Findings...)
+		if convergenceRule(*d) {
+			// Development receives only what returns the demand, with its ground beside it; the
+			// observations reach it apart, as out of the scope of the demand (runner/convergence.go).
+			findings = core.BlockingFeedback(*d, res.Report.Summary, res.Report.FindingDetails)
+		}
 		if conflict := strings.TrimSpace(res.Report.Impasse); conflict != "" && (d.Stage == core.Testing || d.Stage == core.Review) && !core.Manual(*d) && !core.TestOnly(*d) {
 			e.impasse(d, conflict, findings)
 			return nil

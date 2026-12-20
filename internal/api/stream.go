@@ -60,6 +60,12 @@ func (s *Server) demandView(id string, after int64) (map[string]any, error) {
 	if c := s.causeOf(d); c != nil {
 		view["cause"] = c
 	}
+	// The acceptance criteria with their IDs and the findings by what they do to the demand (decision
+	// 92): the panel shows them as the server derived them.
+	view["criteria"] = core.AcceptanceItems(d)
+	if f := findingsView(d); f != nil {
+		view["findings"] = f
+	}
 	// The proofs of the preexisting problems at the target commit (engine/proof.go), by problem.
 	if p := proofsOf(d); p != nil {
 		view["proofs"] = p
@@ -239,4 +245,39 @@ func (s *Server) Close() {
 			close(s.closing)
 		}
 	})
+}
+
+// findingView is a finding of the ledger as the page of the demand lists it.
+type findingView struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Ground string `json:"ground,omitempty"`
+	Note   string `json:"note,omitempty"`
+}
+
+// findingsView groups the ledger of d by what each finding does to the demand under the rule of what
+// returns it (decision 92); nil when no finding has a ground nor is an observation.
+func findingsView(d core.Demand) map[string][]findingView {
+	items := core.AcceptanceItems(d)
+	groups := map[string][]findingView{}
+	for _, f := range d.FindingsLedger {
+		v := findingView{ID: f.ID, Title: f.Title, Ground: core.GroundText(items, f), Note: f.DemotedNote}
+		switch {
+		case f.Kind == "observation" && f.Demoted == core.DemotedOutsideUsage:
+			groups["outside"] = append(groups["outside"], v)
+		case f.Kind == "observation":
+			if v.Note == "" {
+				v.Note = f.Justification
+			}
+			groups["observations"] = append(groups["observations"], v)
+		case core.Blocking(f):
+			groups["blocking"] = append(groups["blocking"], v)
+		case f.Kind == "defect" && f.State == "confirmed" && f.Basis != "":
+			groups["fixed"] = append(groups["fixed"], v)
+		}
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	return groups
 }

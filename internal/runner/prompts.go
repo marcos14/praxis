@@ -7,10 +7,12 @@ import (
 
 // DiffDelivered says whether a stage receives the consolidated diff of the demand
 // (input/change.patch): the review, and the analysis that drafts the proposal of a converted
-// bug whose changes were kept. Development and tests work from the snapshot and the history.
-// The engine, the input folder and the prompt follow this one rule.
+// bug whose changes were kept, and, under the rule of what returns the demand (decision 92), the
+// testing, which checks the diff against the request and needs it to show a regression. Development
+// works from the snapshot and the history. The engine, the input folder and the prompt follow this
+// one rule.
 func DiffDelivered(d core.Demand, stage core.Stage) bool {
-	if stage == core.Review {
+	if stage == core.Review || (stage == core.Testing && d.Convergence && !core.TestOnly(d)) {
 		return true
 	}
 	c := d.Conversion()
@@ -68,11 +70,23 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 	if len(d.GateFeedback) > 0 {
 		base += "\nRESULTADOS ESTRUTURADOS DAS VERIFICAÇÕES\n" + core.JSON(d.GateFeedback)
 	}
-	if len(d.FindingsLedger) > 0 {
-		base += "\nACHADOS CONHECIDOS (preserve o identificador e o critério de cada um; omitir não resolve)\n" + core.JSON(d.FindingsLedger)
+	rule := d.Convergence && !core.TestOnly(d)
+	if rule {
+		base += criteriaSection(d, stage)
+	}
+	if known := knownFindings(d); len(known) > 0 {
+		base += "\nACHADOS CONHECIDOS (preserve o identificador e o critério de cada um; omitir não resolve)\n" + core.JSON(known)
+	}
+	if rule && stage != core.Analysis {
+		base += observationsSection(d, stage)
 	}
 	if stage == core.Testing || stage == core.Review || stage == core.Development {
 		base += findingDetailsNote + officialChecksNote
+		if rule && stage == core.Development {
+			base += "No desenvolvimento, basis, criterion_id, base_evidence, usage e location de cada achado ficam vazios: a base de um achado é dada por testes e homologação.\n"
+		} else if rule {
+			base += convergenceDetailsNote
+		}
 	}
 	if stage != core.Analysis {
 		base += laterPreexistingNote
@@ -119,14 +133,14 @@ VERIFICAÇÕES OBRIGATÓRIAS DO PRODUTO
 			base += testOnlyNote(d, out)
 			break
 		}
-		base += "\nDerive seus próprios casos do pedido original" + approvedCasesNote(d) + "." + approvedScreensNote(d, core.Testing) + " Concentre os testes no pedido, no comportamento alterado e nos efeitos diretos e indiretos da mudança: dependências, cálculos, dados, permissões e integrações afetadas também fazem parte da avaliação, mesmo em arquivos não alterados. Mapeie cada critério de aceite e alteração de comportamento; cubra o caminho principal, limites e erros. Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos e inspecione os resultados. Em evidence, relacione cada critério ou comportamento ao teste e comando executado, resultado real e artefato quando houver; explicite lacunas, sem inventar comprovação. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. Defeito pede changes_requested com reprodução." + allDefectsNote + findingClassNote(core.Testing) + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
+		base += "\nDerive seus próprios casos do pedido original" + approvedCasesNote(d) + "." + approvedScreensNote(d, core.Testing) + " Concentre os testes no pedido, no comportamento alterado e nos efeitos diretos e indiretos da mudança: dependências, cálculos, dados, permissões e integrações afetadas também fazem parte da avaliação, mesmo em arquivos não alterados. Mapeie cada critério de aceite e alteração de comportamento; cubra o caminho principal, limites e erros. Avalie a qualidade dos testes existentes, acrescente cenários independentes, teste APIs e navegação quando aplicáveis. Execute os comandos e inspecione os resultados. Em evidence, relacione cada critério ou comportamento ao teste e comando executado, resultado real e artefato quando houver; explicite lacunas, sem inventar comprovação. Você pode acrescentar/ajustar testes somente nestes padrões: " + core.JSON(d.Product.TestPatterns) + ". Não altere código de produção. " + testingClassNote(d) + " Se um teste obrigatório não puder ser executado, use blocked. Artefatos de navegador podem ficar em " + out + "."
 		if d.Kind == core.Bug {
 			// A rule change a human accepted is part of the request: without it the tester
 			// would report the accepted behavior as a defect. Declarations and flags stay out.
 			base += acceptedRulesSection(d)
 		}
 	case core.Review:
-		base += "\nFaça a revisão final independente do pedido" + approvedCasesNote(d) + " contra o código entregue. Amplie a avaliação para o fluxo completo da rotina, as rotinas adjacentes e as integrações relevantes, além dos casos focados de testes. Confira correção funcional, regressões, segurança, compatibilidade, manutenção e cobertura, com profundidade proporcional ao risco da mudança. O diff consolidado está em " + patch + ". Inspecione o diff integral, o código e as evidências diretamente; não limite a revisão aos arquivos atribuídos à demanda ou aos casos que o testador escolheu. Use evidence para explicar o que conferiu, os resultados e as lacunas. Não altere arquivos. Defeito material introduzido pela demanda ou critério não atendido pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + findingClassNote(core.Review) + " A aprovação é vinculada ao commit, não à opinião de outro agente." + reviewVisualNote(d)
+		base += "\nFaça a revisão final independente do pedido" + approvedCasesNote(d) + " contra o código entregue. Amplie a avaliação para o fluxo completo da rotina, as rotinas adjacentes e as integrações relevantes, além dos casos focados de testes. Confira correção funcional, regressões, segurança, compatibilidade, manutenção e cobertura, com profundidade proporcional ao risco da mudança. O diff consolidado está em " + patch + ". Inspecione o diff integral, o código e as evidências diretamente; não limite a revisão aos arquivos atribuídos à demanda ou aos casos que o testador escolheu. Use evidence para explicar o que conferiu, os resultados e as lacunas. Não altere arquivos. " + reviewClassNote(d) + " A aprovação é vinculada ao commit, não à opinião de outro agente." + reviewVisualNote(d)
 		if d.Kind == core.Bug {
 			base += bugReviewRuleSection(d, analysis)
 		}
@@ -169,6 +183,24 @@ func testOnlyNote(d core.Demand, out string) string {
 	return note
 }
 
+// testingClassNote is what sends the demand back from testing: under the rule (decision 92), only a
+// finding with a ground, with the diff to check against the request; without it, every material
+// defect.
+func testingClassNote(d core.Demand) string {
+	if d.Convergence {
+		return "Confira o diff da demanda (" + map[bool]string{true: `C:\w\input\change.patch`, false: "/input/change.patch"}[d.Product.Windows()] + ") contra o pedido: o que ele muda que o pedido não pede também é avaliado." + convergenceNote + " " + preexistingClassNote(core.Testing)
+	}
+	return "Defeito pede changes_requested com reprodução." + allDefectsNote + findingClassNote(core.Testing)
+}
+
+// reviewClassNote is the same for the review.
+func reviewClassNote(d core.Demand) string {
+	if d.Convergence {
+		return "Impossibilidade de comprovar pede blocked." + convergenceNote + " " + preexistingClassNote(core.Review)
+	}
+	return "Defeito material introduzido pela demanda ou critério não atendido pede changes_requested; impossibilidade de comprovar pede blocked." + allDefectsNote + findingClassNote(core.Review)
+}
+
 // allDefectsNote asks the tester and the reviewer for the whole list of material defects in one
 // verdict: the developer gets only the summary and the findings, and each rework costs one of
 // the limited cycles of the demand.
@@ -177,11 +209,16 @@ const allDefectsNote = " Não pare no primeiro defeito: conclua a avaliação in
 // findingClassNote makes the tester and the reviewer say where each finding comes from: only
 // what the change introduced or left undone sends the demand back.
 func findingClassNote(stage core.Stage) string {
-	note := " Comece cada item de findings por uma destas marcas: [DEFEITO] para o que a alteração desta demanda introduziu ou deixou de cumprir dos critérios de aceite; [PREEXISTENTE] para problema comprovadamente anterior à demanda, fora do que o pedido manda corrigir; [OBSERVAÇÃO] para o resto (limitações, riscos, o que foi conferido). Só [DEFEITO] justifica changes_requested. Regressão causada pela mudança é [DEFEITO], inclusive em rotina adjacente ou arquivo não alterado: nunca a classifique como preexistente para seguir. Não confunda descoberta tardia com preexistência."
+	return " Comece cada item de findings por uma destas marcas: [DEFEITO] para o que a alteração desta demanda introduziu ou deixou de cumprir dos critérios de aceite; [PREEXISTENTE] para problema comprovadamente anterior à demanda, fora do que o pedido manda corrigir; [OBSERVAÇÃO] para o resto (limitações, riscos, o que foi conferido). Só [DEFEITO] justifica changes_requested. Regressão causada pela mudança é [DEFEITO], inclusive em rotina adjacente ou arquivo não alterado: nunca a classifique como preexistente para seguir. Não confunda descoberta tardia com preexistência. " + preexistingClassNote(stage)
+}
+
+// preexistingClassNote is what the tester and the reviewer do with a problem older than the demand
+// (decision 35): unchanged by the rule of what returns the demand, which never applies to it.
+func preexistingClassNote(stage core.Stage) string {
 	if stage == core.Review {
-		return note + " Na homologação, todo problema material comprovadamente preexistente encontrado na avaliação, mesmo fora do pedido ou em rotina adjacente, exige decisão humana: entregue o restante da avaliação, use blocked e declare-o em preexisting, com checks e cases vazios quando nenhuma verificação ou caso o cobre. Material é o problema com impacto concreto no funcionamento, nos dados, na segurança ou no uso da rotina; preferência de estilo ou melhoria opcional é [OBSERVAÇÃO]. Não aprove por conta própria nem peça ao desenvolvedor que amplie o escopo. Um humano decide seguir tratando o problema fora desta demanda ou resolvê-lo nela. Siga a seção PROBLEMA ANTERIOR À DEMANDA."
+		return "Na homologação, todo problema material comprovadamente preexistente encontrado na avaliação, mesmo fora do pedido ou em rotina adjacente, exige decisão humana: entregue o restante da avaliação, use blocked e declare-o em preexisting, com checks e cases vazios quando nenhuma verificação ou caso o cobre. Material é o problema com impacto concreto no funcionamento, nos dados, na segurança ou no uso da rotina; preferência de estilo ou melhoria opcional é [OBSERVAÇÃO]. Não aprove por conta própria nem peça ao desenvolvedor que amplie o escopo. Um humano decide seguir tratando o problema fora desta demanda ou resolvê-lo nela. Siga a seção PROBLEMA ANTERIOR À DEMANDA."
 	}
-	return note + " Um [PREEXISTENTE] que não impede verificação obrigatória nem o fluxo do pedido pode acompanhar passed, com onde ocorre e como reproduzir. Se impede a aprovação, use blocked e siga a seção PROBLEMA ANTERIOR À DEMANDA; não peça retrabalho funcional por ele."
+	return "Um [PREEXISTENTE] que não impede verificação obrigatória nem o fluxo do pedido pode acompanhar passed, com onde ocorre e como reproduzir. Se impede a aprovação, use blocked e siga a seção PROBLEMA ANTERIOR À DEMANDA; não peça retrabalho funcional por ele."
 }
 
 const officialChecksNote = "\nVERIFICAÇÕES OFICIAIS E FOCO DA ETAPA\nO foco dos testes e a abrangência da homologação orientam o trabalho do agente. Os gates oficiais continuam sob o controlador, conforme o cadastro congelado do produto e seus caminhos condicionais (paths); esta orientação não transfere gates para a homologação nem permite omiti-los, trocar comandos ou filtrar casos. Execute os testes necessários para comprovar seu trabalho, sem repetir a suíte inteira apenas por constar no cadastro. Falhas observadas e falta de evidência nunca viram aprovação pelo foco da etapa.\n"

@@ -82,6 +82,7 @@ func TestImpasseWaitsForAHumanWithoutSpendingACycle(t *testing.T) {
 		if s == core.Review && stuck {
 			rep.Verdict, rep.Impasse = "changes_requested", "a homologação pede X; os testes recusaram X no ciclo 2"
 			rep.Findings = []string{"[DEFEITO] falta X"}
+			groundedRequest(rep)
 		}
 	}}
 	e.Runner = r
@@ -119,6 +120,7 @@ func TestReworkWithoutImpasseSpendsACycle(t *testing.T) {
 	e.Runner = &teamRunner{fakeRunner: f, report: func(s core.Stage, rep *core.Report) {
 		if s == core.Review {
 			rep.Verdict = "changes_requested"
+			groundedRequest(rep)
 		}
 	}}
 	for d.Stage != core.Review {

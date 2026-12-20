@@ -95,6 +95,9 @@ type Settings struct {
 	RoleAccountWaitMinutes int    `json:"role_account_wait_minutes,omitempty"`
 	BenchMaxGB             int    `json:"bench_max_gb,omitempty"`
 	BenchIdleDays          int    `json:"bench_idle_days,omitempty"`
+	// Convergence is the rule of what returns a demand to development (decision 92; convergence.go).
+	// Empty, as in the settings saved before it existed: on. "off" brings back the rule of before.
+	Convergence string `json:"convergence,omitempty"`
 }
 
 // ChatBy is who answers the chat when a model is configured: AnswerByModel when not set.
@@ -173,6 +176,9 @@ func (s Settings) Validate() error {
 	}
 	if err := s.validBench(); err != nil {
 		return err
+	}
+	if s.Convergence != "" && s.Convergence != "on" && s.Convergence != "off" {
+		return errors.New("regra de convergência: use on ou off")
 	}
 	return s.validCoordinator()
 }
