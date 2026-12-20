@@ -3061,6 +3061,30 @@ Não validado: agentes reais (quantas perguntas a análise faz e de que tipo; se
 escopo; quanto tempo a resposta leva); a tela do contrato num navegador (só `node --check`); o
 roteiro do orquestrador que responde como a pessoa de teste.
 
+## Publicação da parte 4c e lote com agentes reais — 20/12/2026
+
+Decisão 99 na instalação em uso, versão `a8b4242`, com o produto de teste e só contas de Claude
+Code. Suíte completa com `rc=0` e sem `FAIL` e os 30 testes com containers de verdade aprovados
+numa cópia do commit.
+
+| Verificação | Resultado |
+|---|---|
+| Publicação com backup do banco antes; controlador saudável; cadastro de produtos e de contas de agente preservado | Aprovado |
+| Lote F4c, os cinco cards de sempre | 5 PRs em 5, todos no ciclo 1; 20 rodadas, 34 minutos de agente (36 no lote da parte 4b); mediana da análise de 1,4 minuto (1,6 antes) |
+| Perguntas nos cinco cards de sempre | 2 cards sem pergunta seguiram sem parar; 2 melhorias com a proposta; 1 correção com a regra; nenhuma dúvida a mais, nenhuma pergunta marcada |
+| Card feito para a análise ter o que perguntar (campo opcional sem padrão dito e um critério que pede um periférico que o produto não tem) | Uma parada só, com cinco perguntas: a proposta, o critério não verificável e três dúvidas com recomendada; respondidas num envio; nenhuma parada depois; PR aberto com conferência humana |
+| O mesmo card de novo, respondido em duas vezes e com uma recomendada trocada por outra opção, com texto | A resposta parcial manteve a espera; a troca ficou registrada com quem respondeu; o desenvolvimento entregou a opção escolhida, com teste dela; PR aberto no ciclo 1 |
+| Recusas da rota de resposta | Opção que não existe e opção que pede texto sem texto: recusadas dizendo o que falta |
+| Premissas do desenvolvimento | 2 em cada rodada do card montado, nenhuma de escopo; todas sobre detalhe que as respostas não cobriam |
+| Paradas até o contrato respondido | No máximo 1 por demanda; 0,67 em média no lote |
+| Painel num Chromium de verdade: tela de resposta com as recomendadas marcadas, o efeito de cada opção, o que a análise assume e onde procurou; bloco do contrato na demanda; tabela da tela Fluxo; teto de custo desde a análise | Aprovado; sem erro de página |
+
+Não validado com agentes reais: pergunta recusada e pergunta marcada; premissa de escopo, que
+para a demanda; problema anterior visto na análise com o contrato ligado; a regra sinalizada de
+novo na homologação; contrato com demanda ligada ou pré-requisito à espera; Codex; VM Windows
+de verdade. Um texto a corrigir: a pergunta de regra, quando a análise fica em dúvida, sai com a
+frase mal formada.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
