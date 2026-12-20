@@ -3016,6 +3016,51 @@ semelhança de títulos reconhece o mesmo achado reescrito por outro agente); o 
 verdade (as contas do Codex estão desligadas na instalação); o painel num navegador (só `node
 --check`).
 
+## Publicação da parte 4b e lote com agentes reais — 20/12/2026
+
+Decisões 97 e 98 na instalação em uso, versão `f9a3044`, com o produto de teste e só contas de
+Claude Code. Suíte completa com `rc=0` e sem `FAIL` e os 29 testes com containers de verdade
+aprovados numa cópia do commit.
+
+| Verificação | Resultado |
+|---|---|
+| Publicação com backup do banco antes; controlador saudável; cadastro de produtos e de contas de agente preservado | Aprovado |
+| Lote F4b, os cinco cards de sempre | 5 PRs em 5, todos no ciclo 1; 20 rodadas, 36 minutos de agente; nenhuma devolução nem parada em 10 entradas de testes e de homologação |
+| Gasto contra o teto gravado na demanda depois da análise | Aprovado: ciclo 1 de 12; de 0,04 a 0,14 hora de 24 |
+| Painel num Chromium de verdade: interruptores em Recursos, bloco "Teto de custo e arbitragem" na tela Fluxo, gasto contra o teto na demanda | Aprovado; durante a análise o cabeçalho ainda mostrava o limite antigo do produto, corrigido na decisão 99 |
+| Parada no teto e ampliação por uma pessoa, com agentes reais | Não exercitado: as demandas do produto de teste fecham no ciclo 1 |
+| Arbitragem com agentes reais | Não exercitado: nenhuma devolução repetida com um harness só; três contas de coordenação ativas, todas do mesmo harness |
+
+Não validado: o teto e o árbitro com agentes reais; o árbitro de outro harness; VM Windows de
+verdade.
+
+## Contrato da análise — 20/12/2026
+
+Decisão 99 (fase 4, parte 4c), branch `praxis_v3_fase4`: executor falso no motor, containers reais
+com o adaptador da árvore e os harnesses falsos da imagem `praxis-runner:test` (reconstruída: o
+`test/fake-cli.mjs` ganhou a análise com perguntas, as premissas do desenvolvimento e o marcador
+`[contrato]`), nenhum agente real.
+
+| Verificação | Resultado |
+|---|---|
+| Regras (`TestQuestionRefusals`, `TestContractQuestionsOf`, `TestAnswerContract`, `TestPremises`, `TestContractSwitch`): recusa a pergunta sem recomendada, com opção sem efeito, sem onde procurou, acima de 8 ou com a recomendada escrita no pedido; pergunta sem opções vira resposta com texto; cada resposta grava quem, quando e se manteve a recomendada; "manter as recomendadas" não responde pergunta sem recomendada nem opção que pede texto; premissa só do desenvolvimento, com o porquê; seções do prompt e do PR/MR | Aprovado |
+| Prompts e esquema (`TestPromptsOfTheContract`, `TestSchemaOfTheContract`, `TestArbitrationPromptCarriesTheContract`): desligado, análise, desenvolvimento, testes e homologação com os bytes de antes; ligado, a análise ganha "CONTRATO DA DEMANDA" e `questions` obrigatório, o desenvolvimento "ASSUMIDO DEPOIS DA ANÁLISE" e `premises`, testes e homologação não mudam; com a decisão 95 ligada, a análise declara os critérios do problema anterior; o árbitro recebe as respostas. Análise de correção: 8.727 bytes sem o contrato, 9.949 com (+1.222); com a separação ligada, 9.341 (+614, a nota do problema anterior fica mais curta); melhoria: 8.505 e 9.727 | Aprovado |
+| Motor, caminho inteiro (`TestContractOneStopThenNoneAfterTheAnalysis`): correção cuja análise declara mudança de regra, critério não verificável e uma pergunta; uma parada `awaiting_approval` com as três perguntas; a rota do problema anterior recusa apontando `/contract`; resposta parcial fica gravada e a demanda espera; converter sem texto é recusado; o resto pelas recomendadas manda ao desenvolvimento; os testes descobrem outro critério não verificável e seguem com ressalva (`unverifiable_reserved`), a homologação sinaliza de novo a regra aceita e segue (`rule_contract`); PR aberto com uma única parada no histórico, premissa PD1 nos testes e no PR/MR, conferência humana dos dois critérios | Aprovado |
+| Motor, rotas de antes (`TestContractOldRoutesAnswerTheirPart`): melhoria com proposta e pergunta; `proposal/approve` responde a proposta e a demanda espera; `unverifiable` recusa; a resposta da pergunta manda ao desenvolvimento com a proposta aprovada por quem aprovou; devolver pela rota de antes ou no contrato recomeça a análise, que entrega outro contrato | Aprovado |
+| Motor, sem perguntas, recusa, escopo, tarde, problema anterior, demanda ligada (`TestContractWithoutQuestionsGoesOn`, `TestContractRefusesTheQuestionsOnceThenMarks`, `TestContractScopePremiseStops`, `TestContractLateUnverifiableWithNothingProvedWaits`, `TestContractTreatsTheAnalysisPreexistingSeparately`, `TestContractAfterTheLinkAndOnABlockedAnalysis`): sem perguntas segue sem parar; a pergunta sem onde procurou é devolvida uma vez na sessão e depois vai marcada; sem correção sobrando, não é devolvida; premissa de escopo para com a causa escopo; não verificável sem nada comprovado continua parando; o problema anterior sem critério vira card de acompanhamento em espera e o que impede CA1 vira pergunta, respondida pela rota de antes; a demanda ligada é decidida antes e depois o contrato espera; a análise bloqueada de uma correção vira pergunta da regra | Aprovado |
+| Motor, desligado (`TestContractOffKeepsTheStopsOfBefore` e os testes de antes da regra de negócio, do problema anterior na análise, da demanda ligada, do critério não verificável e dos avisos, com o interruptor desligado): as paradas de antes, sem `contract` | Aprovado |
+| API (`TestContractInTheAPI`): interruptor em `PUT /settings`, guardado num salvamento sem ele, valor inválido recusado; o card diz "A análise espera as respostas do contrato: 2 de 2 pergunta(s) sem resposta" com a ação `answer_contract`; pergunta inexistente 409; resposta parcial 200 com a demanda esperando; `rule/accept` responde a última e a demanda vai ao desenvolvimento; segunda resposta 409; `contract` na rota de fluxo | Aprovado |
+| PR/MR (`TestBodyCarriesTheContract`): "Premissas e respostas da análise" com resposta, quem, manteve ou trocou, e "Assumido depois da análise" | Aprovado |
+| Teto desde o começo (`TestCostCeilingShownFromTheStart`, acerto da decisão 97): demanda na fila mostra `cost` com ciclo 1, 0 h, 12 ciclos e 24 h em `GET /demands/{id}` e `GET /demands`, e `max_iterations` 12 no quadro, sem gravar; com o teto desligado, como antes; demanda de teste sem teto | Aprovado |
+| Container real (`TestDockerContract`, 17 s): correção com `[contrato]`; a análise num container declara mudança de regra, critério da impressora e uma pergunta; uma parada; uma resposta (a pergunta trocada para "Entre parênteses", o resto pelas recomendadas); o desenvolvimento recebe as respostas e assume uma premissa; testes (Codex) e homologação recebem a premissa e o critério aceito; a homologação sinaliza a regra de novo e segue; PR aberto com uma parada no histórico, as respostas, a premissa e a decisão sem pessoa | Aprovado |
+| Todos os `TestDocker` do motor e do executor na árvore final (30, com o novo) | Aprovados (motor 636 s, executor 31 s; `TestDockerContract` 11 s nessa rodada) |
+| Suíte completa (`v3suite.sh fase4c`) | Aprovado: rc=0 e nenhum `FAIL` no log; `gofmt -l` com só os dois arquivos de antes; motor 997 s, API 230 s, executor 211 s |
+
+Não validado: agentes reais (quantas perguntas a análise faz e de que tipo; se a recusa por
+"já está no pedido" acerta ou atrapalha; se o desenvolvimento registra premissas e quando marca
+escopo; quanto tempo a resposta leva); a tela do contrato num navegador (só `node --check`); o
+roteiro do orquestrador que responde como a pessoa de teste.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

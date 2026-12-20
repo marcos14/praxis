@@ -221,6 +221,22 @@ recebe o que falta; derrubado, o achado vira observação, decisão sem pessoa e
 controlador o rebaixa se voltar (`core.SameFinding`). Falha ou falta de conta não param a demanda.
 Interruptor `arbitration`.
 
+Contrato da análise (decisão 99; core/contract.go, engine/contract.go, runner/contract.go): no fim da
+análise, `holdContract` junta numa só parada (`awaiting_approval`) as perguntas que antes eram
+paradas separadas (proposta, regra de negócio, problema anterior, critério não verificável) e as
+perguntas da própria análise (`report.questions`), cada uma com opções, efeito e recomendada. A
+forma das perguntas é conferida dentro da correção de parecer (`repairReport`), uma vez e só com
+correção sobrando; o que sobra vai marcado. `AnswerContract` grava resposta por resposta (quem,
+quando, `kept`) e, com tudo respondido, `applyContract` aplica as decisões pelas funções de antes
+(`core.DecidePreexisting`, `core.DecideUnverifiable`, o refinamento da proposta) e manda a demanda
+ao desenvolvimento. As rotas de cada parte respondem a sua parte (`contractPart`). Com a decisão 95
+ligada, o problema anterior que não impede critério nem verificação passa por `applySeparation` já
+na análise. Depois dela (`contracted`): o não verificável com algo comprovado vira ressalva
+(`contractUnverifiable`), a regra aceita não para a homologação (`contractRule`), e as premissas
+do desenvolvimento (`core.RecordPremises`) vão para testes, homologação e PR/MR; a de escopo para.
+`d.ContractRule` é calculado a cada passo: na análise, e depois só com o contrato respondido.
+Desligado (`analysis_contract`), prompts, esquema e paradas são os de antes.
+
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.
 Gates e teste independente precisam desafiar as hipóteses da implementação.

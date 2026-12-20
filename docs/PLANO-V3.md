@@ -16,7 +16,7 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 
 | 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) e em uso na instalação desde 20/12 |
 | 2 | Bancada e sessão persistentes | média | Implementada (decisões 89, 90 e 91) |
 | 3 | Livro de evidências e novos papéis das etapas | grande | Desenho aprovado em três partes. 3a publicada e medida com agentes reais (decisão 92): 5 PRs em 5 demandas de teste, contra 4 em 5 antes, com metade do tempo de agente; 3b publicada e medida (decisão 93): as verificações rodaram depois do desenvolvimento nas 5 demandas de teste e o fim dos testes reaproveitou o resultado sempre que o testador não mudou arquivos; 3c publicada e medida (decisão 94): o desenvolvimento registra uma prova por critério e a homologação cita em média 9 provas por entrada em vez de refazer |
-| 4 | Análise como contrato e autonomia | grande | Desenho aprovado em partes (4a1, 4a2, 4b, depois 4c e 4d). 4a1 publicada e medida (decisão 95): num cenário com agentes reais em que o defeito chega pelo destino depois da análise, as três etapas declararam o problema e a demanda foi publicada sem uma pessoa, com a ressalva no PR; 4a2 publicada e medida (decisão 96): num cenário com agentes reais em que o destino recebe um teste que falha, a verificação foi comparada com o destino em segundos e a demanda foi publicada sem uma pessoa, com conferência humana no PR |
+| 4 | Análise como contrato e autonomia | grande | Desenho aprovado em partes (4a1, 4a2, 4b, depois 4c e 4d). 4a1 publicada e medida (decisão 95): num cenário com agentes reais em que o defeito chega pelo destino depois da análise, as três etapas declararam o problema e a demanda foi publicada sem uma pessoa, com a ressalva no PR; 4a2 publicada e medida (decisão 96): num cenário com agentes reais em que o destino recebe um teste que falha, a verificação foi comparada com o destino em segundos e a demanda foi publicada sem uma pessoa, com conferência humana no PR; 4b publicada (decisões 97 e 98): o lote de sempre passou sem regressão, mas o teto e a arbitragem não apareceram com agentes reais e seguem validados só por teste com container; 4c implementada (decisão 99), a medir com agentes reais |
 | 5 | Ambiente isolado | média | Espera revisão |
 | 6 | Limpeza | média | Espera revisão |
 
@@ -214,7 +214,7 @@ proprietário; o resto é implementação.
     e linha no PR; o que passa lá é defeito da demanda, como antes. A verificação sem casos que
     falha inteira dos dois lados segue com ressalva (PR em rascunho). O item que a etapa declara
     sobre uma verificação vira observação. Mesmo interruptor.
-  - **4b, implementada (decisões 97 e 98):** o limite de ciclos do produto deixa de parar; a
+  - **4b, publicada (decisões 97 e 98):** o limite de ciclos do produto deixa de parar; a
     demanda segue até o teto de custo (12 ciclos ou 24 horas de execução, por produto), para com
     a causa custo e mostra uma linha por ciclo, e só uma pessoa amplia ou encerra (o coordenador
     nunca, em nenhum nível). A terceira devolução pelo mesmo critério, e o impasse, vão a um
@@ -222,8 +222,18 @@ proprietário; o resto é implementação.
     só leitura, 10 minutos, uma vez por achado; derrubado, o achado vira observação e decisão sem
     pessoa no PR; mantido, o desenvolvimento recebe o que falta. Sem conta livre, não há
     arbitragem e a demanda segue contando ciclos. Interruptores `cost_ceiling` e `arbitration`.
-  - **4c e 4d:** juntar todas as perguntas na análise e a análise que prova que dá para testar;
-    o não verificável descoberto tarde vira ressalva. Escopo a rever depois da 4b.
+  - **4c, implementada (decisão 99):** a análise entrega um contrato: a proposta, a mudança de
+    regra, o problema anterior que impede provar um critério, o critério que a plataforma não
+    verifica e as perguntas dela, cada uma com opções, efeito e a resposta recomendada marcada,
+    numa parada só, respondida de uma vez (`POST /demands/{id}/contract`, com "manter as
+    recomendadas"); cada resposta grava quem e se manteve a recomendada, e sem resposta a demanda
+    espera. O controlador recusa uma vez a pergunta sem recomendada, sem efeito ou já respondida
+    no pedido; o que sobra vai marcado. Depois dela, o critério não verificável descoberto tarde
+    vira ressalva, a regra aceita não para a homologação, e o desenvolvimento registra premissas
+    (no PR; a que muda a entrega para por escopo). A análise que prova que dá para testar foi
+    cortada no reescopo. Interruptor `analysis_contract`.
+  - **4d:** as paradas de falha do Praxis (tempo esgotado, container, verificação interrompida,
+    VM) reentram sozinhas; esgotadas, vão a quem administra. Liberada depois de medir a 4c.
 
 ### Fase 5: ambiente isolado
 

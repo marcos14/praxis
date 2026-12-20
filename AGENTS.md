@@ -4141,3 +4141,81 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Validação em docs/VALIDACAO.md. Não validado: agentes reais (se o árbitro lê bem o critério,
     se a semelhança reconhece o mesmo achado reescrito, quanto tempo leva); o painel num
     navegador (só `node --check`).
+99. 2026-12-20: a análise entrega um contrato: todas as perguntas numa parada só, respondidas de
+    uma vez, e depois dela a demanda não pergunta mais. Fase 4 do pivot `praxis_v3`, parte 4c.
+    - Motivo: o proprietário quer que o Praxis pergunte tudo na análise e depois "se vire". Hoje a
+      análise podia parar até quatro vezes (demanda ligada, regra de negócio, problema anterior e,
+      na melhoria, a proposta), e as etapas seguintes paravam de novo pelo critério que a
+      plataforma não verifica. Em dezembro, 76 paradas foram de aprovação da proposta.
+    - O que a análise entrega (core/contract.go, engine/contract.go): `questions`, cada uma com
+      a pergunta, de 2 a 5 opções (`id`, `text`, `effect`: o que muda na entrega), a recomendada,
+      o que assume se a pessoa a mantiver (`assumes`) e onde procurou a resposta antes de
+      perguntar (`searched`); no máximo 8. Pode declarar também o critério que a plataforma não
+      verifica (a lista fechada da decisão 55), que antes só as etapas seguintes declaravam.
+    - O contrato junta, nesta ordem: a proposta da melhoria (aprovar ou devolver), a mudança de
+      regra da correção (aceitar ou converter em melhoria), o problema anterior que impede provar
+      um critério ou faz falhar uma verificação (tratar separadamente ou resolver), o critério
+      não verificável (aceitar ou insistir) e as perguntas da análise. A recomendada vem marcada.
+      Sem nenhuma, a demanda segue para o desenvolvimento sem parar (a correção já seguia assim).
+      A demanda ligada (decisão 31) continua sendo decidida antes; os pré-requisitos (decisão 73)
+      continuam com a sua tela. Uma parada `awaiting_approval`, situação `analysis`.
+    - Recusa das perguntas (adjust. e do orquestrador): sem recomendada entre as opções, opção sem
+      `effect` (não muda a entrega: é premissa), sem `assumes` ou `searched`, mais de 8, ou a
+      recomendada com 4 palavras ou mais escrita igual no pedido, nos critérios ou nas instruções
+      do repositório. O controlador pede a correção na mesma sessão uma vez só, e só se ainda
+      houver correção de parecer disponível; o que a correção não resolveu vai à pessoa como
+      veio, marcado ("Marcada pelo controlador: …"), em vez de perder a rodada.
+    - Resposta: `POST /api/v1/demands/{id}/contract` com `answers` (`id`, `option`, `text`) e
+      `all_recommended`. Cada resposta grava quem, quando e se manteve a recomendada (`kept`). A
+      resposta parcial fica gravada e a demanda continua esperando; nunca há prazo nem resposta
+      automática: sem resposta, espera. Opção que pede texto (devolver, converter, insistir,
+      responder com texto) recusa sem ele. Com tudo respondido: proposta aprovada (com o
+      refinamento no card, decisão 38) ou devolvida (a análise refaz e entrega outro contrato);
+      regra aceita ou convertida (volta à análise como melhoria); problemas e critérios decididos
+      como pelas rotas de antes; a demanda vai para o desenvolvimento, evento `contract_answered`.
+    - Rotas de antes numa demanda que espera o contrato: `proposal/approve`, `rule/accept`,
+      `preexisting` e `unverifiable` respondem a sua parte (as escolhas na ordem) e a demanda
+      espera o resto; sem pergunta daquele tipo no contrato, recusam dizendo para usar
+      `/contract`. `proposal/return` e `rule/convert` funcionam como antes e encerram o contrato.
+      Numa demanda parada antes da regra, todas funcionam como antes.
+    - Problema anterior com a decisão 95 ligada: na análise, o que não impede critério nem faz
+      falhar verificação não é pergunta: com a reprodução conferida (arquivo `base_evidence` na
+      pasta de saída, a mesma prova das etapas seguintes, porque o card nasce do que o
+      controlador conferiu) vira card de acompanhamento em espera, ou cita o aberto; sem ela, fica
+      como observação. O que impede um critério ou faz falhar uma verificação vira pergunta com
+      "tratar separadamente" recomendado.
+    - Depois da análise: as etapas recebem "CONTRATO DA ANÁLISE" (respostas e premissas) como
+      parte do pedido. O critério não verificável que uma etapa descobre depois segue com ressalva
+      decidida pelo controlador (`unverifiable_reserved`, PR em rascunho para conferência humana)
+      e a etapa roda de novo; se nada pôde ser comprovado (`proven` vazio), continua parando, como
+      falta de acesso. A homologação que sinaliza de novo a regra aceita no contrato segue
+      (`rule_contract`). As duas vão para "Decisões tomadas sem uma pessoa".
+    - Premissas (adjust. c): o desenvolvimento registra em `premises` o que assumiu para dúvidas
+      que só apareceram depois (`premise`, `why`, `scope`), até 10 por parecer. Não param: vão
+      para testes e homologação ("ASSUMIDO DEPOIS DA ANÁLISE", a que contraria critério ou
+      resposta do contrato é defeito) e para o PR/MR ("Premissas e respostas da análise", com
+      "Assumido depois da análise"). A que muda o que a demanda entrega (`scope: true`) para a
+      demanda com a causa escopo ("Mudança de escopo: …").
+    - Medição: `contract` em `GET /api/v1/metrics/flow` e na tela Fluxo: demandas com contrato e
+      com perguntas, perguntas por tipo, respostas que mantiveram ou trocaram a recomendada,
+      perguntas marcadas, paradas até o contrato respondido por demanda (meta 1) e premissas.
+    - Interruptor `analysis_contract` (Recursos), ligado por padrão; vale em demanda que não é de
+      teste nem manual. Desligado, prompts, esquema e paradas são os de antes, byte a byte
+      (teste). Demanda em curso: a que já espera numa parada de antes continua nela; a que já
+      passou da análise segue as regras de antes (as regras depois da análise só valem com o
+      contrato respondido). Registros antigos carregam sem `contract` e sem `premises`.
+    - Revê as decisões 24 (a aprovação da proposta é uma pergunta do contrato; a correção sem
+      perguntas continua sem parada), 24 na parte da regra de negócio (a parada própria da
+      análise vira pergunta; a da homologação só para se a regra não foi aceita no contrato), 35
+      (o problema anterior visto na análise vira pergunta ou card) e 55 na parte do critério não
+      verificável (a análise também declara; depois dela, vira ressalva).
+    - Junto, acerto da decisão 97 pedido depois da 4b: enquanto a demanda sob o teto está na
+      análise ou na fila, `cost` vinha nulo e a tela mostrava o limite antigo do produto. A API
+      (`GET /demands`, `GET /demands/{id}` e o `max_iterations` do quadro) passa a mostrar o teto e
+      o gasto zerado antes da primeira medição (`core.CostPreview`), sem gravar nada. Demanda de
+      teste, manual, encerrada ou com a regra desligada vem como antes.
+    - Não faz: a análise que prova que dá para testar (cortada no reescopo da 4c); as paradas de
+      falha do Praxis (parte 4d); prazo para a resposta.
+    Validação em docs/VALIDACAO.md. Não validado: agentes reais (quantas perguntas a análise faz,
+    se a recusa por "já está no pedido" acerta, se o desenvolvimento usa premissas e com que
+    critério marca escopo); o painel num navegador (só `node --check`).

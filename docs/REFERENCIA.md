@@ -570,7 +570,8 @@ de teste e a manual nunca usam as regras.
   com a causa custo ("Teto de custo atingido: …"), e a página mostra o gasto e uma linha por
   ciclo (quem devolveu e por quê). Só uma pessoa amplia, em "Ampliar o teto" (até 10 ciclos e 48
   horas por vez, com orientação), ou encerra; o coordenador nunca, em nenhum nível de confiança.
-  Parada nas horas antes de uma etapa volta àquela etapa sem gastar ciclo.
+  Parada nas horas antes de uma etapa volta àquela etapa sem gastar ciclo. Na análise e na fila,
+  antes da primeira medição, a demanda já mostra o teto com o gasto zerado.
 - **Arbitragem:** na terceira devolução de testes ou homologação pelo mesmo critério, ou num
   impasse, uma conta com o papel coordenação que não agiu no achado (de outro harness, ou outra
   conta do mesmo) decide uma vez se o achado vale pelo critério, em até 10 minutos, só lendo o
@@ -593,6 +594,42 @@ de teste e a manual nunca usam as regras.
   teto). O resultado das verificações do commit traz `covered` e `whole` (as que falharam e não
   devolveram a demanda). O histórico registra `arbitration`. `PUT /settings` aceita
   `cost_ceiling` e `arbitration` (`on` ou `off`); sem o campo, o valor salvo fica.
+
+### Contrato da análise
+
+Decisão 99 (fase 4, parte 4c). Interruptor em Recursos: "Contrato da análise (uma parada só na
+análise)" (`analysis_contract`), ligado por padrão; a demanda de teste e a manual nunca o usam.
+
+- **Na análise:** a análise faz todas as perguntas de uma vez (no máximo 8), cada uma com opções,
+  o efeito de cada opção na entrega, a recomendada, o que ela assume e onde procurou a resposta.
+  O contrato junta a elas a proposta da melhoria, a mudança de regra da correção, o problema
+  anterior à demanda que impede provar um critério ou faz falhar uma verificação e o critério
+  que a plataforma não verifica. A demanda para uma vez, "Responder o contrato da análise", com
+  as recomendadas marcadas; o que espera fora da tela (pré-requisitos, demanda ligada) aparece
+  nela. Sem nenhuma pergunta, segue sem parar. Com o problema anterior tratado separadamente
+  ligado, o que não impede critério vira card de acompanhamento, sem pergunta.
+- **Resposta:** uma pessoa responde tudo de uma vez, ou parte (o resto continua esperando). Nunca
+  há prazo nem resposta automática. Cada resposta guarda quem, quando e se manteve a recomendada.
+  As rotas de antes respondem a parte delas; devolver a proposta ou converter a correção
+  recomeça a análise, que entrega outro contrato.
+- **Depois da análise:** as respostas fazem parte do pedido ("CONTRATO DA ANÁLISE"). O critério
+  não verificável que uma etapa descobre depois segue com ressalva (PR/MR em rascunho), salvo se
+  nada pôde ser comprovado; a homologação não para pela regra já aceita. O desenvolvimento
+  registra o que assumiu ("Assumido depois da análise"); a premissa que muda a entrega para a
+  demanda com a causa escopo.
+- **PR/MR:** "Premissas e respostas da análise", com cada resposta (quem, manteve ou trocou a
+  recomendada, a premissa) e o que o desenvolvimento assumiu.
+- **API:** `GET /demands/{id}` traz `contract` (`state` `pending`, `answered`, `returned` ou
+  `converted`, `run_id`, `agent_id`, `created_at`, `answered_by`, `answered_at`, `waiting`,
+  `questions` com `id`, `kind` `question`, `proposal`, `rule`, `preexisting` ou `unverifiable`,
+  `question`, `options` com `id`, `text`, `effect` e `needs_text`, `recommended`, `assumes`,
+  `searched`, `item`, `marked`, `answer`, `text`, `kept`, `by` e `at`) e `premises` (`id`,
+  `premise`, `why`, `scope`, `stage`, `iteration`, `run_id`, `at`). O parecer traz `questions`
+  (análise) e `premises` (desenvolvimento). O quadro dá a ação `answer_contract` e o motivo "A
+  análise espera as respostas do contrato: n de m pergunta(s) sem resposta". O histórico registra
+  `contract` e `contract_answered`; as decisões sem pessoa `unverifiable_reserved` e
+  `rule_contract`. `PUT /settings` aceita `analysis_contract` (`on` ou `off`); sem o campo, o
+  valor salvo fica.
 
 ### Proposta visual
 
@@ -3863,8 +3900,10 @@ tipo; `cards`; `cited`; `reserved`; `pending`; `recorded` e `unrecorded`, cada u
 `blocked`, `declared` e `not_stopped`; `baseline` com `rounds`, `executed`, `reused`, `hours`,
 `cases`, `covered`, `whole`, `not_covered` e `unavailable`), `cost` (decisões 97 e 98: `stops`
 com `count`, `open`, `median_hours` e `max_hours`; `extensions`; `arbitrations` por
-resultado `upheld`, `overturned`, `failed` e `no_account`; `triggers` por gatilho; `arbiter_hours`)
-e `undated_runs`. Valores sem base (nenhuma
+resultado `upheld`, `overturned`, `failed` e `no_account`; `triggers` por gatilho; `arbiter_hours`),
+`contract` (decisão 99: `demands`, `with_questions`, `questions`, `by_kind`, `kept`, `changed`,
+`marked`, `pending`, `analysis_stops`, `analysis_stops_max`, `analysis_stops_per_demand`,
+`premises`, `scope_premises`) e `undated_runs`. Valores sem base (nenhuma
 rodada, nenhum PR) vêm `null`. A resposta não traz títulos, textos de erro nem identificadores
 de demanda ou de rodada.
 
@@ -4299,7 +4338,7 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
 | GET | /api/v1/resources | Uso do servidor (processador, memória, disco), histórico da última hora, consumo por demanda, por imagem e por container, e as demandas que aguardam recursos do servidor (`waiting`, com o motivo) |
-| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92); e as verificações uma vez por commit: `commit_checks` (`on`/`off`; vazio é ligado; decisão 93); e o livro de evidências: `evidence_book` (`on`/`off`; vazio é ligado; decisão 94); e o problema anterior tratado separadamente: `preexisting_separate` (`on`/`off`; vazio é ligado; decisão 95) |
+| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92); e as verificações uma vez por commit: `commit_checks` (`on`/`off`; vazio é ligado; decisão 93); e o livro de evidências: `evidence_book` (`on`/`off`; vazio é ligado; decisão 94); e o problema anterior tratado separadamente: `preexisting_separate` (`on`/`off`; vazio é ligado; decisão 95); e o teto de custo e a arbitragem: `cost_ceiling` e `arbitration` (decisões 97 e 98); e o contrato da análise: `analysis_contract` (`on`/`off`; vazio é ligado; decisão 99) |
 | PUT | /api/v1/settings | Altera os três limites (1 a 64, 1 a 64 e 0 a 50) e os campos das sessões por papel (omitidos ficam como estavam); valem na hora. Exige `settings.manage` |
 | GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
 | POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |
@@ -4311,10 +4350,11 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | POST | /api/v1/demands/{id}/limits | Trazer para a demanda os limites de tempo atuais do cadastro |
 | POST | /api/v1/demands/{id}/sources | Atualizar as fontes de consulta: resolve de novo o commit de cada fonte pelo cadastro atual; com mudança, invalida os aceites de teste e homologação (200 com a demanda); sem mudança, 409 dizendo que nada foi alterado (demands.operate) |
 | POST | /api/v1/demands/{id}/sources/include | Incluir uma fonte "quando pedida" que a demanda não recebeu ({"product_id"} ou {"slug"}): resolve só ela, invalida os aceites de teste e homologação (200 com a demanda); 409 no Backlog, com etapa em execução, fora das fontes do produto ou já entregue (demands.operate) |
-| POST | /api/v1/demands/{id}/proposal/approve | Aprovar a proposta de uma melhoria e seguir para o desenvolvimento |
+| POST | /api/v1/demands/{id}/contract | Responder o contrato da análise (decisão 99): {"answers": [{"id": "Q1", "option": "approve", "text": "opcional"}], "all_recommended": true}. Resposta parcial fica gravada e a demanda continua esperando; com tudo respondido, segue. 409 fora da espera do contrato, com pergunta ou opção inválida, ou opção que pede texto sem ele. Exige `demands.decide` |
+| POST | /api/v1/demands/{id}/proposal/approve | Aprovar a proposta de uma melhoria e seguir para o desenvolvimento; numa demanda que espera o contrato, responde a pergunta da proposta e a demanda espera o resto |
 | POST | /api/v1/demands/{id}/proposal/return | Devolver a proposta à análise ({"text": "o que faltou"}, ou multipart com prints) |
 | GET | /api/v1/demands/{id}/proposal/returns/{rid}/{nome} | Imagem de uma devolução, exibida no lugar |
-| POST | /api/v1/demands/{id}/rule/accept | Aceitar a mudança de regra de uma correção bloqueada ({"text": "opcional"}) |
+| POST | /api/v1/demands/{id}/rule/accept | Aceitar a mudança de regra de uma correção bloqueada ({"text": "opcional"}); numa demanda que espera o contrato, responde a pergunta da regra |
 | POST | /api/v1/demands/{id}/rule/convert | Converter uma correção bloqueada em melhoria ({"keep": true/false, "text": "…"}) |
 | POST | /api/v1/demands/{id}/guide | Orientar e retomar uma demanda parada, na mesma etapa ({"text": "orientação"}; demands.decide) |
 | POST | /api/v1/demands/{id}/move | Mover o card ({"to": "testing", "review" ou "done", "text": "motivo"}): termina sem PR (demands.decide) |
