@@ -394,6 +394,48 @@ para conferir o que ela muda e demonstrar uma regressão.
   `no_basis`, `not_reproduced` ou `outside_usage`, `reopened`, `refused`). `PUT /settings`
   aceita `convergence` (`on` ou `off`); sem o campo, o valor salvo fica.
 
+### Verificações oficiais uma vez por commit
+
+Com as verificações uma vez por commit ligadas (Recursos, "Verificações oficiais uma vez por
+commit"; decisão 93), o controlador roda as verificações obrigatórias do produto logo depois da
+entrega do desenvolvimento, na mesma execução, e as etapas seguintes do mesmo commit usam o
+resultado:
+
+- **Reprovação do código depois do desenvolvimento:** a demanda volta ao desenvolvimento sem
+  passar pelos testes, contando o ciclo como antes. O desenvolvimento recebe, por verificação
+  reprovada, o nome, os casos que falharam, o fim da saída (até 4.000 bytes, mascarado) e os
+  nomes dos arquivos de evidência, para corrigir sem rodar tudo de novo. A execução de
+  desenvolvimento fica "pediu correções".
+- **Testes e homologação:** recebem a seção "VERIFICAÇÕES OFICIAIS DO COMMIT" (cada verificação,
+  o resultado, a execução de origem e os casos) e o arquivo `input/verificacoes.json`
+  (`C:\w\input\verificacoes.json` no Windows), e não repetem as verificações: rodam só o que
+  precisam além delas.
+- **Fim dos testes:** as verificações rodam de novo só se o testador mudou arquivos (testes
+  gravados) ou se algo de que o resultado depende mudou (uma decisão sobre falhas, o ambiente de
+  teste, a base selecionada). Senão, a execução de testes copia o resultado do commit, marcado
+  "passou por reuso do resultado do commit" com a execução de origem, e o PR/MR diz "PASSOU por
+  reuso do resultado do commit".
+- **Commit sem resultado nos testes:** quando a rodada depois do desenvolvimento não terminou
+  (tempo, infraestrutura), quando o ambiente estava fora ou quando a demanda já estava nos
+  testes ao ligar, as verificações rodam no começo dos testes, antes do agente. Uma reprovação
+  ali devolve a demanda sem iniciar o agente de testes (execução marcada "só verificações").
+- **Ambiente:** depois de uma reprovação, se o produto tem a conferência do ambiente, o
+  controlador a roda; se ela falhar, a reprovação não vale como resultado do commit, não conta
+  ciclo e a demanda espera o ambiente como na conferência antes das etapas.
+- **Página da demanda:** "Verificações por commit", na aba "Pedido e proposta", com o resultado
+  de cada commit (aprovado ou reprovado, quais falharam, gatilho, execução e duração).
+- **Desligadas:** as verificações rodam só no fim dos testes, como antes, sem seção nem arquivo.
+  A demanda de teste (decisão 54) nunca usa a regra.
+- **API:** `GET /demands/{id}` traz na demanda `commit_results` (`key`, `sha`, `tree`, `run_id`,
+  `trigger` `development`, `testing_start` ou `testing_end`, `passed`, `failed`, `duration_ms`,
+  `at`); cada execução com rodada traz `commit_checks` (`key` e `rounds`, cada uma com
+  `trigger`, `sha`, `key`, `outcome` `passed`, `functional`, `operational` ou `environment`,
+  `reused`, `origin_run_id`, `duration_ms`, `saved_ms`, `at`) e, quando rodou só as
+  verificações no começo dos testes, `checks_only`. Uma verificação reaproveitada traz `reused`
+  com `trigger`; cada item de `gate_feedback` traz `output_tail` e `artifacts`. O histórico
+  registra `commit_checks` a cada rodada. `PUT /settings` aceita `commit_checks` (`on` ou
+  `off`); sem o campo, o valor salvo fica.
+
 ### Proposta visual
 
 Só quando pedida na criação da melhoria (ou numa devolução), porque consome tokens.
@@ -3607,6 +3649,12 @@ os períodos mudam, não a cada poucos segundos.
   como observação pelo controlador por motivo (sem base, sem reprodução, fora do uso conhecido),
   as observações reabertas e as entradas perdidas pela regra; e a mediana de minutos de agente
   em testes e em homologação.
+- **Verificações por commit (decisão 93):** as rodadas das verificações oficiais com o
+  resultado por commit, por gatilho (fim do desenvolvimento, começo dos testes, fim dos
+  testes): executadas e reaproveitadas, horas executadas e horas poupadas pelas reaproveitadas,
+  devoluções ao desenvolvimento sem testador (das quais no começo dos testes) e rodadas que não
+  viraram resultado (interrompidas, ambiente); contra as rodadas de testes de antes ("sem
+  registro"), executadas com as horas e as do reuso hermético.
 
 A mesma medida está na API:
 
@@ -3631,8 +3679,10 @@ um com `finished`, `considered`, `functional`, `functional_rate`, `agent_minutes
 `entries_per_stage` por classe), `convergence` (`recorded` e `unrecorded`, cada um com
 `entries`, `returned`, `new_defects`, `blocking`, `blocking_by_basis`, `observations`,
 `demoted`, `reopened`, `refused`, `returned_per_entry`, `new_defects_per_entry`,
-`blocking_per_entry`, `observations_per_entry` e `agent_minutes_median` por etapa) e
-`undated_runs`. Valores sem base (nenhuma
+`blocking_per_entry`, `observations_per_entry` e `agent_minutes_median` por etapa),
+`commit_checks` (`recorded` e `unrecorded`, cada um com `rounds`, `executed`, `reused` e
+`executed_hours` por gatilho, `saved_hours`, `returned_without_tester`, `checks_only`,
+`operational` e `environment`) e `undated_runs`. Valores sem base (nenhuma
 rodada, nenhum PR) vêm `null`. A resposta não traz títulos, textos de erro nem identificadores
 de demanda ou de rodada.
 
@@ -4067,7 +4117,7 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
 | GET | /api/v1/resources | Uso do servidor (processador, memória, disco), histórico da última hora, consumo por demanda, por imagem e por container, e as demandas que aguardam recursos do servidor (`waiting`, com o motivo) |
-| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92) |
+| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92); e as verificações uma vez por commit: `commit_checks` (`on`/`off`; vazio é ligado; decisão 93) |
 | PUT | /api/v1/settings | Altera os três limites (1 a 64, 1 a 64 e 0 a 50) e os campos das sessões por papel (omitidos ficam como estavam); valem na hora. Exige `settings.manage` |
 | GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
 | POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |

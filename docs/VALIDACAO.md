@@ -2519,6 +2519,7 @@ reais com o adaptador da árvore e os harnesses falsos da imagem `praxis-runner:
 | Registros antigos na consolidação (`TestConsolidateWithTheRuleLetsTestingLeaveALegacyDefectAsObservation`): sem a regra, a recusa de antes; com a regra, defeito sem base vira observação com justificativa; defeito com base registrada não; nenhum vira preexistente; omitido, segura a aprovação com a mensagem das saídas; o desenvolvimento não dá base | Aprovado |
 | Interruptor (`TestConvergenceSetting`, `TestConvergenceInTheAPI`): ligado por padrão, `off` válido, valor desconhecido recusado (400 na API), `PUT /settings` sem o campo mantém o salvo; demanda de teste fora da regra | Aprovado |
 | Prompts (`TestPromptsFollowTheConvergenceRule`, `TestReturnPromptKeepsTheRuleShort`): CRITÉRIOS DA DEMANDA nas quatro etapas; O QUE DEVOLVE A DEMANDA, com exemplo inventado, só em testes e homologação, sem as marcas de antes; observações à parte dos achados conhecidos, no desenvolvimento como "fora do escopo"; testes recebem o diff; nada de livro nem de resultado de verificação entregue; com a regra desligada o texto dos testes é o de antes; volta do desenvolvimento só com o que devolve em CORREÇÕES SOLICITADAS e volta dos testes com as observações e a regra no FOCO e no lembrete | Aprovado |
+| Ajuste depois do primeiro lote com agentes reais (`TestPromptsSayWhereARunOnTheBaseGoes`, `TestApprovalWithAFailedRunOnTheBaseSaysWhereItGoes`, `TestConvergenceRunOnTheBaseGoesToAFileOfTheOutput`): "RODADA NA BASE, PARA COMPARAR" no desenvolvimento, nos testes e na homologação, com a regressão só nas duas últimas, nada com a regra desligada nem na análise; a aprovação com a rodada na base como `failed` continua recusada e a mensagem diz para gravá-la num arquivo da saída citado em `evidence`; no motor, a contraprova em arquivo é aceita sem correção, e listada como `failed` é corrigida na sessão com uma correção | Aprovado (com `TestDockerConvergenceRule` de novo: 88 s junto do `TestDockerCommitChecks`) |
 | Schema (`TestConvergenceSchemaAsksTheGroundOfEachFinding`): os cinco campos em `properties` e em `required`; a requisição usa o schema novo só com a regra | Aprovado |
 | Motor com executor falso (`TestConvergenceUngroundedFindingIsCorrectedInTheSession`, `...DevelopmentReceivesOnlyWhatReturnsTheDemand`, `...RegressionNeedsAKnownUse`, `...RefusalExhausted`, `...OffKeepsTheRuleOfBefore`, `...LegacyDefectAtTheNextEntry`): achado sem base corrigido na sessão e a demanda segue; achado misto devolve só o do critério, o outro vira observação com evento, o desenvolvimento o recebe como fora do escopo e o histórico diz que o controlador o registrou como observação; o PR lista o corrigido com o critério e a observação, com `api_key=...` mascarado; regressão sem uso, com trecho que não está no pedido e com linha que não existe na base vira observação do grupo próprio e não devolve; com trecho do pedido ou `README.md:1` do commit base devolve; ao lado de um achado com base, a regressão sem uso não chega ao desenvolvimento; recusa esgotada: rodada `refused`, `convergence.refused`, situação `report_rejected`, contada no Fluxo; interruptor desligado: o `Feedback` e o ledger de antes, sem registro e sem seção no PR; defeito de antes da regra registrado como observação na próxima entrada de testes e, omitido, segurando a aprovação | Aprovado |
 | Fluxo (`TestFlowConvergenceComparesWithTheEntriesBefore`): entradas julgadas contra as de antes, devoluções e defeitos novos por entrada, base, motivos, observações, reabertas, perdidas, minutos de agente por etapa | Aprovado |
@@ -2534,6 +2535,93 @@ Windows de verdade (o julgamento é do controlador e lê a pasta de saída depoi
 código do container; só os caminhos do prompt mudam); um pedido real com critérios em formato
 que a quebra por marcador não reconhece (o painel mostra a lista para conferência); o painel num
 navegador (só `node --check`).
+
+## Publicação da parte 3a e lote com agentes reais — 20/12/2026
+
+Decisão 92 na instalação em uso, com o produto de teste (serviço pequeno em container) e as
+contas reais de Claude Code e de Codex. Lote F3a: os mesmos cinco cards do lote F2b (três
+correções de poucas linhas e duas melhorias), criados logo depois da publicação, com a regra
+ligada.
+
+| Verificação | Resultado |
+|---|---|
+| Publicação com backup do banco antes; controlador saudável; cadastro de produtos e de contas de agente preservado | Aprovado |
+| Painel num Chromium de verdade: critérios com identificador (CA1 a CA5) e "Achados e observações" na aba do pedido, bloco "O que devolve a demanda" na tela Fluxo, interruptor da regra em Recursos | Aprovado; único erro de console é o 401 de antes do login |
+| Claude Code e Codex reais preenchem a base do achado: as 5 devoluções do lote vieram com `basis=criterion` e o identificador de um critério da demanda | Aprovado |
+| O desenvolvimento recebe só o achado que devolve a demanda, com o texto do critério ao lado e a reprodução (conferido no retorno gravado na demanda) | Aprovado |
+| O controlador recusa ou rebaixa um achado de agente real | Não exercido: nenhuma recusa, nenhum rebaixamento e nenhuma reabertura no lote; as próprias etapas registraram 9 observações |
+| Bases `regression` e `security` com agente real | Não exercido: nenhum achado do lote as usou |
+
+Lote F3a contra o lote F2b (mesmos cards, antes da regra):
+
+| | F2b | F3a |
+|---|---|---|
+| Demandas com PR | 4 de 5 | 5 de 5 |
+| Ciclo em que cada uma terminou | 1, 4, 1, 6 (cancelada), 4 | 1, 1, 1, 5, 2 |
+| Rodadas | 47 | 34 |
+| Minutos de agente | 177 | 89 |
+| Entradas de testes e de homologação que devolveram a demanda | 11 de 26 | 5 de 19 |
+
+O que o lote mostrou além dos números:
+
+- Três aprovações foram recusadas porque o agente listou em `tests`, como `failed`, a rodada do
+  teste novo na base sem a correção; nas 63 rodadas dos dois lotes anteriores isso não aconteceu
+  nenhuma vez. As três foram corrigidas na sessão. O texto "RODADA NA BASE, PARA COMPARAR" e a
+  saída escrita na recusa são o ajuste (decisão 92, nota de 20/12/2026); o lote seguinte mostra
+  se ele basta.
+- Três entradas (todas com Codex) terminaram `blocked` por problema anterior à demanda e
+  esperaram a decisão de uma pessoa, respondida no lote como "ignorar e tratar separadamente".
+  No lote F2b nenhuma entrada de testes ou de homologação parou assim: com a porta do defeito
+  fechada pela regra, o que quem confere acha fora do pedido passou a chegar como problema
+  anterior. A parada é da decisão 35 e a mudança dela é da fase 4.
+- Uma demanda voltou quatro vezes pelo mesmo critério, um defeito por entrada, cada correção
+  revelando o seguinte. O controlador confere que o critério existe e que há reprodução, não se
+  a leitura do critério está certa; a contestação de um achado é da fase 4.
+- A variação entre execuções do mesmo card é grande (registrada nos lotes anteriores): a
+  comparação vale pelos agregados dos cinco cards, não por um card.
+
+Não validado: produto em VM Windows de verdade; a recusa esgotada da regra com agente real; o
+texto do PR/MR aberto pela demanda lido no provedor (as seções de observações são conferidas
+pelo teste com container).
+
+## Verificações oficiais uma vez por commit — 20/12/2026
+
+Decisão 93 (fase 3, parte 3b), branch `praxis_v3_fase3`: executor falso no motor, executor da VM
+com `Launch` falso, containers reais com o adaptador da árvore e os harnesses falsos da imagem
+`praxis-runner:test` (reconstruída com as marcas novas do `test/fake-cli.mjs`), nenhum agente
+real e nenhuma VM.
+
+| Verificação | Resultado |
+|---|---|
+| Registro por commit (`TestCommitResultsKeepOnePerKeyAndTheLatest`, `TestOutputTailKeepsTheEndOnARuneBoundary`): um resultado por chave, o novo substitui o da mesma chave, até 20 (o mais antigo sai), só o aprovado é reaproveitado; o fim da saída preserva o final, marca o corte e não parte um caractere | Aprovado |
+| Interruptor (`TestCommitChecksSwitch`, `TestCommitChecksInTheAPI`): ligado por padrão, `off` válido, valor desconhecido recusado (400 na API), `PUT /settings` sem o campo mantém o salvo; demanda de teste fora da regra; `GET /demands/{id}` traz `commit_results` | Aprovado |
+| Prompts (`TestCommitChecksSection`, `TestCommitChecksFileReachesTheInput`, `TestReturnPromptOfTheDeveloperCarriesTheFailedChecks`): desenvolvimento avisado de que as verificações rodam logo depois da entrega; testes e homologação com a lista, a origem, o gatilho, os casos e o caminho de `verificacoes.json` (`C:\w\input` no Windows), "não as repita" e, só nos testes, que elas rodam de novo se o testador mudar arquivos; sem resultado, sem seção; o arquivo com commit, rodada, gatilho e, por verificação, casos reprovados, artefatos e o fim da saída; o prompt de volta do desenvolvimento leva `output_tail` e `artifacts` | Aprovado |
+| PR/MR (`TestBodyNamesTheResultOfTheCommitReused`): "PASSOU por reuso do resultado do commit; origem ... (fim do desenvolvimento), commit ..., concluída em ..."; uma verificação aceita por decisão exata diz também que veio do resultado do commit; o texto do reuso hermético ("rodada completa") não aparece nesses casos, e `TestBodyDistinguishesExecutedAndReusedChecks`, de antes, continua passando | Aprovado |
+| Motor com executor falso, rodada depois do desenvolvimento e reuso (`TestCommitChecksRunAfterDevelopmentAndTestingReusesThem`): as verificações rodam na execução do desenvolvimento, o resultado é gravado com a rodada; testes sem mudança copiam a verificação com `reused` (rodada, gatilho, duração) e o tempo poupado; seção e arquivo nos testes e na homologação; PR com "por reuso" | Aprovado |
+| Testador que grava teste (`TestCommitChecksRunAgainWhenTheTesterWritesTests`): as verificações rodam de novo no fim dos testes sobre o commit novo, que ganha o seu resultado | Aprovado |
+| Falha do código depois do desenvolvimento (`TestCommitChecksFailureAfterDevelopmentSkipsTester`): execução de desenvolvimento `changes_requested`, nenhuma execução de testes, ciclo contado, resultado reprovado gravado com a verificação; `GateFeedback` com o fim da saída (até 4.000 bytes, terminando no que falhou) e o arquivo de evidência; o desenvolvimento seguinte recebe isso no prompt e, aprovado, segue para testes | Aprovado |
+| Rodada interrompida depois do desenvolvimento (`TestCommitChecksOperationalFailureAfterDevelopmentGoesToTesting`): sem ciclo e sem resultado; os testes rodam as verificações no começo, antes do agente, e o testador que não mudou nada fica com essa rodada | Aprovado |
+| Ambiente depois de uma reprovação (`TestCommitChecksEnvironmentCheckAfterFailure`): com a conferência do produto falhando, a reprovação não é gravada, não conta ciclo e a demanda entra na espera do ambiente com o motivo; com ela passando, a reprovação é do código e devolve a demanda | Aprovado |
+| Começo dos testes (`TestCommitChecksTestingStartFailureReturnsWithoutTester`): demanda que chegou aos testes sem resultado (regra ligada depois) roda as verificações antes do agente; a reprovação devolve a demanda com a execução `checks_only`, sem parecer e sem prompt de testes | Aprovado |
+| Decisão que muda entre o desenvolvimento e os testes (`TestCommitChecksDecisionChangeForbidsReuse`): a chave muda e as verificações rodam de novo, em vez de copiar o resultado | Aprovado |
+| Desligada (`TestCommitChecksOffKeepsTheChecksAtTheEndOfTesting`): verificações só no fim dos testes, nenhuma na execução do desenvolvimento, sem registro, sem seção e sem arquivo | Aprovado |
+| Demanda em curso (`TestCommitChecksDemandInReviewBeforeTheRule`): já em homologação quando a regra liga, recebe as verificações da execução de testes que aprovou o commit e publica sem rodar de novo | Aprovado |
+| VM que trava (`TestCommitChecksHungVMAfterDevelopmentIsRetriedOnce`): a rodada depois do desenvolvimento repete uma vez numa VM nova, como a do fim dos testes | Aprovado |
+| VM mantida (`TestKeptVMRunsTheChecksOfTheCommitRightAfterDevelopment`, `Launch` falso): desenvolvimento, verificações do commit e testes na mesma VM; as verificações encontram a saída de compilação do desenvolvimento e o commit dele | Aprovado |
+| Fluxo (`TestFlowCommitChecks`): rodadas por gatilho, executadas e reaproveitadas, devoluções sem testador, e as rodadas de testes de antes em "sem registro" com as horas | Aprovado |
+| Testes de antes que contavam as verificações do fim dos testes (`TestRunningGateIsVisibleLive`, `TestHungVMGateIsRetriedOnce`, os de `gatereuse_test.go`, `TestTestEnvironmentReachesStagesAndGatesMasked`, `TestPrerequisiteSelectionRepeatsWithCurrentCatalogAndSameGateProfile`, `TestReviewMaterialPreexistingWithoutGateWaitsForHuman`, `TestBuildSourceReachesStagesAndGates`, `TestGateWithPathsIsSkippedWhenNothingOfItChanged`, `TestDockerPipelineGateReuse`): passaram a rodar com o interruptor desligado, porque provam a rodada do fim dos testes; o que cada um prova não mudou | Aprovado |
+| Container real (`TestDockerCommitChecks`, três casos): `falha-apos-desenvolvimento` a soma errada reprova depois do primeiro desenvolvimento, que fica `changes_requested`, sem execução de testes; o segundo desenvolvimento retoma a conversa ("VOLTA À DEMANDA") com os resultados estruturados e o `output_tail`, e a demanda chega ao PR; `testador-sem-teste` o testador lê `/input/verificacoes.json`, não muda nada e a verificação é copiada da rodada do desenvolvimento, PR com "PASSOU por reuso do resultado do commit"; `testador-grava-teste` as verificações rodam de novo no fim dos testes e o commit novo ganha o seu resultado | Aprovado (46 s) |
+| Todos os `TestDocker` do motor e do executor na árvore final | Aprovados (motor 504 s, executor 30 s) |
+| Suíte completa (`v3suite.sh fase3b`: `gofmt -l` com só os dois arquivos de antes, `node --check`, build, vet, `go test ./...`), antes do ajuste da 3a abaixo | Aprovado, rc=0 (motor 862 s, API 232 s, executor 202 s) |
+
+Não validado: agentes reais (o lote do orquestrador mostra se testes e homologação deixam de
+repetir as verificações, quanto tempo de agente e de verificação isso poupa e quantas
+devoluções passam a acontecer sem testador); produto em VM Windows de verdade (a rodada depois
+do desenvolvimento na VM mantida só com `Launch` falso; o custo de uma compilação a mais por
+ciclo devolvido pelos testes num produto com navegação); produto com gates herméticos (a rodada
+depois do desenvolvimento roda com a imagem do cadastro e com rede, como uma rodada inelegível
+da decisão 63, e o fim dos testes copia esse resultado); o painel num navegador (só `node
+--check`).
 
 ## O que depende do cadastro real
 

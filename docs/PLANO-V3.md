@@ -6,7 +6,7 @@ fica como estava, para preservar o que existia.
 Este documento tem três partes: o plano como foi aprovado, o que já foi feito e o que ainda
 espera a revisão do proprietário. As decisões técnicas de cada fase entram no `AGENTS.md`
 quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 87 e 88; a parte
-2a da fase 2, as 89 e 90; a 2b, a 91; a parte 3a da fase 3, a 92).
+2a da fase 2, as 89 e 90; a 2b, a 91; as partes 3a e 3b da fase 3, a 92 e a 93).
 
 ## Situação
 
@@ -15,7 +15,7 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 
 | 0 | Base de comparação | pequena | Implementada (decisões 87 e 88): medição nas demandas em vez do replay |
 | 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) e em uso na instalação desde 20/12 |
 | 2 | Bancada e sessão persistentes | média | Implementada (decisões 89, 90 e 91) |
-| 3 | Livro de evidências e novos papéis das etapas | grande | Desenho aprovado em três partes. 3a implementada (decisão 92), espera o lote com agentes reais; 3b e 3c esperam a medição da 3a |
+| 3 | Livro de evidências e novos papéis das etapas | grande | Desenho aprovado em três partes. 3a publicada e medida com agentes reais (decisão 92): 5 PRs em 5 demandas de teste, contra 4 em 5 antes, com metade do tempo de agente; 3b implementada (decisão 93), espera o lote; 3c espera a medição da 3b |
 | 4 | Análise como contrato e autonomia | grande | Espera revisão |
 | 5 | Ambiente isolado | média | Espera revisão |
 | 6 | Limpeza | média | Espera revisão |
@@ -152,16 +152,25 @@ proprietário; o resto é implementação.
   uma linha acumulou 13 achados em 5 ciclos, nenhum violando critério nem sendo regressão.
 - **Partes, na ordem do maior ganho com o menor risco, publicadas e medidas uma a uma, cada
   uma com o seu interruptor em Recursos:**
-  - **3a, implementada (decisão 92):** critérios com identificador (`CA`, `CP`, `PE`) em todas
+  - **3a, publicada e medida (decisão 92):** critérios com identificador (`CA`, `CP`, `PE`) em todas
     as etapas e no painel; a regra do que devolve a demanda, conferida pelo controlador
     (critério violado pelo identificador, regressão demonstrada na base e no uso conhecido do
     produto, ou risco de segurança numa linha acrescentada pelo diff, sempre com reprodução na
     entrada); o resto vira observação, mostrada no painel e no PR, e as regressões fora do uso
     conhecido ficam num grupo próprio; o desenvolvimento recebe só o que devolve a demanda, com
     o critério ao lado; os testes passam a receber o diff; a tela Fluxo compara as entradas
-    julgadas com as de antes. Interruptor `convergence`.
-  - **3b, espera a medição da 3a:** verificações oficiais uma vez por commit candidato, com o
-    resultado entregue às etapas.
+    julgadas com as de antes. Interruptor `convergence`. No lote com agentes reais, as paradas
+    que sobraram foram a do problema anterior à demanda (três entradas esperaram uma pessoa) e a
+    demanda que volta várias vezes pelo mesmo critério: as duas são da fase 4.
+  - **3b, implementada (decisão 93):** as verificações oficiais rodam uma vez por commit
+    candidato, logo depois do desenvolvimento e na mesma execução: uma falha do código volta ao
+    desenvolvimento com o nome, os casos, o fim da saída e os arquivos de evidência, sem iniciar
+    testador; testes e homologação recebem o resultado (seção "VERIFICAÇÕES OFICIAIS DO COMMIT" e
+    `input/verificacoes.json`) e não o repetem; no fim dos testes as verificações rodam de novo
+    só se o testador mudou arquivos, senão o resultado do commit é copiado como reuso. Uma
+    reprovação só vale como resultado do commit com a conferência do ambiente do produto aprovada
+    depois dela. A tela Fluxo compara as rodadas executadas e reaproveitadas por gatilho com as de
+    antes. Interruptor `commit_checks`.
   - **3c, espera a 3b:** o livro de evidências (critério, prova, commit, arquivos cobertos) e o
     parecer que se apoia numa prova válida, com a queda da prova pelo diff.
 

@@ -144,6 +144,22 @@ seção à parte; o PR as lista. A conferência é do controlador, a mesma em co
 que a VM devolve na pasta de saída é lido depois da coleta, e o Git é o do controlador. Com o
 interruptor `convergence` desligado, nada disso acontece e o fluxo é o de antes.
 
+Verificações oficiais uma vez por commit (decisão 93; engine/commitchecks.go, engine/checks.go):
+a rodada das verificações do produto (`officialRound`, a mesma de antes, extraída do fim dos
+testes) roda também logo depois do desenvolvimento, na execução dele, e o resultado fica na
+demanda (`commit_results`) sob uma chave que cobre a árvore do commit, as verificações
+congeladas, o ambiente em que rodam e as decisões sobre falhas. Uma reprovação funcional volta
+ao desenvolvimento sem iniciar testador; o testador recebe o resultado (seção do prompt e
+`input/verificacoes.json`) e, no fim dos testes, as verificações rodam de novo só se a chave
+mudou (o testador gravou testes, uma decisão mudou), senão o resultado é copiado da rodada de
+origem como reuso, com as evidências ligadas na saída da execução. Um commit que chega aos testes
+sem resultado aprovado ganha uma rodada antes do agente. A homologação lê o resultado e não roda
+verificação, como antes. Uma reprovação só vira resultado do commit depois de a conferência do
+ambiente do produto (decisão 86) passar; tempo e infraestrutura nunca viram. O executor é o
+mesmo dos testes: em container, uma cópia limpa do commit; na VM Windows, a VM mantida da
+demanda. Com o interruptor `commit_checks` desligado, as verificações voltam a rodar só no fim
+dos testes.
+
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.
 Gates e teste independente precisam desafiar as hipóteses da implementação.

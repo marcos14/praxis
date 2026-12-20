@@ -2225,6 +2225,10 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       resolve, texto não dispensa defeito e decisão pendente impede aprovação. O
       desenvolvimento valida alterações e integração com testes focados; gates oficiais
       continuam com o controlador, sobre o candidato que será publicado.
+    - Revisto pela decisão 93: com as verificações uma vez por commit, os gates oficiais rodam
+      também sobre o commit que o desenvolvimento entrega, logo depois dele, e os testes copiam
+      esse resultado quando o testador não muda arquivos; a homologação e a publicação continuam
+      presas ao candidato testado.
     - A bateria completa revelou leitura inconsistente entre cadastro, reserva e resultado
       de franquia. SnapshotAgents lê os três sob a trava do motor para /agents e /team.
     Validado: suíte completa Linux, vet/build, build Windows, API/frontend/núcleo Windows,
@@ -3003,6 +3007,10 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Painel: o quadro mostra "Aguardando o ambiente de teste até HH:MM" entre as esperas que
       se resolvem sozinhas (`wait_kind: environment`), a demanda mostra o que a última
       conferência disse, e o histórico tem os eventos `environment_wait`.
+    - Revisto pela decisão 93: com as verificações uma vez por commit ligadas, o controlador
+      também roda a conferência logo depois de uma verificação oficial reprovar por falha
+      funcional, pelo executor das verificações; se ela falhar, a reprovação não vira resultado
+      do commit e a demanda entra nesta mesma espera, sem ciclo.
     - O que esta decisão não faz: não conserta o ambiente (reiniciar a base, restaurar a
       pasta); isso é a recuperação automática da fase 5 do plano. Não confere antes das
       verificações oficiais do controlador. E não substitui o limite de tempo por comando no
@@ -3462,7 +3470,130 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não faz: o livro de evidências e as verificações oficiais por commit (partes 3b e 3c), um
       árbitro para o achado contestado que vai e volta (fase 4; aqui só a métrica de reaberturas
       e o limite de ciclos), separar a observação em outro card (fase 4).
+    - Ajustado em 20/12/2026, depois do primeiro lote com agentes reais (5 demandas, regra ligada):
+      3 aprovações foram recusadas porque o agente listou em `tests`, como `failed`, a rodada do
+      teste novo na base sem a correção (a contraprova de que ele detecta o defeito), e cada uma
+      gastou uma correção do parecer. Com a regra, desenvolvimento, testes e homologação recebem
+      "RODADA NA BASE, PARA COMPARAR" (`runner.baseRunNote`): `tests` traz o que rodou sobre a
+      entrega; uma rodada na base que falha como esperado vai para um arquivo da pasta de saída,
+      citado em `evidence`; na regressão (testes e homologação), a rodada na base é a que passa e
+      pode ir em `tests` como passed, citada em `base_evidence`. A recusa de `core.ValidateReport`
+      diz o mesmo; quando ela recusa não mudou.
     Validação em docs/VALIDACAO.md. Não validado: agentes reais (o lote do orquestrador mostra se
     Codex e Claude preenchem a base, a taxa de recusas pela regra e se a convergência melhora);
     produto em VM Windows de verdade (o julgamento é do controlador, o mesmo código; só os
     caminhos do prompt mudam); o painel num navegador (só `node --check`).
+93. 2026-12-20: as verificações oficiais do produto rodam uma vez por commit candidato, logo
+    depois do desenvolvimento, e as etapas seguintes usam o resultado. Fase 3 do pivot
+    `praxis_v3`, parte 3b.
+    - Motivo: as verificações rodavam só no fim dos testes, depois do agente de testes, e uma
+      falha do código só aparecia ali, com o testador já pago; num produto real em VM Windows
+      cada rodada de testes recompilava o sistema e repetia os testes de banco e a navegação
+      inteira, e testes e homologação repetiam o que as verificações já tinham mostrado.
+    - Chave (`engine.commitKey`, internal/engine/commitchecks.go): sha256 do contrato
+      `commit-checks/1`, da árvore do commit (`rev-parse <commit>^{tree}`: um merge ou rebase que
+      termina nos mesmos arquivos é o mesmo código), das verificações congeladas na demanda (nome,
+      tipo, comando e caminhos, sem o tempo limite) e das que se aplicam aos arquivos alterados,
+      da plataforma, das imagens (runner e VM), do comando de preparo, do vínculo do ambiente de
+      teste (revisão comum, perfil e revisão da base, material dos pré-requisitos), da base
+      selecionada, das fontes de compilação (commit de cada uma), dos complementos e das decisões
+      sobre falhas (verificações e casos dispensados, decisões exatas da demanda e do produto com
+      ID, revisão, ação, escopo, validade e revogação, e os problemas anteriores com a decisão de
+      cada um). Qualquer um mudar faz as verificações rodarem de novo.
+    - Onde fica: `Demand.CommitResults` (`commit_results`), um por chave, até 20 (o mais antigo
+      sai): chave, commit, árvore, rodada, gatilho, aprovado ou não, verificações reprovadas e
+      duração. Os resultados de cada verificação ficam na `Run.Checks` da rodada que as rodou;
+      `Run.CommitChecks` (`commit_checks`) guarda as rodadas daquela execução (gatilho, commit,
+      chave, resultado, executada ou reaproveitada, rodada de origem, duração e tempo poupado) e a
+      chave das `Checks` atuais. O livro de evidências (parte 3c) poderá citar esse registro.
+    - Quando roda (`commitRound`, com a rodada de sempre extraída para `engine.officialRound`,
+      internal/engine/checks.go):
+      - Fim do desenvolvimento, na mesma execução, depois de gravar o commit. Aprovada: a
+        demanda segue para testes. Reprovada por falha funcional: a execução do desenvolvimento
+        fica `changes_requested`, o `GateFeedback` é gravado e a demanda volta ao
+        desenvolvimento pelo `rework` de sempre (conta ciclo e respeita o limite de ciclos), sem
+        iniciar testador. Interrompida (tempo da verificação, infraestrutura): a demanda segue
+        para testes sem resultado, sem ciclo e sem contar falha operacional. Ambiente fora: a
+        demanda vai para testes e entra na espera da decisão 86.
+      - Começo dos testes, antes do agente, só quando o commit não tem resultado aprovado para a
+        chave (rodada anterior interrompida, ambiente que voltou, demanda em curso quando a regra
+        chegou, interruptor ligado no meio). Reprovada: a execução fica `checks_only`,
+        `changes_requested`, e a demanda volta ao desenvolvimento sem o agente de testes começar.
+        Interrompida: a parada operacional de sempre (`stopOperational`). Ambiente fora: erro de
+        ambiente da etapa, que não gasta tentativa.
+      - Fim dos testes. Se esta execução já rodou as verificações no começo sobre o mesmo commit e
+        a mesma chave, vale aquele resultado. Se o commit tem resultado aprovado para a chave (o
+        testador não mudou arquivos e nada de que o resultado depende mudou), as verificações são
+        copiadas da rodada de origem com `reused` (rodada, commit, data, duração original e
+        `trigger`), e as evidências da origem são ligadas na saída da execução (hard link, ou
+        cópia), para os caminhos continuarem válidos. Senão rodam de novo, como antes, com o reuso
+        hermético da decisão 63, que só vale aqui: as rodadas do fim do desenvolvimento e do
+        começo dos testes rodam como rodava uma rodada inelegível a ele (com a imagem do cadastro
+        e com rede), mesmo num produto com gates herméticos. Depois, o caminho de sempre:
+        `validateDecisionRound` confere as decisões exatas sobre as cópias, `TestedSHA` é gravado.
+      - Homologação e publicação não rodam verificação: continuam exigindo `TestedSHA` igual ao
+        candidato e a validação das decisões, o que agora é o resultado aprovado do commit,
+        executado ou reaproveitado.
+    - O que é resultado do commit: aprovado, ou reprovado por falha funcional com o ambiente
+      conferido. Depois de uma reprovação funcional, quando o produto tem `environment_check` (o
+      cadastro atual), o controlador roda o comando como a verificação "conferência do ambiente",
+      pelo mesmo executor (container, ou a VM mantida da demanda), com o ambiente de teste; se
+      ela falhar, nada é gravado e o erro é um `runner.EnvironmentError` com `AfterChecks`, que
+      leva à espera da decisão 86. Tempo esgotado e infraestrutura nunca são resultado. Só o
+      aprovado é reaproveitado; o reprovado fica para o painel e para a medição.
+    - O que o desenvolvimento recebe numa reprovação: em "RESULTADOS ESTRUTURADOS DAS
+      VERIFICAÇÕES", por verificação reprovada, o nome, os casos que falharam, `output_tail` (os
+      últimos 4.000 bytes da saída já mascarada, mascarados de novo) e `artifacts` (até 20 nomes
+      de arquivos de evidência), no prompt completo e no prompt de volta da conversa do papel
+      (decisão 89).
+    - Prompts (runner/commitchecks.go), seção "VERIFICAÇÕES OFICIAIS DO COMMIT": no
+      desenvolvimento, que elas rodam logo depois da entrega e que uma falha funcional volta com
+      o que falhou; em testes e homologação, que já rodaram e passaram sobre o commit (cada uma
+      com o resultado, a rodada de origem, o gatilho e os casos), que o detalhe está em
+      `input/verificacoes.json` (`C:\w\input\verificacoes.json` no Windows), que não devem ser
+      repetidas e que a etapa roda só o que precisar além delas; nos testes, também que depois da
+      entrega elas só rodam de novo se o testador mudar arquivos. O arquivo traz o commit, a
+      rodada de origem, o gatilho e, por verificação, o resultado, a duração, os casos, os casos
+      reprovados, os artefatos e o fim da saída (4.000 bytes). Etapa sem resultado não recebe
+      seção nem arquivo.
+    - VM: as verificações do fim do desenvolvimento usam o mesmo `Runner.Check` e `OpenGates` de
+      antes, logo rodam na VM mantida da demanda, e a bancada da decisão 91 continua seguindo a
+      VM (conferido com o executor da VM e um `Launch` falso: desenvolvimento, verificações do
+      commit e testes na mesma VM, com a saída de compilação do desenvolvimento). Nenhum arquivo
+      da parte 2b mudou de comportamento; `runner.Request` (docker.go) só ganhou o campo do
+      arquivo novo, que `runner.stage` grava para container e VM.
+    - Decisão exata: uma reprovação do fim do desenvolvimento pode ser a observação de origem de
+      uma decisão exata (`decisionSourceFromRun` aceita a execução de desenvolvimento com
+      `commit_checks`); a rodada canônica da publicação continua sendo a dos testes.
+    - Medição: `commit_checks` em `GET /api/v1/metrics/flow` e a tabela "Verificações por
+      commit" na tela Fluxo. Com o registro (`recorded`): rodadas executadas e reaproveitadas por
+      gatilho, horas de verificação executadas por gatilho, horas poupadas pelas reaproveitadas,
+      devoluções ao desenvolvimento sem testador (das quais `checks_only` no começo dos testes),
+      rodadas interrompidas e de ambiente. Sem registro (`unrecorded`): as rodadas de testes de
+      antes, executadas com as horas, e as do reuso hermético. Uma execução `checks_only` conta
+      também como rodada de testes nas tabelas por etapa e de passagens.
+    - Painel: "Verificações por commit" na aba "Pedido e proposta"; na execução, "passou por reuso
+      do resultado do commit" com a origem e o gatilho; em Recursos, o interruptor. PR/MR: "PASSOU
+      por reuso do resultado do commit; origem <rodada> (fim do desenvolvimento), commit ...,
+      concluída em ...".
+    - Interruptor: `Settings.commit_checks` (`on`/`off`, vazio é ligado; `PUT /settings` sem o
+      campo mantém o salvo), lido a cada passo (`Demand.CommitChecks`, nunca gravado). Desligado:
+      verificações só no fim dos testes, sem rodada depois do desenvolvimento nem no começo dos
+      testes, sem reuso por commit, sem seção nem arquivo, `GateFeedback` sem `output_tail` e
+      `artifacts`, sem conferência do ambiente depois da reprovação. O que já foi gravado fica. A
+      demanda de teste (decisão 54) nunca usa a regra.
+    - Demanda em curso: em desenvolvimento, as verificações rodam no fim dele; em testes sem
+      resultado, no começo dos testes; já em homologação, a seção traz as verificações da
+      execução de testes que aprovou o commit.
+    - Revê as decisões 60 (os gates oficiais rodavam só nos testes, sobre o candidato publicado) e
+      86 (a conferência do ambiente não rodava junto das verificações oficiais). Convive com a
+      63 (o reuso hermético segue no fim dos testes) e com a 44 (o reteste parcial por caso
+      continua fora; uma decisão nova muda a chave e as verificações rodam inteiras).
+    - Não faz: o livro de evidências e a prova por critério (parte 3c); reuso entre demandas;
+      reuso de uma reprovação; deixar a navegação só para depois dos testes (fica como opção por
+      produto, se o lote mostrar custo).
+    Validação em docs/VALIDACAO.md. Não validado: agentes reais (o lote do orquestrador mostra se
+    testes e homologação deixam de repetir as verificações e quanto tempo isso poupa); produto em
+    VM Windows de verdade (a rodada do fim do desenvolvimento na VM mantida só foi exercitada com
+    o executor falso); o custo de uma rodada a mais em cada ciclo devolvido pelos testes num
+    produto com navegação; o painel num navegador (só `node --check`).
