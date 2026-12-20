@@ -339,6 +339,61 @@ ficam de fora; o log nomeia os primeiros. Se a semente falhar, a etapa segue com
   `compactions`, `bench` `warm` ou `cold`, `bench_reason`). Nenhum caminho da bancada e nada da
   conversa sai pela API.
 
+### O que devolve a demanda
+
+Com a regra do que devolve a demanda ligada (Recursos, "Regra do que devolve a demanda";
+decisão 92), um achado de testes ou de homologação só devolve a demanda ao desenvolvimento
+quando o controlador consegue conferir a base dele:
+
+- **Critério violado:** o achado cita o identificador de um critério da demanda. Os critérios
+  aparecem na aba "Pedido e proposta", em "Critérios da demanda": `CA1`, `CA2`... do campo
+  Critérios de aceite (um por item da lista; sem lista, um por linha; acima de 30 itens, o texto
+  inteiro é um critério; sem critérios, `CA1` é o próprio pedido), `CP1`... da proposta aprovada
+  e `PE1`... dos problemas anteriores à demanda que uma pessoa mandou resolver (o número é a
+  posição do problema no bloco).
+- **Regressão no uso conhecido do produto:** funcionava antes da demanda (demonstrado na mesma
+  entrada) e a entrada ou o fluxo aparece no produto: num teste, dado de exemplo ou documento do
+  commit base (`arquivo:linha`), num arquivo da pasta de saída que mostra o dado na base de
+  teste, ou no próprio pedido (`pedido: <trecho>`). Regressão sem uso conhecido fica em
+  "Possíveis regressões fora do uso conhecido do produto".
+- **Risco de segurança introduzido pela demanda:** numa linha que a demanda acrescentou.
+
+Em todos os casos a falha é reproduzida na própria entrada (um teste que falhou ou um arquivo
+da pasta de saída). O resto é observação: fica registrada, aparece na página da demanda e no
+PR/MR e não devolve a demanda. Os testes passam a receber o diff da demanda (`change.patch`)
+para conferir o que ela muda e demonstrar uma regressão.
+
+- **Parecer recusado pela regra:** um parecer que pede correções sem nenhum achado com base é
+  devolvido ao agente na mesma sessão, com o que fazer (aprovar com observações, ligar o achado
+  a um critério ou demonstrar a regressão). Se o parecer continua assim depois das correções, a
+  rodada termina como "entrega recusada" e a demanda para em "Precisa de atenção" com o motivo
+  da regra, como qualquer parecer recusado.
+- **Desenvolvimento:** recebe em "Correções solicitadas" só os achados que devolveram a demanda,
+  cada um com o texto do critério (ou a regressão, ou a linha do risco) ao lado; as observações
+  chegam numa seção "fora do escopo desta demanda: não corrija".
+- **Página da demanda:** "Critérios da demanda" e "Achados e observações" (os que devolvem a
+  demanda, os que devolveram e foram corrigidos, as observações e as possíveis regressões fora do
+  uso conhecido), na aba "Pedido e proposta". O histórico registra `convergence` quando o
+  controlador registra um achado como observação ou quando uma observação volta como defeito.
+- **PR/MR:** seções "Achados que devolveram a demanda e foram corrigidos" (com o critério que
+  violavam), "Observações registradas" e "Possíveis regressões fora do uso conhecido do
+  produto", até 30 itens cada, mascaradas como o resto do texto.
+- **Demanda em curso quando a regra foi ligada:** um defeito aberto antes dela não tem base. Na
+  próxima entrada de testes ou de homologação ele é confirmado, se foi corrigido; repetido sem
+  base, vira observação quando outro achado devolve a demanda e, sozinho, faz o parecer voltar
+  para correção na sessão; e testes ou homologação podem registrá-lo como observação com a
+  justificativa. Omitido, continua segurando a aprovação, como antes.
+- **Desligada:** qualquer defeito apontado devolve a demanda, como antes, e o prompt, o diff dos
+  testes e o PR voltam ao que eram. A demanda de teste (decisão 54) nunca usa a regra.
+- **API:** `GET /demands/{id}` traz `criteria` (`id`, `source` `request`, `proposal` ou
+  `preexisting`, `text`) e, quando há, `findings` com `blocking`, `fixed`, `observations` e
+  `outside` (cada item com `id`, `title`, `ground` e `note`). Os achados do registro da demanda
+  (`findings_ledger`) e do parecer ganham `basis`, `criterion_id`, `base_evidence`, `usage`,
+  `location`, `demoted`, `demoted_note` e `reopened`; cada execução de testes e homologação
+  julgada traz `convergence` (`blocking` por base, `observations`, `demoted` por motivo
+  `no_basis`, `not_reproduced` ou `outside_usage`, `reopened`, `refused`). `PUT /settings`
+  aceita `convergence` (`on` ou `off`); sem o campo, o valor salvo fica.
+
 ### Proposta visual
 
 Só quando pedida na criação da melhoria (ou numa devolução), porque consome tokens.
@@ -3545,6 +3600,13 @@ os períodos mudam, não a cada poucos segundos.
   homologação e achados novos por entrada (achado de defeito com identificador que a demanda
   ainda não tinha); os motivos de conversa nova; bancada quente e fria, com a mediana do
   preparo; e, das demandas que abriram PR no período, as entradas por etapa até o PR.
+- **O que devolve a demanda (decisão 92):** as entradas de testes e de homologação julgadas pela
+  regra contra as de antes dela ou com ela desligada ("sem registro"): entradas, quantas
+  devolveram a demanda e defeitos novos por entrada nas duas; só nas julgadas, os achados que
+  devolvem a demanda por base, as observações declaradas pelas etapas, os defeitos registrados
+  como observação pelo controlador por motivo (sem base, sem reprodução, fora do uso conhecido),
+  as observações reabertas e as entradas perdidas pela regra; e a mediana de minutos de agente
+  em testes e em homologação.
 
 A mesma medida está na API:
 
@@ -3566,7 +3628,11 @@ um com `finished`, `considered`, `functional`, `functional_rate`, `agent_minutes
 `runs` e `preparation_seconds_median`; `cold_reasons`; `by_reason`, com `runs` e
 `preparation_seconds_median` por motivo da bancada (em VM separa `vm_kept`, `vm_restored` e
 `vm_new`); `demands` com `with_pr` e
-`entries_per_stage` por classe) e `undated_runs`. Valores sem base (nenhuma
+`entries_per_stage` por classe), `convergence` (`recorded` e `unrecorded`, cada um com
+`entries`, `returned`, `new_defects`, `blocking`, `blocking_by_basis`, `observations`,
+`demoted`, `reopened`, `refused`, `returned_per_entry`, `new_defects_per_entry`,
+`blocking_per_entry`, `observations_per_entry` e `agent_minutes_median` por etapa) e
+`undated_runs`. Valores sem base (nenhuma
 rodada, nenhum PR) vêm `null`. A resposta não traz títulos, textos de erro nem identificadores
 de demanda ou de rodada.
 
@@ -4001,7 +4067,7 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
 | GET | /api/v1/resources | Uso do servidor (processador, memória, disco), histórico da última hora, consumo por demanda, por imagem e por container, e as demandas que aguardam recursos do servidor (`waiting`, com o motivo) |
-| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão) |
+| GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92) |
 | PUT | /api/v1/settings | Altera os três limites (1 a 64, 1 a 64 e 0 a 50) e os campos das sessões por papel (omitidos ficam como estavam); valem na hora. Exige `settings.manage` |
 | GET | /api/v1/screens/{id}/frame?after=N | Tela da VM Windows em andamento, somente visualização: 200 JPEG (X-Screen-Version) se mudou desde N, 204 sem mudança em 2 s, 202 VM inicializando, 404 execução encerrada. O ID vem no campo `screen` de /team, /board e /demands/{id} |
 | POST | /api/v1/demands/{id}/pause | Pausar (na fila, aguardando ou em execução) e preservar artefatos |

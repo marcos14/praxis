@@ -71,7 +71,7 @@ versionadas, preservando dados e snapshots das demandas.
 |---|---|---|---|---|---|
 | Análise | sim | não | não | snapshot | não |
 | Desenvolvimento | sim | sim | não | snapshot | se reprovado |
-| Testes | sim | não | não | snapshot | não |
+| Testes | sim | não | não | snapshot + diff (com a regra da decisão 92) | não |
 | Revisão | sim | não | não | snapshot + diff | não |
 
 O anexo do solicitante faz parte do pedido: as quatro etapas o recebem, inclusive o teste
@@ -126,6 +126,23 @@ que mudou (runner.ReturnPrompt). A tabela acima continua valendo: o que um papel
 outro chega pelo prompt (histórico, achados, diff), nunca pela conversa. A pasta da conversa
 (`benches/<demanda>/<papel>/session`) só é montada na máquina de uma etapa do mesmo papel, não
 guarda a credencial e não sai do controlador.
+
+O que devolve a demanda (decisão 92; core/convergence.go, engine/convergence.go): os critérios
+de aceite ganham identificador (`core.AcceptanceItems`: `CA<n>` do pedido, `CP<n>` da proposta
+aprovada, `PE<n>` do problema anterior que uma pessoa mandou resolver), derivado a cada vez do
+que uma pessoa escreveu ou aprovou; nenhuma etapa os reescreve. Um achado aberto de testes ou de
+homologação só devolve a demanda com uma base que o controlador confere (`core.JudgeFindings`):
+critério violado pelo identificador; regressão com `base_evidence` (um comando de `tests` ou um
+arquivo da saída) e `usage` (trecho do pedido, arquivo da saída ou `arquivo:linha` existente no
+commit base, lido do repositório do controlador); ou risco de segurança em `location`, uma linha
+que `git diff -U0` da demanda acrescentou. Sempre com reprodução na própria entrada (teste
+`failed` do parecer ou arquivo da saída). O resto vira observação (`demoted` e `demoted_note`,
+escritos só pelo controlador). Um parecer que pede correções sem nenhum achado com base é
+recusado por forma e corrigido na sessão (decisão 84). O desenvolvimento recebe só os achados
+que devolvem a demanda (`core.BlockingFeedback`), com o critério ao lado, e as observações numa
+seção à parte; o PR as lista. A conferência é do controlador, a mesma em container e em VM: o
+que a VM devolve na pasta de saída é lido depois da coleta, e o Git é o do controlador. Com o
+interruptor `convergence` desligado, nada disso acontece e o fluxo é o de antes.
 
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.

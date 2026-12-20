@@ -2435,9 +2435,9 @@ máscara da conversa.
 |---|---|
 | Publicação com backup do banco antes; controlador saudável; cadastro de produtos e de contas de agente preservado | Aprovado |
 | Conta do papel: análise e desenvolvimento na mesma conta nas 9 demandas dos dois lotes; testes e homologação em contas e conversas próprias | Aprovado |
-| Claude Code real retoma a conversa do papel: mesmo identificador de sessão; contexto da primeira chamada de 28 mil tokens na análise para 57 mil no desenvolvimento e crescendo a cada volta (até a 7ª entrada da mesma conversa) | Aprovado, 17 retomadas |
+| Claude Code real retoma a conversa do papel: mesmo identificador de sessão; contexto da primeira chamada de 28 mil tokens na análise para 57 mil no desenvolvimento e crescendo a cada volta (até a 7ª entrada da mesma conversa) | Aprovado, 18 retomadas |
 | Codex real retoma a conversa do papel, antes da correção da máscara | 1 de 2: a outra foi recusada pelo servidor (conteúdo cifrado alterado pela máscara). O plano B funcionou: conversa posta de lado, conversa nova com o prompt completo, etapa aprovada, rodada marcada como conversa perdida |
-| Codex real retoma a conversa do papel, depois da correção | Aprovado, 14 de 14, até a 5ª entrada da mesma conversa, em desenvolvimento, testes e homologação |
+| Codex real retoma a conversa do papel, depois da correção | Aprovado, 16 de 16, até a 5ª entrada da mesma conversa, em desenvolvimento, testes e homologação |
 | Volta de testes e de homologação retoma a conversa do próprio papel, nos dois harnesses | Aprovado |
 | Tamanho da conversa do Codex: 0,4 a 5,9 MB depois da correção (39 MB antes, com os caches do harness) | Aprovado |
 | Bancada em container quente a partir da segunda entrada do papel; bancadas removidas depois do PR | Aprovado |
@@ -2449,12 +2449,11 @@ cada):
 
 - Lote F2 (4 cards): 4 PRs no ciclo 1, de 5 a 10 minutos de agente por demanda; 2 achados novos
   em 8 entradas de testes e de homologação.
-- Lote F2b (5 cards): 2 PRs no ciclo 1; 1 PR no ciclo 4, depois de três devoluções da
-  homologação; 1 cancelado no ciclo 6 com 13 achados acumulados; o quinto ainda rodava no ciclo
-  4 quando este registro foi escrito.
+- Lote F2b (5 cards): 2 PRs no ciclo 1; 2 PRs no ciclo 4, depois de três devoluções da
+  homologação cada; 1 cancelado no ciclo 6 com 13 achados acumulados.
 - Achados novos por entrada de testes e de homologação no lote F2b, por harness de quem
-  conferiu: Claude Code, 1 em 12 entradas (nenhum nas 5 entradas retomadas); Codex, 24 em 12
-  entradas (12 nas 9 retomadas). As devoluções repetidas vieram de regressões reais em entradas
+  conferiu: Claude Code, 1 em 13 entradas (nenhum nas 6 entradas retomadas); Codex, 24 em 13
+  entradas (12 nas 10 retomadas). As devoluções repetidas vieram de regressões reais em entradas
   que o produto não usa e de casos fora do pedido; cada correção criou o achado seguinte.
 
 Conclusão para a fase 3: a conversa por papel funciona e barateia cada volta, mas não faz a
@@ -2502,6 +2501,38 @@ Não validado: o ERP real (DCUs, MSBuild, dezenas de bibliotecas) numa troca de 
 tempo com agentes reais; uma VM com relógio adiantado em relação ao controlador (as datas da
 semente vêm da VM anterior); a semente acima de alguns GB (o teto da demanda é 20 GB); a
 montagem do sistema de teste fora do workspace, que continua refeita na VM nova; o painel num
+navegador (só `node --check`).
+
+## O que devolve a demanda, critérios com identificador e diff para os testes — 20/12/2026
+
+Decisão 92 (fase 3, parte 3a), branch `praxis_v3_fase3`: executor falso no motor, containers
+reais com o adaptador da árvore e os harnesses falsos da imagem `praxis-runner:test`
+(reconstruída com as marcas novas do `test/fake-cli.mjs`), nenhum agente real e nenhuma VM.
+
+| Verificação | Resultado |
+|---|---|
+| Critérios com identificador (`TestAcceptanceItemsKeepStableIDs`): lista com marcador e linha de continuação, cabeçalho "Critérios de aceite:" fora, números e letras, uma linha por item sem marcador, texto único, acima de 30 itens um critério só, sem critérios `CA1` é o pedido; `CP` da proposta aprovada (linha vazia ignorada) e `PE` do problema mandado resolver, pela posição | Aprovado |
+| Julgamento (`TestJudgeFindingsKeepsOnlyGroundedDefects`): critério pelo identificador (sem diferença de caixa), critério inexistente, sem base, sem reprodução, regressão sem uso, com `pedido:` que está no pedido e que não está, com `arquivo:linha` do commit base, segurança em linha acrescentada e em linha que o diff não acrescentou; `preexisting` nunca conta; os campos do controlador vindos do parecer são apagados; contagens por base e por motivo | Aprovado |
+| Recusa (`TestJudgeFindingsRefusesARequestWithNothingThatReturnsTheDemand`): `changes_requested` sem achado com base é recusado com os identificadores entre aspas curvas, os critérios da demanda e as quatro saídas; sem nenhum achado também; num `passed` o rebaixamento é silencioso; um `preexisting` com `basis=criterion` não devolve | Aprovado |
+| Achado conhecido (`TestJudgeFindingsKeepsTheGroundOfAKnownFindingAndCountsReopenings`): a base registrada vale; observação que volta com base é reaberta e contada; defeito de antes da regra sem base vira observação; o desenvolvimento recebe só os que devolvem, com o texto do critério | Aprovado |
+| Regressão registrada pela etapa como observação sem uso conhecido vai para o grupo próprio (`TestDeclaredRegressionOutsideUsageIsListedApart`) | Aprovado |
+| Registros antigos na consolidação (`TestConsolidateWithTheRuleLetsTestingLeaveALegacyDefectAsObservation`): sem a regra, a recusa de antes; com a regra, defeito sem base vira observação com justificativa; defeito com base registrada não; nenhum vira preexistente; omitido, segura a aprovação com a mensagem das saídas; o desenvolvimento não dá base | Aprovado |
+| Interruptor (`TestConvergenceSetting`, `TestConvergenceInTheAPI`): ligado por padrão, `off` válido, valor desconhecido recusado (400 na API), `PUT /settings` sem o campo mantém o salvo; demanda de teste fora da regra | Aprovado |
+| Prompts (`TestPromptsFollowTheConvergenceRule`, `TestReturnPromptKeepsTheRuleShort`): CRITÉRIOS DA DEMANDA nas quatro etapas; O QUE DEVOLVE A DEMANDA, com exemplo inventado, só em testes e homologação, sem as marcas de antes; observações à parte dos achados conhecidos, no desenvolvimento como "fora do escopo"; testes recebem o diff; nada de livro nem de resultado de verificação entregue; com a regra desligada o texto dos testes é o de antes; volta do desenvolvimento só com o que devolve em CORREÇÕES SOLICITADAS e volta dos testes com as observações e a regra no FOCO e no lembrete | Aprovado |
+| Schema (`TestConvergenceSchemaAsksTheGroundOfEachFinding`): os cinco campos em `properties` e em `required`; a requisição usa o schema novo só com a regra | Aprovado |
+| Motor com executor falso (`TestConvergenceUngroundedFindingIsCorrectedInTheSession`, `...DevelopmentReceivesOnlyWhatReturnsTheDemand`, `...RegressionNeedsAKnownUse`, `...RefusalExhausted`, `...OffKeepsTheRuleOfBefore`, `...LegacyDefectAtTheNextEntry`): achado sem base corrigido na sessão e a demanda segue; achado misto devolve só o do critério, o outro vira observação com evento, o desenvolvimento o recebe como fora do escopo e o histórico diz que o controlador o registrou como observação; o PR lista o corrigido com o critério e a observação, com `api_key=...` mascarado; regressão sem uso, com trecho que não está no pedido e com linha que não existe na base vira observação do grupo próprio e não devolve; com trecho do pedido ou `README.md:1` do commit base devolve; ao lado de um achado com base, a regressão sem uso não chega ao desenvolvimento; recusa esgotada: rodada `refused`, `convergence.refused`, situação `report_rejected`, contada no Fluxo; interruptor desligado: o `Feedback` e o ledger de antes, sem registro e sem seção no PR; defeito de antes da regra registrado como observação na próxima entrada de testes e, omitido, segurando a aprovação | Aprovado |
+| Fluxo (`TestFlowConvergenceComparesWithTheEntriesBefore`): entradas julgadas contra as de antes, devoluções e defeitos novos por entrada, base, motivos, observações, reabertas, perdidas, minutos de agente por etapa | Aprovado |
+| Testes de antes que pediam correção só com texto (`TestPrerequisiteChangesRequestedFollowsReworkWithVerifiedDatabase`, `TestStageOutOfTimeGoesOnWithThePartialReport`, `TestBugReviewRequestingChangesReworks`, `TestImpasseWaitsForAHumanWithoutSpendingACycle`, `TestReworkWithoutImpasseSpendsACycle`): passaram a levar um achado que viola `CA1`, reproduzido por um teste que falhou; o que cada um prova não mudou. `TestReviewCannotSendKnownRegressionToPreexistingDecision` continua recusando o defeito conhecido como preexistente | Aprovado |
+| Container real (`TestDockerConvergenceRule`, cinco casos): `[achado-sem-base]` (Claude) corrigido na sessão, uma entrada de testes, PR com a observação; `[achado-misto]` (Codex) o desenvolvimento do ciclo 2 recebe só MIX-01 com "viola o critério CA1" e MIX-02 fora do escopo, os testes voltam com OBSERVAÇÕES JÁ REGISTRADAS, PR com os dois grupos; `[regressao]` (Codex) recusado, registrado como observação e listado em "Possíveis regressões fora do uso conhecido do produto"; `[regressao-uso]` (Claude) devolve e o PR mostra "regressão causada pela mudança"; `[achado-sem-base-insiste]` (Codex) perde a entrada depois das duas correções (`refused`) | Aprovado (83 s) |
+| Todos os `TestDocker` do motor e do executor na árvore final, com as marcas antigas do `fake-cli.mjs` (`[qa-pede-correcao]`, `[agente-sem-fim]`) passando a dar base ao achado | Aprovados (motor 330 s, executor 28 s) |
+| Suíte completa na árvore final (`v3suite.sh fase3a`: `gofmt -l` com só os dois arquivos de antes, `node --check`, build, vet, `go test ./...`) | Aprovado, rc=0 (motor 814 s, API 236 s, executor 196 s) |
+
+Não validado: agentes reais (o lote do orquestrador mostra se Claude e Codex preenchem a base
+dos achados, quantas vezes a regra recusa o parecer, se os achados novos por entrada e os
+ciclos caem e se a homologação ainda abre achado depois dos testes aprovarem); produto em VM
+Windows de verdade (o julgamento é do controlador e lê a pasta de saída depois da coleta, o mesmo
+código do container; só os caminhos do prompt mudam); um pedido real com critérios em formato
+que a quebra por marcador não reconhece (o painel mostra a lista para conferência); o painel num
 navegador (só `node --check`).
 
 ## O que depende do cadastro real

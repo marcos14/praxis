@@ -404,7 +404,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       critérios, gates) e as orientações humanas. O histórico informa; o parecer é de cada
       etapa. As identidades continuam separadas (sorteio e independência não mudam).
     - Retrabalho com foco, achados marcados [DEFEITO], [PREEXISTENTE] ou [OBSERVAÇÃO] (só o
-      primeiro devolve a demanda) e impasse: campo `impasse` do parecer, demanda parada sem
+      primeiro devolve a demanda; com a decisão 92, só o defeito com base conferida pelo
+      controlador) e impasse: campo `impasse` do parecer, demanda parada sem
       gastar ciclo (Demand.Impasse), decidida por um humano com texto em MoreCycles
       (Demand.HumanNotes, entregue a todas as etapas).
     - A análise é o filtro do pedido: revisa os critérios de aceite contra código e dados
@@ -2670,6 +2671,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Ampliado pela decisão 89: a entrada que retoma a conversa do papel (desenvolvimento,
       testes ou homologação) recebe `input/volta.patch`, o diff desde o commit que aquele
       papel viu por último. O `change.patch` continua com a regra desta decisão.
+    - Revisto pela decisão 92: com a regra do que devolve a demanda ligada, os testes também
+      recebem o `change.patch`.
     Validação em docs/VALIDACAO.md. Nenhuma demanda de produção foi alterada.
 76. 2026-12-16: modelo e esforço padrão dos dois harnesses, pedidos pelo proprietário: algo
     similar ao Opus 5.5 com esforço alto em ambos. Antes, conta sem modelo usava o padrão de
@@ -2858,6 +2861,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       muda: a aprovação dos testes continua exigindo a confirmação de quem testa.
     - Não muda: um defeito conhecido não vira observação, reclassificar exige justificativa,
       a evidência de uma resolução precisa citar um teste aprovado ou um artefato do parecer.
+      Revisto pela decisão 92: com a regra do que devolve a demanda, testes e homologação podem
+      registrar um defeito conhecido como observação, com justificativa, e o controlador o faz
+      quando o defeito não tem base.
     Validação em docs/VALIDACAO.md. Não validado com agente real.
 84. 2026-12-19: o parecer que o controlador não pode aceitar por forma é corrigido pelo
     agente na sessão da própria etapa, em vez de custar a etapa. Fase 1 do pivot `praxis_v3`.
@@ -3357,3 +3363,106 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       planejada, e se ela falhar o agente só sabe pela compilação (o log da rodada diz).
     Validação em docs/VALIDACAO.md. Não validado: o ERP real (DCUs, MSBuild) numa troca de VM
     e o ganho de tempo com agentes reais.
+92. 2026-12-20: o que devolve a demanda ao desenvolvimento passa a ser uma regra que o
+    controlador confere, os critérios de aceite ganham identificador e os testes recebem o diff.
+    Fase 3 do pivot `praxis_v3`, parte 3a (a regra de convergência veio da fase 4 para cá).
+    - Motivo: no produto de teste, um card de uma linha acumulou 13 achados em 5 ciclos
+      (precisão numérica, notação científica, corpo nulo, saldo infinito), nenhum violando um
+      critério do card nem sendo regressão do diff; a homologação abriu achados novos depois de
+      os testes aprovarem; média de 1,25 achado novo por entrada. Até aqui o que devolvia a
+      demanda era a marca [DEFEITO] que o próprio agente escolhia (decisão 27).
+    - Critérios com identificador (`core.AcceptanceItems`, internal/core/convergence.go): `CA<n>`
+      do campo Critérios de aceite (um por item de lista, marcador com linha de continuação; sem
+      marcador, um por linha; um cabeçalho terminado em ":" antes do primeiro item fica de fora;
+      acima de 30 itens, o texto inteiro), `CP<n>` da proposta aprovada, `PE<n>` do problema
+      anterior que uma pessoa mandou resolver (a posição no bloco). Sem critérios, `CA1` é o
+      pedido. Derivados a cada vez do que uma pessoa escreveu ou aprovou (o pedido é imutável
+      depois que um agente assume a demanda), então os identificadores não mudam; nenhuma etapa
+      os reescreve. Todas as etapas recebem "CRITÉRIOS DA DEMANDA"; o desenvolvimento prova cada
+      um pelo identificador.
+    - O que devolve (`core.JudgeFindings`, engine/convergence.go): em testes e homologação, um
+      achado `kind=defect`, `state=open`, com uma base e reproduzido na própria entrada
+      (`evidence` é o comando de um teste `failed` do parecer ou um arquivo da pasta de saída):
+      `basis=criterion` com `criterion_id` de um critério da demanda; `basis=regression` com
+      `base_evidence` (comando de `tests` ou arquivo da saída que mostra a base funcionando) e
+      `usage` (`pedido: <trecho>` conferido no título, na descrição ou nos critérios, sem
+      diferença de caixa e de espaços; um arquivo da saída; ou `arquivo:linha` que existe no
+      commit base da demanda, lido do repositório do controlador); `basis=security` com
+      `location` numa linha que `git diff -U0` da demanda acrescentou. Achado conhecido mantém a
+      base registrada (como o critério, decisão 83).
+    - O resto vira observação: o controlador muda o achado para `kind=observation` e grava
+      `demoted` (`no_basis`, `not_reproduced`, `outside_usage`) e `demoted_note`; um evento
+      `convergence` diz quais. Regressão demonstrada sem uso conhecido (`outside_usage`, também
+      quando a própria etapa a registra como observação com `basis=regression`) fica num grupo à
+      parte, "Possíveis regressões fora do uso conhecido do produto". Num `passed` ou `blocked`
+      a mudança é silenciosa; num `changes_requested` sem nenhum achado que devolva, o parecer é
+      recusado por forma ("parecer inválido: pela regra de convergência...", identificadores
+      entre aspas curvas para a impressão da parada ser estável) e corrigido na sessão
+      (decisão 84), com as quatro saídas escritas na recusa. O impasse segue a mesma regra.
+      `demoted`, `demoted_note` e `reopened` só o controlador escreve: a coleta os apaga do
+      parecer.
+    - Recusa esgotada: depois das `MaxRepairs` (2) correções, a rodada termina com
+      `lost=refused` e `convergence.refused` com o motivo; a demanda para com "error" e o motivo
+      da regra no evento e no painel, como qualquer parecer recusado (situação
+      `report_rejected` para o coordenador). Não há contador novo: a repetição da mesma parada
+      conta como as outras no registro de tentativas por causa, e a partir de
+      `Product.AttemptsPerCause` (3 por padrão) paradas pela mesma causa, com tentativas
+      diferentes entre elas, desistir da demanda passa a ser possível.
+    - Problema anterior à demanda: `kind=preexisting` nunca devolve pela porta do critério (só
+      `kind=defect` é julgado); o fluxo de `blocked` com `preexisting` e a decisão humana
+      "resolver ou ignorar" não mudam (são da fase 4). Um problema que uma pessoa mandou
+      resolver vira o critério `PE<n>`.
+    - Desenvolvimento: recebe em CORREÇÕES SOLICITADAS só os achados que devolvem a demanda
+      (`core.BlockingFeedback`), cada um com o texto do critério, a demonstração da regressão
+      (base e uso) ou a linha do risco; as observações chegam em "OBSERVAÇÕES REGISTRADAS (fora
+      do escopo desta demanda: não corrija)". O histórico da demanda (`runner.HistorySection`),
+      que repete o texto dos achados do agente, diz em cada entrada quais o controlador registrou
+      como observação.
+    - Testes e homologação: "O QUE DEVOLVE A DEMANDA", com exemplos inventados (desconto de
+      cliente ouro; busca com nomes de um dado de exemplo contra um alfabeto que o produto não
+      usa), substitui as marcas da decisão 27 e o pedido de listar todos os defeitos materiais;
+      "OBSERVAÇÕES JÁ REGISTRADAS (não devolvem a demanda)", que só voltam como defeito com base
+      nova e válida, contada em `reopened`; ACHADOS CONHECIDOS sem as observações. O prompt de
+      volta (decisão 89) lista as observações e o FOCO diz a regra; o item 4 do FOCO deixa de ser
+      só texto, porque o controlador faz a regra valer. Os testes recebem `change.patch` (revê a
+      decisão 75). Nada da 3b nem da 3c no prompt.
+    - Parecer: com a regra, o schema (`runner.ConvergenceReportSchema`) acrescenta a cada item de
+      `finding_details` `basis`, `criterion_id`, `base_evidence`, `usage` e `location`,
+      obrigatórios para a saída estrita do Codex e vazios quando não se aplicam. Análise e
+      desenvolvimento os deixam vazios; o controlador apaga a base de achado novo dessas etapas.
+    - Registros antigos: a demanda e a rodada antigas carregam sem os campos. Um defeito aberto
+      antes da regra não tem base: na próxima entrada de testes ou de homologação ele é
+      confirmado se foi corrigido; repetido aberto sem base, vira observação quando outro achado
+      devolve a demanda e, sozinho, faz o parecer voltar para correção na sessão; testes e
+      homologação podem registrá-lo como observação com justificativa (revê o "um defeito
+      conhecido não vira observação" da decisão 83 só para essas etapas, só com a regra e só para
+      defeito sem base: um defeito com base registrada é confirmado ou fica aberto, e nenhum
+      defeito conhecido vira problema preexistente por esse caminho);
+      omitido de uma aprovação, continua segurando-a, e a recusa diz as saídas. A próxima entrada
+      do desenvolvimento recebe o `Feedback` já gravado, no formato de antes.
+    - PR/MR (`forge.convergenceSection`): "Achados que devolveram a demanda e foram corrigidos",
+      cada um com o critério que violava (ou a regressão, ou a linha), "Observações registradas"
+      e "Possíveis regressões fora do uso conhecido do produto", até 30 por grupo, passadas por
+      `security.Redact`.
+    - Painel: na aba "Pedido e proposta", "Critérios da demanda" e "Achados e observações"
+      (`criteria` e `findings` em `GET /demands/{id}`); em Recursos, o interruptor; na tela Fluxo,
+      "O que devolve a demanda" (`convergence` em `GET /api/v1/metrics/flow`, das entradas
+      julgadas contra as de antes, com devoluções e defeitos novos por entrada nas duas, base dos
+      que devolvem, observações declaradas e registradas pelo controlador por motivo, reabertas,
+      perdidas pela regra e minutos de agente por etapa). Com a regra, os "achados novos por
+      entrada" das sessões (decisão 89) contam só os defeitos que sobraram depois do julgamento.
+    - Interruptor: `Settings.convergence` (`on`/`off`, vazio é ligado; `PUT /settings` sem o campo
+      mantém o salvo), lido a cada passo (`Demand.Convergence`, nunca gravado). Desligado: sem
+      julgamento, sem critérios no prompt, sem diff para os testes, schema e prompts de antes,
+      `Feedback` com o resumo e todos os achados, PR sem as seções novas. O registro que já foi
+      gravado (observações, bases) fica. A demanda de teste (decisão 54) nunca usa a regra.
+    - Revê as decisões 27 (a marca [DEFEITO] escolhida pelo agente bastava para devolver), 75
+      (os testes não recebiam o diff), 83 (defeito conhecido nunca virava observação) e o item 4
+      do FOCO da decisão 89 (era só prompt).
+    - Não faz: o livro de evidências e as verificações oficiais por commit (partes 3b e 3c), um
+      árbitro para o achado contestado que vai e volta (fase 4; aqui só a métrica de reaberturas
+      e o limite de ciclos), separar a observação em outro card (fase 4).
+    Validação em docs/VALIDACAO.md. Não validado: agentes reais (o lote do orquestrador mostra se
+    Codex e Claude preenchem a base, a taxa de recusas pela regra e se a convergência melhora);
+    produto em VM Windows de verdade (o julgamento é do controlador, o mesmo código; só os
+    caminhos do prompt mudam); o painel num navegador (só `node --check`).
