@@ -6,7 +6,7 @@ fica como estava, para preservar o que existia.
 Este documento tem três partes: o plano como foi aprovado, o que já foi feito e o que ainda
 espera a revisão do proprietário. As decisões técnicas de cada fase entram no `AGENTS.md`
 quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 87 e 88; a parte
-2a da fase 2, as 89 e 90; a 2b, a 91; as partes 3a, 3b e 3c da fase 3, a 92, a 93 e a 94; a parte 4a1 da fase 4, a 95).
+2a da fase 2, as 89 e 90; a 2b, a 91; as partes 3a, 3b e 3c da fase 3, a 92, a 93 e a 94; as partes 4a1 e 4a2 da fase 4, a 95 e a 96).
 
 ## Situação
 
@@ -16,7 +16,7 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 
 | 1 | Parar de perder rodadas | pequena | Implementada (decisões 83 a 86) e em uso na instalação desde 20/12 |
 | 2 | Bancada e sessão persistentes | média | Implementada (decisões 89, 90 e 91) |
 | 3 | Livro de evidências e novos papéis das etapas | grande | Desenho aprovado em três partes. 3a publicada e medida com agentes reais (decisão 92): 5 PRs em 5 demandas de teste, contra 4 em 5 antes, com metade do tempo de agente; 3b publicada e medida (decisão 93): as verificações rodaram depois do desenvolvimento nas 5 demandas de teste e o fim dos testes reaproveitou o resultado sempre que o testador não mudou arquivos; 3c publicada e medida (decisão 94): o desenvolvimento registra uma prova por critério e a homologação cita em média 9 provas por entrada em vez de refazer |
-| 4 | Análise como contrato e autonomia | grande | Desenho aprovado em partes (4a1, 4a2, 4b, depois 4c e 4d). 4a1 implementada (decisão 95), espera o lote |
+| 4 | Análise como contrato e autonomia | grande | Desenho aprovado em partes (4a1, 4a2, 4b, depois 4c e 4d). 4a1 publicada e medida (decisão 95): num cenário com agentes reais em que o defeito chega pelo destino depois da análise, as três etapas declararam o problema e a demanda foi publicada sem uma pessoa, com a ressalva no PR; 4a2 implementada (decisão 96), espera o lote |
 | 5 | Ambiente isolado | média | Espera revisão |
 | 6 | Limpeza | média | Espera revisão |
 
@@ -196,7 +196,7 @@ proprietário; o resto é implementação.
 - **Risco:** mais liberdade ao agente. A conferência do proprietário passa a ser no PR.
 - **Partes, publicadas e medidas uma a uma, cada uma com o seu interruptor em Recursos, ligado
   por padrão e valendo em qualquer nível de confiança do produto:**
-  - **4a1, implementada (decisão 95):** o problema anterior à demanda achado no desenvolvimento,
+  - **4a1, publicada e medida (decisão 95):** o problema anterior à demanda achado no desenvolvimento,
     nos testes ou na homologação, sem verificação oficial ou caso nomeado, não para a demanda: o
     agente declara os critérios que ele impede de provar e o arquivo que o reproduz sem a
     demanda; o controlador confere; com a reprodução conferida, abre o card de acompanhamento (em
@@ -207,8 +207,13 @@ proprietário; o resto é implementação.
     Fluxo. O problema que nomeia uma verificação oficial segue parando, como na decisão 35.
     Junto, o ajuste da forma do parecer: a observação pede só identificador e título, e as recusas
     independentes voltam juntas numa correção. Interruptor `preexisting_separate`.
-  - **4a2:** a verificação oficial que falha também no commit base, conferida pelo controlador só
-    nas verificações que falharam, segue com ressalva em vez de parar.
+  - **4a2, implementada (decisão 96):** a verificação oficial que falha é comparada pelo
+    controlador com o commit de destino, sem a demanda, rodando só as que falharam (o resultado
+    serve 24 horas a outras demandas do produto no mesmo destino). O caso que falha lá com a mesma
+    assinatura não devolve nem para a demanda: vira problema separado, com card de acompanhamento
+    e linha no PR; o que passa lá é defeito da demanda, como antes. A verificação sem casos que
+    falha inteira dos dois lados segue com ressalva (PR em rascunho). O item que a etapa declara
+    sobre uma verificação vira observação. Mesmo interruptor.
   - **4b:** árbitro do achado contestado e teto de custo por demanda (24 h e 12 ciclos), que
     passa a ser a parada por custo.
   - **4c e 4d:** juntar todas as perguntas na análise e a análise que prova que dá para testar;

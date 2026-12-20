@@ -495,15 +495,25 @@ demanda:
   mesmo produto, do tipo correção, em espera no Backlog ("Em espera, aberto pelo Praxis"),
   pedida por "Praxis", com a referência `<referência da origem>-A<n>`. Nenhum agente a assume até
   uma pessoa liberá-la; nada é escrito no provedor. Se já há um card aberto do produto com o
-  mesmo lugar e o mesmo problema, ele é citado e ganha a origem. No máximo 5 cards por demanda e
+  mesmo problema (o mesmo texto, ou metade das palavras em comum num lugar com palavras em
+  comum), ele é citado e ganha a origem. Dentro da mesma demanda, a etapa que declara de novo um
+  problema já separado (citando `problem_id`, como P1, ou com o problema parecido, em qualquer
+  lugar) só o confirma: nem problema nem card novos. No máximo 5 cards por demanda e
   30 abertos por produto; acima disso, só o PR lista o problema.
 - **Critério com ressalva:** o critério que o problema impede de provar, nos testes ou na
   homologação que aprovam, fica com ressalva no ciclo: o livro de evidências não o exige, a
   homologação não precisa prová-lo e o PR/MR vai em rascunho, como conferência humana. Declarado
   pelo desenvolvimento, fica pendente: os testes o conferem e, se o provam, a ressalva cai. Se
   nenhum critério pode ser provado, a demanda para por falta de acesso.
-- **Ainda param:** o problema que faz falhar uma verificação oficial ou um caso (`checks` ou
-  `cases`) segue a decisão humana de antes.
+- **Verificação oficial que falha (decisão 96):** o controlador roda a verificação que falhou no
+  commit de destino, sem a demanda (só ela e as de compilação antes dela; o resultado vale por 24
+  horas e serve a outras demandas do produto no mesmo destino). O caso que falha lá com o mesmo
+  nome e a mesma assinatura (o tipo e a mensagem da falha) é anterior à demanda: não a devolve nem
+  gasta ciclo, ganha card de acompanhamento e entra no PR/MR. O caso que passa lá é defeito da
+  demanda e volta ao desenvolvimento, que recebe só os casos dela. A verificação sem casos que
+  falha inteira dos dois lados segue, com o PR/MR em rascunho dizendo que ela não mostrou nada
+  sobre a demanda. A base não é repetida para confirmar, e cada rodada nova compara de novo. O que
+  a etapa declara sobre uma verificação fica como observação, sem card e sem parada.
 - **Página da demanda:** "Decisões tomadas sem uma pessoa" (decisões, problemas com o card e
   ressalvas) e, no card aberto pelo Praxis, "Card de acompanhamento" com as origens.
 - **Quadro:** o card de acompanhamento tem a marca "Em espera, aberto pelo Praxis"; a demanda
@@ -513,14 +523,28 @@ demanda:
 - **API:** `GET /demands/{id}` traz `autonomy` (`decisions`: `id`, `kind` `separate`,
   `separate_cited`, `separate_no_card`, `observation`, `reserve`, `reserve_pending`,
   `reserve_dropped`, `not_stopped` ou `finding_separate`, `stage`, `iteration`, `run_id`, `at`,
-  `problem`, `criteria`, `follow_up`, `follow_up_ref`, `text`; `problems`: `id`, os campos do
-  problema, `stage`, `iteration`, `run_id`, `agent_id`, `at`, `verified`, `why`, `follow_up`,
-  `follow_up_ref`, `cited`, `no_card`; `reservations`: `criterion`, `text`, `problem`, `stage`,
+  `problem`, `criteria`, `follow_up`, `follow_up_ref`, `text`; `separate_confirmed` é a
+  confirmação de um problema já separado; `problems`: `id`, os campos do problema (com
+  `problem_id`), `stage`, `iteration`, `run_id`, `agent_id`, `at`, `verified`, `why`,
+  `follow_up`, `follow_up_ref`, `cited`, `no_card`, `confirmations` (`stage`, `iteration`,
+  `run_id`, `agent_id`, `at`, `base_evidence`, `criteria`, `cited`); `reservations`: `criterion`, `text`, `problem`, `stage`,
   `iteration`, `run_id`, `state` `accepted`, `pending` ou `dropped`, `at`, `reason`) e, no card
   aberto pelo Praxis, `follow_up` (`key`, `problem_key`, `origins` com `demand_id`, `ref`,
   `title`, `problem`, `text`, `stage`, `run_id`, `at`); cada execução julgada traz `autonomy`
   (`declared`, `verified`, `cards`, `cited`, `no_card`, `observations`, `reserved`, `pending`,
-  `dropped`, `gate`, `not_stopped`, `findings`); `GET /board` traz `autonomy` (quantas decisões)
+  `dropped`, `gate`, `not_stopped`, `findings`). Com a decisão 96: a decisão `whole_check`;
+  `autonomy.whole` (`check`, `sha`, `target_sha`, `run_id`, `problem`, `follow_up_ref`,
+  `iteration`); o problema com `gate` (`check`, `command`, `whole`, `cases` com `case_id`, `name`,
+  `signature`, `failure_type`, `target_sha`, `base_run_id`); o card com `follow_up.gates`;
+  `baselines` na demanda (`key`, `product_id`, `target_sha`, `tree`, `checks` com `name`,
+  `command`, `passed`, `complete`, `granular`, `failed`, `truncated`, `reason`, `run_id`,
+  `demand_id`, `duration_ms`, `at`); na execução, `baseline.rounds` (`trigger`, `sha`,
+  `target_sha`, `key`, `executed`, `reused`, `duration_ms`, `covered`, `whole`, `not_covered`,
+  `cases`, `unavailable`, `at`) e, em cada verificação, `baseline` (`result` `covered`, `whole`,
+  `not_covered` ou `unavailable`, `detail`, `target_sha`, `key`, `base_run_id`,
+  `base_demand_id`, `reused`, `observed_at`, `covered_cases`) e `baseline_applications`
+  (`case_id`, `name`, `signature`, `failure_type`, `whole_check`, `problem`, `follow_up`,
+  `follow_up_ref`). O histórico registra `baseline`. `GET /board` traz `autonomy` (quantas decisões)
   e `follow_up` (a marca). Um achado tratado separadamente tem o estado `separated`. O
   histórico registra `self_decision`, `follow_up_opened` e `follow_up_cited`. `PUT /settings`
   aceita `preexisting_separate` (`on` ou `off`); sem o campo, o valor salvo fica.
@@ -3754,7 +3778,10 @@ os períodos mudam, não a cada poucos segundos.
   tomadas sem uma pessoa por tipo; os cards de acompanhamento abertos e citados; os critérios
   com ressalva aceita e pendente; e as entradas de testes e de homologação com o registro contra
   as de antes (quantas, quantas terminaram `blocked` por problema anterior, quantas declararam,
-  quantas foram devolvidas na sessão).
+  quantas foram devolvidas na sessão). E as verificações oficiais comparadas com a base (decisão
+  96): comparações, verificações rodadas na base, reaproveitadas, horas na base, as que deixaram
+  de devolver a demanda (por casos e inteiras), casos cobertos, as que ainda devolveram e as
+  comparações sem base.
 
 A mesma medida está na API:
 
@@ -3788,7 +3815,8 @@ um com `finished`, `considered`, `functional`, `functional_rate`, `agent_minutes
 etapa), `autonomy` (`after`, as paradas depois da análise com `count`, `open`, `median_hours`,
 `max_hours` e `by_kind` por causa `scope`, `access`, `cost`, `platform` e `other`; `decisions` por
 tipo; `cards`; `cited`; `reserved`; `pending`; `recorded` e `unrecorded`, cada um com `entries`,
-`blocked`, `declared` e `not_stopped`) e `undated_runs`. Valores sem base (nenhuma
+`blocked`, `declared` e `not_stopped`; `baseline` com `rounds`, `executed`, `reused`, `hours`,
+`cases`, `covered`, `whole`, `not_covered` e `unavailable`) e `undated_runs`. Valores sem base (nenhuma
 rodada, nenhum PR) vêm `null`. A resposta não traz títulos, textos de erro nem identificadores
 de demanda ou de rodada.
 

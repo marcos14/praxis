@@ -190,6 +190,18 @@ parada da decisão 35, e só ele dispensa verificação. Cada parada ganha uma c
 (`core.StopCause`: análise, escopo, acesso, custo, falha do Praxis ou outra) no registro de causas
 e na medição. Com o interruptor `preexisting_separate` desligado, a parada é a de antes.
 
+Verificação oficial que falha também sem a demanda (decisão 96; core/baseline.go,
+engine/baseline.go): na rodada das verificações oficiais, a que falhou por resultado é comparada,
+antes de virar falha da demanda, com a mesma verificação no commit de destino. Sem resultado
+guardado para a chave (a árvore do destino e o ambiente, sem o que é de uma demanda), o
+controlador roda só as que falharam, na mesma execução e com o mesmo executor; o resultado fica
+por 24 horas para o produto. O caso que falha lá com a mesma identidade e a mesma assinatura é
+anterior à demanda: não a devolve, vira problema separado com card de acompanhamento e linha no
+PR/MR; o que passa lá é defeito da demanda e volta ao desenvolvimento, sem os casos anteriores. A
+verificação sem casos que falha inteira dos dois lados segue com ressalva (PR/MR em rascunho). O
+item que a etapa declara sobre uma verificação vira observação: a decisão é do controlador. Mesmo
+interruptor `preexisting_separate`.
+
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.
 Gates e teste independente precisam desafiar as hipóteses da implementação.

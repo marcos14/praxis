@@ -2785,6 +2785,97 @@ duplicados escapam da regra, se as ressalvas são justas e se as recusas juntas 
 produto em VM Windows de verdade (o julgamento é do controlador; só o prompt muda); o painel num
 navegador (só `node --check`).
 
+Nota de 20/12/2026, correção depois do lote com agentes reais (o mesmo problema anterior declarado
+pelo desenvolvimento, pelos testes e pela homologação de uma demanda, com o lugar escrito de três
+jeitos, abriu três cards e onze decisões; registro do caso, de produto fictício, usado como dado
+de teste). Publicada junto com a parte 4a2; executor falso no motor e containers reais com a
+imagem `praxis-runner:test` reconstruída (marca nova `[anterior-homologa]` no
+`test/fake-cli.mjs`).
+
+| Verificação | Resultado |
+|---|---|
+| Regra entre demandas (`TestSameProblem`): o problema normalizado igual casa sozinho; os três `where` reais casam entre si, com o problema igual e com o problema escrito com outras palavras; o mesmo lugar com outro problema não casa; problema parecido em lugar sem palavra em comum não casa; sem lugar, só o problema igual | Aprovado |
+| Regra dentro da demanda (`TestSameDemandProblem`): o mesmo problema ou com metade das palavras em comum casa, qualquer que seja o lugar; outro problema não | Aprovado |
+| Critério da proposta que repete o do pedido (`TestRepeatedProposalCriterion`): "CA1: <mesmo texto com aspas simples>" repete o CA1; outro não repete; juntos, "CA1 (e CP1, que o repete)"; sozinho, o CP fica com o nome dele | Aprovado |
+| Uma linha por problema e entrada (`TestAutonomySectionGroupsAnEntry`, `TestAutonomySection`): separação, ressalva pendente e achado da mesma entrada numa linha; confirmações dos testes e da homologação em linhas próprias; o problema descrito uma vez; acima de 30 linhas, as últimas | Aprovado |
+| Registro gravado antes (`TestOldRecordOfTheSameProblemLoadsAsItIs`): o caso como ficou (3 problemas, 3 cards, 11 decisões, uma por critério) carrega sem migração e aparece em 3 linhas, uma por entrada, com os achados juntos | Aprovado |
+| Motor, o caso real (`TestSeparateSameProblemAcrossEntriesOfADemand`, com e sem `problem_id`): desenvolvimento, testes e homologação declaram o problema com os três `where` do caso e os critérios CA3 e CP1 (o CP1 repete o CA3): 1 problema, 1 card, 2 confirmações com a reprodução de cada entrada, critérios somados; decisões `separate`, `reserve_pending`, `separate_confirmed`, `reserve`, `separate_confirmed`, cada uma com os dois critérios; no PR/MR, 3 linhas de decisões, o problema descrito uma vez, e uma linha de ressalva "CA3 (e CP1, que o repete)" na conferência humana e no evento `human_check` | Aprovado |
+| Corpo do PR/MR no Azure DevOps do caso real (`forge.AzureBody`, mesmo teste): 3.924 de 4.000 caracteres, com a conferência humana e as três linhas de decisões inteiras; o corte (`[…]`) caiu nas execuções, depois do escopo | Aprovado |
+| Identificador que não existe (`TestSeparateUnknownProblemIDIsNotRefused`): `problem_id` P9 conta como nenhum; o problema casa pelas palavras e o parecer não é recusado | Aprovado |
+| Entre demandas (`TestSeparateOtherDemandCitesTheCardWithAnotherPlace`): a segunda demanda escreve o lugar e o problema com outras palavras e cita o card aberto (duas origens) | Aprovado |
+| Container real (`TestDockerSeparatePreexisting`, com `[anterior-homologa]`): a homologação da primeira demanda declara de novo o problema dos testes, com outro lugar e o identificador P1 lido do prompt; vira confirmação, sem segundo problema nem card; a segunda demanda continua citando o card | Aprovado nas duas combinações (Claude no desenvolvimento e Codex nos testes, e o contrário) |
+
+Não validado: agentes reais com a correção (o orquestrador repete o cenário; o card A1 do caso
+continua aberto no produto de teste e a próxima demanda tem de citá-lo); se Claude Code e Codex
+preenchem `problem_id`; quantos duplicados ainda escapam quando o problema é reescrito com menos de
+metade das palavras em comum.
+
+## Publicação da parte 4a1 e lote com agentes reais — 20/12/2026
+
+Decisão 95 na instalação em uso, com o produto de teste (serviço pequeno em container). Por ordem
+do proprietário, as contas do Codex foram desativadas antes deste lote: daqui em diante os lotes
+rodam só com Claude Code e não se comparam direto com os anteriores, em que o Codex fazia a maior
+parte das devoluções e das paradas.
+
+| Verificação | Resultado |
+|---|---|
+| Publicação com backup do banco antes; controlador saudável; cadastro de produtos e de contas de agente preservado | Aprovado |
+| Lote F4a1, os cinco cards de sempre e dois novos, pequenos, em que o pedido passa por um defeito antigo do produto | 7 PRs em 7, todos no ciclo 1; 28 rodadas, 53 minutos de agente; nenhuma devolução nem parada em 14 entradas de testes e de homologação |
+| O caminho da decisão 95 nesses sete cards | Não exercitado: nos três cards que passam por um defeito antigo, a própria análise o viu e perguntou na aprovação da proposta; nenhuma etapa posterior teve o que declarar |
+| Painel num Chromium de verdade: tabela "Depois da análise" na tela Fluxo e o interruptor em Recursos | Aprovado; único erro de console é o 401 de antes do login |
+
+Cenário feito para o problema aparecer só depois da análise: um card pequeno com um critério
+provado pela página, que a demanda não altera; terminada a análise, a branch de destino do
+repositório de teste recebeu um commit com um defeito nessa página que nenhum teste cobre; no fim,
+o commit foi revertido.
+
+| Verificação | Resultado |
+|---|---|
+| Na publicação, o controlador vê que o destino avançou, integra e devolve ao desenvolvimento sem gastar ciclo | Aprovado |
+| Desenvolvimento, testes e homologação reais declaram o problema em `preexisting`, com os critérios e a reprodução sem a demanda, e seguem | Aprovado, nas três etapas, sem correção de parecer |
+| O controlador aceita as três declarações (lugar fora do que a demanda mudou, reprodução na pasta de saída) | Aprovado |
+| Ressalva do desenvolvimento pendente até os testes conferirem; aceita pelos testes e pela homologação | Aprovado |
+| Demanda publicada sem uma pessoa, marcada para conferência humana, com o critério da página como não verificado | Aprovado; o estado de rascunho não foi conferido no Azure DevOps |
+| Painel: bloco "Decisões tomadas sem uma pessoa" na demanda e o card de acompanhamento "Em espera, aberto pelo Praxis" | Aprovado |
+| Um card de acompanhamento por problema | Reprovado: três cards, um por etapa, para o mesmo problema; e onze decisões para um problema só. Corrigido na nota de 20/12/2026 da decisão 95 |
+
+Não validado: a decisão 95 com Codex real; produto em VM Windows de verdade; a citação de um
+card já aberto por outra demanda com agentes reais (fica para a repetição do cenário).
+
+## Verificação oficial que falha também sem a demanda — 20/12/2026
+
+Decisão 96 (fase 4, parte 4a2), branch `praxis_v3_fase4`: executor falso no motor, VM mantida com
+`Launch` falso no executor, containers reais com o adaptador da árvore e os harnesses falsos da
+imagem `praxis-runner:test`, nenhum agente real e nenhuma VM de verdade.
+
+| Verificação | Resultado |
+|---|---|
+| Regra da mesma assinatura (`TestCompareWithBase*`): mesmo caso e mesma assinatura cobre; caso que passou na base, outra assinatura, outro tipo de falha, caso instável ou interrompido no candidato, base cortada no limite, base sem casos, candidato sem casos com base com casos, suíte do candidato incompleta ou cortada não cobrem; cobertura parcial guarda os casos cobertos; caso aceito por decisão exata não precisa da base; verificação sem casos que falha inteira dos dois lados é `whole`; base que não terminou é `unavailable` | Aprovado |
+| Observação da base (`TestBaseObservationKeepsFailedCasesAndCompleteness`): guarda só as falhas (sem as esperadas), com a assinatura; tempo esgotado não é observação completa | Aprovado |
+| Trios e conferência humana (`TestGateKeysAndWholeHumanCheck`): chaves por verificação, caso e assinatura; a cobertura inteira de outro candidato não vale; a do candidato atual faz a conferência humana com o texto simples | Aprovado |
+| Motor, caso coberto (`TestBaselineCoveredCaseGoesOnWithoutCycle`): a verificação falha só no caso que falha igual na base; uma rodada na base, com a demanda dada ao executor com o candidato igual ao destino; nenhum ciclo; card em espera com o trio; o PR/MR traz "falhou também na base (mesmo caso e assinatura); separado em <ref>"; o fim dos testes reaproveita o resultado da base; nenhuma parada; medição com 2 comparações, 1 rodada, 1 reaproveitada, 2 verificações cobertas | Aprovado |
+| Motor, caso que passa na base (`TestBaselinePassedAtBaseReturnsTheDemand`): volta ao desenvolvimento com "passou ou não falhou na base"; nada separado; a base não é repetida | Aprovado |
+| Motor, cobertura parcial (`TestBaselinePartialCoverageReturnsOnlyTheCaseOfTheDemand`): volta só com o caso da demanda, o desenvolvimento recebe o caso anterior à parte ("não são para corrigir aqui"); corrigido, segue; um problema e um card só | Aprovado |
+| Motor, banco mutável (`TestBaselineCoverageIsNotAPermanentWaiver`): coberto no fim do desenvolvimento, o mesmo caso com outra mensagem no fim dos testes volta a ser da demanda ("outra assinatura") | Aprovado |
+| Motor, fim dos testes sem a decisão 93 (`TestBaselineCoveredAtTestingEndWithoutCommitChecks`): a falha coberta não devolve nem gasta ciclo | Aprovado |
+| Motor, verificação inteira (`TestBaselineWholeCheckGoesOnAsHumanCheck`, `TestBaselineWholeCheckPassingAtBaseIsNeverReleased`): falha inteira dos dois lados segue com PR/MR em rascunho e "esta verificação não mostrou nada sobre esta demanda, porque já falhava antes dela"; passando na base, nunca é liberada, nem com o item declarado pela etapa | Aprovado |
+| Motor, segunda demanda (`TestBaselineSecondDemandReusesTheBase`): mesmo destino, nenhuma rodada nova na base, o card citado | Aprovado |
+| Motor, item declarado (`TestBaselineDeclaredGateItemIsAnObservation`, `TestSeparateGateItemNoLongerStopsUnderDecision96`, `TestSeparateNeverReleasesFailingOfficialCheck`): o prompt não pede mais `blocked` pela verificação; o item com `checks` vira observação; parecer `blocked` só por ele volta na sessão; nenhuma dispensa; com a regra desligada, a parada de antes | Aprovado |
+| Desligada e registros antigos (`TestBaselineSwitchOffRunsNoBase`, `TestBaselineOldRecordsLoadAsBefore`): nenhuma base roda, a falha devolve; verificação e demanda sem os campos novos carregam como antes | Aprovado |
+| Prompts e schema (`TestPromptsOfTheBaseComparison`): a exceção da decisão 35 sai da seção e o schema muda a descrição; bytes com a comparação contra sem ela: +257 em desenvolvimento, testes e homologação (11.879, 12.572 e 14.484 sem a regra da 92; 13.113, 16.112 e 18.127 com ela) | Aprovado |
+| VM mantida com `Launch` falso (`TestKeptVMRunsTheBaseAndComesBackToTheCandidate`): na mesma VM, a base recebe `b.pas` do destino e remove `c.pas` da demanda, a saída de compilação ignorada fica; a volta ao candidato reenvia os arquivos com tempo mais novo que a saída da base | Aprovado |
+| Testes de antes: os executores falsos das verificações passam na cópia da base (a falha deles é da demanda); os testes da parada da decisão 35 no desenvolvimento e nos testes rodam com a regra desligada | Aprovados |
+| Container real (`TestDockerSeparateBaseline`, Claude no desenvolvimento e Codex nos testes, e o contrário): verificação `node casos.cjs` com relatório por caso; a primeira demanda falha só em "relatorio", que falha igual no destino: uma rodada na base, nenhum ciclo, card em espera, PR/MR com a decisão e evidências em `output/base`; a segunda (`[verificacao-falha-primeiro]`) quebra "soma", que passa no destino, e volta ao desenvolvimento uma vez; corrigida, segue reaproveitando o resultado da base da primeira e citando o card | Aprovado |
+| Todos os `TestDocker` do motor e do executor na árvore final | Aprovados (motor 679 s, executor 31 s). Depois do último ajuste (a ordem dos identificadores numa linha de decisões), `TestDockerSeparatePreexisting` e `TestDockerSeparateBaseline` de novo: aprovados (128 s) |
+| Suíte completa (`v3suite.sh fase4a2`) | Aprovado, rc=0, com a correção da nota de 20/12 da decisão 95 (`gofmt -l` com só os dois arquivos de antes; motor 949 s, API 255 s, executor 211 s) |
+
+Não validado: agentes reais (quantas rodadas na base acontecem, quanto tempo custam, se as
+assinaturas reais se repetem entre a base e o candidato, se as etapas deixam de declarar a
+verificação e se aprovam sem listar o comando que falha); VM Windows de verdade (só `Launch`
+falso: a conclusão depende de a compilação incremental do produto decidir pelo tempo dos arquivos,
+como a decisão 91 já supõe entre ciclos); banco de teste que muda entre a base e o candidato na
+mesma rodada; o painel num navegador (só `node --check`).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

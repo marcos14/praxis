@@ -3842,6 +3842,31 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       em rascunho, ganha a ressalva por critério), 92 (o problema anterior nunca vira defeito pela
       porta do critério, e o que cita arquivo alterado é defeito) e 94 (a ressalva dispensa o
       critério do livro no ciclo). Mantém a 35 inteira para a análise.
+    - Nota de 20/12/2026, depois do lote com agentes reais (o mesmo problema anterior, declarado
+      pelo desenvolvimento, pelos testes e pela homologação da mesma demanda com o `where` escrito
+      de três jeitos, abriu três cards e onze decisões): (1) dentro da demanda, a declaração casa
+      com o problema que a demanda já separou pelo identificador citado no campo novo
+      `problem_id` (opcional; identificador que não existe conta como nenhum, sem recusa) ou pelo
+      problema normalizado igual ou com metade das palavras em comum, sem olhar o `where`; casou,
+      não nasce `P` nem card: a entrada vira `confirmations` do problema (etapa, execução, agente,
+      a `base_evidence` dela, os critérios) e os critérios se somam; decisão `separate_confirmed`,
+      uma por problema e entrada. "PROBLEMAS ANTERIORES JÁ TRATADOS SEPARADAMENTE" pede a
+      repetição com `problem_id`, que entra em `required` no schema. (2) Entre demandas,
+      `core.SameProblem` deixa de exigir o `where` igual: o problema normalizado igual casa
+      sozinho; senão, problemas com metade das palavras (4 letras ou mais) em comum e lugares que
+      têm em comum ao menos metade das palavras do mais curto. Sem lugar num dos lados, só o
+      problema igual. (3) A ressalva de uma entrada é uma decisão com a lista de critérios; no PR/MR
+      e no painel, as decisões de uma entrada sobre um problema (separação ou confirmação,
+      ressalva, achado registrado como separado) são uma linha, o problema é descrito só na
+      primeira linha que o cita e o registro guarda todas; a medição conta os critérios. (4) O
+      critério da proposta que só repete um do pedido (as mesmas palavras, na mesma ordem, depois
+      de um "CA<n>" opcional; o modelo da decisão 92 não liga CP a CA) aparece junto dele numa
+      linha só na conferência humana do PR/MR, no texto do retorno ao card e no evento
+      `human_check` ("CA3 (e CP1, que o repete)"). A tabela do livro continua com uma linha por
+      critério. (5) No Azure DevOps (4.000 caracteres), quando a conferência humana e as decisões
+      deixariam menos de 1.200 caracteres para o resto, as decisões vão sem a descrição de cada
+      problema; o corte continua sendo do fim do texto (execuções, livro, fontes), nunca dessas
+      duas seções. Registros gravados antes carregam e aparecem como estão (sem migração).
     - Não faz: rodada na base para as verificações que falharam (4a2), árbitro do achado
       contestado e teto de custo (4b), juntar as perguntas na análise (fases seguintes), escrever
       o card de acompanhamento no provedor.
@@ -3850,3 +3875,100 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     por isso, quantos cards duplicados escapam da regra e se as ressalvas são justas); produto em
     VM Windows de verdade (os caminhos são os mesmos do controlador; só o prompt muda); o painel
     num navegador (só `node --check`).
+96. 2026-12-20: a verificação oficial que falha também no commit de destino, sem a demanda, não
+    devolve nem para a demanda: o controlador compara a falha com a base, separa o que falha lá do
+    mesmo jeito e escreve a decisão no PR. Fase 4 do pivot `praxis_v3`, parte 4a2.
+    - Motivo: depois da 4a1, o único problema anterior à demanda que ainda parava era o que faz
+      falhar uma verificação oficial (decisão 35): a etapa declarava `checks` ou `cases` e
+      esperava uma pessoa, e a verificação que falhava por um caso antigo devolvia a demanda ao
+      desenvolvimento a cada rodada (decisão 93). O proprietário quer que, depois da análise, só
+      escopo, acesso e custo parem.
+    - Onde (engine/baseline.go, chamado por `officialRound`): depois do laço das verificações, as
+      que falharam por resultado (`failure.reason` `functional`, fora do que uma decisão exata
+      aceita) são comparadas com o commit de destino (`TargetSHA`, ou `BaseSHA`) antes de virar
+      falha da demanda. A sessão de VM da rodada é fechada antes. Tempo esgotado, infraestrutura e
+      relatório recusado não são comparados: continuam operacionais.
+    - Rodada da base: sem resultado guardado para a chave, o controlador roda só as verificações
+      que falharam (e as de compilação, `kind` `build`, que vêm antes delas na ordem do produto),
+      na mesma execução, com o mesmo executor e o mesmo ambiente (o contexto da rodada: binding,
+      fontes, base de dados). A cópia é `runs/<id>/base`, sem commit pai, com os tempos que a VM
+      da demanda já tem; as evidências vão para `output/base` (a de uma rodada anterior vai para
+      `base-anterior-N`). O executor recebe uma cópia da demanda cujo candidato é o destino: numa
+      VM mantida (decisão 91) é o que faz ela receber os arquivos do destino, e não os do
+      candidato. Compilação que falha na base marca as seguintes como "nada a dizer". O custo só
+      existe quando algo falha.
+    - Chave do resultado da base (`baselineKey`): `baseline/1`, produto, árvore do destino,
+      verificações congeladas (nome, tipo, comando, caminhos), plataforma, imagens, preparação,
+      revisão do ambiente de teste, binding reservado, base de dados selecionada, fontes de
+      compilação e material complementar. Fica de fora o que é de uma demanda (arquivos
+      alterados, verificações aplicáveis, decisões, dispensas, problemas declarados): por isso
+      uma segunda demanda do mesmo produto no mesmo destino reaproveita. Guardado em
+      `baseline_result` (por chave) e nas duas últimas de `Demand.baselines`; vale 24 horas, e
+      só a observação completa (terminou, relatório aceito).
+    - Regra da mesma assinatura (`core.CompareWithBase`): o caso tem a mesma identidade dos dois
+      lados (`core.StableCaseID`: produto, verificação, ferramenta, arquivo, projeto, suíte, nome e
+      variante, sem a impressão do arquivo), falhou na base e tem o mesmo `failure_type` e a mesma
+      `signature` (o tipo e a mensagem mascarada da última tentativa). Não é coberto: caso que
+      passou na base, que falhou lá com outra assinatura, que não está entre as falhas guardadas
+      (até 100 por verificação), que é instável (`flaky`) ou não terminou no candidato, suíte do
+      candidato incompleta ou cortada, base sem casos com o candidato com casos e o contrário.
+      Caso aceito por decisão exata (decisão 67) não precisa da base. A base nunca é repetida
+      para "confirmar": falha intermitente que passou uma vez na base é da demanda.
+    - Resultado por verificação (`CheckResult.baseline`, `baseline_applications`, de
+      controlador e desta rodada, nunca de produto): `covered` (todos os casos falhos cobertos)
+      não devolve a demanda; `not_covered` devolve como antes, e a falha que volta ao
+      desenvolvimento perde os casos cobertos e diz quais são anteriores ("não são para corrigir
+      aqui"); `unavailable` (base que não terminou) fica como antes. A verificação sem casos que
+      falha inteira dos dois lados (`whole`) segue com ressalva: o PR/MR vai em rascunho, como
+      conferência humana, e diz em palavras simples que ela não mostrou nada sobre a demanda
+      porque já falhava antes dela (`AutoDecisions.whole`, por SHA do candidato; `HumanCheck`).
+      `EffectivePassed` não muda: ele é das decisões humanas exatas.
+    - Banco mutável: a cobertura vale só para a rodada em que foi observada e para o resultado do
+      commit daquela chave (decisão 93: verificação coberta conta como não reprovada, o resultado
+      é `passed` e o fim dos testes reaproveita). Cada rodada nova que falha compara de novo com
+      o resultado da base da chave atual; nunca é dispensa permanente.
+    - Ciclo: verificação coberta não gasta ciclo nem volta ao desenvolvimento, nem no fim do
+      desenvolvimento (decisão 93) nem no fim dos testes (com a decisão 93 ou sem ela).
+    - Cada problema coberto: item `separated` (`SeparatedProblem.gate`: verificação, casos com
+      assinatura, destino e execução da base), decisão em `autonomy`, card de acompanhamento com
+      o caminho da 4a1 e linha no PR/MR. Duplicado deste caminho: o card aberto do produto que já
+      tem o trio verificação, caso e assinatura (`FollowUp.gates`) é citado e ganha os trios que
+      faltam; dentro da demanda, o mesmo trio reaproveita o `P`.
+    - Item declarado pela etapa: com a comparação, o item com `checks` ou `cases` sai do caminho
+      da decisão 35. É validado contra as verificações do produto e vira observação (não libera
+      nem para nada); um parecer `blocked` só por ele volta na sessão. A seção "PROBLEMA ANTERIOR À
+      DEMANDA" troca a exceção por "o controlador roda a verificação que falhou no commit de
+      destino": a etapa não declara nem para, e pode aprovar sem listar como `failed` o comando
+      que só falha num caso anterior comprovado (a verificação oficial é sempre do controlador).
+      Bytes: +257 em desenvolvimento, testes e homologação.
+    - Painel e PR/MR: a verificação aparece "falhou também na base (mesmo caso e assinatura);
+      separado em <ref>" (execução, PR/MR, `verificacoes.json` e histórico das etapas); a parcial
+      lista os casos anteriores. Na tela Fluxo, duas linhas em "Depois da análise".
+    - Medição (`autonomy.baseline` em `GET /api/v1/metrics/flow`): comparações, verificações
+      rodadas na base, reaproveitadas, horas na base, casos cobertos, verificações que deixaram de
+      devolver (por casos e inteiras), as que ainda devolveram e as comparações sem base.
+      `Run.baseline` guarda cada comparação com o gatilho.
+    - VM Windows: a rodada na VM mantida foi exercitada com `Launch` falso. Depois de uma
+      verificação a VM não garante o conteúdo do que recebeu (decisão 91, `syncIn`), então a base
+      recebe os arquivos do destino com o tempo da extração, e a volta ao candidato reenvia tudo
+      com tempo mais novo que a saída de compilação da base: a compilação incremental nunca usa
+      uma saída da base no candidato. Custo: uma compilação completa na base e outra na volta. Por
+      isso não há campo calculado desligando a parte nos produtos Windows.
+    - Interruptor: o mesmo `preexisting_separate` da decisão 95 (`Demand.BaseCompare`, calculado
+      a cada passo: a regra ligada e o produto com verificações). Desligado, nenhuma base roda e o
+      caminho é o de antes.
+    - Demanda em curso: a que espera em `preexisting_pending` continua esperando e a decisão humana
+      vale; a próxima rodada de verificações compara. Registros antigos carregam sem os campos
+      novos e se comportam como antes.
+    - Revê as decisões 35 (a verificação oficial que falha por problema anterior não para mais
+      para uma pessoa depois da análise; a análise continua como era), 64 a 67 (um caminho
+      paralelo do controlador, com padrão mais fraco e declarado, "anterioridade observada"; a
+      prova humana e as decisões exatas continuam como eram e têm precedência), 93 (verificação
+      coberta não devolve e o resultado do commit é `passed`) e 95 (o item que nomeia verificação
+      deixa de parar). `core.BaselineCapability` continua valendo para a prova da decisão 49.
+    - Não faz: árbitro do achado contestado e teto de custo (4b); repetir a base para confirmar;
+      comparar verificação que esgotou o tempo; escrever o card no provedor.
+    Validação em docs/VALIDACAO.md. Não validado: agentes reais (quantas rodadas na base, quanto
+    tempo custam, se as assinaturas reais se repetem entre a base e o candidato e se as etapas
+    deixam de declarar a verificação); VM Windows de verdade (só `Launch` falso); o painel num
+    navegador (só `node --check`).
