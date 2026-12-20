@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/marcos14/praxis/internal/core"
@@ -67,7 +68,7 @@ func (e *Engine) separation(ctx context.Context, d core.Demand, runID string, re
 			return s
 		}
 		for _, p := range gate {
-			p.Criteria, p.BaseEvidence, p.ProblemID = nil, "", ""
+			p.Criteria, p.BaseEvidence, p.ProblemID, p.OpenCard = nil, "", "", ""
 			checks = append(checks, separateItem{Preexisting: p, why: "cita verificação oficial do produto: o controlador compara a verificação que falha com o commit de destino, sem a demanda, e decide (decisão 96)"})
 		}
 		s.gate = nil
@@ -302,6 +303,9 @@ func (e *Engine) applySeparation(d *core.Demand, r *core.Run, a core.Agent, s se
 			switch {
 			case p.Cited:
 				kind, text = core.AutoSeparateCited, "Tratado separadamente: o card de acompanhamento "+p.FollowRef+" já estava aberto para ele; esta demanda foi registrada como mais uma origem."
+				if p.CardCited {
+					text = "Tratado separadamente: a etapa citou o card de acompanhamento " + p.FollowRef + ", já aberto para ele; esta demanda foi registrada como mais uma origem."
+				}
 				rec.Cited++
 			case p.FollowUp == "":
 				kind, text = core.AutoSeparateNoCard, "Tratado separadamente, sem card: "+p.NoCard+". Fica só no PR/MR."
@@ -436,6 +440,14 @@ func knownProblem(d core.Demand, p core.SeparatedProblem) (int, bool) {
 			}
 		}
 	}
+	// The open card the entry cited, when a problem of this demand already has it.
+	if ref := strings.TrimSpace(p.OpenCard); ref != "" {
+		for i, old := range d.Autonomy.Problems {
+			if ok(old) && old.FollowRef != "" && strings.EqualFold(old.FollowRef, ref) {
+				return i, true
+			}
+		}
+	}
 	for i, old := range d.Autonomy.Problems {
 		if ok(old) && core.SameDemandProblem(old, p.Problem) {
 			return i, false
@@ -459,12 +471,32 @@ func (e *Engine) followUpCard(d *core.Demand, p *core.SeparatedProblem) {
 	}
 	origin := core.FollowUpOrigin{DemandID: d.ID, Ref: d.Ref, Title: d.Title, Problem: p.ID, Text: lineClip(p.Problem, 300), Stage: d.Stage, RunID: p.RunID, At: p.At}
 	open := 0
-	for _, x := range ds {
+	// The card the stage cited in open_card (20/12/2026): an open follow-up card of the same product,
+	// not of an official check, cited without looking at the similarity. Any other ref counts as
+	// none, without refusing the report, and the rule of similarity follows.
+	cited := -1
+	if ref := strings.TrimSpace(p.OpenCard); ref != "" && p.Gate == nil {
+		for i, x := range ds {
+			if x.ID != d.ID && x.ProductID == d.ProductID && core.FollowUpOpen(x) && len(x.FollowUp.Gates) == 0 && strings.EqualFold(x.Ref, ref) {
+				cited = i
+				break
+			}
+		}
+		p.CardCited = cited >= 0
+		if cited < 0 {
+			e.Store.Event(d.ID, "follow_up_ref_ignored", fmt.Sprintf("Problema anterior %s: a etapa citou o card %s, que não é um card de acompanhamento aberto deste produto; a ref foi ignorada e valeu a regra de semelhança.", p.ID, lineClip(ref, 40)))
+		}
+	}
+	for i, x := range ds {
 		if x.ProductID != d.ProductID || !core.FollowUpOpen(x) {
 			continue
 		}
 		open++
-		if p.Gate != nil {
+		if cited >= 0 {
+			if i != cited {
+				continue
+			}
+		} else if p.Gate != nil {
 			// A failure of an official check (decision 96): the same check, case and signature.
 			if !core.SameGate(x.FollowUp.Gates, p.Gate.Keys()) {
 				continue
@@ -514,7 +546,7 @@ func (e *Engine) followUpCard(d *core.Demand, p *core.SeparatedProblem) {
 	now := core.Now()
 	card := core.Demand{ID: core.ID(), ProductID: d.ProductID, Product: product, StageHarness: harness, Status: "paused", Stage: core.Analysis, Iteration: 1, CreatedAt: now, UpdatedAt: now, RequestedBy: core.FollowUpRequestedBy, Feedback: []string{}, Authors: []string{}, Testers: []string{}, Reviewers: []string{}, Kind: core.Bug,
 		Error:    "Criada em espera pelo Praxis, para um problema anterior a outra demanda; nenhum agente assume até uma pessoa liberar.",
-		FollowUp: &core.FollowUp{Key: core.FollowUpKey(p.Where), ProblemKey: core.FollowUpKey(p.Problem), Origins: []core.FollowUpOrigin{origin}}}
+		FollowUp: &core.FollowUp{Key: core.FollowUpKey(p.Where), ProblemKey: core.FollowUpKey(p.Problem), Origins: []core.FollowUpOrigin{origin}, Problem: lineClip(p.Problem, 1000), Where: lineClip(p.Where, 600)}}
 	card.Title = "Problema anterior: " + lineClip(p.Problem, 150)
 	where := p.Where
 	if strings.TrimSpace(where) == "" {
@@ -575,8 +607,54 @@ func refOrID(d core.Demand) string {
 func withoutRule(list []core.Preexisting) []core.Preexisting {
 	out := make([]core.Preexisting, 0, len(list))
 	for _, p := range list {
-		p.Criteria, p.BaseEvidence, p.ProblemID = nil, "", ""
+		p.Criteria, p.BaseEvidence, p.ProblemID, p.OpenCard = nil, "", "", ""
 		out = append(out, p)
 	}
 	return out
+}
+
+// openFollowUps are the open follow-up cards of the product of d a stage under the rule receives, to
+// cite the one of a problem it declares (20/12/2026): the cards a stage declared (not the ones of an
+// official check), other than d, the newest first, up to the limit of open cards of a product.
+func (e *Engine) openFollowUps(d core.Demand) []core.OpenFollowUp {
+	if !separateOn(d) {
+		return nil
+	}
+	ds, err := store.List[core.Demand](e.Store, "demand")
+	if err != nil {
+		return nil
+	}
+	cards := []core.Demand{}
+	for _, x := range ds {
+		// The cards this demand opened are in its own section (PROBLEMAS ANTERIORES JÁ TRATADOS
+		// SEPARADAMENTE), by their P<n>.
+		if x.ID == d.ID || x.ProductID != d.ProductID || !core.FollowUpOpen(x) {
+			continue
+		}
+		mine := len(x.FollowUp.Origins) > 0 && x.FollowUp.Origins[0].DemandID == d.ID
+		if len(x.FollowUp.Gates) == 0 && x.Ref != "" && !mine {
+			cards = append(cards, x)
+		}
+	}
+	sort.SliceStable(cards, func(i, j int) bool { return earlier(cards[j].CreatedAt, cards[i].CreatedAt) })
+	if len(cards) > core.MaxOpenFollowUps {
+		cards = cards[:core.MaxOpenFollowUps]
+	}
+	out := []core.OpenFollowUp{}
+	for _, x := range cards {
+		o := core.OpenFollowUpOf(x)
+		o.Problem, o.Where = security.Redact(o.Problem), security.Redact(o.Where)
+		out = append(out, o)
+	}
+	return out
+}
+
+// openFollowUpsFile is input/acompanhamento.json; nil without cards.
+func openFollowUpsFile(cards []core.OpenFollowUp) []byte {
+	if len(cards) == 0 {
+		return nil
+	}
+	return []byte(core.JSON(struct {
+		Cards []core.OpenFollowUp `json:"cards"`
+	}{cards}))
 }

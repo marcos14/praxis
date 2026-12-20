@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,4 +176,123 @@ func eventText(t *testing.T, e *Engine, id, kind string) string {
 		}
 	}
 	return out
+}
+
+// The texts of the same defect written by two runs of different demands (20/12/2026): the rule of
+// similarity does not join them, and only the stage that sees it can say it is the card already open.
+const (
+	otherProblem = "Depois da integração com a branch de destino, a página chama GET /api/itens?filtro=<texto>, mas o servidor só lê o parâmetro busca (o contrato documentado no README). Assim, o campo 'Buscar por nome ou código' não filtra nada: qualquer busca na página mostra todos os itens."
+	otherWhere   = "Página inicial, formulário de busca: public/index.html, linha 46 (função carregar), vindo da branch de destino; lido em src/servidor.js, linha 46"
+)
+
+// A stage of another demand receives the open follow-up cards of the product in
+// input/acompanhamento.json and cites the one of its problem in open_card: the controller cites the card
+// by the ref, whatever the words. Without the ref, the rule of similarity, as before; the ref of a
+// cancelled card, of a card of another product or of no card counts as none, without a refusal.
+func TestSeparateOtherDemandCitesTheOpenCardByItsRef(t *testing.T) {
+	if core.SameProblem(core.FollowUp{Key: core.FollowUpKey(sameWheres[core.Testing]), ProblemKey: core.FollowUpKey(sameProblem)}, otherWhere, otherProblem) {
+		t.Fatal("the similarity joins the two texts: the case does not show the ref")
+	}
+	for _, c := range []string{"ref", "sem ref", "cancelado", "outro produto", "inexistente"} {
+		t.Run(c, func(t *testing.T) {
+			e, d, a, _, b := sameFixture(t)
+			first := *d
+			var files map[string][]byte
+			b.shape[core.Testing] = func(req runner.Request, res *runner.Result) {
+				res.Report.Evidence = append(res.Report.Evidence, proved("CA1", "CA2")...)
+				declareSame(e, req, res, "")
+				if req.Demand.ID == first.ID {
+					if req.FollowUps != nil || strings.Contains(req.Prompt, core.OpenFollowUpsFile) {
+						t.Error("the first demand received the cards with none open")
+					}
+					return
+				}
+				files = map[string][]byte{"cards": req.FollowUps, "prompt": []byte(req.Prompt)}
+				x := &res.Report.Preexisting[0]
+				x.Problem, x.Where, x.Criteria = otherProblem, otherWhere, []string{"CA3"}
+				switch c {
+				case "ref", "cancelado", "outro produto":
+					var in struct {
+						Cards []core.OpenFollowUp `json:"cards"`
+					}
+					if c == "ref" {
+						if err := json.Unmarshal(req.FollowUps, &in); err != nil || len(in.Cards) != 1 {
+							t.Fatalf("%v %s", err, req.FollowUps)
+						}
+						x.OpenCard = in.Cards[0].Ref
+					} else {
+						x.OpenCard = followUps(t, e)[0].Ref
+					}
+				case "inexistente":
+					x.OpenCard = "NAO-EXISTE-A9"
+				}
+			}
+			runTo(t, e, d, a, core.Development)
+			approveRepeat(d)
+			runTo(t, e, d, a, core.Review)
+			card := followUps(t, e)[0]
+			if d.Stage != core.Review || len(e.openFollowUps(*d)) != 0 {
+				t.Fatal("the demand that opened the card receives it among the open cards of the product")
+			}
+			switch c {
+			case "cancelado":
+				card.Status = "cancelled"
+				e.Store.Put("demand", card.ID, card)
+			case "outro produto":
+				card.ProductID = core.ID()
+				e.Store.Put("demand", card.ID, card)
+			}
+			second := first
+			second.ID, second.Title, second.CreatedAt = core.ID(), "Outra demanda", core.Now()
+			e.Store.Put("demand", second.ID, second)
+			runTo(t, e, &second, a, core.Review)
+			if second.Stage != core.Review {
+				t.Fatalf("%s %s %s", second.Stage, second.Status, second.Error)
+			}
+			p := second.Autonomy.Problems[0]
+			cards := followUps(t, e)
+			if c == "ref" {
+				if len(cards) != 1 || !p.Cited || !p.CardCited || p.FollowUp != card.ID || len(cards[0].FollowUp.Origins) != 2 || !hasKind(second.Autonomy.Decisions, core.AutoSeparateCited) {
+					t.Fatalf("%d %+v", len(cards), second.Autonomy)
+				}
+				var in struct {
+					Cards []core.OpenFollowUp `json:"cards"`
+				}
+				json.Unmarshal(files["cards"], &in)
+				if o := in.Cards[0]; o.Ref != card.Ref || o.Problem != sameProblem || o.Where != sameWheres[core.Testing] || o.Origin == "" || o.OriginTitle != first.Title || o.OpenedAt != card.CreatedAt {
+					t.Fatalf("%+v", o)
+				}
+				if !strings.Contains(string(files["prompt"]), "Antes de declarar, leia /input/acompanhamento.json") {
+					t.Fatal("the prompt without the sentence of the cards")
+				}
+				if !strings.Contains(core.AutonomySection(second), "a etapa citou o card de acompanhamento "+card.Ref) {
+					t.Fatal(core.AutonomySection(second))
+				}
+				return
+			}
+			// As before: a card of its own, the ref (when any) ignored without a refusal.
+			if p.Cited || p.CardCited || p.FollowUp == card.ID || p.FollowUp == "" {
+				t.Fatalf("%s: %+v", c, p)
+			}
+			if c != "sem ref" && !strings.Contains(eventText(t, e, second.ID, "follow_up_ref_ignored"), "a ref foi ignorada") {
+				t.Fatalf("%s: no event of the ref ignored", c)
+			}
+		})
+	}
+}
+
+// The open cards of the product leave out the ones the demand opened (they are in its own section) and
+// the ones of an official check; a card from before, without the problem and the place, gives them
+// from its description.
+func TestOpenFollowUpOfACardFromBefore(t *testing.T) {
+	x := core.Demand{Ref: "D1-A1", Title: "Problema anterior: a tela não abre", CreatedAt: "2026-12-19T10:00:00Z", Description: "Aberto pelo Praxis...\n\nProblema: A tela de relatórios não abre\n\nOnde: Tela de relatórios\n\nComo reproduzir: abrir",
+		FollowUp: &core.FollowUp{Key: "k", Origins: []core.FollowUpOrigin{{DemandID: "d0", Ref: "D0", Title: "Origem"}}}}
+	o := core.OpenFollowUpOf(x)
+	if o.Problem != "A tela de relatórios não abre" || o.Where != "Tela de relatórios" || o.Origin != "D0" || o.OriginTitle != "Origem" || o.Ref != "D1-A1" {
+		t.Fatalf("%+v", o)
+	}
+	x.Description = ""
+	if o := core.OpenFollowUpOf(x); o.Problem != "a tela não abre" || o.Where != "" {
+		t.Fatalf("%+v", o)
+	}
 }

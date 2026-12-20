@@ -125,6 +125,9 @@ type SeparatedProblem struct {
 	FollowUp  string `json:"follow_up,omitempty"`
 	FollowRef string `json:"follow_up_ref,omitempty"`
 	Cited     bool   `json:"cited,omitempty"`
+	// CardCited says the card was found by the ref the stage cited in open_card (20/12/2026), not by
+	// the similarity.
+	CardCited bool   `json:"card_cited,omitempty"`
 	NoCard    string `json:"no_card,omitempty"`
 	// Gate is, for a problem the controller found by comparing a failed official check with the base
 	// (decision 96), the check and the cases; nil for the problems a stage declared.
@@ -188,6 +191,62 @@ type FollowUp struct {
 	// Gates are the failures of an official check the card is about (decision 96): check, case and
 	// signature (GateProblem.Keys), the rule of duplicates of that path.
 	Gates []string `json:"gates,omitempty"`
+	// Problem and Where are the problem and the place as the stage that opened the card wrote them,
+	// for the stages of other demands to recognize it (20/12/2026); empty in a card from before,
+	// whose description has them.
+	Problem string `json:"problem,omitempty"`
+	Where   string `json:"where,omitempty"`
+}
+
+// OpenFollowUpsFile is the input file of a stage with the open follow-up cards of the product.
+const OpenFollowUpsFile = "acompanhamento.json"
+
+// OpenFollowUp is an open follow-up card of the product as a stage receives it: the ref it cites in
+// open_card, the problem and the place, the demand it came from and when it was opened.
+type OpenFollowUp struct {
+	Ref         string `json:"ref"`
+	Problem     string `json:"problem"`
+	Where       string `json:"where"`
+	Origin      string `json:"origin"`
+	OriginTitle string `json:"origin_title"`
+	OpenedAt    string `json:"opened_at"`
+}
+
+// OpenFollowUpOf is the card x as a stage receives it; the problem and the place of a card from before
+// come from its description.
+func OpenFollowUpOf(x Demand) OpenFollowUp {
+	o := OpenFollowUp{Ref: x.Ref, OpenedAt: x.CreatedAt}
+	if x.FollowUp != nil {
+		o.Problem, o.Where = x.FollowUp.Problem, x.FollowUp.Where
+		if len(x.FollowUp.Origins) > 0 {
+			first := x.FollowUp.Origins[0]
+			o.Origin, o.OriginTitle = first.Ref, first.Title
+			if o.Origin == "" {
+				o.Origin = first.DemandID
+			}
+		}
+	}
+	between := func(from, to string) string {
+		i := strings.Index(x.Description, from)
+		if i < 0 {
+			return ""
+		}
+		rest := x.Description[i+len(from):]
+		if j := strings.Index(rest, to); j >= 0 {
+			rest = rest[:j]
+		}
+		return strings.TrimSpace(rest)
+	}
+	if o.Problem == "" {
+		o.Problem = between("\n\nProblema: ", "\n\nOnde: ")
+	}
+	if o.Where == "" {
+		o.Where = between("\n\nOnde: ", "\n\nComo reproduzir: ")
+	}
+	if o.Problem == "" {
+		o.Problem = strings.TrimPrefix(x.Title, "Problema anterior: ")
+	}
+	return o
 }
 
 // FollowUpOrigin is a demand that declared the problem of a follow-up card.

@@ -18,7 +18,9 @@ import (
 // controller opens the follow-up card on hold, which no agent takes, and the PR/MR carries the section;
 // its review ([anterior-homologa]) declares the same problem again, with the place in other words and
 // the identifier P1, and it is a confirmation, not another card. The second demand of the product ([anterior-criterio]) finds the same problem, which keeps CA2 from
-// being proved: it cites the card already open, and its PR/MR is a draft with CA2 under a reservation.
+// being proved: its tester reads the open cards of the product (input/acompanhamento.json), writes the
+// problem with other words and cites the card by its ref (20/12/2026), and its PR/MR is a draft with
+// CA2 under a reservation.
 func TestDockerSeparatePreexisting(t *testing.T) {
 	if os.Getenv("PRAXIS_DOCKER_TEST") != "1" {
 		t.Skip("explicit Docker integration test; build test/runner.Dockerfile first")
@@ -91,7 +93,9 @@ func TestDockerSeparatePreexisting(t *testing.T) {
 			}
 
 			runs = drive(&second)
-			if p := second.Autonomy.Problems[0]; !p.Cited || p.FollowUp != card.ID || len(followUps(t, e)) != 1 || len(load(t, e, card.ID).FollowUp.Origins) != 2 {
+			// The tester of the second demand read input/acompanhamento.json and cited the card by its
+			// ref, with the problem written with other words (20/12/2026).
+			if p := second.Autonomy.Problems[0]; !p.Cited || !p.CardCited || p.OpenCard != card.Ref || p.FollowUp != card.ID || len(followUps(t, e)) != 1 || len(load(t, e, card.ID).FollowUp.Origins) != 2 {
 				t.Fatalf("%+v", second.Autonomy)
 			}
 			if r := core.ReservedCriteria(second); len(r) != 1 || r[0].Criterion != "CA2" || !second.HumanCheck || pub.calls != 2 {

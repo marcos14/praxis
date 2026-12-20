@@ -312,6 +312,14 @@ if(req.stage==='testing'){
     fs.writeFileSync('/out/anterior-base.txt','tela de relatórios: erro 500 no commit base, sem a demanda\n');
     action('abrir a tela de relatórios no commit base','erro 500');
     report.preexisting=[{problem:'A tela de relatórios não abre no ambiente de teste',where:'Tela de relatórios',reproduce:'Abrir a tela de relatórios no commit base: erro 500.',impact:'Não dá para conferir a exportação pela tela.',checks:[],cases:[],criteria:has('anterior-criterio')?['CA2']:[],base_evidence:'anterior-base.txt',problem_id:''}];
+    // 20/12/2026: with the open follow-up cards of the product in the input, the tester recognizes its
+    // problem in one of them, writes it with its own words and cites the ref in open_card.
+    if(fs.existsSync('/input/acompanhamento.json')){
+      if(!prompt.includes('open_card'))throw new Error('the cards without the sentence of the prompt');
+      const card=JSON.parse(fs.readFileSync('/input/acompanhamento.json','utf8')).cards.find(c=>c.problem.includes('relatórios'));
+      action('cat /input/acompanhamento.json',card?'card '+card.ref:'nenhum card do problema');
+      if(card)Object.assign(report.preexisting[0],{problem:'O relatório de exportação devolve erro do servidor ao abrir',where:'Menu Exportar, opção Clientes',open_card:card.ref});
+    }
     report.findings.push('[PREEXISTENTE] A tela de relatórios não abre no ambiente de teste.');
     if(has('anterior-criterio'))report.evidence=report.evidence.filter(e=>e.criterion_id!=='CA2');
     if(has('anterior-para'))report.verdict='blocked';

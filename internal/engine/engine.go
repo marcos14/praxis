@@ -2186,6 +2186,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	// The result of the checks of the commit the stage works on (decision 93): a section and a file.
 	checksIn := e.commitChecksInput(*d, &r, env, history)
+	// The open follow-up cards of the product, for the stage to cite the one of a problem it
+	// declares (decision 95, 20/12/2026): a file and a sentence, only when there are some.
+	followUps := e.openFollowUps(*d)
+	d.OpenFollowUps = len(followUps)
 	// The evidence book as it stands for the commit of the stage (decision 94, book.go), before the
 	// prompt: the stages work by it.
 	if bookOn(*d) {
@@ -2231,6 +2235,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	req.RequirePrerequisites = true
 	req.CommitChecks = runner.CommitChecksFile(*d, d.Stage, checksIn)
 	req.Book = runner.BookFile(*d, d.Stage)
+	req.FollowUps = openFollowUpsFile(followUps)
 	br.request(&req)
 	req.PromptFull, req.ReturnPatch = promptFull, returnPatch
 	// The check of the environment of the product, as registered now (environment.go).

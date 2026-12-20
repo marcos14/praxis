@@ -19,7 +19,7 @@ func separatePrompt(d core.Demand, stage core.Stage) bool {
 
 // separateLaterNote replaces laterPreexistingNote under the rule: the problem does not stop the stage,
 // only the failure of an official check still does.
-const separateLaterNote = "\n\nPROBLEMA ANTERIOR À DEMANDA\nUm problema comprovadamente anterior à demanda, sem relação causal com o que ela muda, não para a etapa nem espera uma pessoa: não o corrija, não o esconda e não peça correção ao desenvolvimento por ele. Termine o trabalho e entregue o parecer com o verdict que ele merece (passed ou changes_requested), declarando o problema em preexisting: problem (o que está errado), where (onde ocorre: tela, rotina, teste ou dado; um arquivo que esta demanda alterou nunca é lugar de problema anterior), reproduce (passo a passo e resultado observado), impact (o que ele atrapalha nesta demanda), criteria (os identificadores, como CA2, dos critérios que ele impede de provar; vazia se nenhum), base_evidence (o nome do arquivo que você gravou na pasta de saída com a reprodução sem as alterações da demanda, por exemplo no commit base), problem_id (vazio, ou o identificador P1, P2… quando é um problema de PROBLEMAS ANTERIORES JÁ TRATADOS SEPARADAMENTE) e checks e cases vazios. O controlador confere a reprodução, abre um card de acompanhamento em espera e escreve a decisão no PR/MR; o critério que o problema impede de provar segue com ressalva, para uma pessoa conferir. Sem base_evidence o problema fica só como observação, e o critério precisa ser provado. Arquivo não alterado, área diferente ou descoberta tardia não provam anterioridade; falha causada ou agravada pela demanda é [DEFEITO] e pede changes_requested." + separateGateStop + " Timeout, execução incompleta e falta de pré-requisito não são problema anterior. Problema que já está em PROBLEMAS PREEXISTENTES DECIDIDOS POR UM HUMANO não é declarado de novo. Fora desses casos, deixe preexisting vazio."
+const separateLaterNote = "\n\nPROBLEMA ANTERIOR À DEMANDA\nUm problema comprovadamente anterior à demanda, sem relação causal com o que ela muda, não para a etapa nem espera uma pessoa: não o corrija, não o esconda e não peça correção ao desenvolvimento por ele. Termine o trabalho e entregue o parecer com o verdict que ele merece (passed ou changes_requested), declarando o problema em preexisting: problem (o que está errado), where (onde ocorre: tela, rotina, teste ou dado; um arquivo que esta demanda alterou nunca é lugar de problema anterior), reproduce (passo a passo e resultado observado), impact (o que ele atrapalha nesta demanda), criteria (os identificadores, como CA2, dos critérios que ele impede de provar; vazia se nenhum), base_evidence (o nome do arquivo que você gravou na pasta de saída com a reprodução sem as alterações da demanda, por exemplo no commit base), problem_id (vazio, ou o identificador P1, P2… quando é um problema de PROBLEMAS ANTERIORES JÁ TRATADOS SEPARADAMENTE) e checks e cases vazios. O controlador confere a reprodução, abre um card de acompanhamento em espera e escreve a decisão no PR/MR; o critério que o problema impede de provar segue com ressalva, para uma pessoa conferir. Sem base_evidence o problema fica só como observação, e o critério precisa ser provado. Um teste que só falha pelo problema que você declarou fica fora de tests: grave a saída num arquivo da pasta de saída e cite-o em base_evidence ou evidence. Arquivo não alterado, área diferente ou descoberta tardia não provam anterioridade; falha causada ou agravada pela demanda é [DEFEITO] e pede changes_requested." + separateGateStop + " Timeout, execução incompleta e falta de pré-requisito não são problema anterior. Problema que já está em PROBLEMAS PREEXISTENTES DECIDIDOS POR UM HUMANO não é declarado de novo. Fora desses casos, deixe preexisting vazio."
 
 // separateGateStop is the exception of separateLaterNote without the comparison with the base: the
 // failure of an official check still stops for a person (decision 35).
@@ -43,11 +43,22 @@ func laterPreexisting(d core.Demand, stage core.Stage) string {
 	if !separatePrompt(d, stage) {
 		return laterPreexistingNote
 	}
+	note := separateLaterNote
 	if d.BaseCompare {
-		return strings.Replace(separateLaterNote, separateGateStop, separateGateBase, 1)
+		note = strings.Replace(note, separateGateStop, separateGateBase, 1)
 	}
-	return separateLaterNote
+	if d.OpenFollowUps > 0 {
+		// The open follow-up cards of the product (20/12/2026): only when there are some.
+		note = strings.Replace(note, separateCardsAt, fmt.Sprintf(separateCards, stagePath(d, "input", core.OpenFollowUpsFile))+separateCardsAt, 1)
+	}
+	return note
 }
+
+// separateCardsAt is where the sentence about the open follow-up cards goes in separateLaterNote.
+const separateCardsAt = " O controlador confere a reprodução"
+
+// separateCards tells the stage to read the open follow-up cards of the product before it declares.
+const separateCards = " Antes de declarar, leia %s, os cards de acompanhamento abertos do produto: se o problema é o de um deles, mesmo descrito com outras palavras, preencha open_card com a ref dele (vazio se nenhum)."
 
 // preexistingClassFor is preexistingClassNote, or its replacement under the rule.
 func preexistingClassFor(d core.Demand, stage core.Stage) string {
@@ -111,8 +122,8 @@ var separateSchemas sync.Map
 
 // separateSchema is base with criteria and base_evidence in each item of preexisting, required as
 // the strict output asks.
-func separateSchema(base string, compare bool) string {
-	cache := fmt.Sprint(compare) + base
+func separateSchema(base string, compare, cards bool) string {
+	cache := fmt.Sprint(compare, cards) + base
 	if s, ok := separateSchemas.Load(cache); ok {
 		return s.(string)
 	}
@@ -130,8 +141,12 @@ func separateSchema(base string, compare bool) string {
 	props["criteria"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Os identificadores (CA1, CA2…) dos critérios que o problema impede de provar; vazia se nenhum."}
 	props["base_evidence"] = map[string]any{"type": "string", "description": "O arquivo da pasta de saída com a reprodução sem as alterações da demanda; vazio sem ela."}
 	props["problem_id"] = map[string]any{"type": "string", "description": "O identificador (P1, P2…) do problema já tratado separadamente nesta demanda que este repete; vazio se é outro."}
-	required := items["required"].([]any)
-	items["required"] = append(required, "criteria", "base_evidence", "problem_id")
+	required := append(items["required"].([]any), "criteria", "base_evidence", "problem_id")
+	if cards {
+		props["open_card"] = map[string]any{"type": "string", "description": "A ref do card de acompanhamento aberto do produto (acompanhamento.json) que trata deste mesmo problema; vazio se nenhum."}
+		required = append(required, "open_card")
+	}
+	items["required"] = required
 	out := core.JSON(schema)
 	separateSchemas.Store(cache, out)
 	return out

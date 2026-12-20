@@ -411,6 +411,9 @@ type Demand struct {
 	// BaseCompare says that the failed official checks are compared with the base (decision 96): the
 	// rule on and the product able to run them. Set at every step; never stored nor served.
 	BaseCompare bool `json:"-"`
+	// OpenFollowUps is how many open follow-up cards of the product the stage receives in
+	// input/acompanhamento.json (decision 95, 20/12/2026), set at each step; zero: no file, no text.
+	OpenFollowUps int `json:"-"`
 }
 
 // HumanNote is a guidance text a human gave to the stages of a demand.
@@ -1208,7 +1211,11 @@ func ValidateReport(kind string, s Stage, r Report) error {
 		for _, t := range r.Tests {
 			// The analysis only plans: it may list checks that were not run yet.
 			if s != Analysis && (t.Command == "" || t.Status != "passed") {
-				return fmt.Errorf("aprovação recusada: o teste %s está %s no parecer; uma aprovação só lista testes que passaram (falha de problema preexistente dispensado fica fora de tests; uma rodada na base, sem as alterações da demanda, que falha como esperado também fica fora de tests: grave a saída num arquivo da pasta de saída e cite o arquivo em evidence)", testLabel(t), testStatusLabel(t))
+				declared := ""
+				if len(r.Preexisting) > 0 {
+					declared = "; o teste que só falha pelo problema que você declarou em preexisting também fica fora de tests, com a saída num arquivo da pasta de saída citado em base_evidence ou evidence"
+				}
+				return fmt.Errorf("aprovação recusada: o teste %s está %s no parecer; uma aprovação só lista testes que passaram (falha de problema preexistente dispensado fica fora de tests; uma rodada na base, sem as alterações da demanda, que falha como esperado também fica fora de tests: grave a saída num arquivo da pasta de saída e cite o arquivo em evidence%s)", testLabel(t), testStatusLabel(t), declared)
 			}
 		}
 	}

@@ -65,6 +65,11 @@ type Preexisting struct {
 	// demand already separated that this one repeats (20/12/2026, autonomy.go); empty otherwise, and
 	// left out of the fingerprint.
 	ProblemID string `json:"problem_id,omitempty"`
+	// OpenCard is, in a declaration under decision 95, the ref of an open follow-up card of the product
+	// (input/acompanhamento.json) the stage says is about this same problem (20/12/2026): the
+	// controller cites it when it is an open card of the product, and ignores it otherwise. Not the
+	// ProblemID, which is of the demand itself; left out of the fingerprint.
+	OpenCard string `json:"open_card,omitempty"`
 }
 
 // Limits of the cases of one problem.

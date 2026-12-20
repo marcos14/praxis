@@ -84,6 +84,9 @@ type Request struct {
 	// Book is input/livro.json, the evidence book of the demand as it stands for the commit of the stage
 	// (decision 94; book.go); nil when the stage has none.
 	Book []byte
+	// FollowUps is input/acompanhamento.json, the open follow-up cards of the product (decision 95,
+	// 20/12/2026); nil without them.
+	FollowUps []byte
 }
 
 // SessionContinue is the mode of a stage that resumes the conversation of its role.

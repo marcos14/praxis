@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -134,5 +135,35 @@ func TestCommitChecksOfAWholeCheckAskToCompareTheTwoOutputs(t *testing.T) {
 	d.Separate, d.BaseCompare = true, true
 	if !strings.Contains(string(CommitChecksFile(d, core.Testing, in)), `"base_output_tail":""`) {
 		t.Fatal(string(CommitChecksFile(d, core.Testing, in)))
+	}
+}
+
+// The open follow-up cards of the product (decision 95, 20/12/2026): with them, a sentence in the
+// section of the problem older than the demand and the field open_card in the schema; without them,
+// the prompt and the schema of before.
+func TestPromptWithTheOpenFollowUpCards(t *testing.T) {
+	for _, compare := range []bool{false, true} {
+		d := convergenceDemand(true)
+		d.Separate, d.BaseCompare = true, compare
+		for _, stage := range []core.Stage{core.Development, core.Testing, core.Review} {
+			without := Prompt(d, stage, nil)
+			with := d
+			with.OpenFollowUps = 2
+			p := Prompt(with, stage, nil)
+			sentence := fmt.Sprintf(separateCards, "/input/acompanhamento.json")
+			if strings.Contains(without, "acompanhamento.json") || strings.Contains(without, "open_card") || !strings.Contains(p, sentence+separateCardsAt) || strings.Replace(p, sentence, "", 1) != without {
+				t.Fatalf("%s %v", stage, compare)
+			}
+			a := Request{Demand: with, Run: core.Run{Stage: stage}}.schema()
+			b := Request{Demand: d, Run: core.Run{Stage: stage}}.schema()
+			if !strings.Contains(a, `"open_card"`) || strings.Contains(b, "open_card") {
+				t.Fatalf("%s: the schema", stage)
+			}
+			t.Logf("%s, comparação com a base %v: %d bytes sem cards abertos, %d com (%+d); schema %+d", stage, compare, len(without), len(p), len(p)-len(without), len(a)-len(b))
+		}
+	}
+	// The sentence about a test that fails only by the declared problem, with or without cards.
+	if !strings.Contains(separateLaterNote, "Um teste que só falha pelo problema que você declarou fica fora de tests") {
+		t.Fatal("the sentence of the test that fails only by the declared problem")
 	}
 }
