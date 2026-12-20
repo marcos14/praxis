@@ -173,3 +173,43 @@ func (e *Engine) repairReport(ctx context.Context, d *core.Demand, r *core.Run, 
 	settle("interrupted")
 	return res, runErr, rotated
 }
+
+// partialDelivery is what a stage does when the time of its agent ends (decision 85): instead
+// of ending with nothing, the controller reopens the session of the agent, which the stop cut
+// in the middle of the work, and asks for the report of what it had proved until then. With a
+// report, it returns the context the stage goes on in (runner.ExtendAfterAgent) and ok; the
+// caller stops that context. Without one (no session to reopen, another kind of failure, a
+// reopening that delivered nothing) nothing changes: the stage ends by its time limit.
+func (e *Engine) partialDelivery(ctx, parent context.Context, d *core.Demand, r *core.Run, req runner.Request, runErr error) (context.Context, context.CancelFunc, runner.Result, error, bool) {
+	repairer, can := e.Runner.(runner.Repairer)
+	if runErr == nil || !can || !core.IsStage(r.Stage) {
+		return nil, nil, runner.Result{}, nil, false
+	}
+	extended, stop, ok := runner.ExtendAfterAgent(ctx, parent)
+	if !ok {
+		return nil, nil, runner.Result{}, nil, false
+	}
+	r.Partial = &core.PartialDelivery{At: core.Now()}
+	_ = e.Store.Put("run", r.ID, *r)
+	e.Store.Event(d.ID, "partial_delivery", fmt.Sprintf("%s: o tempo do agente acabou. A sessão dele foi reaberta para entregar o parecer do que já comprovou, em até %d min, em vez de a etapa terminar sem nada.", r.Stage, runner.PartialMinutes))
+	reopening, cancel := context.WithTimeout(extended, time.Duration(runner.PartialMinutes)*stageMinute)
+	res, err := repairer.Repair(reopening, req, runner.PartialPrompt(r.Stage))
+	cancel()
+	runner.EndAgent(extended)
+	runner.SetPhase(extended, "collection")
+	var refusal *runner.ReportRefusal
+	if err != nil && !errors.As(err, &refusal) {
+		stop()
+		r.Partial.Result = "failed"
+		_ = e.Store.Put("run", r.ID, *r)
+		reason := security.Redact(err.Error())
+		if len(reason) > 300 {
+			reason = reason[:300] + "…"
+		}
+		e.Store.Event(d.ID, "partial_delivery", fmt.Sprintf("%s: o agente não entregou o parecer parcial (%s); a etapa termina pelo limite de tempo.", r.Stage, reason))
+		return nil, nil, runner.Result{}, nil, false
+	}
+	r.Partial.Result = "delivered"
+	_ = e.Store.Put("run", r.ID, *r)
+	return extended, stop, res, err, true
+}

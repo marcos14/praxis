@@ -729,6 +729,18 @@ type Run struct {
 	// Repairs are the reopenings of the session of this stage for the agent to correct a report
 	// the controller could not accept (decision 84), in order.
 	Repairs []ReportRepair `json:"repairs,omitempty"`
+	// Partial says that the agent of this stage ran out of time and its session was reopened
+	// for a partial report (decision 85).
+	Partial *PartialDelivery `json:"partial,omitempty"`
+}
+
+// PartialDelivery is the reopening of a stage whose agent ran out of time. Result is
+// "delivered" (the agent delivered a report, which the stage went on with), "kept" (it
+// delivered a stop with nothing to decide: the report is on record and the stage still ends
+// by its time limit) or "failed" (the session could not be reopened or delivered nothing).
+type PartialDelivery struct {
+	At     string `json:"at"`
+	Result string `json:"result,omitempty"`
 }
 
 // ReportRepair is one reopening of the session of a stage. Refusal is what the controller could

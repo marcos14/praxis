@@ -805,6 +805,10 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 	stopWatch := watchAgent(ctx, job)
 	err = sourceFailure(job, sources, w.start(ctx, v, job, 0, stream))
 	stopWatch()
+	// The time of the agent ended: the harness is ended and the job is left to finish
+	// (stopAgent). With that the VM stays, with the workspace and the session of the stage, and
+	// the budget of the run is not frozen: the run may go on with a partial report.
+	stopped := err != nil && !r.resume && keepsSession(r) && agentTimedOut(ctx) && stopAgent(job, stream)
 	SetPhase(ctx, "collection")
 	if r.resume && err != nil {
 		// A reopening that failed leaves standing the refusal it was to correct: nothing is
@@ -822,7 +826,14 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 		return reused, err
 	}
 	collection := ctx
-	if err != nil {
+	if stopped {
+		// The job ended by itself: what it delivered is collected as of any job, in a time of
+		// its own, since the context of the run is over.
+		err = BudgetError(ctx, err)
+		var finishCollection context.CancelFunc
+		collection, finishCollection = context.WithTimeout(context.WithoutCancel(ctx), stopGrace)
+		defer finishCollection()
+	} else if err != nil {
 		err = BeginRecovery(ctx, err)
 		var finishCollection context.CancelFunc
 		collection, finishCollection = RecoveryContext(ctx)

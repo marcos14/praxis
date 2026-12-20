@@ -36,6 +36,11 @@ const (
 const (
 	MaxRepairs    = 2
 	RepairMinutes = 20
+	// PartialMinutes is the time of the reopening that asks for the partial report of a stage
+	// whose agent ran out of time (decision 85): the transfers and the agent, which is told
+	// it has partialAgentMinutes.
+	PartialMinutes      = 15
+	partialAgentMinutes = 10
 )
 
 // ReportRefusal is a report the controller could not accept for its form: the stage ran, the
@@ -82,8 +87,8 @@ func agentPhase(ctx context.Context) string {
 }
 
 func repairLimit(minute time.Duration) time.Duration {
-	// The engine ends each reopening at RepairMinutes; the phase only bounds them all.
-	return time.Duration(MaxRepairs*RepairMinutes+10) * minute
+	// The engine ends each reopening at its own time; the phase only bounds them all.
+	return time.Duration(PartialMinutes+MaxRepairs*RepairMinutes+10) * minute
 }
 
 // Repair reopens the session the container of the stage left in the folder of the run.
@@ -191,4 +196,70 @@ O que fazer agora:
 - Entregue o parecer de novo, completo, no mesmo formato: todos os campos, não só o que mudou.
 - O parecer continua dizendo só o que foi comprovado. Se a recusa mostra que algo não foi de fato comprovado, mude o veredito para o que os fatos sustentam (changes_requested ou blocked) em vez de manter a aprovação.
 `, attempt, MaxRepairs, strings.TrimSpace(refusal))
+}
+
+// agentStop is the file of the job folder that tells the adapter to end the harness.
+const agentStop = "agent.stop"
+
+// stopGrace is how long a job has, after its harness was told to stop, to deliver the output
+// and the workspace and end. Tests shorten it.
+var stopGrace = 5 * time.Minute
+
+// agentTimedOut reports a context the deadline of the agent ended, and nothing else.
+func agentTimedOut(ctx context.Context) bool {
+	var cause phaseTimeout
+	b, ok := ctx.Value(phaseKey{}).(*PhaseBudget)
+	if !ok || ctx.Err() == nil || !errors.As(context.Cause(ctx), &cause) || cause.name != agentDeadline {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.finished
+}
+
+// stopAgent ends the harness of a job whose agent ran out of time, without ending the job
+// (decision 85): the adapter sees the file, ends the harness and exits, and the job goes on to
+// deliver the output and the workspace. It reports whether the job ended within stopGrace: the
+// VM then holds a workspace the controller knows and the session of the stage, to be reopened
+// for the partial report. Otherwise the job is given up, as before.
+func stopAgent(job string, out io.Writer) bool {
+	mark := filepath.Join(job, agentStop)
+	if err := os.WriteFile(mark+".tmp", []byte("1\r\n"), 0600); err != nil {
+		return false
+	}
+	if err := os.Rename(mark+".tmp", mark); err != nil {
+		return false
+	}
+	io.WriteString(out, "\n[Praxis] O tempo do agente acabou. O controlador interrompeu o processo do agente na VM e espera o trabalho devolver a saída e o workspace.\n")
+	deadline := time.Now().Add(stopGrace)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(filepath.Join(job, "session.exit")); err == nil {
+			return true
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	io.WriteString(out, "[Praxis] O trabalho não terminou em "+roughly(stopGrace)+" depois da interrupção; a VM é descartada.\n")
+	return false
+}
+
+// PartialPrompt is the whole message of the reopening of a stage whose agent ran out of time
+// (decision 85): the process was cut in the middle of the work, and the agent says in a report
+// what it had proved until then, instead of the stage ending with nothing.
+func PartialPrompt(stage core.Stage) string {
+	verdict := `- Veredito: changes_requested se você já encontrou defeito que precisa de correção (liste cada achado com a evidência que já tem); blocked se nenhum defeito foi encontrado mas faltou comprovar algo que a aprovação exige; passed só se tudo o que a aprovação exige já estava comprovado antes da interrupção.`
+	if stage == core.Development || stage == core.Analysis {
+		verdict = `- Veredito: passed só se o trabalho desta etapa já estava completo e comprovado antes da interrupção; blocked em qualquer outro caso. O que você já alterou no workspace fica guardado para a próxima rodada.`
+	}
+	return fmt.Sprintf(`O TEMPO DESTA ETAPA ACABOU: ENTREGA PARCIAL
+
+O limite de tempo do agente nesta etapa terminou e o controlador do Praxis interrompeu o processo no meio do trabalho. Um comando que estava rodando foi cortado: não conte com o resultado dele.
+
+Esta conversa, o workspace e a pasta de saída estão como ficaram. Você tem até %d minutos para entregar o parecer; depois disso a etapa é encerrada sem ele e o que você comprovou se perde.
+
+O que fazer agora:
+- Não comece trabalho novo e não rode nada demorado (compilação, suíte de testes, robô de tela). Um comando curto, para conferir um arquivo ou um estado, é aceitável.
+- Entregue o parecer completo, no formato de sempre, dizendo só o que foi de fato comprovado até a interrupção. No resumo, diga o que foi feito, o que faltou e por onde quem continuar deve começar.
+%s
+- Cite como evidência só arquivos que já existem na pasta de saída e testes que já terminaram.
+`, partialAgentMinutes, verdict)
 }

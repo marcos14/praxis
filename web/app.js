@@ -2201,7 +2201,7 @@ function runHTML(d,r,open){
   const took=r.finished_at?`duração ${esc(span(Date.parse(r.finished_at)-Date.parse(r.started_at)))}`:`em andamento há <span data-since="${esc(r.started_at)}"></span>`,s=state.detail.screen;
   return `<details class="px-panel detail-run" data-run-id="${esc(r.id)}" data-more="run"${open?' open':''}><summary class="px-panel__head">${icon('chev')}<span class="detail-run__title"><strong>${esc(stageLabel(r.stage))} · ciclo ${esc(r.iteration)}</strong><span class="px-muted">${esc(runWho(r))} · ${esc(date(r.started_at))} · ${took}</span></span>${runPill(r.status)}</summary><div class="px-panel__body">`+
     (r.status==='running'?`<p class="px-muted">Em execução agora: a atividade ao vivo e a verificação em curso estão na aba Agora.</p>${s?.kind==='stage'?screenButton(s,`${stageNames[r.stage]} · ${d.title}`):''}`:'')+
-    runTimes(r)+(r.checkpoint_result?`<p class="px-muted">${esc(r.checkpoint_result.detail)}</p>`:'')+runRepairs(r)+structuredFindings(r)+runFindings(r)+(r.error?`<p class="form-error">${esc(r.error)}</p>`:'')+
+    runTimes(r)+(r.checkpoint_result?`<p class="px-muted">${esc(r.checkpoint_result.detail)}</p>`:'')+runPartial(r)+runRepairs(r)+structuredFindings(r)+runFindings(r)+(r.error?`<p class="form-error">${esc(r.error)}</p>`:'')+
     (r.report?.evidence?.length?`<details><summary>Evidências de verificação (${r.report.evidence.length})</summary>${r.report.evidence.map(e=>`<div class="form-hint"><strong>${esc(e.criterion)}</strong><br>${esc(e.action)}<br>${esc(e.result)}${e.artifact?`<br><span class="mono">${esc(e.artifact)}</span>`:''}</div>`).join('')}</details>`:'')+
     (r.report?.plan?.length?`<details><summary>Plano da etapa</summary><ul>${r.report.plan.map(f=>`<li>${esc(f)}</li>`).join('')}</ul></details>`:'')+
     ruleDetails(r)+runChecks(r,true)+(r.output_sha?`<div class="run-meta mono">Commit: ${esc(r.output_sha.slice(0,12))}</div>`:'')+guidanceLine(r.guidance)+
@@ -4919,10 +4919,16 @@ const eventIcons={prerequisites_pending:'clip',prerequisite_dismissed:'check',pr
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 // The report of a run in Execuções: its summary and findings (findingsHTML), then the checks, each
 // with how it went; the output of a failed one is folded under the list (all, with the command).
-Object.assign(eventTitles,{gate_reuse:'Reuso de verificações',scope_accepted:'Escopo da entrega confirmado',report_repair:'Correção do parecer'});
-Object.assign(eventIcons,{gate_reuse:'shield',scope_accepted:'user',report_repair:'edit'});
+Object.assign(eventTitles,{gate_reuse:'Reuso de verificações',scope_accepted:'Escopo da entrega confirmado',report_repair:'Correção do parecer',partial_delivery:'Entrega parcial'});
+Object.assign(eventIcons,{gate_reuse:'shield',scope_accepted:'user',report_repair:'edit',partial_delivery:'clock'});
 // The reopenings of the session of a stage (decision 84): what the controller could not accept
 // in the report and what came of each one.
+// The agent of the stage ran out of time and its session was reopened for a partial report.
+function runPartial(r){
+  if(!r.partial)return '';
+  const results={delivered:'o agente entregou o parecer do que já tinha comprovado, e a etapa seguiu com ele',kept:'o agente entregou o parecer do que já tinha comprovado; a etapa terminou pelo limite de tempo, com o parecer registrado',failed:'o agente não entregou o parecer parcial'};
+  return `<p class="px-muted">O tempo do agente acabou e a sessão dele foi reaberta para uma entrega parcial: ${results[r.partial.result]||(r.status==='running'?'em andamento':'interrompida com a rodada')}.</p>`;
+}
 function runRepairs(r){
   if(!r.repairs?.length)return '';
   const results={corrected:'corrigido pelo agente na mesma sessão',refused:'recusado de novo',failed:'a sessão não pôde ser reaberta',interrupted:'interrompida com a rodada'};

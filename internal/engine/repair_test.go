@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/runner"
@@ -21,9 +22,15 @@ type repairRunner struct {
 	reopen   []func(runner.Request, runner.Result) (runner.Result, error)
 	messages []string
 	last     runner.Result
+	// hang: the agent of the stage never finishes; the run ends by its time limit.
+	hang bool
 }
 
 func (r *repairRunner) Execute(ctx context.Context, req runner.Request) (runner.Result, error) {
+	if r.hang && req.Run.Stage == r.stage {
+		<-ctx.Done()
+		return runner.Result{}, ctx.Err()
+	}
 	res, err := r.fakeRunner.Execute(ctx, req)
 	if err != nil || req.Run.Stage != r.stage || r.first == nil {
 		return res, err
@@ -227,5 +234,97 @@ func TestOnlyAReportRefusalReopensTheSession(t *testing.T) {
 	}
 	if run := lastRun(t, e, d); len(run.Repairs) != 0 {
 		t.Fatal(run.Repairs)
+	}
+}
+
+// outOfTime runs the testing stage of the fixture with an agent that never finishes: the stage
+// has 5 "minutes" of 600 ms, and the reopening answers with report (or fails with reopenErr).
+func outOfTime(t *testing.T, report *core.Report, reopenErr error) (*Engine, *core.Demand, *repairRunner, error) {
+	t.Helper()
+	e, d, a, f, _ := fixture(t)
+	toStage(t, e, d, a, core.Testing)
+	r := &repairRunner{fakeRunner: f, stage: core.Testing, hang: true}
+	r.reopen = []func(runner.Request, runner.Result) (runner.Result, error){func(runner.Request, runner.Result) (runner.Result, error) {
+		if reopenErr != nil {
+			return runner.Result{}, reopenErr
+		}
+		return runner.Result{Report: *report}, nil
+	}}
+	e.Runner = r
+	stageMinute = 600 * time.Millisecond
+	defer func() { stageMinute = time.Minute }()
+	err := e.Step(context.Background(), d, stageAgent(a, core.Testing))
+	return e, d, r, err
+}
+
+func partialEvents(t *testing.T, e *Engine, d *core.Demand) []string {
+	t.Helper()
+	events, err := e.Store.Events(d.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, ev := range events {
+		if ev.Kind == "partial_delivery" {
+			out = append(out, ev.Message)
+		}
+	}
+	return out
+}
+
+// The time of the tester ends after it found a defect. The stage used to end with nothing;
+// now the session is reopened, the agent delivers what it had proved, and the defect goes back
+// to development: the round is not lost.
+func TestStageOutOfTimeGoesOnWithThePartialReport(t *testing.T) {
+	report := core.Report{Verdict: "changes_requested", Summary: "A soma de negativos devolve zero.", Findings: []string{"soma(-1, -1) devolve 0 em vez de -2"},
+		Evidence: []core.Evidence{{Criterion: "C1", Action: "node --test", Result: "falhou"}}, Tests: []core.TestEvidence{{Name: "unit", Command: "node --test", Status: "failed"}}}
+	e, d, r, err := outOfTime(t, &report, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Stage != core.Development || d.Iteration != 2 {
+		t.Fatal("the defect of the partial report did not go back to development:", d.Stage, d.Iteration)
+	}
+	run := lastRun(t, e, d)
+	if run.Status != "changes_requested" || run.Partial == nil || run.Partial.Result != "delivered" || run.Report == nil || run.Report.Summary != report.Summary {
+		t.Fatalf("%s %+v", run.Status, run.Partial)
+	}
+	if len(r.messages) != 1 || !strings.Contains(r.messages[0], "O TEMPO DESTA ETAPA ACABOU") || !strings.Contains(r.messages[0], "changes_requested se você já encontrou defeito") {
+		t.Fatal(r.messages)
+	}
+	if events := partialEvents(t, e, d); len(events) != 1 || !strings.Contains(events[0], "o tempo do agente acabou") {
+		t.Fatal(events)
+	}
+}
+
+// A partial report that only says the agent did not finish changes no decision: the stage
+// ends by its time limit, as before, and the report stays on record for whoever continues.
+func TestPartialStopKeepsTheTimeLimitAndTheReport(t *testing.T) {
+	report := core.Report{Verdict: "blocked", Summary: "Conferi a base e o SQL; faltou o roteiro pela tela.\nContinuar pela tela de pedidos.", Evidence: []core.Evidence{{Criterion: "C1", Action: "sql", Result: "passou"}}, Tests: []core.TestEvidence{}}
+	e, d, _, err := outOfTime(t, &report, nil)
+	if err == nil || !strings.HasPrefix(err.Error(), "limite de tempo de execução do agente esgotado") || !errors.Is(err, context.DeadlineExceeded) || d.Stage != core.Testing {
+		t.Fatal(err, d.Stage)
+	}
+	run := lastRun(t, e, d)
+	if run.Status != "failed" || run.Error != err.Error() || run.Partial == nil || run.Partial.Result != "kept" || run.Report == nil || run.Report.Verdict != "blocked" {
+		t.Fatalf("%s %q %+v %v", run.Status, run.Error, run.Partial, run.Report)
+	}
+	if events := partialEvents(t, e, d); len(events) != 2 || !strings.Contains(events[1], "Conferi a base e o SQL; faltou o roteiro pela tela.") || strings.Contains(events[1], "tela de pedidos") {
+		t.Fatal(events)
+	}
+}
+
+// Without a session to reopen nothing changes: the stage ends by its time limit.
+func TestStageOutOfTimeWithoutASessionEndsByItsLimit(t *testing.T) {
+	e, d, r, err := outOfTime(t, nil, runner.ErrNoSession)
+	if err == nil || !strings.HasPrefix(err.Error(), "limite de tempo de execução do agente esgotado") || len(r.messages) != 1 {
+		t.Fatal(err, r.messages)
+	}
+	run := lastRun(t, e, d)
+	if run.Status != "failed" || run.Report != nil || run.Partial == nil || run.Partial.Result != "failed" {
+		t.Fatalf("%s %+v", run.Status, run.Partial)
+	}
+	if events := partialEvents(t, e, d); len(events) != 2 || !strings.Contains(events[1], "termina pelo limite de tempo") {
+		t.Fatal(events)
 	}
 }

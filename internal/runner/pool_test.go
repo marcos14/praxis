@@ -613,3 +613,105 @@ func TestKeptVMReopensTheSessionOfItsStage(t *testing.T) {
 		t.Fatal("a reopening booted a VM or found a session in none:", err, k.boots)
 	}
 }
+
+// The time of the agent ends in a kept VM (decision 85). The controller ends the harness and
+// not the job: the job delivers the output and the workspace, the VM stays with the session of
+// the stage, the budget of the run is not frozen, and the reopening that asks for the partial
+// report runs in that same VM.
+func TestKeptVMStopsTheAgentOutOfTimeAndKeepsItsSession(t *testing.T) {
+	k := keptVM(t)
+	d := keptDemand(t)
+	d.Product.StageTimeoutMinutes = 1
+	var mu sync.Mutex
+	var jobs []string
+	k.act = func(_, job, _ string) int {
+		mu.Lock()
+		jobs = append(jobs, job)
+		n := len(jobs)
+		mu.Unlock()
+		script, _ := os.ReadFile(filepath.Join(job, "run.cmd"))
+		if !strings.Contains(string(script), `set PRAXIS_STOP=%S%\agent.stop`) {
+			t.Error("job without the stop file of its harness")
+		}
+		if n > 1 {
+			os.WriteFile(filepath.Join(job, "output", "report.json"), []byte(`{"verdict":"blocked","summary":"parcial"}`), 0600)
+			return 0
+		}
+		os.WriteFile(filepath.Join(job, "agent.started"), nil, 0600)
+		// The harness never ends by itself: only the stop of the controller ends it.
+		for range 600 {
+			if _, err := os.Stat(filepath.Join(job, "agent.stop")); err == nil {
+				os.WriteFile(filepath.Join(job, "output", "evidencia.txt"), []byte("o que a etapa já tinha produzido"), 0600)
+				return 124
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Error("the controller never stopped the harness")
+		return 1
+	}
+	parent := context.Background()
+	// One "minute" of the stage: time enough for the VM to boot, little for the agent.
+	ctx, _, stop := WithPhaseBudget(parent, d.Product, 6*time.Second)
+	defer stop()
+	r := Request{Demand: d, Run: core.Run{ID: "etapa-1", Stage: core.Testing}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "fixture-credential", Workspace: k.snapshot(d)}
+	_, err := k.Execute(ctx, r)
+	if err == nil || !strings.Contains(err.Error(), "limite de tempo de execução do agente esgotado") {
+		t.Fatal(err)
+	}
+	log, _ := os.ReadFile(filepath.Join(k.Root, "runs", "etapa-1", "run.log"))
+	if !strings.Contains(string(log), "O controlador interrompeu o processo do agente na VM") {
+		t.Fatalf("%s", log)
+	}
+	if b, _ := os.ReadFile(filepath.Join(k.Root, "runs", "etapa-1", "output", "evidencia.txt")); string(b) != "o que a etapa já tinha produzido" {
+		t.Fatal("the output of the stopped job did not come back")
+	}
+	k.mu.Lock()
+	dropped := k.dropped[k.boots[0]]
+	k.mu.Unlock()
+	if dropped || len(k.boots) != 1 {
+		t.Fatal("the VM of the stopped job was discarded:", k.boots)
+	}
+	next, stopNext, ok := ExtendAfterAgent(ctx, parent)
+	if !ok {
+		t.Fatal("the budget of the run was frozen: no partial delivery")
+	}
+	defer stopNext()
+	res, err := k.Repair(next, r, PartialPrompt(core.Testing))
+	if err != nil || res.Report.Verdict != "blocked" || res.Report.Summary != "parcial" || len(k.boots) != 1 || len(jobs) != 2 {
+		t.Fatal(res.Report, err, k.boots, len(jobs))
+	}
+	if b, _ := os.ReadFile(filepath.Join(k.Root, "runs", "etapa-1", "output", "evidencia.txt")); string(b) != "o que a etapa já tinha produzido" {
+		t.Fatal("the reopening lost the output of the stage")
+	}
+}
+
+// A job that does not end after its harness was told to stop is given up as before: the
+// failure is frozen and the VM is discarded.
+func TestKeptVMThatIgnoresTheStopIsDiscarded(t *testing.T) {
+	k := keptVM(t)
+	d := keptDemand(t)
+	d.Product.StageTimeoutMinutes = 1
+	stopGrace = 300 * time.Millisecond
+	defer func() { stopGrace = 5 * time.Minute }()
+	// Closed before the cleanup that stops the simulated guest, which waits for its job.
+	release := make(chan struct{})
+	defer close(release)
+	k.act = func(_, job, _ string) int {
+		os.WriteFile(filepath.Join(job, "agent.started"), nil, 0600)
+		<-release
+		return 1
+	}
+	parent := context.Background()
+	ctx, _, stop := WithPhaseBudget(parent, d.Product, 6*time.Second)
+	defer stop()
+	r := Request{Demand: d, Run: core.Run{ID: "etapa-1", Stage: core.Testing}, Agent: core.Agent{Harness: "claude", AuthMode: "claude_oauth"}, Credential: "fixture-credential", Workspace: k.snapshot(d)}
+	if _, err := k.Execute(ctx, r); err == nil || !strings.Contains(err.Error(), "limite de tempo de execução do agente esgotado") {
+		t.Fatal(err)
+	}
+	if _, _, ok := ExtendAfterAgent(ctx, parent); ok {
+		t.Fatal("a job that was given up left the run open")
+	}
+	if _, err := k.Repair(ctx, r, "x"); !errors.Is(err, ErrNoSession) {
+		t.Fatal(err)
+	}
+}

@@ -1690,6 +1690,11 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}()
 	ctx, budget, cancel := runner.WithPhaseBudget(parent, d.Product, stageMinute)
 	defer cancel()
+	// stopExtended ends the context a partial delivery goes on in (decision 85). It is deferred
+	// here, before everything that closes the run, so that the run is closed with that context
+	// still alive: closed first, every such stage would end as a cancelled one.
+	stopExtended := func() {}
+	defer func() { stopExtended() }()
 	ctx, closeRecovery := runner.WithRecoveryWindow(ctx)
 	defer closeRecovery()
 	recovering := false
@@ -2096,6 +2101,19 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	res, err := e.Runner.Execute(ctx, req)
 	refreshed = res.RefreshedCredential
+	// The time of the agent ended: its session is reopened for the report of what it had
+	// proved, and the stage goes on with it in a context alive again (decision 85, repair.go).
+	// timeLimit is the end the stage keeps when that report is a stop with nothing to decide.
+	var timeLimit error
+	if extended, stop, partial, partialErr, ok := e.partialDelivery(ctx, parent, d, &r, req, err); ok {
+		stopExtended = stop
+		timeLimit = &agentError{runner.BudgetError(ctx, err)}
+		if res.RefreshedCredential != "" && partial.RefreshedCredential == "" {
+			partial.RefreshedCredential = res.RefreshedCredential
+		}
+		ctx, res, err = extended, partial, partialErr
+		refreshed = res.RefreshedCredential
+	}
 	// A report the controller cannot accept for its form is corrected by the agent in the
 	// session of the stage, instead of costing the stage (decision 84, repair.go).
 	res, err, rotated = e.repairReport(ctx, d, &r, a, req, res, err, func(res runner.Result, err error) string {
@@ -2117,6 +2135,15 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		// Only this error says something of the account: its credential, its use left (accounts.go).
 		return &agentError{err}
+	}
+	if timeLimit != nil && res.Report.Verdict == "blocked" && len(res.Report.Preexisting) == 0 && len(res.Report.Unverifiable) == 0 {
+		// The partial report says the agent did not finish, with nothing for a person to
+		// decide: the stage ends by its time limit, as it would without the report, and the
+		// report stays on record for whoever continues.
+		r.Report = &res.Report
+		r.Partial.Result = "kept"
+		e.Store.Event(d.ID, "partial_delivery", fmt.Sprintf("%s: o agente entregou o parecer parcial (%s). A etapa termina pelo limite de tempo, com o parecer registrado na rodada.", r.Stage, firstLine(res.Report.Summary)))
+		return timeLimit
 	}
 	missingPrerequisites, selectedDatabase := e.evaluatePrerequisites(ctx, *d, &r, res.Report)
 	prerequisiteHold := len(missingPrerequisites) > 0 || selectedDatabase != nil

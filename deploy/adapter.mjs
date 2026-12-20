@@ -420,6 +420,19 @@ function lines(stream, onLine) {
 const [program, prefix] = command(req.harness);
 const child = spawn(program, [...prefix, ...args], {cwd: dir.work, env, stdio: ['pipe', 'pipe', 'pipe']});
 let stderrTail = '';
+// The controller ends the harness without ending the job (a kept VM whose agent ran out of
+// time): the file PRAXIS_STOP appears, the harness and what it started are ended, and this
+// process exits with 124. The job then delivers the output and the workspace as always, and
+// the session, kept in PRAXIS_SESSION, can be reopened for the partial report.
+const stopFile = process.env.PRAXIS_STOP || '';
+let stopped = false;
+const stopWatch = stopFile ? setInterval(() => {
+  if (stopped || !fs.existsSync(stopFile)) return;
+  stopped = true;
+  emit({kind: 'error', title: 'O tempo do agente acabou: o controlador interrompeu o ' + req.harness + '.'});
+  if (win) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], {stdio: 'ignore'}).on('error', () => child.kill());
+  else child.kill('SIGKILL');
+}, 1000) : null;
 const flushOut = lines(child.stdout, line => {
   process.stdout.write(line + '\n');
   normalize(line.replace(/\r$/, ''));
@@ -434,9 +447,14 @@ child.on('error', e => {codexCredential();console.error(e.message);emit({kind: '
 child.stdin.on('error', () => {});
 child.stdin.end(prompt);
 child.on('close', code => {
+  if (stopWatch) clearInterval(stopWatch);
   flushOut();
   flushErr();
   codexCredential();
+  if (stopped) {
+    process.exitCode = 124;
+    return;
+  }
   if (code !== 0) {
     emit({kind: 'error', title: `${req.harness} terminou com código ${code}`, detail: stderrTail.trim()});
     process.exitCode=code || 1;

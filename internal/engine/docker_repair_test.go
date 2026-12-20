@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/runner"
@@ -84,6 +85,67 @@ func TestDockerReportCorrectedInTheSession(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(root, "output", "evidencia-da-etapa.txt")); err != nil || testing != 1 {
 				t.Fatal(testing, err)
+			}
+		})
+	}
+}
+
+// The partial delivery (decision 85), with real containers and the adapter of this tree. The
+// tester never finishes: the time of its agent ends and its container is killed in the middle
+// of the work. The session is reopened in a second container, which finds the conversation and
+// the output of the first and delivers what it had proved: a defect, which goes back to
+// development. The stage is not lost and the demand does not stop.
+func TestDockerStageOutOfTimeDeliversAPartialReport(t *testing.T) {
+	if os.Getenv("PRAXIS_DOCKER_TEST") != "1" {
+		t.Skip("explicit Docker integration test; build test/runner.Dockerfile first")
+	}
+	for harness, mode := range map[string]string{"claude": "claude_oauth", "codex": "api_key"} {
+		t.Run(harness, func(t *testing.T) {
+			e, d, a, _, _ := fixture(t)
+			e.Runner = &runner.Docker{Root: e.Root, Instance: "test" + core.ID()[:8]}
+			d.Product.Checks = []core.Check{{Name: "Unit", Kind: "unit", Command: "node --test", TimeoutSeconds: 60}}
+			d.Description += " [agente-sem-fim]"
+			for d.Stage != core.Testing {
+				stage := d.Stage
+				if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {
+					t.Fatalf("%s: %v", stage, err)
+				}
+				e.Store.Put("demand", d.ID, d)
+			}
+			a.Harness, a.AuthMode = harness, mode
+			// 5 "minutes" of the fixture: 20 s for the agent of the stage.
+			stageMinute = 4 * time.Second
+			defer func() { stageMinute = time.Minute }()
+			started := time.Now()
+			if err := e.Step(context.Background(), d, stageAgent(a, core.Testing)); err != nil {
+				t.Fatal(err)
+			}
+			if spent := time.Since(started); spent < 20*time.Second || spent > 90*time.Second {
+				t.Fatal("the stage did not end by the time of its agent:", spent)
+			}
+			run := lastRun(t, e, d)
+			if run.Stage != core.Testing || run.Status != "changes_requested" || run.Partial == nil || run.Partial.Result != "delivered" || run.Report == nil || !strings.HasPrefix(run.Report.Summary, "Parcial:") {
+				t.Fatalf("%s %s %+v", run.Stage, run.Status, run.Partial)
+			}
+			if d.Stage != core.Development || d.Iteration != 2 || len(d.FindingsLedger) != 1 || d.FindingsLedger[0].State != "open" || d.FindingsLedger[0].Evidence != "evidencia-da-etapa.txt" {
+				t.Fatalf("%s %d %+v", d.Stage, d.Iteration, d.FindingsLedger)
+			}
+			root := filepath.Join(e.Root, "runs", run.ID)
+			for _, gone := range []string{runner.SessionDir, "auth"} {
+				if _, err := os.Stat(filepath.Join(root, gone)); !os.IsNotExist(err) {
+					t.Fatal(gone, "survived the run:", err)
+				}
+			}
+			// What the killed container wrote is the evidence the partial report cites.
+			if b, err := os.ReadFile(filepath.Join(root, "output", "evidencia-da-etapa.txt")); err != nil || !strings.Contains(string(b), "antes de o tempo acabar") {
+				t.Fatal(string(b), err)
+			}
+			log, _ := os.ReadFile(filepath.Join(root, "run.log"))
+			if stage, reopening := strings.Index(string(log), "node --test"), strings.Index(string(log), "cat /out/evidencia-da-etapa.txt"); stage < 0 || reopening < stage {
+				t.Fatalf("run.log does not hold both sessions:\n%s", log)
+			}
+			if events := partialEvents(t, e, d); len(events) != 1 {
+				t.Fatal(events)
 			}
 		})
 	}

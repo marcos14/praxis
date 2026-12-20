@@ -2877,8 +2877,54 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Registro: cada reabertura fica em `Run.Repairs` (motivo e resultado) e em eventos
       `report_repair` da demanda; o painel mostra os dois. O log e a atividade da rodada
       continuam os mesmos arquivos, com a numeração dos eventos seguida.
-    - Fora desta decisão: entrega parcial quando o tempo do agente acaba, sessão mantida
-      entre rodadas e entre etapas do mesmo papel, e reaproveitamento de evidência.
+    - Fora desta decisão: entrega parcial quando o tempo do agente acaba (decisão 85),
+      sessão mantida entre rodadas e entre etapas do mesmo papel, e reaproveitamento de
+      evidência.
     Validação em docs/VALIDACAO.md. Não validado: `codex exec resume` com o Codex real e
     conta real, a reabertura numa VM Windows real e um agente real corrigindo uma recusa
     real.
+85. 2026-12-20: quando o tempo do agente acaba, a sessão dele é reaberta para uma entrega
+    parcial, em vez de a etapa terminar sem nada. Fase 1 do pivot `praxis_v3`.
+    - Motivo: uma etapa que estourava o tempo perdia tudo o que o agente já tinha comprovado
+      (no card 2106, uma rodada de testes de 4 h; na produção desde 10/12, cerca de 23 h em
+      rodadas assim). O agente era cortado sem poder dizer o que achou.
+    - Motor (internal/engine/repair.go, `partialDelivery`): se a etapa terminou só porque o
+      tempo do agente acabou (não por pausa, parada do controlador, limite da rodada inteira
+      nem falha de máquina), o orçamento da rodada ganha um contexto vivo de novo
+      (`runner.ExtendAfterAgent`) e a sessão é reaberta com `runner.PartialPrompt`: o agente
+      é avisado de que foi interrompido, não começa trabalho novo e entrega o parecer do que
+      já comprovou. A reabertura tem `runner.PartialMinutes` (15) minutos, na fase "correção
+      do parecer" do orçamento; ao agente são ditos 10. Só o prazo do agente é levantado: os
+      limites das fases seguintes, o da rodada inteira e o cancelamento por uma pessoa
+      continuam valendo.
+    - O que acontece com o parecer parcial:
+      - `changes_requested` (testes ou homologação já acharam defeito): a etapa segue com
+        ele, como qualquer devolução. O defeito volta ao desenvolvimento sem refazer a etapa.
+      - `passed`: segue como qualquer aprovação, com as mesmas validações e verificações. O
+        prompt só admite se tudo o que a aprovação exige já estava comprovado.
+      - `blocked` com problema preexistente ou item não verificável: segue para a decisão
+        humana, como sempre.
+      - `blocked` sem nada a decidir: a etapa termina pelo limite de tempo, exatamente como
+        antes, e o parecer fica registrado na rodada para quem continuar.
+      O parecer parcial passa pelas mesmas validações de qualquer parecer, inclusive a
+      correção de forma da decisão 84.
+    - Sem parecer parcial (sem sessão, harness que não responde, tempo da reabertura) nada
+      muda: a etapa termina pelo limite de tempo.
+    - Container: o container da etapa é encerrado pelo limite, como antes; a pasta de sessão
+      e a saída ficam no host e um segundo container reabre a conversa.
+    - VM mantida: o controlador encerra o harness e não o trabalho. Ele grava `agent.stop` na
+      pasta do trabalho; o adaptador vê o arquivo (`PRAXIS_STOP`), encerra o harness e o que
+      ele iniciou (`taskkill /t /f`) e sai com 124; o roteiro da etapa devolve a saída e o
+      workspace como em qualquer trabalho. Se o trabalho termina em até 5 minutos
+      (`stopGrace`), a VM fica, com o workspace conhecido e a sessão da etapa, e o orçamento
+      não é congelado. Se não termina, vale o comportamento anterior: a falha é congelada e a
+      VM é descartada. Efeito colateral desejado: a VM e o que foi compilado nela deixam de
+      ser jogados fora a cada tempo esgotado, e o workspace volta mesmo sem parecer parcial.
+    - Registro: `Run.Partial` (`delivered`, `kept` ou `failed`) e eventos `partial_delivery`
+      da demanda; o painel mostra os dois.
+    - Fora desta decisão: aumentar ou repartir o tempo das etapas, e a sessão mantida entre
+      rodadas (fase seguinte do plano).
+    Validação em docs/VALIDACAO.md. Não validado: a interrupção numa VM Windows real
+    (`taskkill` na árvore do harness, entrega do workspace depois dela) e um agente real
+    entregando o parecer parcial dentro do Praxis; o Claude Code real foi conferido fora do
+    Praxis (processo morto no meio de um comando e sessão reaberta com `--resume`).

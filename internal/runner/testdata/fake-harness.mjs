@@ -6,6 +6,7 @@
 // PRAXIS_FAKE_ENV:     file that receives the subagent and effort settings (CLAUDE_CODE_*) in the environment
 // PRAXIS_FAKE_AUTH:    credential Codex "renews": the one found in CODEX_HOME is copied beside
 //                      the adapter (seen-auth.json) and replaced by this one
+// PRAXIS_FAKE_HANG:    file written when the harness started; it then never ends by itself
 import fs from 'node:fs';
 const args = process.argv.slice(2);
 if (process.env.PRAXIS_FAKE_ARGS) fs.writeFileSync(process.env.PRAXIS_FAKE_ARGS, JSON.stringify(args));
@@ -18,6 +19,11 @@ if (process.env.PRAXIS_FAKE_AUTH) {
 let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
 if (!prompt) throw new Error('prompt not received on stdin');
+if (process.env.PRAXIS_FAKE_HANG) {
+  process.stdout.write('{"type":"system","subtype":"init"}\n');
+  fs.writeFileSync(process.env.PRAXIS_FAKE_HANG, String(process.pid));
+  await new Promise(() => setInterval(() => {}, 1000));
+}
 const work = JSON.stringify(process.env.PRAXIS_WORKSPACE).slice(1, -1);
 const text = fs.readFileSync(process.env.PRAXIS_FAKE_FIXTURE, 'utf8').replaceAll('{{WORK}}', work);
 const o = args.indexOf('-o');

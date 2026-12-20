@@ -2187,6 +2187,25 @@ roteiro `repairScript` e a pasta `C:\w\session` só rodaram na VM simulada); um 
 corrigindo uma recusa real; o painel num navegador (`node --check web/app.js` passa). A
 instalação de produção não foi tocada: ela segue na `praxis_v2`.
 
+## Entrega parcial quando o tempo do agente acaba — 20/12/2026
+
+Decisão 85, branch `praxis_v3`, no mesmo ambiente da seção anterior.
+
+| Verificação | Resultado |
+|---|---|
+| Orçamento (`TestRunGoesOnAfterTheTimeOfItsAgent`, `TestExtendedRunStillObeysItsParentAndASalvage`): depois do prazo do agente a rodada ganha um contexto vivo; o limite da fase seguinte ainda a encerra; fim por outra fase, cancelamento do pai e orçamento congelado não são estendidos | Aprovado |
+| Motor com executor falso (`TestStageOutOfTimeGoesOnWithThePartialReport`, `TestPartialStopKeepsTheTimeLimitAndTheReport`, `TestStageOutOfTimeWithoutASessionEndsByItsLimit`): defeito do parecer parcial volta ao desenvolvimento no ciclo 2; `blocked` sem nada a decidir termina pelo limite de tempo com o parecer na rodada; sem sessão, termina pelo limite como antes | Aprovado |
+| Adaptador com harness falso (`TestAdapterEndsTheHarnessWhenToldToStop`): com o arquivo de parada o harness é encerrado, o adaptador sai com 124 sem parecer, e a reabertura continua a mesma sessão | Aprovado |
+| VM mantida simulada (`TestKeptVMStopsTheAgentOutOfTimeAndKeepsItsSession`, `TestKeptVMThatIgnoresTheStopIsDiscarded`): o trabalho interrompido devolve a saída, a VM não é descartada, o orçamento não é congelado e a reabertura roda na mesma VM; trabalho que ignora a parada é desistido e a VM descartada, como antes | Aprovado |
+| Containers reais (`PRAXIS_DOCKER_TEST=1`, imagem `praxis-runner:test` refeita), `TestDockerStageOutOfTimeDeliversAPartialReport` com Claude e com Codex falsos: o testador nunca termina, o container é encerrado pelo limite, um segundo container reabre a conversa, cita a evidência que o primeiro escreveu e o defeito volta ao desenvolvimento; a pasta de sessão e a credencial não sobrevivem à rodada | Aprovado (os dois harness), sem container deixado |
+| `TestDockerReportCorrectedInTheSession` de novo, depois da mudança | Aprovado |
+| Claude Code real (2.1.353, modelo Haiku), fora do Praxis: processo morto com SIGKILL no meio de um comando de 240 s e sessão reaberta com `-p --json-schema --resume <uuid>` e uma mensagem de tempo esgotado | Aprovado: parecer estruturado `blocked` dizendo o passo concluído, o interrompido e o que faltou |
+| Suíte completa na árvore desta decisão: `gofmt -l` (lista só `internal/runner/visual_test.go` e `internal/engine/proposal_test.go`, que já estavam fora do formato antes), `node --check` do painel, do adaptador e do CLI falso, `go build ./...`, `go vet ./...` e `go test ./...` | Aprovado em todos os pacotes (motor 786 s, API 223 s, executor 154 s). O texto do painel para entrega parcial interrompida mudou depois dela; `node --check web/app.js` e `go test ./web/` passaram de novo |
+
+Não validado: a interrupção numa VM Windows real (`taskkill /t /f` na árvore do harness e a
+entrega do workspace depois dela só rodaram na VM simulada); um agente real entregando o
+parecer parcial dentro do Praxis; `codex exec resume` com conta real; o painel num navegador.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

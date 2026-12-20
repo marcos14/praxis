@@ -63,9 +63,18 @@ const deliver=report=>{
 };
 if(req.harness==='claude'?args.includes('--resume'):args[1]==='resume'){
   if(req.resume!=='1')throw new Error('reopening without the request of the controller');
-  if(!prompt.includes('CORREÇÃO DO PARECER')||!prompt.includes('evidência do achado TST-01'))throw new Error('reopening without the refusal of the controller');
   if(fs.existsSync('/out/report.json'))throw new Error('refused report still in the output');
   const report=JSON.parse(fs.readFileSync(sessionStore,'utf8'));
+  // The time of the stage ended and its process was killed in the middle ([agente-sem-fim]):
+  // the reopening delivers what the stage had proved until then, a defect it had found.
+  if(prompt.includes('O TEMPO DESTA ETAPA ACABOU')){
+    action('cat /out/evidencia-da-etapa.txt',fs.readFileSync('/out/evidencia-da-etapa.txt','utf8'));
+    Object.assign(report,{verdict:'changes_requested',summary:'Parcial: a soma de negativos falhou; o restante do roteiro não foi conferido.',findings:['A soma de negativos devolve o valor errado.']});
+    report.finding_details=[{id:'TST-01',title:'Soma de negativos',criterion:'A soma aceita negativos.',reproduce:'node --test',kind:'defect',state:'open',discovery:'regression',justification:'',evidence:'evidencia-da-etapa.txt'}];
+    deliver(report);
+    process.exit(0);
+  }
+  if(!prompt.includes('CORREÇÃO DO PARECER')||!prompt.includes('evidência do achado TST-01'))throw new Error('reopening without the refusal of the controller');
   action('cat /out/evidencia-da-etapa.txt',fs.readFileSync('/out/evidencia-da-etapa.txt','utf8'));
   report.finding_details[0].evidence='node --test';
   deliver(report);
@@ -149,6 +158,13 @@ if(req.stage==='testing'){
     report.tests.push({name:'Navegação web',command:'navegar '+cmd.join(' '),status:'passed'});
   }
   report.evidence=[{criterion:'Somar números',action:'node --test: positivos, negativos e zero',result:'Todos os testes passaram',artifact:''}];
+  // [agente-sem-fim] in the request: the tester writes its evidence and never delivers; only
+  // the time limit of the stage ends it. The conversation it keeps is what a reopening finds.
+  if(prompt.includes('[agente-sem-fim]')){
+    fs.writeFileSync('/out/evidencia-da-etapa.txt','evidência escrita antes de o tempo acabar\n');
+    if(process.env.PRAXIS_SESSION)fs.writeFileSync(sessionStore,JSON.stringify(report));
+    await new Promise(()=>setInterval(()=>{},1000));
+  }
   // [parecer-recusado] in the request: the tester confirms a finding with an evidence that
   // names no test and no artifact of the report, which the controller refuses.
   if(prompt.includes('[parecer-recusado]')){

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // adapterRun is one execution of the embedded deploy/adapter.mjs against a fake
@@ -379,5 +380,47 @@ func TestAdapterRefusesToReopenAMissingSession(t *testing.T) {
 		if run.code != 3 || !strings.Contains(run.stderr, "A sessão do agente desta etapa não está mais disponível") || run.args != nil {
 			t.Fatal(run.code, run.stderr, run.args)
 		}
+	}
+}
+
+// The controller ends the harness of a job without ending the job (a kept VM whose agent ran
+// out of time): the adapter ends the harness when the stop file appears, exits with 124 and
+// keeps the session, which is then reopened for the partial report.
+func TestAdapterEndsTheHarnessWhenToldToStop(t *testing.T) {
+	root := t.TempDir()
+	session, stop, hanging := filepath.Join(root, "session"), filepath.Join(root, "agent.stop"), filepath.Join(root, "hanging")
+	var pid string
+	go func() {
+		for range 600 {
+			if b, err := os.ReadFile(hanging); err == nil && len(b) > 0 {
+				pid = string(b)
+				os.WriteFile(stop, []byte("1\r\n"), 0600)
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	started := time.Now()
+	run := runAdapterIn(t, root, false, "claude", "claude-stream.jsonl", "PRAXIS_SESSION="+session, "PRAXIS_STOP="+stop, "PRAXIS_FAKE_HANG="+hanging)
+	if run.code != 124 || time.Since(started) > 25*time.Second {
+		t.Fatalf("exit %d after %s\n%s\n%s", run.code, time.Since(started), run.stdout, run.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(run.out, "report.json")); !os.IsNotExist(err) {
+		t.Fatal("a stopped harness left a report")
+	}
+	if runtime.GOOS != "windows" {
+		if _, err := os.Stat("/proc/" + pid); pid == "" || !os.IsNotExist(err) {
+			t.Fatal("the harness outlived the stop:", pid, err)
+		}
+	}
+	events, _ := run.activity(t)
+	if !strings.Contains(strings.Join(events, "\n"), "O tempo do agente acabou: o controlador interrompeu o claude.") {
+		t.Fatal(events)
+	}
+	// The session of the stopped harness is the one the reopening continues.
+	id := strings.TrimSpace(mustRead(t, filepath.Join(session, "session-id")))
+	again := runAdapterIn(t, root, true, "claude", "claude-stream.jsonl", "PRAXIS_SESSION="+session, "PRAXIS_STOP="+stop+".outro")
+	if args := strings.Join(again.args, " "); again.code != 0 || len(id) != 36 || !strings.Contains(args, "--resume "+id) {
+		t.Fatal(again.code, id, args, again.stderr)
 	}
 }

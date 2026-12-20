@@ -194,6 +194,9 @@ func stageJob(discard string) string {
 		`set PRAXIS_WORKSPACE=C:\w\workspace`,
 		// The conversation of the harness (repair.go): the adapter empties it for a new stage.
 		`set PRAXIS_SESSION=` + guestSession,
+		// The file with which the controller ends the harness and not the job (stopAgent).
+		`if exist %S%\` + agentStop + ` del /q %S%\` + agentStop,
+		`set PRAXIS_STOP=%S%\` + agentStop,
 		// Always in the root of the share, also for a job of a kept VM: the prompt names the path.
 		`if exist ` + guestShare + `\progress set PRAXIS_PROGRESS=` + guestShare + `\progress`,
 		`copy /y nul %S%\agent.started >nul`,
