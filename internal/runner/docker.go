@@ -63,6 +63,7 @@ type Request struct {
 	testEnv           TestEnv
 	workspaceReturned *bool // VM host observation, never a guest declaration
 	sessionSaved      *bool // the conversation of the role came back from the VM
+	vmBench           *VMBench
 	// resume: the run reopens the session of the stage (Repairer); Prompt is the message.
 	resume bool
 	// Session is the folder of the conversation of the role of the stage (decision 89), which
@@ -100,6 +101,9 @@ type Result struct {
 	// SessionSaved: the conversation of the role came back from the VM to its folder (always, in a
 	// container); false when the VM did not return it and the folder keeps the one before.
 	SessionSaved bool
+	// VMBench is what became of the bench of the demand in a kept Windows VM (decision 91); nil
+	// for any other run.
+	VMBench *VMBench
 }
 type Executor interface {
 	Execute(context.Context, Request) (Result, error)

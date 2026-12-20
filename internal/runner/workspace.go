@@ -85,6 +85,9 @@ type packing struct {
 	list  string // name of the list of the files sent; empty: no list
 	links bool   // a link is sent as the file it points to; false: left out
 	had   func(name string, size, unix int64) (int64, int64, bool)
+	// pick, when not nil, says which files go (by slash path); folders then go only as the
+	// parents tar creates for the files.
+	pick func(name string) bool
 }
 
 // packed is what packTree put in the archive.
@@ -170,6 +173,9 @@ func packTree(ctx context.Context, dir, share string, p packing) (sent packed, e
 			}
 		}
 		h := &tar.Header{Name: filepath.ToSlash(rel), ModTime: info.ModTime(), Format: tar.FormatPAX}
+		if p.pick != nil && (info.IsDir() || !p.pick(h.Name)) {
+			return nil
+		}
 		switch {
 		case info.IsDir():
 			// Folders go in one part only: tar creates the parents of a file by itself, and

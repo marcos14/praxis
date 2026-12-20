@@ -47,12 +47,16 @@ type keptTest struct {
 	extracted  map[string]map[string]string
 	sourceJobs map[string][]string
 	failSource func(vm, slug string) bool
+	// seeds are, per VM, the files each job received from the bench of the demand (vmbench.go),
+	// sorted; failSeed makes the extraction of the next seed fail after its first file.
+	seeds    map[string][]string
+	failSeed bool
 }
 
 func keptVM(t *testing.T) *keptTest {
 	t.Helper()
 	k := &keptTest{WinVM: &WinVM{Root: t.TempDir(), Instance: "test", Channel: ChannelSession, Reuse: true, Boot: time.Minute}, t: t, dropped: map[string]bool{}, disks: map[string]string{}, jobs: map[string][]string{}, gone: map[string][]string{},
-		fontes: map[string]string{}, where: map[string]map[string]string{}, extracted: map[string]map[string]string{}, sourceJobs: map[string][]string{}}
+		fontes: map[string]string{}, where: map[string]map[string]string{}, extracted: map[string]map[string]string{}, sourceJobs: map[string][]string{}, seeds: map[string][]string{}}
 	k.act = func(string, string, string) int { return 0 }
 	k.Launch = func(ctx context.Context, name, image string, share Share) (Guest, func(), error) {
 		if job, _ := os.ReadFile(filepath.Join(share.Root, "session.cmd")); !strings.Contains(string(job), `if exist %R%\job.%N%.go goto run`) {
@@ -171,6 +175,7 @@ func (k *keptTest) run(name, job, disk string) int {
 	}
 	sort.Strings(received)
 	sort.Strings(removed)
+	k.seedIn(name, job, disk)
 	k.mu.Lock()
 	k.jobs[name] = append(k.jobs[name], strings.Join(received, " "))
 	k.gone[name] = append(k.gone[name], strings.Join(removed, " "))
@@ -220,6 +225,76 @@ func (k *keptTest) run(name, job, disk string) int {
 	os.WriteFile(filepath.Join(job, workspaceChange), []byte(list.String()), 0600)
 	os.Rename(filepath.Join(job, workspaceDelta+".tmp"), filepath.Join(job, workspaceDelta))
 	return code
+}
+
+// seedIn is what workspace.ps1 does with the seed of the bench: extracted without overwriting a
+// file (tar -k: an existing file fails the part), and, when that fails, the files of seed.list as
+// it brought them removed and seed.failed written; the job goes on.
+func (k *keptTest) seedIn(name, job, disk string) {
+	var got []string
+	failed := ""
+	k.mu.Lock()
+	fail := k.failSeed
+	k.failSeed = false
+	k.mu.Unlock()
+	parts := 0
+	for i := 0; i < workspaceParts; i++ {
+		f, err := os.Open(filepath.Join(job, fmt.Sprintf(seedPart, i)))
+		if err != nil {
+			continue
+		}
+		parts++
+		tr := tar.NewReader(f)
+		for {
+			h, err := tr.Next()
+			if err != nil {
+				break
+			}
+			if h.Typeflag != tar.TypeReg {
+				failed = "não é arquivo: " + h.Name
+				continue
+			}
+			to := filepath.Join(disk, filepath.FromSlash(h.Name))
+			if _, err := os.Lstat(to); err == nil {
+				failed = "Already exists: " + h.Name
+				continue
+			}
+			if fail && len(got) > 0 {
+				failed = "falha simulada"
+				break
+			}
+			os.MkdirAll(filepath.Dir(to), 0755)
+			b, _ := io.ReadAll(tr)
+			os.WriteFile(to, b, 0644)
+			os.Chtimes(to, h.ModTime, h.ModTime)
+			got = append(got, h.Name)
+		}
+		f.Close()
+	}
+	if parts == 0 {
+		return
+	}
+	if failed != "" {
+		raw, _ := os.ReadFile(filepath.Join(job, seedList))
+		for _, line := range strings.Split(string(raw), "\n") {
+			f := strings.SplitN(line, "\t", 3)
+			if len(f) != 3 {
+				continue
+			}
+			to := filepath.Join(disk, filepath.FromSlash(f[2]))
+			if info, err := os.Lstat(to); err == nil && strconv.FormatInt(info.Size(), 10) == f[0] && strconv.FormatInt(info.ModTime().Unix(), 10) == f[1] {
+				os.Remove(to)
+			}
+		}
+		os.WriteFile(filepath.Join(job, seedFailed), []byte(failed), 0600)
+		got = nil
+	} else {
+		os.WriteFile(filepath.Join(job, seedOK), []byte("42"), 0600)
+	}
+	sort.Strings(got)
+	k.mu.Lock()
+	k.seeds[name] = append(k.seeds[name], strings.Join(got, " "))
+	k.mu.Unlock()
 }
 
 // product is a repository with two versioned files and one commit; it returns the demand.

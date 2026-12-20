@@ -4977,7 +4977,9 @@ function runSession(r){
   const how=s.mode==='resumed'?`retomou a conversa do papel (${role}): conversa ${esc(s.number)}, entrada ${esc(s.entry)}`:`começou conversa nova do papel (${role}): conversa ${esc(s.number)}, ${esc(sessionReasonNames[s.reason]||s.reason||'')}`;
   const extra=[s.harness_id?`sessão ${esc(s.harness_id)}`:'',s.context_tokens?`contexto da primeira chamada ${Number(s.context_tokens).toLocaleString('pt-BR')} tokens`:'',s.compactions?`${esc(s.compactions)} resumo(s) da conversa`:'',s.bytes?`conversa com ${(s.bytes/1048576).toLocaleString('pt-BR',{maximumFractionDigits:1})} MB`:''].filter(Boolean).join(' · ');
   const bench=s.bench==='warm'?'Bancada quente'+(s.bench_reason?` (${esc(benchReasonNames[s.bench_reason]||s.bench_reason)})`:''):s.bench==='cold'?`Bancada fria (${esc(benchReasonNames[s.bench_reason]||s.bench_reason||'')})`:'';
-  return `<p class="px-muted">Sessão: ${how}.${extra?' '+extra+'.':''}${bench?' '+bench+'.':''}</p>`;
+  const seed=s.bench_files?` A VM nova recebeu ${flowNum(s.bench_files)} arquivo(s) da bancada (${(s.bench_bytes/1048576).toLocaleString('pt-BR',{maximumFractionDigits:1})} MB${s.bench_seed_ms?`, extraídos em ${(s.bench_seed_ms/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})} s`:''}).`:'';
+  const skipped=s.bench_skipped?` ${flowNum(s.bench_skipped)} arquivo(s) da bancada ficaram fora da VM (nome ou caminho que o Windows não aceita, ou link; nomes no log).`:'';
+  return `<p class="px-muted">Sessão: ${how}.${extra?' '+extra+'.':''}${bench?' '+bench+'.':''}${seed}${skipped}</p>`;
 }
 function runRepairs(r){
   if(!r.repairs?.length)return '';
@@ -5811,7 +5813,7 @@ const flowHours=v=>v==null?'—':v.toLocaleString('pt-BR',{maximumFractionDigits
 const flowRate=v=>v==null?'—':Math.round(v*100)+'%';
 // Why a role started a new conversation, and how the workspace of a run came (core/bench.go).
 const sessionReasonNames={first:'primeira entrada do papel',account:'conta trocada',harness:'harness trocado',ceiling_entries:'teto de entradas da conversa',ceiling_size:'teto de tamanho da conversa',lost:'conversa anterior não pôde ser retomada',removed:'bancada recomeçada',off:'sessões por papel desligadas'};
-const benchReasonNames={restored:'workspace da entrada anterior do papel',vm_kept:'a VM da demanda já tinha o workspace',vm_new:'VM nova para a demanda',first:'primeira entrada do papel',interrupted:'a entrada anterior foi interrompida',trimmed:'bancada acima do teto de disco',discarded:'o workspace anterior não pôde ser guardado'};
+const benchReasonNames={restored:'workspace da entrada anterior do papel',vm_kept:'a VM da demanda já tinha o workspace',vm_new:'VM nova para a demanda',vm_restored:'VM nova com a bancada da demanda restaurada',first:'primeira entrada do papel',interrupted:'a entrada anterior foi interrompida',trimmed:'bancada acima do teto de disco',discarded:'o workspace anterior não pôde ser guardado'};
 const flowDate=s=>s.split('-').reverse().join('/');
 function flowPeriods(){
   const q=new URLSearchParams(location.hash.split('?')[1]||'');
@@ -5864,7 +5866,8 @@ function flowTables(a,b){
     ['Entradas por etapa até o PR, demandas só com conversas novas',sessDem('new')],
     ['Entradas por etapa até o PR, demandas sem registro',sessDem('unrecorded')],
     ['Bancada quente · fria (rodadas)',m=>{const x=m.sessions;return x&&(x.warm.runs||x.cold.runs)?`${flowNum(x.warm.runs)} · ${flowNum(x.cold.runs)}`:'sem registro';}],
-    ['Preparação, mediana em segundos: quente · fria',m=>{const x=m.sessions;return x&&(x.warm.runs||x.cold.runs)?`${one(x.warm.preparation_seconds_median)} · ${one(x.cold.preparation_seconds_median)}`:'sem registro';}]];
+    ['Preparação, mediana em segundos: quente · fria',m=>{const x=m.sessions;return x&&(x.warm.runs||x.cold.runs)?`${one(x.warm.preparation_seconds_median)} · ${one(x.cold.preparation_seconds_median)}`:'sem registro';}],
+    ['Bancada por motivo: rodadas (preparação, mediana em segundos)',m=>{const r=Object.entries(m.sessions?.by_reason||{}).map(([k,b])=>`${benchReasonNames[k]||esc(k)}: ${flowNum(b.runs)} (${one(b.preparation_seconds_median)})`).join('; ');return r||'sem registro';}]];
   return flowTable('Resumo','',summary,a,b)+
     flowTable('Por etapa','Rodadas com resultado funcional, de quantas contam na taxa, e horas de rodada.',stages,a,b)+
     flowTable('Rodadas sem resultado, por causa','Quantas rodadas terminaram sem um parecer aceito sobre o trabalho, e as horas delas.',classes,a,b)+

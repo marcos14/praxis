@@ -80,7 +80,11 @@ type FlowSessions struct {
 	Warm        FlowBench          `json:"warm"`
 	Cold        FlowBench          `json:"cold"`
 	ColdReasons map[string]int     `json:"cold_reasons"`
-	Demands     struct {
+	// ByReason is the same by the reason of the bench of each run (core.BenchReasons): in a VM it
+	// tells the kept one (vm_kept), the new one that received the bench (vm_restored, decision 91)
+	// and the new one that did not (vm_new) apart.
+	ByReason map[string]FlowBench `json:"by_reason"`
+	Demands  struct {
 		Resumed    FlowSessionDemands `json:"resumed"`
 		New        FlowSessionDemands `json:"new"`
 		Unrecorded FlowSessionDemands `json:"unrecorded"`
@@ -660,7 +664,8 @@ func sessionClass(r core.Run) string {
 
 // flowSessions measures the runs by the session of their role (FlowSessions).
 func flowSessions(runsOf map[string][]core.Run, prAt map[string]time.Time, within func(time.Time) bool) FlowSessions {
-	out := FlowSessions{NewReasons: map[string]int{}, ColdReasons: map[string]int{}}
+	out := FlowSessions{NewReasons: map[string]int{}, ColdReasons: map[string]int{}, ByReason: map[string]FlowBench{}}
+	prepReason := map[string][]float64{}
 	figures := map[string]*FlowSessionFigures{"resumed": &out.Resumed, "new": &out.New, "unrecorded": &out.Unrecorded}
 	agent := map[string][]float64{}
 	prep := map[string][]float64{}
@@ -707,8 +712,12 @@ func flowSessions(runsOf map[string][]core.Run, prAt map[string]time.Time, withi
 						out.ColdReasons[s.BenchReason]++
 					}
 					bench.Runs++
+					by := out.ByReason[s.BenchReason]
+					by.Runs++
+					out.ByReason[s.BenchReason] = by
 					if r.Times.PreparationMS > 0 {
 						prep[s.Bench] = append(prep[s.Bench], float64(r.Times.PreparationMS)/1000)
+						prepReason[s.BenchReason] = append(prepReason[s.BenchReason], float64(r.Times.PreparationMS)/1000)
 					}
 				}
 			}
@@ -767,5 +776,9 @@ func flowSessions(runsOf map[string][]core.Run, prAt map[string]time.Time, withi
 		}
 	}
 	out.Warm.PreparationSecondsMedian, out.Cold.PreparationSecondsMedian = median(prep[core.BenchWarm]), median(prep[core.BenchCold])
+	for why, by := range out.ByReason {
+		by.PreparationSecondsMedian = median(prepReason[why])
+		out.ByReason[why] = by
+	}
 	return out
 }

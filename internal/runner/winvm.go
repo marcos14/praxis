@@ -877,7 +877,8 @@ func (w *WinVM) execute(ctx context.Context, r Request) (Result, error) {
 	}
 	if w.kept() {
 		returned, saved := false, false
-		r.workspaceReturned, r.sessionSaved = &returned, &saved
+		var bench VMBench
+		r.workspaceReturned, r.sessionSaved, r.vmBench = &returned, &saved, &bench
 		err = w.executeKept(ctx, r, in, out, auth, stream)
 		SetPhase(ctx, "collection")
 		if !returned && err == nil && (r.Run.Stage == core.Development || r.Run.Stage == core.Testing) {
@@ -886,6 +887,9 @@ func (w *WinVM) execute(ctx context.Context, r Request) (Result, error) {
 		result, collectErr := collect(root, out, auth, stream, BudgetError(ctx, err), r)
 		result.CheckpointPatchOnly = !returned
 		result.SessionSaved = saved
+		if bench.Reason != "" {
+			result.VMBench = &bench
+		}
 		return result, collectErr
 	}
 	name := "praxis-" + w.Instance + "-vm-" + r.Run.ID

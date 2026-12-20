@@ -73,6 +73,7 @@ const (
 	BenchRestored    = "restored"    // container: the workspace of the role's last entry
 	BenchVMKept      = "vm_kept"     // VM: the VM of the demand already held its workspace
 	BenchVMNew       = "vm_new"      // VM: a VM that never held the workspace of the demand
+	BenchVMRestored  = "vm_restored" // VM: a new VM that received the bench of the demand (decision 91)
 	BenchFirst       = "first"       // the first entry of the role, or after the bench was removed
 	BenchInterrupted = "interrupted" // the entry before was interrupted: its workspace was not kept
 	BenchTrimmed     = "trimmed"     // the bench passed its ceiling of disk, or the disk its reserve
@@ -84,6 +85,7 @@ var BenchReasons = map[string]string{
 	BenchRestored:    "workspace da entrada anterior do papel",
 	BenchVMKept:      "a VM da demanda já tinha o workspace",
 	BenchVMNew:       "VM nova para a demanda",
+	BenchVMRestored:  "VM nova com a bancada da demanda restaurada",
 	BenchFirst:       "primeira entrada do papel",
 	BenchInterrupted: "a entrada anterior foi interrompida",
 	BenchTrimmed:     "bancada acima do teto de disco",
@@ -101,6 +103,9 @@ type Bench struct {
 	RemovedAt string                  `json:"removed_at,omitempty"`
 	// RemovedWhy says why it was removed, in the words of the panel.
 	RemovedWhy string `json:"removed_why,omitempty"`
+	// VMLost says why the bench of the Windows VM of the demand (decision 91) holds nothing
+	// (BenchTrimmed, BenchDiscarded), until a VM is followed by it again.
+	VMLost string `json:"vm_lost,omitempty"`
 }
 
 // RoleSession is the conversation of one role of a demand. AgentID and Harness: the account that
@@ -167,6 +172,13 @@ type RunSession struct {
 	Compactions   int    `json:"compactions,omitempty"`
 	Bench         string `json:"bench,omitempty"`
 	BenchReason   string `json:"bench_reason,omitempty"`
+	// BenchFiles and BenchBytes are the seed a new VM received from the bench of the demand;
+	// BenchSkipped, the files of the bench left out of it (a name or a path Windows refuses, a
+	// link); BenchSeedMS, the time of its extraction in the VM (decision 91).
+	BenchFiles   int   `json:"bench_files,omitempty"`
+	BenchBytes   int64 `json:"bench_bytes,omitempty"`
+	BenchSkipped int   `json:"bench_skipped,omitempty"`
+	BenchSeedMS  int64 `json:"bench_seed_ms,omitempty"`
 }
 
 const (

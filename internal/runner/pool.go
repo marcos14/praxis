@@ -149,6 +149,9 @@ type poolVM struct {
 	// sources are the sources the VM holds intact (in C:\w\fontes, or where the project expects
 	// one of compilation), by slug, with the key of each (stageSources, vmsources.go).
 	sources map[string]string
+	// seed is the seed of the bench of the demand sent to the first job of the VM (vmbench.go),
+	// until that job ends.
+	seed *seedPlan
 }
 
 func (w *WinVM) kept() bool { return w.Reuse && w.Channel == ChannelSession }
@@ -520,6 +523,8 @@ func (w *WinVM) start(ctx context.Context, v *poolVM, dir string, limit time.Dur
 // files that are not in dir, the VM keeps only the ones git ignores (build output). pristine
 // says that dir is a snapshot nobody changed: its versioned files are the ones of the commit.
 func (w *WinVM) syncIn(ctx context.Context, v *poolVM, job string, d core.Demand, dir string, pristine bool) error {
+	fresh := v.jobs == 0
+	v.seed = nil
 	blobs := map[string]string{}
 	if d.Workspace != "" && d.CandidateSHA != "" {
 		tree, err := gitops.Tree(ctx, d.Workspace, d.CandidateSHA)
@@ -597,6 +602,12 @@ func (w *WinVM) syncIn(ctx context.Context, v *poolVM, job string, d core.Demand
 			return err
 		}
 	}
+	// A new VM: what git ignores comes from the bench of the demand (vmbench.go).
+	if fresh {
+		if err := w.plantSeed(ctx, v, job, dir, next); err != nil {
+			return err
+		}
+	}
 	slog.Info("Workspace da VM mantida", "vm", v.name, "trabalho", v.jobs+1, "enviados", sent, "bytes", bytesSent, "mantidos", len(next)-sent, "removidos", removed)
 	w.pmu.Lock()
 	v.files = next
@@ -633,33 +644,49 @@ func ignored(ctx context.Context, dir string, names []string) (map[string]bool, 
 
 // syncOut applies what the job delivered to dir and records it as the state of the VM. It
 // reports whether the VM can serve another job: only a complete partial delivery says what
-// its workspace holds now.
-func (w *WinVM) syncOut(ctx context.Context, v *poolVM, job, dir string) (bool, error) {
+// its workspace holds now. Then the bench of the demand follows the VM (keepBench, vmbench.go).
+func (w *WinVM) syncOut(ctx context.Context, v *poolVM, job, dir string, info *VMBench) (bool, error) {
 	raw, listErr := gitops.ReadCheckpointFile(job, workspaceChange, 32<<20)
 	_, zipErr := os.Stat(filepath.Join(job, workspaceDelta))
 	if err := returnWorkspaceContext(ctx, job, dir); err != nil {
+		v.seed = nil
 		return false, err
 	}
 	if listErr != nil || zipErr != nil {
+		v.seed = nil
 		return false, nil
 	}
-	w.pmu.Lock()
-	defer w.pmu.Unlock()
-	for _, line := range strings.Split(strings.TrimPrefix(string(raw), "\xef\xbb\xbf"), "\n") {
-		f := strings.SplitN(strings.TrimRight(line, "\r"), "\t", 4)
-		clean := func(raw string) string { return path.Clean("/" + strings.ReplaceAll(raw, `\`, "/"))[1:] }
-		switch {
-		case f[0] == "D" && len(f) == 2:
-			delete(v.files, clean(f[1]))
-		case f[0] == "C" && len(f) == 4:
-			size, e1 := strconv.ParseInt(f[1], 10, 64)
-			unix, e2 := strconv.ParseInt(f[2], 10, 64)
-			if e1 != nil || e2 != nil {
-				return false, nil
+	var changed, removed []string
+	ok := func() bool {
+		w.pmu.Lock()
+		defer w.pmu.Unlock()
+		for _, line := range strings.Split(strings.TrimPrefix(string(raw), "\xef\xbb\xbf"), "\n") {
+			f := strings.SplitN(strings.TrimRight(line, "\r"), "\t", 4)
+			clean := func(raw string) string { return path.Clean("/" + strings.ReplaceAll(raw, `\`, "/"))[1:] }
+			switch {
+			case f[0] == "D" && len(f) == 2:
+				delete(v.files, clean(f[1]))
+				removed = append(removed, clean(f[1]))
+			case f[0] == "C" && len(f) == 4:
+				size, e1 := strconv.ParseInt(f[1], 10, 64)
+				unix, e2 := strconv.ParseInt(f[2], 10, 64)
+				if e1 != nil || e2 != nil {
+					return false
+				}
+				v.files[clean(f[3])] = fileState{size: size, unix: unix}
+				changed = append(changed, clean(f[3]))
 			}
-			v.files[clean(f[3])] = fileState{size: size, unix: unix}
 		}
+		return true
+	}()
+	if !ok {
+		v.seed = nil
+		return false, nil
 	}
+	if info == nil {
+		info = &VMBench{}
+	}
+	w.keepBench(ctx, v, dir, changed, removed, info)
 	return true, nil
 }
 
@@ -780,6 +807,11 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 	reused = v.jobs > 0
 	keep := false
 	defer func() { w.release(v, keep) }()
+	bench := &VMBench{}
+	if r.vmBench != nil {
+		*r.vmBench = VMBench{}
+		bench = r.vmBench
+	}
 	w.pmu.Lock()
 	v.what = string(r.Run.Stage)
 	// The adapter empties the session folder for a new stage: from here on the VM holds this one.
@@ -828,6 +860,7 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 		return reused, err
 	}
 	reportSources(stream, v.name, sent)
+	seedNote(stream, v.seed)
 	defer w.watchScreen(v.name, ScreenInfo{DemandID: r.Demand.ID, Kind: "stage", RunID: r.Run.ID})()
 	// The working notes reach the data folder while the stage runs: they must outlive it.
 	notes := make(chan struct{})
@@ -849,6 +882,7 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 	stopWatch := watchAgent(ctx, job)
 	err = sourceFailure(job, sources, w.start(ctx, v, job, 0, stream))
 	stopWatch()
+	seeded := w.seedOutcome(v, job, reused, bench, stream)
 	// The time of the agent ended: the harness is ended and the job is left to finish
 	// (stopAgent). With that the VM stays, with the workspace and the session of the stage, and
 	// the budget of the run is not frozen: the run may go on with a partial report.
@@ -906,14 +940,14 @@ func (w *WinVM) executeOnce(ctx context.Context, r Request, in, out, auth string
 	phases(v, job, started, began)
 	_, deltaErr := os.Lstat(filepath.Join(job, workspaceDelta))
 	_, fullErr := os.Lstat(filepath.Join(job, workspaceOut))
-	reusable, back := w.syncOut(collection, v, job, r.Workspace)
+	reusable, back := w.syncOut(collection, v, job, r.Workspace, bench)
 	if r.workspaceReturned != nil {
 		*r.workspaceReturned = back == nil && (deltaErr == nil || fullErr == nil)
 	}
 	if back != nil && err == nil {
 		err = back
 	}
-	keep = reusable && back == nil
+	keep = reusable && back == nil && seeded
 	return reused, err
 }
 
@@ -967,16 +1001,19 @@ func (w *WinVM) checkOnce(ctx context.Context, d core.Demand, workspace string, 
 	if len(build) > 0 {
 		reportSources(stream, v.name, sent)
 	}
+	seedNote(stream, v.seed)
 	defer w.watchScreen(v.name, ScreenInfo{DemandID: d.ID, Kind: "gate", Gate: c.Name})()
 	began := time.Now()
 	err = sourceFailure(job, sources, w.start(ctx, v, job, time.Duration(c.TimeoutSeconds)*time.Second, stream))
+	bench := &VMBench{}
+	seeded := w.seedOutcome(v, job, reused, bench, stream)
 	w.holdSources(v, job, sources)
 	phases(v, job, started, began)
-	reusable, back := w.syncOut(ctx, v, job, workspace)
+	reusable, back := w.syncOut(ctx, v, job, workspace, bench)
 	if back != nil && err == nil {
 		err = infrastructure(back)
 	}
-	keep = reusable && back == nil
+	keep = reusable && back == nil && seeded
 	return reused, err
 }
 

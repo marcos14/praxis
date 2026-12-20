@@ -2048,16 +2048,28 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		e.keepWorkspace(d, br, workspace, set)
 		discardCopies(filepath.Join(e.Root, "runs", r.ID))
 	}()
-	baseline, err := e.snapshotKnown(ctx, d, workspace, br.stamps())
+	// A VM keeps the workspace of the demand while it is the same VM; a new one receives the bench
+	// of the demand (decision 91), whose files keep the times the VM before gave them.
+	keeper, _ := e.Runner.(runner.Keeper)
+	vmKept := br != nil && !br.container && keeper != nil && keeper.Stamps(d.ID) != nil
+	stamps := br.stamps()
+	if br != nil && !br.container && !vmKept {
+		stamps = br.vmStamps()
+	}
+	baseline, err := e.snapshotKnown(ctx, d, workspace, stamps)
 	if err != nil {
 		return err
 	}
 	br.restore(ctx, *d, workspace)
 	if br != nil && !br.container {
-		// A VM keeps the workspace of the demand while it is the same VM (2b: across VMs).
-		br.warm, br.benchWhy = false, core.BenchVMNew
-		if k, ok := e.Runner.(runner.Keeper); ok && k.Stamps(d.ID) != nil {
+		ctx = runner.WithVMBench(ctx)
+		br.warm, br.benchWhy = false, br.vmCold(*d)
+		switch {
+		case vmKept:
 			br.warm, br.benchWhy = true, core.BenchVMKept
+		case br.vmSeedable():
+			// What the runner says after the job replaces this (closeBench).
+			br.warm, br.benchWhy = true, core.BenchVMRestored
 		}
 	}
 	// The latest approved analysis: the plan of development; for the review of a bug, only its

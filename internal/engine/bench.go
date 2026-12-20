@@ -35,6 +35,8 @@ type benchRun struct {
 	container bool
 	work      string
 	cache     string
+	// vm is the bench of the Windows VM of the demand (decision 91), shared by the roles.
+	vm string
 
 	resume bool
 	reason string
@@ -88,6 +90,12 @@ func (e *Engine) openBench(d *core.Demand, a core.Agent, r *core.Run, s core.Set
 	br := &benchRun{role: role, dir: dir, session: filepath.Join(dir, "session"), notes: filepath.Join(dir, "notas"), container: !d.Product.Windows()}
 	if br.container {
 		br.work, br.cache = filepath.Join(dir, "workspace"), filepath.Join(dir, "cache")
+	} else {
+		// The folder says to the runner that the bench of the demand follows its VM.
+		br.vm = runner.VMBenchDir(e.Root, d.ID)
+		if err := os.MkdirAll(br.vm, 0700); err != nil {
+			slog.Warn("pasta da bancada da VM", "erro", err)
+		}
 	}
 	rs := d.Bench.Roles[role]
 	if rs != nil {
@@ -170,6 +178,48 @@ func (br *benchRun) stamps() map[string]gitops.Stamp {
 		return nil
 	}
 	return stamps
+}
+
+// vmStamps are the times the VM the bench of the demand followed gave the versioned files: the
+// snapshot for a new VM gives them the same, so the build output of the seed is not taken as old.
+func (br *benchRun) vmStamps() map[string]gitops.Stamp {
+	if br == nil || br.vm == "" {
+		return nil
+	}
+	b, err := gitops.ReadCheckpointFile(br.vm, runner.VMBenchStamps, 64<<20)
+	if err != nil {
+		return nil
+	}
+	var stamps map[string]gitops.Stamp
+	if json.Unmarshal(b, &stamps) != nil {
+		return nil
+	}
+	return stamps
+}
+
+// vmSeedable reports a bench of the VM with a file to give a new VM.
+func (br *benchRun) vmSeedable() bool {
+	found := false
+	work := filepath.Join(br.vm, "workspace")
+	if info, err := os.Lstat(work); err != nil || !info.IsDir() {
+		return false
+	}
+	filepath.WalkDir(work, func(p string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Type().IsRegular() {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+// vmCold is why a new VM of the demand starts without what git ignores.
+func (br *benchRun) vmCold(d core.Demand) string {
+	if d.Bench != nil && d.Bench.VMLost != "" {
+		return d.Bench.VMLost
+	}
+	return core.BenchVMNew
 }
 
 // restore moves into the fresh workspace of the run what the workspace of the role kept that git
@@ -384,10 +434,10 @@ func (e *Engine) prompts(ctx context.Context, br *benchRun, d core.Demand, stage
 	if !br.warm && br.benchWhy != "" && br.container {
 		in.Cold = strings.ToLower(core.BenchReasons[br.benchWhy])
 	} else if !br.container {
-		// A VM keeps the workspace while it is the same VM (2b: across VMs).
-		in.Warm = br.benchWhy == core.BenchVMKept
+		// A VM keeps the workspace while it is the same VM; a new one receives the bench (decision 91).
+		in.Warm = br.warm
 		if !in.Warm {
-			in.Cold = strings.ToLower(core.BenchReasons[core.BenchVMNew])
+			in.Cold = strings.ToLower(core.BenchReasons[br.benchWhy])
 		}
 	}
 	for _, s := range sections {
@@ -428,6 +478,9 @@ func (e *Engine) closeBench(d *core.Demand, br *benchRun, r *core.Run, res runne
 		slog.Warn("máscara da sessão do papel", "demanda", d.ID, "erro", err)
 	}
 	rs := br.rs
+	if vb := res.VMBench; vb != nil && !br.container {
+		e.closeVMBench(d, br, r, vb)
+	}
 	info := res.Session
 	worked := info != nil && info.Worked && (!d.Product.Windows() || res.SessionSaved)
 	if worked {
@@ -458,6 +511,38 @@ func (e *Engine) closeBench(d *core.Demand, br *benchRun, r *core.Run, res runne
 	e.Store.Event(d.ID, "session_"+r.Session.Mode, sessionEventText(*r.Session))
 }
 
+// closeVMBench records how the workspace of the run came in the VM, as the runner saw it (it may
+// differ from what was planned: the VM was replaced, or the seed failed), and what became of the
+// bench of the VM of the demand.
+func (e *Engine) closeVMBench(d *core.Demand, br *benchRun, r *core.Run, vb *runner.VMBench) {
+	why := vb.Reason
+	switch {
+	case vb.SeedFailed:
+		why = core.BenchDiscarded
+	case why == core.BenchVMNew:
+		why = br.vmCold(*d)
+	}
+	s := r.Session
+	s.Bench, s.BenchReason = core.BenchCold, why
+	if why == core.BenchVMKept || why == core.BenchVMRestored {
+		s.Bench = core.BenchWarm
+	}
+	s.BenchFiles, s.BenchBytes, s.BenchSkipped, s.BenchSeedMS = vb.Files, vb.Bytes, vb.Skipped, vb.Extract.Milliseconds()
+	switch {
+	case vb.SeedFailed:
+		d.Bench.VMLost = core.BenchDiscarded
+		e.Store.Event(d.ID, "bench_vm_seed_failed", "A bancada da demanda não pôde ser restaurada na VM nova ("+vb.Why+"): a etapa seguiu com a VM fria, a bancada foi descartada e essa VM serve só esta etapa.")
+	case vb.Discarded:
+		d.Bench.VMLost = core.BenchDiscarded
+		e.Store.Event(d.ID, "bench_vm_discarded", "A bancada da VM da demanda não pôde ser guardada depois da etapa e foi descartada; a etapa vale. A próxima VM nova começa fria.")
+	case vb.Saved:
+		d.Bench.VMLost = ""
+	}
+	if vb.Skipped > 0 {
+		e.Store.Event(d.ID, "bench_vm_skipped", fmt.Sprintf("A bancada da demanda deixou %d arquivo(s) fora da VM nova: o Windows não aceita o nome ou o caminho, ou são links. Os nomes estão no log da rodada.", vb.Skipped))
+	}
+}
+
 // sessionEventText is the event of the session of a run.
 func sessionEventText(s core.RunSession) string {
 	text := fmt.Sprintf("%s: conversa do papel retomada (conversa %d, entrada %d)", core.RoleNames[s.Role], s.Number, s.Entry)
@@ -476,6 +561,10 @@ func sessionEventText(s core.RunSession) string {
 // keepWorkspace gives the workspace of the run back to the bench of the role, with the stamps of
 // the files the agent did not change; over the ceiling of disk of the demand it is discarded.
 func (e *Engine) keepWorkspace(d *core.Demand, br *benchRun, workspace string, s core.Settings) {
+	if br != nil && br.vm != "" {
+		e.keepVMBench(d, s)
+		return
+	}
 	if br == nil || !br.container {
 		return
 	}
@@ -520,6 +609,23 @@ func (e *Engine) keepWorkspace(d *core.Demand, br *benchRun, workspace string, s
 	}
 	rs.BenchLost = ""
 	d.Bench.Bytes = dirBytes(runner.BenchDir(e.Root, d.ID))
+}
+
+// keepVMBench applies the ceiling of disk of the demand to the bench of its VM, after the jobs of the
+// step: over it, the bench of the VM is discarded and the next new VM starts cold; the conversations
+// and the notes stay. The VM in use keeps its workspace: the bench no longer follows it.
+func (e *Engine) keepVMBench(d *core.Demand, s core.Settings) {
+	total := dirBytes(runner.BenchDir(e.Root, d.ID))
+	if total > s.BenchBytes() {
+		vm := runner.VMBenchDir(e.Root, d.ID)
+		for _, name := range []string{"mirror", runner.VMBenchStamps, "workspace"} {
+			os.RemoveAll(filepath.Join(vm, name))
+		}
+		d.Bench.VMLost, d.Bench.TrimmedAt = core.BenchTrimmed, core.Now()
+		total = dirBytes(runner.BenchDir(e.Root, d.ID))
+		e.Store.Event(d.ID, "bench_trimmed", fmt.Sprintf("A bancada da demanda passou do teto de %d GB: a saída de compilação guardada da VM foi descartada e a próxima VM nova começa fria; as conversas e as notas ficam.", s.BenchBytes()>>30))
+	}
+	d.Bench.Bytes = total
 }
 
 func dirBytes(dir string) int64 {
