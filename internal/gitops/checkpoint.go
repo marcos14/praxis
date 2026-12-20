@@ -259,8 +259,12 @@ func (b *CheckpointBase) Restore(ctx context.Context, workspace string, patch []
 	if _, err := b.run(ctx, workspace, nil, 1024, "read-tree", b.Head); err != nil {
 		return err
 	}
-	_, err := b.run(ctx, workspace, patch, 1024, "apply", "--whitespace=nowarn", "-")
-	return err
+	if _, err := b.run(ctx, workspace, patch, 1024, "apply", "--whitespace=nowarn", "-"); err != nil {
+		return err
+	}
+	// git apply writes the files it creates or changes as the controller (root on Linux), with its
+	// umask: without this the stage, uid 1000, could not edit the work it got back (decision 61).
+	return StageWritable(workspace)
 }
 
 func ReadCheckpointFile(root, name string, limit int64) ([]byte, error) {

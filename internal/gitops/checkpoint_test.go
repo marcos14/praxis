@@ -201,3 +201,41 @@ func TestCheckpointRejectsAggregateBinaryExpansionBeforeMaterializing(t *testing
 		t.Fatal("oversized blob materialized before refusal")
 	}
 }
+
+// The work a checkpoint brings back is the stage's to edit: git apply writes it as the controller
+// (root on Linux) with its umask, and the stage runs as uid 1000. A link in the workspace (an
+// installed dependency the bench kept) is not followed.
+func TestCheckpointRestoresWorkTheStageCanEdit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are POSIX")
+	}
+	b, ws := checkpointFixture(t)
+	ctx := context.Background()
+	os.MkdirAll(filepath.Join(ws, "nova"), 0700)
+	os.WriteFile(filepath.Join(ws, "nova", "arquivo.txt"), []byte("unfinished work\n"), 0600)
+	os.WriteFile(filepath.Join(ws, ".gitignore"), []byte("node_modules/\n"), 0600)
+	patch, _, err := b.Capture(ctx, ws, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(filepath.Join(ws, "nova"))
+	os.Remove(filepath.Join(ws, ".gitignore"))
+	outside := filepath.Join(t.TempDir(), "fora.txt")
+	os.WriteFile(outside, []byte("x"), 0600)
+	os.MkdirAll(filepath.Join(ws, "node_modules"), 0700)
+	os.Symlink(outside, filepath.Join(ws, "node_modules", "link"))
+	old := syscallUmask(0o022)
+	defer syscallUmask(old)
+	if err = b.Restore(ctx, ws, patch, nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{"nova": 0o777, "nova/arquivo.txt": 0o666, ".gitignore": 0o666} {
+		info, err := os.Stat(filepath.Join(ws, filepath.FromSlash(name)))
+		if err != nil || info.Mode().Perm()&want != want {
+			t.Fatalf("%s: %v %v", name, info.Mode(), err)
+		}
+	}
+	if info, _ := os.Stat(outside); info.Mode().Perm() != 0o600 {
+		t.Fatal("the link was followed:", info.Mode())
+	}
+}

@@ -337,20 +337,27 @@ func Snapshot(ctx context.Context, workspace, base, sha, dest string, known map[
 	if _, err = Run(ctx, dest, "", "", nil, "-c", "pack.window=0", "-c", "pack.depth=0", "repack", "-a", "-d", "-q"); err != nil {
 		return "", err
 	}
-	// Linux controller runs as root; stage uid 1000 must be able to update this disposable checkout.
-	err = filepath.Walk(dest, func(p string, i os.FileInfo, e error) error {
+	if err = StageWritable(dest); err != nil {
+		return "", err
+	}
+	return Head(ctx, dest)
+}
+
+// StageWritable makes a disposable checkout writable by the stage: the Linux controller runs as
+// root and the stage as uid 1000. Links are left alone (a chmod would follow them).
+func StageWritable(dir string) error {
+	return filepath.Walk(dir, func(p string, i os.FileInfo, e error) error {
 		if e != nil {
 			return e
 		}
-		if i.IsDir() {
+		switch {
+		case i.Mode()&os.ModeSymlink != 0:
+			return nil
+		case i.IsDir():
 			return os.Chmod(p, 0777)
 		}
 		return os.Chmod(p, i.Mode()|0666)
 	})
-	if err != nil {
-		return "", err
-	}
-	return Head(ctx, dest)
 }
 
 // archive runs git archive of sha and hands its output to read as a stream.
