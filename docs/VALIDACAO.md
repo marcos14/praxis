@@ -3396,6 +3396,11 @@ Decisão 105. Muda `internal/engine/checks.go` e `internal/engine/baseline.go`.
 | Parada durante a rodada na base: o evento diz que não é uma observação da base; nenhum "não terminou" nem "são da demanda"; nenhuma comparação, nenhum card de acompanhamento; a entrada seguinte observa a base de novo e a falha coberta segue como antes | Passou (`TestBaseRoundStoppedWithTheStageComparesNothing`) |
 | Limite de tempo da etapa não é parada | Passou (`TestStageStoppedIsNotATimeLimit`) |
 | Os dois primeiros testes com a correção desligada numa cópia | Falham, com o mesmo erro visto na instalação (`git add:`) |
+| Suíte completa numa cópia idêntica ao commit | rc=0, 16 pacotes, nenhum `FAIL` |
+| Todos os `TestDocker` do motor e do executor, na mesma árvore | 39 passaram, rc=0 |
+
+Não publicada em 21/12/2026: por decisão do dono, entra com a próxima publicação, para não
+reiniciar o controlador com etapas de demandas reais rodando só por ela.
 
 Não validado: um reinício de verdade na instalação com etapas rodando verificações (a publicação
 desta correção ainda encerra com o código anterior; só o reinício seguinte mostra o texto novo);
