@@ -3425,6 +3425,8 @@ commit. Cada volta custava de 36 a 96 minutos.
 | Compilação que falha só com a demanda nunca é liberada | Passou (`TestStalledNeverReleasesABuild`) |
 | O que não dá para comparar (limite de tempo, infraestrutura, suíte incompleta ou cortada, compilação) nunca libera | Passou (`TestUnresolvedSaysWhatCanBeCompared`) |
 | Três testes da decisão 96 fixavam a regra anterior na segunda rodada; passaram a conferir a primeira | Ajustados (`TestBaselinePassedAtBaseReturnsTheDemand`, `TestBaselineWholeCheckPassingAtBaseIsNeverReleased`, `TestBaselineSwitchOffRunsNoBase`) |
+| Suíte completa numa cópia idêntica ao commit | rc=0, 16 pacotes, nenhum `FAIL` |
+| Todos os `TestDocker` do motor e do executor, na mesma árvore | 39 passaram, rc=0 |
 
 Conferência com os resultados gravados das demandas reais (leitura única de cada uma pela API, num
 teste temporário que não entrou no repositório): em duas demandas do produto web, a regra do caso que
