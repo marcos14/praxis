@@ -3353,9 +3353,25 @@ demanda, ainda com uma CPU ocupada pelo painel.
 | Lista compartilhada reordenada por quem chamou | A chamada seguinte responde na ordem de `List` |
 | Tempo com 1.500 execuções de 25 KB | Todas 777 ms; de uma demanda 2,9 ms; em andamento 2,5 ms; compartilhada sem gravação 0,5 ms; compartilhada depois de uma gravação 368 ms |
 
-Não validado antes da publicação: o tempo das rotas na instalação com o banco real; o custo que
-sobra no quadro (a lista de demandas continua lida inteira a cada consulta); mais de um navegador
-com a página de uma demanda aberta durante etapas.
+Publicada com a decisão 104 em 21/12/2026 às 14:36 UTC, com backup do banco antes e quatro etapas de
+demandas reais rodando (três em container Linux, uma em VM Windows). Antes da publicação a suíte
+completa deu rc=0 sem `FAIL` numa cópia idêntica ao commit da 103, e 38 dos 39 `TestDocker` passaram;
+`TestDockerAutoRetryExhausted` falhou uma vez na rodada cheia e passou 3 de 3 repetido sozinho na
+mesma árvore. Com a 104 por cima, os pacotes do painel, do banco e da API passaram inteiros.
+
+| Na instalação, com 227 cards | Antes | Depois |
+|---|---|---|
+| `GET /board` | 1,0 a 2,1 s | 0,28 a 0,42 s |
+| `GET /team` | 0,89 s | 0,009 s |
+| `GET /demands/{id}` de uma demanda em execução | 0,6 a 1,6 s | 0,02 a 0,12 s |
+| As quatro etapas interrompidas pelo reinício | | Recuperadas e de volta à mesma etapa em 1 min 20 s, com a mesma conta, retomando a conversa do papel |
+
+Visto no reinício, sem correção: a verificação oficial que estava rodando na hora da parada ficou
+registrada no histórico como reprovada ("false") antes da recuperação da etapa, em duas demandas, e
+uma rodada de base de 9 minutos se perdeu ("não terminou").
+
+Não validado: o custo que sobra no quadro (a lista de demandas continua lida inteira a cada
+consulta); vários navegadores com a página de uma demanda aberta durante etapas, depois da correção.
 
 ## Ordem dos cards nas colunas do quadro — 21/12/2026
 
