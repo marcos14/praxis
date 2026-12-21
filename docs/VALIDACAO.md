@@ -3385,6 +3385,22 @@ Decisão 104. Só o painel muda (`web/app.js`).
 
 Não validado: teclado e leitor de tela no seletor novo; a tela estreita.
 
+## Verificação interrompida pela parada da etapa — 21/12/2026
+
+Decisão 105. Muda `internal/engine/checks.go` e `internal/engine/baseline.go`.
+
+| Verificação | Resultado |
+|---|---|
+| Parada do controlador durante a verificação do commit, no fim do desenvolvimento: o evento diz "interrompida pela parada do controlador"; nenhum "false"; a execução não guarda verificação reprovada nem rodada; o commit fica sem resultado; a entrada seguinte roda a verificação e segue | Passou (`TestCheckStoppedWithTheStageIsNotAResult/controller`) |
+| O mesmo com pausa ou cancelamento da demanda | Passou (`.../person`) |
+| Parada durante a rodada na base: o evento diz que não é uma observação da base; nenhum "não terminou" nem "são da demanda"; nenhuma comparação, nenhum card de acompanhamento; a entrada seguinte observa a base de novo e a falha coberta segue como antes | Passou (`TestBaseRoundStoppedWithTheStageComparesNothing`) |
+| Limite de tempo da etapa não é parada | Passou (`TestStageStoppedIsNotATimeLimit`) |
+| Os dois primeiros testes com a correção desligada numa cópia | Falham, com o mesmo erro visto na instalação (`git add:`) |
+
+Não validado: um reinício de verdade na instalação com etapas rodando verificações (a publicação
+desta correção ainda encerra com o código anterior; só o reinício seguinte mostra o texto novo);
+VM Windows.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

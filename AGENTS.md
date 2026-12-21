@@ -4594,3 +4594,25 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não faz: ordenação na lista de Demandas; ordem por número ou por produto; guardar a escolha
       entre sessões.
     Validação em docs/VALIDACAO.md.
+105. 2026-12-21: a verificação oficial que a parada da etapa interrompe não vira resultado. Visto na
+     publicação das decisões 103 e 104, com quatro etapas rodando: a verificação em curso devolveu o
+     erro da parada e o histórico registrou "<verificação>: false"; a execução guardou a verificação
+     como reprovada (causa "funcional" numa VM, "infraestrutura" num container); uma rodada na base
+     ficou como "não terminou" e a comparação escreveu "são da demanda". Nada disso decidiu coisa
+     alguma (a rodada terminava com erro, o commit não ganhava resultado e a etapa voltava à fila),
+     mas o histórico e a execução diziam o que não aconteceu, a cada reinício.
+    - Parada da etapa: o controlador encerrando, a pausa ou o cancelamento da demanda. Um limite de
+      tempo da etapa não é parada: ele encerra o contexto com a própria causa e continua com o
+      resultado que já tinha ("tempo esgotado").
+    - Verificação interrompida pela parada: o evento diz "interrompida pela parada do controlador,
+      antes de terminar; não é um resultado da verificação" (ou "pela pausa ou pelo cancelamento da
+      demanda"); a execução não guarda a verificação, nada é comparado com a base nem decidido, e a
+      rodada termina ali. A próxima entrada da etapa roda de novo.
+    - Rodada na base interrompida pela parada: o evento diz que não é uma observação da base; as
+      verificações que terminaram na base antes da parada ficam guardadas para reaproveitar; a
+      comparação não é feita, nenhuma falha vira "da demanda" e nenhum card de acompanhamento é
+      aberto por ela.
+    - Não muda: a execução interrompida continua fechada como falha, na classe "Interrompida por
+      pausa, cancelamento ou parada" (decisão 88); a verificação que terminou antes da parada vale;
+      o aviso de ponto de recuperação não validado, que a parada também provoca.
+    Validação em docs/VALIDACAO.md.
