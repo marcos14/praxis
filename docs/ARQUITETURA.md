@@ -252,6 +252,27 @@ parada em silêncio se a causa continua. `settleRecovery` fecha a tentativa que 
 classe para como antes e vira evento `auto_retry_unclassified`. Desligado (`auto_retry`), o laço é o
 de antes (`retryHungVM`, `retryInfra`, parada operacional e do ambiente).
 
+Ambiente de dados de cada demanda (decisão 101; core/demandenv.go, engine/demandenv.go,
+runner/demandenv.go, engine/flowenv.go): com o interruptor `demand_environments` e o cadastro
+`demand_environment` do produto, `Step` chama `prepareEnv` depois de `executionEnvironment`, fora
+do lock do motor e sob o lock do ambiente da demanda (`envLock`). Sem registro `demand_env` com
+dados, `envCopy` copia a referência (`ambientes/referencias/<slug>`) para
+`ambientes/demandas/<demanda>.novo` com `runner.CopyTree` (dono, modo e horas mantidos; links como
+links), uma cópia por vez (`envCopyCh`), e renomeia; `envAddresses` toma o primeiro `/28` livre de
+`PRAXIS_ENV_SUBNETS` contra as redes do Docker, os registros e as criações em curso; o
+`runner.EnvService` (`Docker.EnvUp`) cria a rede `--internal` com `--ip-range` na segunda metade, o
+container com `--ip .2 --network-alias ambiente`, os rótulos `praxis.use=environment` e as variáveis
+do serviço por nome, e roda `ready_command` por `docker exec` até passar. O resultado (`envUse`)
+vai no contexto: `Docker.container` liga o container da etapa e o de cada verificação à rede
+(`runner.WithEnvNetwork`) antes do `start` e acrescenta as variáveis (`runner.WithEnvVars`), que
+saem do `TestEnv`. `envDiskHold` (no `Tick`, antes do sorteio de conta) e `envDiskRoom` (na
+criação) seguram a demanda cuja cópia passaria do teto e chamam a varredura; `envLeft` para o
+serviço da demanda que saiu da fila; `sweepEnvs` (a cada 10 min, numa goroutine) para, remove pelo
+tempo, remove órfãos e libera disco, sempre sob o lock do ambiente e pulando os marcados em uso
+(`envMark`). `runBase` usa `baseEnv`, uma cópia temporária da referência. A classe
+`environment_config` (decisão 100) para a demanda sem nova tentativa quando a referência está
+incompleta. `Docker.Recover` não remove os containers de ambiente.
+
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.
 Gates e teste independente precisam desafiar as hipóteses da implementação.
@@ -292,6 +313,10 @@ Gates e teste independente precisam desafiar as hipóteses da implementação.
 | /session | a conversa do harness: a do papel da etapa (`benches/<demanda>/<papel>/session`, decisão 89) ou, com as sessões por papel desligadas, a da rodada (decisão 84); a credencial só visita |
 | /progress | as notas do papel (`benches/<demanda>/<papel>/notas`) ou, desligadas, as da etapa |
 | /cache | o cache do papel (decisão 90), com as variáveis de cache dos gerenciadores de pacote apontadas para ele |
+
+Com ambiente por demanda (decisão 101), o container da etapa e o de cada verificação oficial
+entram também na rede interna do ambiente da demanda, sem saída e só com o serviço dela; o
+serviço não recebe montagem do workspace nem credencial.
 
 Sem socket Docker, banco, credencial Git ou diretórios de outras contas.
 O CLI precisa acessar sua própria credencial; não há promessa de escondê-la do processo

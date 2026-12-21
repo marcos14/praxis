@@ -4319,3 +4319,100 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     Validação em docs/VALIDACAO.md. Não validado: agentes reais; VM Windows de verdade (VM
     travada, sessão de verificação perdida, boot que não termina); o painel num navegador (só
     `node --check`).
+101. 2026-12-21: cada demanda tem o seu ambiente de dados, criado de uma referência do produto e
+    só dela, quando o produto adere. Fase 5 do pivot `praxis_v3`, parte 5a (container Linux).
+    - Motivo: as demandas de um produto dividiam o mesmo servidor de banco de teste, com fila por
+      capacidade (recurso compartilhado, decisão 72): o que uma demanda gravava, sujava ou
+      travava aparecia para as outras, e a espera pela base era a maior causa de demanda parada
+      sem trabalho. O proprietário aceitou em 19/12 o custo de disco e de cópia.
+    - Cadastro do produto `demand_environment` (core/demandenv.go): `enabled`, `image`,
+      `command` (substitui o ponto de entrada da imagem; vazio, a imagem como foi construída),
+      `port`, `mounts` (`from` relativo à pasta de referência, pasta ou arquivo; `to` absoluto no
+      serviço; `mode` `copy`, copiado para cada demanda e gravável, ou `shared`, montado somente
+      leitura direto da referência; ao menos um `copy`), `ready_command` (roda no serviço,
+      `sh -c`, até terminar bem, por `ready_seconds`, padrão 60; sem comando, pronto quando o
+      container fica de pé 2 s), `service_env` (nomes; os valores ficam no cofre sob
+      `service_env_id`, só de escrita, como o ambiente de teste), `variables` (as das etapas, com
+      `{host}` e `{porta}`), `memory_mb` (2048) e `cpus` (2). Só produto Linux nesta parte; sem
+      senha gerada: usuário e senha do banco continuam no ambiente de teste do produto.
+    - Pasta de referência: `ambientes/referencias/<slug do produto>` na pasta de dados (sem slug,
+      o ID), mantida por quem administra; as cópias ficam em `ambientes/demandas/<demanda>`. A
+      revisão da referência é um resumo do cadastro do serviço e dos caminhos, tamanhos, modos,
+      donos e horas dos arquivos; ela entra nas chaves das verificações por commit (93), do
+      livro (94) e da base (96) só quando a demanda tem ambiente (sem ele, as chaves são os bytes
+      de antes, com teste).
+    - Rede: cada ambiente tem uma rede Docker interna (sem saída) cortada em `/28` de
+      `PRAXIS_ENV_SUBNETS` (padrão `10.231.0.0/16`), com o serviço no endereço fixo `.2` e a
+      segunda metade da sub-rede para os outros containers (`--ip-range`), então o endereço é o
+      mesmo depois de parar, reiniciar ou recriar o container. A etapa e as verificações oficiais
+      da demanda entram nessa rede antes de começar (`docker network connect`), mantendo a saída
+      pela rede padrão; alcançam o serviço por `ambiente` ou pelo endereço; outra demanda não.
+    - Variáveis entregues à etapa e às verificações: `PRAXIS_AMBIENTE=1`,
+      `PRAXIS_AMBIENTE_HOST`, `PRAXIS_AMBIENTE_PORTA` e as `variables` do cadastro. Não são
+      segredo: vão na linha do docker e substituem a variável do ambiente de teste de mesmo nome
+      (o host do banco compartilhado, por exemplo), que sai do mapa mascarado. O prompt ganha
+      duas frases ("AMBIENTE DA DEMANDA"): o serviço é só da demanda e o que as variáveis são (a
+      seção inteira, com a ferramenta, é da parte 5c).
+    - Ciclo de vida (engine/demandenv.go, `prepareEnv`): na preparação de cada etapa, desde a
+      análise, fora do lock do motor. Sem ambiente: copia a referência para `<demanda>.novo` e
+      renomeia no fim, uma cópia de cada vez na instalação, mantendo dono, modo e horas de cada
+      arquivo (o serviço roda com o usuário da própria imagem); depois rede, container e
+      prontidão. Com ambiente: inicia o container parado ou recria o container que sumiu, com os
+      dados que tinha. Mantido entre etapas e ciclos; parado (dados mantidos) quando a demanda
+      sai da fila (`envLeft`, depois da etapa, e a varredura a cada 10 min para a que saiu por
+      uma pessoa); removido 72 h depois do fim da demanda (`environment_keep_hours`) ou depois
+      de 3 dias parado fora da fila (`environment_idle_days`); a demanda que volta recebe um novo
+      da referência, com evento. Cancelada no meio da criação, não fica pasta `.novo`, container,
+      rede nem registro.
+    - Sobra com o mesmo nome: antes de cada cópia nova, o container e a rede com o nome do ambiente
+      da demanda que ainda existam sem registro (o desfazer cuja remoção falhou, um banco
+      restaurado de um backup anterior ao ambiente) são removidos; a remoção que falha é falha de
+      infraestrutura e nada é copiado. Com registro e dados, a rede com outra sub-rede é refeita
+      com a do registro, e o serviço com ela, mantendo os dados (evento `environment_started`).
+    - Disco: teto de 120 GB (`environment_max_gb`) para todos os ambientes. A demanda cuja cópia
+      passaria do teto espera na fila antes de sortear agente (`envDiskHold` no `Tick`; espera
+      `environment_disk` no quadro, evento `environment_disk_wait`), e a varredura remove, até
+      caber, os ambientes de demandas encerradas e depois os parados há mais tempo; nunca o de
+      uma demanda na fila ou em execução. O disco de um ambiente é medido na cópia e quando ele
+      para.
+    - Referência ausente ou incompleta (pasta, um `from` ou o valor de uma variável do serviço):
+      erro de configuração `environment_config` (decisão 100 com zero tentativas e sem
+      conferência sozinha): a demanda para como "Falha do Praxis", para quem administra, dizendo
+      o que falta; a etapa não gasta execução. Serviço que não fica pronto no tempo é
+      `runner.EnvironmentError` (`Service`): as esperas da decisão 86 e depois a classe
+      `environment`.
+    - Reinício do controlador: `Docker.Recover` deixa os containers com `praxis.use=environment`;
+      a próxima etapa encontra o serviço de pé (ou o inicia) com os dados. A varredura remove os
+      órfãos: container ou rede de ambiente sem registro, pasta sem registro, `.novo` e cópias da
+      base que ninguém usa.
+    - Rodada na base (decisão 96): roda num ambiente temporário criado da referência como ela
+      está agora (`ambientes/base/<execução>`, rede própria), removido no fim da rodada. Os
+      resultados da base são do produto, compartilhados por chave entre as demandas, e o ambiente
+      de uma demanda tem o que as etapas dela gravaram: não pode servir de base.
+    - Reuso de rodada de verificações (gate reuse) é recusado com ambiente por demanda (o ambiente
+      muda).
+    - Registro: `demand_env` por demanda (sub-rede, endereço, porta, revisão, bytes, estado
+      `running`/`stopped`/`removed`, geração, criação, último uso, parada, remoção e motivo);
+      `Run.Environment` (`created`, `recreated`, `started` ou `kept`, ms até pronto, ms da cópia,
+      bytes copiados, geração, revisão, ms do ambiente da base); eventos `environment_created`,
+      `environment_recreated`, `environment_started`, `environment_stopped`,
+      `environment_removed`, `environment_disk_wait` e `environment_base`. Nenhum valor de
+      `service_env` em registro, evento, erro ou API (as saídas do docker são mascaradas).
+    - Painel e API: Recursos lista os ambientes (demanda, estado, endereço, disco, criação, último
+      uso), o disco contra o teto, as demandas que esperam disco e o botão Remover (`POST
+      /demands/{id}/environment/remove`, `demands.operate`, recusado com a etapa rodando);
+      `GET /environments`; `demand_env` no detalhe da demanda; a tela Fluxo e `environments` em
+      `GET /metrics/flow` medem criações, recriações, inícios, a mediana até o serviço pronto e da
+      cópia, gigabytes copiados, rodadas na base, esperas por disco, paradas por referência e o
+      disco de agora. Reiniciar e Restaurar ficam para a 5b.
+    - Interruptor `demand_environments` (Recursos), ligado por padrão, e adesão do produto
+      (`demand_environment.enabled`). Desligado, ou produto sem cadastro: nenhuma chamada ao
+      Docker, nenhuma pasta, prompts, chaves, registros e containers como antes (teste). Demanda em
+      curso de um produto que adere depois: a próxima etapa dela cria o ambiente da referência
+      (evento) e as chaves das verificações mudam, então a verificação do commit roda de novo no
+      ambiente novo; a etapa que já está rodando termina como começou. Registros antigos carregam
+      sem nada novo.
+    - Não faz nesta parte: reiniciar ou restaurar pelo agente ou pela pessoa e a escada de reparo
+      (5b), a seção do prompt com a ferramenta (5c), VM Windows (5d); prova no commit de destino
+      (proof.go) e saúde do produto continuam no ambiente comum do produto.
+    Validação em docs/VALIDACAO.md.

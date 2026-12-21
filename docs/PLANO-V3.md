@@ -249,6 +249,23 @@ proprietário; o resto é implementação.
   ambiente (decisão 86) falha.
 - **Regra que muda:** hoje as demandas dividem a mesma base, com fila por capacidade.
 - **Custo:** mais disco e o tempo de cópia. Já aceito pelo proprietário em 19/12.
+- **Desenho aprovado em 21/12, em quatro partes:** um container de serviço por demanda,
+  criado de uma referência do produto, numa rede interna só da demanda (o ensaio mediu 14 s
+  para copiar 3,6 GB, 1,5 a 3 s até o banco aceitar conexão e 11 s para restaurar).
+  - **5a, implementada (decisão 101), em validação:** cadastro `demand_environment` do produto
+    (imagem, comando, porta, montagens `copy`/`shared` da referência, prontidão, variáveis do
+    serviço no cofre, variáveis das etapas com `{host}` e `{porta}`); ambiente criado desde a
+    análise, uma cópia de cada vez, mantido entre etapas e ciclos, parado quando a demanda sai
+    da fila e removido 72 h depois do fim ou 3 dias parado; teto de disco de 120 GB com espera
+    sem agente; o reinício do controlador mantém os ambientes; referência ausente ou incompleta
+    para como falha do Praxis, para quem administra; a rodada na base roda num ambiente
+    temporário. Interruptor `demand_environments`. Falta o lote com agentes reais.
+  - **5b:** reiniciar e restaurar pela pessoa (Recursos) e pelo controlador (escada de reparo
+    quando a conferência do ambiente falha), restaurar antes das verificações oficiais como
+    opção do produto.
+  - **5c:** a ferramenta do agente para reiniciar e restaurar o seu ambiente e a seção inteira
+    do prompt.
+  - **5d:** VM Windows ligada à rede da demanda.
 
 ### Fase 6: limpeza
 

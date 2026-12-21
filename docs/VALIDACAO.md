@@ -3139,11 +3139,52 @@ numa cópia do commit.
 
 Dois defeitos achados nos cenários e corrigidos em seguida: a entrega parcial fora da classe
 `timeout`, e o coordenador consultado numa parada por falha do Praxis (não aplicou nada: a
-confiança dele foi baixa).
+confiança dele foi baixa). Os dois cenários foram repetidos sobre a correção publicada (`69eeee8`):
+
+| Verificação | Resultado |
+|---|---|
+| Limite de tempo da etapa de 2 minutos, de novo | A entrega parcial sem aprovação entrou na classe `timeout`; nova tentativa na hora (1 de 1); o desenvolvimento aprovou em 1 minuto; PR no ciclo 1; nenhuma pergunta ao responsável e nenhuma ação do coordenador |
+| Imagem que não existe, de novo | Parada "Falha do Praxis" depois das três tentativas; em 5 minutos de parada, nenhum diagnóstico nem ação do coordenador; "Tentar de novo agora", depois de a imagem existir, retomou a demanda, que chegou ao PR no ciclo 1 |
 
 Não validado com agentes reais: verificação oficial interrompida pela infraestrutura; VM travada
 ou perdida; ambiente do produto fora do ar; a parada por falha do Praxis chegando a quem
 administra pelo aviso da instalação; Codex; VM Windows de verdade.
+
+## Ambiente por demanda — 21/12/2026
+
+Decisão 101 (fase 5, parte 5a), branch `praxis_v3_fase5`: serviço falso de ambiente no motor e na
+API; containers reais com um serviço de dados em node dentro da imagem `praxis-runner:test` (sem
+reconstruir), redes internas reais e a varredura de verdade; nenhum agente real. O ensaio do
+desenho (Firebird 5.0.1 com base inventada, containers `fase5-*`) mediu a cópia, a subida e a
+restauração; a VM Windows ligada à rede da demanda foi ensaiada à parte, para a 5d.
+
+| Verificação | Resultado |
+|---|---|
+| Cadastro (`internal/core/demandenv_test.go`): padrões; recusa de imagem, porta, montagem fora da referência (`..`, absoluta), destino repetido ou sobreposto, sem nenhuma `copy`, prontidão fora de 5 a 900 s, variável com marcador desconhecido; produto Windows recusado; variáveis entregues (`PRAXIS_AMBIENTE`, host, porta e as do cadastro com `{host}` e `{porta}`); primeiro `/28` livre; interruptor e limites; produto sem o campo com os bytes de antes | Aprovado |
+| Cópia (`internal/runner/demandenv_test.go`): pasta e arquivo único; dono, modo (com setuid, setgid e sticky) e horas mantidos; links copiados como links; cancelamento no meio; revisão muda com o conteúdo; rede e variáveis pelo contexto; texto do serviço que não ficou pronto | Aprovado |
+| Criação e uso (`TestDemandEnvCreatedFromReferenceKeptAndGivenToTheStage`): na primeira etapa, cópia da referência sem `.novo`, sub-rede e endereço fixos, montagens `copy` na cópia e `shared` só leitura na referência; a etapa e as verificações recebem a rede e as variáveis; mantido na etapa seguinte (`kept`), sem nova cópia; prompt com "AMBIENTE DA DEMANDA" | Aprovado |
+| Variável do cadastro com o nome de uma do ambiente de teste (`TestDemandEnvVariableReplacesTheOneOfTheProduct`): a do ambiente da demanda vale e sai do mapa mascarado | Aprovado |
+| Desligado ou sem cadastro (`TestDemandEnvOffOrWithoutRegistrationIsAsBefore`, `TestDemandEnvKeysAreTheOnesOfBeforeWithoutIt`): nenhuma chamada ao serviço, nenhuma pasta, prompt e chaves de verificação, do livro e da base com os bytes de antes (golden) | Aprovado |
+| Referência ausente e incompleta (`TestDemandEnvReferenceMissingStopsForWhoeverAdministers`): para como "Falha do Praxis" de classe `environment_config`, sem nova tentativa, dizendo a pasta e o que falta; a etapa não gasta execução; nada criado | Aprovado |
+| Cancelamento no meio da criação (`TestDemandEnvCancelledInTheMiddleLeavesNothing`): sem `.novo`, pasta, container, rede nem registro | Aprovado |
+| Ciclo de vida (`TestDemandEnvStopsOutOfTheQueueAndIsRemovedByTimeAndRecreated`): parado quando a demanda sai da fila, com os dados; removido depois de 72 h do fim e de 3 dias parado; a demanda que volta recebe um novo (`environment_recreated`, geração 2) | Aprovado |
+| Varredura (`TestDemandEnvSweepRemovesOrphansAndEnvsOfDemandsGone`): container, rede e pasta sem registro, `.novo` e cópias da base sem uso removidos; ambiente de demanda apagada removido | Aprovado |
+| Teto de disco (`TestDemandEnvDiskCeilingWaitsWithoutAnAgentAndFreesRoom`): a demanda cuja cópia passaria do teto espera sem conta sorteada (`environment_disk_wait`, uma vez); a varredura remove os de demandas encerradas e a demanda segue na rodada seguinte; nunca o de uma demanda na fila | Aprovado |
+| Sobra com o mesmo nome sem registro (`TestDemandEnvLeftoverOfTheNameGoesBeforeTheCopy`): é removida antes da cópia; a remoção que falha é falha de infraestrutura e nada é copiado nem registrado | Aprovado |
+| Remover pela tela (`TestRemoveEnvRefusesARunningDemand`): recusado com a etapa rodando | Aprovado |
+| Rodada na base (`TestDemandEnvBaseRoundRunsInATemporaryEnvironment`): roda num ambiente temporário da referência, removido no fim (`environment_base`), sem tocar no da demanda | Aprovado |
+| API (`internal/api/demandenv_test.go`): valores das variáveis do serviço só de escrita (cofre, nunca na resposta), cadastro guardado num salvamento sem o campo e removido com `demand_environment_remove`; `GET /environments`; `POST /demands/{id}/environment/remove` (404, 409 com a etapa rodando, permissão); interruptor e limites guardados num salvamento sem eles | Aprovado |
+| Container real (`TestDockerDemandEnvironment`): duas demandas criadas ao mesmo tempo (1,6 a 2,6 s até o serviço pronto, cópia em ~80 ms); dono 1000 e modo 0640 mantidos; o que uma grava a outra não vê e uma não alcança o endereço da outra; a conferência do ambiente da etapa alcança o serviço pelas variáveis; `Recover` e um motor novo mantêm o container e os dados (`kept`); uma sobra de rede e container com o nome, sem registro e de outra sub-rede, é removida e o ambiente nasce na faixa certa com a cópia nova; a rede refeita com outra sub-rede volta à do registro, com os dados (`started`); o fim da demanda para o serviço e, depois do prazo, remove container, rede e pasta, sem tocar no da outra demanda | Aprovado |
+| Container real, referência incompleta (`TestDockerDemandEnvironmentIncompleteReferenceIsConfiguration`): a etapa para como configuração, dizendo o que falta, sem container nem rede | Aprovado |
+| Todos os `TestDocker` do motor e do executor (37, com os 2 novos) | Aprovados (motor 931 s, executor 30 s); os dois novos rodados de novo depois da correção das sobras |
+| Suíte completa (`v3suite.sh fase5a`) | Aprovado: rc=0 e nenhum `FAIL` no log; `gofmt -l` com só os dois arquivos de antes; motor 1022 s, API 231 s, executor 212 s. Uma rodada anterior dos pacotes pegou `TestPanelUsesNoBrowserDialogs`: o Remover da tela Recursos usava o `confirm` do navegador; trocado pelo diálogo do painel |
+
+Não validado: agentes reais (se o agente usa o ambiente pelas variáveis e se as duas frases do
+prompt bastam); o servidor de banco de verdade como serviço (só o ensaio do desenho, com base
+inventada, e a projeção para a base de 1,7 GB); a imagem com as UDFs e a referência montada por
+quem administra; o teto de disco com cópias de gigabytes; um banco restaurado de backup com
+ambientes de pé (só a sobra simulada no teste); VM Windows (5d); o painel num navegador (só
+`node --check` e os testes da página).
 
 ## O que depende do cadastro real
 
