@@ -25,6 +25,12 @@ var environmentDelays = []time.Duration{2 * time.Minute, 5 * time.Minute, 10 * t
 // did not pass the check. It returns false for any other error, and when the waits are over:
 // the demand then fails with the error. The caller holds mu and saves the demand.
 func (e *Engine) environmentDown(d *core.Demand, err error) bool {
+	// The controller repaired the environment of the demand (decision 102): again now, without a wait.
+	var repaired *envRepairedError
+	if errors.As(err, &repaired) {
+		d.Status, d.Error = "queued", ""
+		return true
+	}
 	var down *runner.EnvironmentError
 	if !errors.As(err, &down) {
 		return false

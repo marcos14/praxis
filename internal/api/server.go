@@ -176,6 +176,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/resources", s.auth("", http.HandlerFunc(s.resources)))
 	m.Handle("GET /api/v1/environments", s.auth("", http.HandlerFunc(s.environments)))
 	m.Handle("POST /api/v1/demands/{id}/environment/remove", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.removeEnvironment)))
+	m.Handle("POST /api/v1/demands/{id}/environment/restart", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.repairEnvironment)))
+	m.Handle("POST /api/v1/demands/{id}/environment/restore", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.repairEnvironment)))
 	m.Handle("GET /api/v1/settings", s.auth("", http.HandlerFunc(s.settings)))
 	m.Handle("PUT /api/v1/settings", s.auth(core.PermSettings, http.HandlerFunc(s.saveSettings)))
 	m.Handle("GET /api/v1/screens/{id}/frame", s.auth(core.PermScreen, http.HandlerFunc(s.screenFrame)))

@@ -60,10 +60,11 @@ const (
 	AutoUnverifiable    = "unverifiable_reserved" // a criterion a stage could not verify after the analysis goes on with a reservation (decision 99)
 	AutoRuleContract    = "rule_contract"         // review flagged the rule change a person accepted in the contract (decision 99)
 	AutoRetried         = "auto_retry"            // a stage that failed by the platform was queued again by itself (decision 100)
+	AutoEnvRepair       = "environment_repair"    // the controller restarted or restored the environment of the demand (decision 102)
 )
 
 // AutonomyKinds are the kinds in the order the panel and the measure show them, with their names.
-var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoConfirm, AutoWhole, AutoNotStopped, AutoFindingSeparate, AutoArbitrated, AutoUnverifiable, AutoRuleContract, AutoRetried}
+var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoConfirm, AutoWhole, AutoNotStopped, AutoFindingSeparate, AutoArbitrated, AutoUnverifiable, AutoRuleContract, AutoRetried, AutoEnvRepair}
 
 var AutonomyNames = map[string]string{
 	AutoSeparate:        "problema anterior tratado separadamente, com card de acompanhamento aberto",
@@ -81,6 +82,7 @@ var AutonomyNames = map[string]string{
 	AutoUnverifiable:    "critério não verificável depois da análise: seguiu com ressalva",
 	AutoRuleContract:    "mudança de regra já aceita no contrato da análise",
 	AutoRetried:         "falha do Praxis: nova tentativa automática da etapa",
+	AutoEnvRepair:       "ambiente da demanda reparado pelo controlador (reiniciado ou restaurado da referência)",
 }
 
 // States of a reservation of a criterion.

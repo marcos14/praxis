@@ -130,8 +130,16 @@ func (e *Engine) commitRound(ctx context.Context, d *core.Demand, r *core.Run, e
 			return rr, core.RoundPassed, nil, nil
 		}
 	}
+	revision := envRevision(ctx)
 	if rr, err = e.officialRound(ctx, d, r, env, decisions, gateReuse); err != nil {
 		return rr, "", nil, err
+	}
+	if envRevision(ctx) != revision {
+		// The round restored the environment of the demand from a new reference (decision 102): its
+		// result is the one of the new revision.
+		if key, tree, err = e.commitKey(ctx, *d, decisions); err != nil {
+			return rr, "", nil, err
+		}
 	}
 	outcome = core.RoundPassed
 	switch {

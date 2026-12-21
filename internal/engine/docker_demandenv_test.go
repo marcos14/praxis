@@ -297,3 +297,105 @@ func (e *Engine) lastStageRunText(id string) string {
 	}
 	return core.JSON(last.Environment)
 }
+
+// envServerStrict is the service of data that does not come up on a broken file: it reads its data when
+// it starts and on each readiness question, and has no handler of the stop signal.
+const envServerStrict = `import http from 'node:http';
+import fs from 'node:fs';
+const file = '/dados/registros.json';
+const valid = () => { try { JSON.parse(fs.readFileSync(file, 'utf8')); return true; } catch { return false; } };
+if (!valid()) { console.error('dados corrompidos'); process.exit(1); }
+http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://servico');
+  if (u.pathname === '/pronto') { res.statusCode = valid() ? 200 : 500; res.end(); return; }
+  if (u.pathname === '/valor') {
+    if (req.method === 'POST') fs.writeFileSync(file, JSON.stringify({valor: u.searchParams.get('v')}));
+    res.end(JSON.parse(fs.readFileSync(file, 'utf8')).valor);
+    return;
+  }
+  res.statusCode = 404; res.end();
+}).listen(8080);
+`
+
+// Restart and restore with real containers (decision 102): a service that does not end on the stop
+// signal is killed after the time of the product and the event says so; with the init of Docker it
+// ends at once; a service whose data broke does not come up after the restart of the ladder and comes
+// up after the restore, at the same address, with the data of the reference and their owner.
+func TestDockerDemandEnvironmentRestartAndRestore(t *testing.T) {
+	e, d, _, docker, work := dockerEnvFixture(t)
+	ctx := context.Background()
+	var p core.Product
+	e.Store.Get("product", d.ProductID, &p)
+	off := false
+	p.DemandEnvironment.Init, p.DemandEnvironment.StopSeconds, p.DemandEnvironment.ReadySeconds = &off, 3, 8
+	p.DemandEnvironment.ReadyCommand = `node -e 'fetch("http://127.0.0.1:8080/pronto").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))'`
+	e.Store.Put("product", p.ID, p)
+	ref := EnvReferenceDir(e.Root, p)
+	os.WriteFile(filepath.Join(ref, "servico", "servidor.mjs"), []byte(envServerStrict), 0o644)
+	u, err := e.prepareEnv(ctx, *d, &core.Run{ID: core.ID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := u.ip
+	if err := envCheck(t, e, *d, u, work, "node valor.mjs post A"); err != nil {
+		t.Fatal(err)
+	}
+	u.release()
+	d.Status = "queued"
+	e.Store.Put("demand", d.ID, d)
+	// A person restarts it: no handler of the stop signal and no init, so it is killed after 3 s.
+	start := time.Now()
+	if err := e.RestartEnv(d.ID, "Ana", core.ViaScreen); err != nil {
+		t.Fatal(err)
+	}
+	e.wg.Wait()
+	rec := envRecord(t, e, d.ID)
+	if rec.LastStop == nil || !rec.LastStop.Forced || rec.LastStop.Exit != 137 || !strings.Contains(envEventText(t, e, d.ID, "environment_restarted"), "à força") {
+		t.Fatalf("%+v", rec.LastStop)
+	}
+	t.Logf("reinício com parada forçada em %s (prazo 3 s)", time.Since(start).Round(time.Millisecond))
+	// The data break: the restart of the ladder does not bring the service back, the restore does.
+	file := filepath.Join(envDataDir(e.Root, d.ID), "dados", "registros.json")
+	if err := os.WriteFile(file, []byte("{quebrado"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	d.Iteration = 2
+	r := &core.Run{ID: core.ID()}
+	start = time.Now()
+	u, err = e.prepareEnv(ctx, *d, r)
+	if err != nil {
+		t.Fatal("not repaired", err)
+	}
+	t.Logf("escada com reinício que não resolve e restauração que resolve: %s", time.Since(start).Round(time.Millisecond))
+	if !r.Environment.Repaired || len(r.Environment.Repair) != 2 || r.Environment.Repair[0].OK || !r.Environment.Repair[1].OK || u.ip != ip {
+		t.Fatalf("%+v %s", r.Environment, u.ip)
+	}
+	if err := envCheck(t, e, *d, u, work, "node valor.mjs get referencia"); err != nil {
+		t.Fatal("the restore did not bring the data of the reference", err)
+	}
+	u.release()
+	info, err := os.Stat(file)
+	if err != nil || info.Mode().Perm() != 0o640 || info.Sys().(*syscall.Stat_t).Uid != 1000 {
+		t.Fatal("restore without the owner of the reference", err)
+	}
+	// With the init of Docker the same service ends on the stop signal.
+	on := true
+	p.DemandEnvironment.Init = &on
+	e.Store.Put("product", p.ID, p)
+	if err := e.RestoreEnv(d.ID, "Ana", core.ViaScreen); err != nil {
+		t.Fatal(err)
+	}
+	e.wg.Wait()
+	if out, _ := exec.Command("docker", "inspect", "--format", "{{.HostConfig.Init}}", docker.EnvName(d.ID)).Output(); strings.TrimSpace(string(out)) != "true" {
+		t.Fatal("restore did not create the service again with the init", string(out))
+	}
+	if err := e.RestartEnv(d.ID, "Ana", core.ViaScreen); err != nil {
+		t.Fatal(err)
+	}
+	e.wg.Wait()
+	rec = envRecord(t, e, d.ID)
+	if rec.LastStop == nil || rec.LastStop.Forced || rec.IP != ip || rec.State != core.EnvRunning {
+		t.Fatalf("%+v", rec.LastStop)
+	}
+	t.Logf("parada com init: código %d em %d ms", rec.LastStop.Exit, rec.LastStop.MS)
+}

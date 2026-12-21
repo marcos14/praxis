@@ -50,7 +50,11 @@ func ReadFlow(st *store.Store) (FlowInput, error) {
 	if err != nil {
 		return FlowInput{}, err
 	}
-	return FlowInput{Demands: demands, Runs: runs, Events: events, Unclassified: unclassified, EnvWaits: envWaits}, nil
+	envs, err := store.List[core.DemandEnv](st, core.DemandEnvKind)
+	if err != nil {
+		return FlowInput{}, err
+	}
+	return FlowInput{Demands: demands, Runs: runs, Events: events, Unclassified: unclassified, EnvWaits: envWaits, Envs: envs}, nil
 }
 
 // FlowInput is what Flow measures: the period [From, To) and, when Product is not empty, only the
@@ -64,6 +68,8 @@ type FlowInput struct {
 	Unclassified []core.Event
 	// EnvWaits are the waits for the disk of the environments of the demands (decision 101).
 	EnvWaits []core.Event
+	// Envs are the records of the environments of the demands, with their operations (decision 102).
+	Envs     []core.DemandEnv
 	From, To time.Time
 	Product  string
 }
@@ -450,6 +456,7 @@ func Flow(in FlowInput) FlowReport {
 	out.Contract = flowContract(demands, eventsOf, within)
 	out.Recovery = flowRecovery(demands, eventsOf, in.Unclassified, within)
 	out.Environments = flowEnvironments(demands, runsOf, in.EnvWaits, within)
+	flowEnvOps(&out.Environments, demands, runsOf, in.Envs, within)
 	out.Sessions = flowSessions(runsOf, prAt, within)
 	out.Convergence = flowConvergence(runsOf, within)
 	out.CommitChecks = flowCommitChecks(runsOf, within)

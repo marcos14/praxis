@@ -41,6 +41,12 @@ type EnvMount struct {
 // well, for up to ReadySeconds. ServiceEnv are the names of the variables of the service, whose values
 // are one secret of the vault (ServiceEnvID), never returned. Variables are the variables the stages
 // receive, whose values may use {host} (the address of the service) and {porta} (its port).
+// StopSeconds is how long a stop waits for the service to end by itself after the stop signal before
+// killing it (decision 102). Init runs a small init as the first process of the container, which passes
+// the stop signal on: nil is on exactly when Command replaces the entrypoint of the image (an image's
+// own entrypoint may need to be the first process itself). RestoreBeforeChecks restores the data of the
+// demand from the reference before each round of the official checks, so their result is always the
+// one of the reference with the commit.
 type DemandEnvSpec struct {
 	Enabled      bool              `json:"enabled"`
 	Image        string            `json:"image"`
@@ -54,6 +60,18 @@ type DemandEnvSpec struct {
 	Variables    map[string]string `json:"variables,omitempty"`
 	MemoryMB     int               `json:"memory_mb,omitempty"`
 	CPUs         int               `json:"cpus,omitempty"`
+	StopSeconds  int               `json:"stop_seconds,omitempty"`
+	Init         *bool             `json:"init,omitempty"`
+	// RestoreBeforeChecks: see above; off by default.
+	RestoreBeforeChecks bool `json:"restore_before_checks,omitempty"`
+}
+
+// InitOn says whether the service runs under the init of Docker (see DemandEnvSpec).
+func (s DemandEnvSpec) InitOn() bool {
+	if s.Init != nil {
+		return *s.Init
+	}
+	return len(s.Command) > 0
 }
 
 // Limits and defaults of the registration.
@@ -65,6 +83,8 @@ const (
 	MaxEnvMounts           = 16
 	MaxEnvVariables        = 32
 	MaxEnvCommand          = 32
+	DefaultEnvStopSeconds  = 20
+	MaxEnvStopSeconds      = 300
 )
 
 var envImage = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,199}$`)
@@ -181,6 +201,12 @@ func validDemandEnv(p *Product) error {
 	if s.CPUs < 1 || s.CPUs > 32 {
 		return errors.New("ambiente por demanda: os processadores do serviço devem estar entre 1 e 32")
 	}
+	if s.StopSeconds == 0 {
+		s.StopSeconds = DefaultEnvStopSeconds
+	}
+	if s.StopSeconds < 1 || s.StopSeconds > MaxEnvStopSeconds {
+		return fmt.Errorf("ambiente por demanda: o prazo de parada do serviço deve estar entre 1 e %d segundos", MaxEnvStopSeconds)
+	}
 	return nil
 }
 
@@ -296,6 +322,70 @@ type DemandEnv struct {
 	RemovedAt  string `json:"removed_at,omitempty"`
 	RemovedWhy string `json:"removed_why,omitempty"`
 	CreateMS   int64  `json:"create_ms,omitempty"`
+	// Decision 102. Reference is the revision of the reference of the product when the environment
+	// was last used, when it is not the one the data were copied from (Revision): a new reference the
+	// environment does not use yet, until it is restored. LadderFor is the stage and the cycle the
+	// controller last repaired the environment in (one repair per stage and cycle). LastStop is how the
+	// last stop of the service ended. Ops are the last operations on the environment, for the
+	// measurement (at most MaxEnvOps). ResetAt and ResetBy are the last time the data went back to the
+	// reference after the demand had used them (a restore, by EnvByRepair, EnvByPerson or EnvByChecks,
+	// or a recreation, EnvByRecreated): the prompt of the next stages says so.
+	Reference string   `json:"reference,omitempty"`
+	LadderFor string   `json:"ladder_for,omitempty"`
+	LastStop  *EnvStop `json:"last_stop,omitempty"`
+	Ops       []EnvOp  `json:"ops,omitempty"`
+	ResetAt   string   `json:"reset_at,omitempty"`
+	ResetBy   string   `json:"reset_by,omitempty"`
+}
+
+// EnvStop is how a stop of the service ended: Forced when it did not end by itself in the time after
+// the stop signal and was killed (exit 137); OOM when it had been killed for lack of memory; Exit, its
+// exit code.
+type EnvStop struct {
+	Forced  bool   `json:"forced,omitempty"`
+	OOM     bool   `json:"oom,omitempty"`
+	Exit    int    `json:"exit"`
+	Seconds int    `json:"seconds"`
+	MS      int64  `json:"ms"`
+	At      string `json:"at"`
+}
+
+// Operations on the environment of a demand (EnvOp.Kind) and who made them (EnvOp.By).
+const (
+	EnvOpStop    = "stop"
+	EnvOpRestart = "restart"
+	EnvOpRestore = "restore"
+
+	EnvByRepair = "repair" // the ladder of repair of the controller, before the agent
+	EnvByChecks = "checks" // the restore before the official checks (option of the product)
+	EnvByPerson = "person" // a person, in the panel
+	EnvByQueue  = "queue"  // the demand left the queue
+
+	EnvByRecreated = "recreated" // created again from the reference after a removal (ResetBy only)
+)
+
+// MaxEnvOps bounds the operations a record keeps.
+const MaxEnvOps = 100
+
+// EnvOp is one operation on the environment of a demand: OK when the service was ready after it (a
+// stop is always OK when it stopped); Forced when its stop was forced; Revision, the revision of the
+// reference a restore copied.
+type EnvOp struct {
+	Kind     string `json:"kind"`
+	By       string `json:"by"`
+	At       string `json:"at"`
+	MS       int64  `json:"ms"`
+	OK       bool   `json:"ok"`
+	Forced   bool   `json:"forced,omitempty"`
+	Revision string `json:"revision,omitempty"`
+}
+
+// AddOp keeps op in the record, dropping the oldest past MaxEnvOps.
+func (r *DemandEnv) AddOp(op EnvOp) {
+	r.Ops = append(r.Ops, op)
+	if len(r.Ops) > MaxEnvOps {
+		r.Ops = r.Ops[len(r.Ops)-MaxEnvOps:]
+	}
 }
 
 // HasData says that the copy of the environment is on disk.
@@ -321,6 +411,12 @@ type RunEnvironment struct {
 	Generation int    `json:"generation"`
 	Revision   string `json:"revision,omitempty"`
 	BaseMS     int64  `json:"base_ms,omitempty"`
+	// Repair is the ladder of the controller in this run (decision 102): the restart and the restore it
+	// tried, in order; Repaired when the last one left the service ready (or the check passing).
+	Repair   []EnvOp `json:"repair,omitempty"`
+	Repaired bool    `json:"repaired,omitempty"`
+	// ChecksRestores counts the restores before the official checks in this run.
+	ChecksRestores int `json:"checks_restores,omitempty"`
 }
 
 // Defaults of the settings of the environments of the demands.
@@ -377,8 +473,10 @@ func (s Settings) validEnvironments() error {
 }
 
 // EnvSection is what the prompt of a stage says about the environment of its demand: that it is the
-// demand's alone and what the variables mean.
-func EnvSection(s DemandEnvSpec) string {
+// demand's alone and what the variables mean; when its data went back to the reference (resetAt, by
+// resetBy), that what was written before is gone; and, with restore_before_checks, that nothing written
+// reaches the official checks (decision 102; the rest of the section is of part 5c).
+func EnvSection(s DemandEnvSpec, resetAt, resetBy string) string {
 	names := make([]string, 0, len(s.Variables))
 	for name := range s.Variables {
 		names = append(names, name)
@@ -388,5 +486,25 @@ func EnvSection(s DemandEnvSpec) string {
 	if len(names) > 0 {
 		text += "; " + strings.Join(names, ", ") + " já apontam para ele"
 	}
-	return text + "."
+	text += "."
+	if resetAt != "" {
+		when := resetAt
+		if t, err := time.Parse(time.RFC3339Nano, resetAt); err == nil {
+			when = t.UTC().Format("02/01/2006 15:04") + " (UTC)"
+		}
+		who := map[string]string{
+			EnvByRepair:    "num reparo do controlador (o serviço não ficou pronto ou a conferência do ambiente falhou)",
+			EnvByPerson:    "a pedido de uma pessoa (Restaurar, no painel)",
+			EnvByChecks:    "na restauração antes das verificações oficiais (opção do produto)",
+			EnvByRecreated: "quando o ambiente foi recriado, porque o anterior tinha sido removido",
+		}[resetBy]
+		if who == "" {
+			who = "numa restauração"
+		}
+		text += fmt.Sprintf(" Os dados deste ambiente voltaram à referência do produto pela última vez em %s, %s: o que tinha sido gravado nele antes disso, inclusive por etapas anteriores desta demanda, não existe mais. Isso não é defeito do sistema; se esta etapa precisar desses dados, refaça-os.", when, who)
+	}
+	if s.RestoreBeforeChecks {
+		text += " Este produto restaura o ambiente da referência antes de cada rodada das verificações oficiais: não conte com dados gravados por etapas anteriores nem pelas suas preparações para que as verificações passem; o que elas precisarem, elas mesmas devem criar."
+	}
+	return text
 }

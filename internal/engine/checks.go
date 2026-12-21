@@ -81,6 +81,10 @@ func (e *Engine) officialRound(ctx context.Context, d *core.Demand, r *core.Run,
 	if err != nil {
 		return out, err
 	}
+	// The environment of the demand back to the reference first, when the product asks (decision 102).
+	if err := e.envBeforeChecks(ctx, *d, r); err != nil {
+		return out, err
+	}
 	touched, applicable, err := e.applicable(ctx, *d)
 	if err != nil {
 		return out, err

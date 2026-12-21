@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/engine"
@@ -22,7 +23,8 @@ type apiEnvs struct{ removed []string }
 func (a *apiEnvs) EnvUp(context.Context, runner.EnvSpec) (runner.EnvUpResult, error) {
 	return runner.EnvUpResult{}, nil
 }
-func (a *apiEnvs) EnvStop(context.Context, string) error { return nil }
+func (a *apiEnvs) EnvStop(context.Context, string, int) (*core.EnvStop, error) { return nil, nil }
+func (a *apiEnvs) EnvDiscard(context.Context, string) error                    { return nil }
 func (a *apiEnvs) EnvRemove(_ context.Context, name string) error {
 	a.removed = append(a.removed, name)
 	return nil
@@ -191,5 +193,55 @@ func TestSettingsKeepTheEnvironmentsOfTheDemands(t *testing.T) {
 	bad.DemandEnvironments = "talvez"
 	if code, _ := req(t, ts, "PUT", "/settings", "admin", core.JSON(bad), nil); code != 400 {
 		t.Fatal("invalid switch accepted", code)
+	}
+}
+
+// Decision 102: a person restarts or restores the environment of a demand whose stage is not running;
+// the answer comes at once with the environment, the events carry who did it.
+func TestEnvironmentRestartAndRestoreByAPerson(t *testing.T) {
+	ts, s, _, _ := demandEnvAPI(t)
+	spec := core.DemandEnvSpec{Enabled: true, Image: "node:22-alpine", Port: 8080, Mounts: []core.EnvMount{{From: "dados", To: "/dados", Mode: core.EnvCopy}}}
+	p := core.Product{ID: "p1", Name: "Produto", Platform: "linux", DemandEnvironment: &spec}
+	s.Put("product", p.ID, p)
+	d := core.Demand{ID: core.ID(), ProductID: "p1", Product: p, Title: "Demanda com ambiente", Status: "running", Stage: core.Testing, CreatedAt: core.Now()}
+	s.Put("demand", d.ID, d)
+	s.Put(core.DemandEnvKind, d.ID, core.DemandEnv{DemandID: d.ID, ProductID: "p1", Name: "api-amb-" + d.ID, Subnet: "10.231.0.0/28", IP: "10.231.0.2", Port: 8080, State: core.EnvRunning, Bytes: 1, Generation: 1, CreatedAt: core.Now(), UsedAt: core.Now()})
+	if code, _ := req(t, ts, "POST", "/demands/"+d.ID+"/environment/restart", "viewer", "{}", nil); code != 403 {
+		t.Fatal("viewer restarted an environment", code)
+	}
+	if code, out := req(t, ts, "POST", "/demands/"+d.ID+"/environment/restore", "admin", "{}", nil); code != 409 || !strings.Contains(out, "em execução") {
+		t.Fatal("restored the environment of a running demand", code, out)
+	}
+	d.Status = "paused"
+	s.Put("demand", d.ID, d)
+	// The reference is missing: the restore says what is missing, at once.
+	if code, out := req(t, ts, "POST", "/demands/"+d.ID+"/environment/restore", "admin", "{}", nil); code != 409 || !strings.Contains(out, "referência") {
+		t.Fatal(code, out)
+	}
+	if code, out := req(t, ts, "POST", "/demands/"+d.ID+"/environment/restart", "admin", "{}", nil); code != 202 || !strings.Contains(out, `"items"`) {
+		t.Fatal(code, out)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		events, _ := s.Events(d.ID, 0)
+		var restarted *core.Event
+		for i := range events {
+			if events[i].Kind == "environment_restarted" {
+				restarted = &events[i]
+			}
+		}
+		if restarted != nil && restarted.Actor != "" {
+			if restarted.Actor != "admin" || restarted.Via != core.ViaScreen {
+				t.Fatalf("%+v", restarted)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no restart event with who did it")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if code, _ := req(t, ts, "POST", "/demands/nada/environment/restart", "admin", "{}", nil); code != 404 {
+		t.Fatal(code)
 	}
 }

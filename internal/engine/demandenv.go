@@ -224,11 +224,13 @@ type envUse struct {
 	name, ip            string
 	vars                map[string]string
 	revision, reference string
-	spec                core.DemandEnvSpec
-	product             core.Product
-	refDir              string
-	refBytes            int64
-	release             func()
+	// resetAt and resetBy are the last time the data went back to the reference, for the prompt.
+	resetAt, resetBy string
+	spec             core.DemandEnvSpec
+	product          core.Product
+	refDir           string
+	refBytes         int64
+	release          func()
 }
 
 type envUseKey struct{}
@@ -346,6 +348,10 @@ func (e *Engine) prepareEnv(ctx context.Context, d core.Demand, r *core.Run) (*e
 		copied, copyMS = n, time.Since(copyStart).Milliseconds()
 		before := rec
 		rec = core.DemandEnv{DemandID: d.ID, ProductID: d.ProductID, Name: name, Subnet: addrs.Subnet, IP: addrs.IP, Port: spec.Port, Revision: ref.revision, Bytes: n, State: core.EnvStopped, Generation: before.Generation + 1, CreatedAt: core.Now(), UsedAt: core.Now()}
+		if action == core.EnvRecreated {
+			// What the demand had written is gone: the prompt of the stage says so (decision 102).
+			rec.ResetAt, rec.ResetBy = core.Now(), core.EnvByRecreated
+		}
 		err = e.Store.Put(core.DemandEnvKind, d.ID, rec)
 		e.envReserve(addrs.Subnet, false)
 		if err != nil {
@@ -368,25 +374,33 @@ func (e *Engine) prepareEnv(ctx context.Context, d core.Demand, r *core.Run) (*e
 			}
 		}()
 	}
-	addrs, err := core.EnvAddressesOf(rec.Subnet)
+	if !fresh {
+		e.envReferenceSeen(d, &rec, ref)
+	}
+	run, err := envRunSpec(name, d, *spec, ref, secret, rec, data)
 	if err != nil {
 		return nil, err
 	}
-	mounts := map[string]string{}
-	for _, m := range spec.Mounts {
-		if m.Mode == core.EnvShared {
-			mounts[m.To+":ro"] = filepath.Join(ref.dir, filepath.FromSlash(m.From))
-		} else {
-			mounts[m.To] = filepath.Join(data, filepath.FromSlash(m.From))
-		}
-	}
-	up, err := svc.EnvUp(ctx, runner.EnvSpec{Name: name, DemandID: d.ID, Image: spec.Image, Command: spec.Command, Subnet: addrs.Subnet, Range: addrs.Range, IP: addrs.IP, Mounts: mounts, Secret: secret, ReadyCommand: spec.ReadyCommand, ReadySeconds: spec.ReadySeconds, MemoryMB: spec.MemoryMB, CPUs: spec.CPUs})
+	var repair []core.EnvOp
+	up, err := svc.EnvUp(ctx, run)
 	if err != nil {
 		if up.Created || up.Started {
 			rec.State = core.EnvRunning
 			_ = e.Store.Put(core.DemandEnvKind, d.ID, rec)
 		}
-		return nil, err
+		// The service of an environment the demand already had did not become ready: the ladder of
+		// repair, before the agent (decision 102). A new copy that does not become ready is the
+		// reference's: nothing to repair here, the waits of decision 86 follow.
+		var down *runner.EnvironmentError
+		if fresh || !errors.As(err, &down) || !down.Service || ctx.Err() != nil || rec.LadderFor == ladderKey(d) {
+			return nil, err
+		}
+		repair, err = e.envLadderLocked(ctx, svc, d, &rec, *spec, ref, run, "o serviço não ficou pronto", nil)
+		if err != nil {
+			r.Environment = &core.RunEnvironment{Action: action, Generation: rec.Generation, Revision: rec.Revision, Repair: repair, MS: time.Since(start).Milliseconds()}
+			return nil, err
+		}
+		up.Started = true
 	}
 	if action == core.EnvKept && (up.Created || up.Started) {
 		action = core.EnvStarted
@@ -408,9 +422,9 @@ func (e *Engine) prepareEnv(ctx context.Context, d core.Demand, r *core.Run) (*e
 	case core.EnvStarted:
 		e.Store.Event(d.ID, "environment_started", fmt.Sprintf("%s: ambiente da demanda iniciado de novo, com os dados que tinha, em %s.", capitalStage(d.Stage), secondsText(ms)))
 	}
-	r.Environment = &core.RunEnvironment{Action: action, MS: ms, CopyMS: copyMS, Bytes: copied, Generation: rec.Generation, Revision: rec.Revision}
+	r.Environment = &core.RunEnvironment{Action: action, MS: ms, CopyMS: copyMS, Bytes: copied, Generation: rec.Generation, Revision: rec.Revision, Repair: repair, Repaired: len(repair) > 0}
 	done = true
-	return &envUse{name: name, ip: rec.IP, vars: core.EnvVariables(*spec, rec.IP), revision: rec.Revision, reference: ref.revision, spec: *spec, product: p, refDir: ref.dir, refBytes: ref.bytes, release: release}, nil
+	return &envUse{name: name, ip: rec.IP, vars: core.EnvVariables(*spec, rec.IP), revision: rec.Revision, reference: ref.revision, resetAt: rec.ResetAt, resetBy: rec.ResetBy, spec: *spec, product: p, refDir: ref.dir, refBytes: ref.bytes, release: release}, nil
 }
 
 // envCopyNew takes a free subnet and copies the reference to data: into data.novo, renamed at the end,
@@ -429,6 +443,22 @@ func (e *Engine) envCopyNew(ctx context.Context, svc runner.EnvService, s core.D
 }
 
 func (e *Engine) envCopy(ctx context.Context, s core.DemandEnvSpec, ref envReference, data string) (int64, error) {
+	n, err := e.envCopyNovo(ctx, s, ref, data)
+	if err != nil {
+		return n, err
+	}
+	os.RemoveAll(data)
+	if err := os.Rename(data+".novo", data); err != nil {
+		os.RemoveAll(data + ".novo")
+		return n, &runner.InfrastructureError{Err: fmt.Errorf("cópia da referência do ambiente da demanda: %w", err)}
+	}
+	return n, nil
+}
+
+// envCopyNovo copies the copied mounts of the reference into data.novo, one copy at a time in the
+// installation, counted in the disk while it runs. A copy that fails or is cancelled leaves nothing;
+// data itself is not touched.
+func (e *Engine) envCopyNovo(ctx context.Context, s core.DemandEnvSpec, ref envReference, data string) (int64, error) {
 	select {
 	case e.envCopySlot() <- struct{}{}:
 	case <-ctx.Done():
@@ -439,7 +469,6 @@ func (e *Engine) envCopy(ctx context.Context, s core.DemandEnvSpec, ref envRefer
 	defer e.envCopyingAdd(-ref.bytes)
 	tmp := data + ".novo"
 	os.RemoveAll(tmp)
-	os.RemoveAll(data)
 	var total int64
 	err := func() error {
 		if err := os.MkdirAll(tmp, 0o755); err != nil {
@@ -459,7 +488,7 @@ func (e *Engine) envCopy(ctx context.Context, s core.DemandEnvSpec, ref envRefer
 				return err
 			}
 		}
-		return os.Rename(tmp, data)
+		return nil
 	}()
 	if err != nil {
 		os.RemoveAll(tmp)
@@ -687,7 +716,8 @@ func (e *Engine) envStopLocked(ctx context.Context, svc runner.EnvService, id, w
 	if e.Store.Get(core.DemandEnvKind, id, &rec) != nil || rec.State != core.EnvRunning {
 		return
 	}
-	if err := svc.EnvStop(ctx, rec.Name); err != nil {
+	stop, err := svc.EnvStop(ctx, rec.Name, e.envStopSeconds(id))
+	if err != nil {
 		slog.Warn("parada do ambiente da demanda", "demanda", id, "erro", err)
 		return
 	}
@@ -695,10 +725,15 @@ func (e *Engine) envStopLocked(ctx context.Context, svc runner.EnvService, id, w
 	if n, _, err := runner.TreeBytes(envDataDir(e.Root, id)); err == nil {
 		rec.Bytes = n
 	}
+	op := core.EnvOp{Kind: core.EnvOpStop, By: core.EnvByQueue, At: core.Now(), OK: true}
+	if stop != nil {
+		rec.LastStop, op.Forced, op.MS = stop, stop.Forced, stop.MS
+	}
+	rec.AddOp(op)
 	if err := e.Store.Put(core.DemandEnvKind, id, rec); err != nil {
 		return
 	}
-	e.Store.Event(id, "environment_stopped", "Ambiente da demanda parado, com os dados mantidos: "+why+".")
+	e.Store.Event(id, "environment_stopped", "Ambiente da demanda parado: "+why+". "+stopText(stop, true))
 }
 
 // envRemoveLocked removes the service, the network and the data of the environment of rec. The caller
@@ -800,12 +835,20 @@ func (e *Engine) sweepEnvs(ctx context.Context, need int64, now time.Time) {
 	// The orphan folders.
 	if entries, err := os.ReadDir(filepath.Join(e.Root, envFolder, "demandas")); err == nil {
 		for _, entry := range entries {
-			id := strings.TrimSuffix(entry.Name(), ".novo")
+			id := strings.TrimSuffix(strings.TrimSuffix(entry.Name(), ".novo"), ".velho")
 			if e.envInUse(svc.EnvName(id)) {
 				continue
 			}
+			dir := filepath.Join(e.Root, envFolder, "demandas", entry.Name())
+			if strings.HasSuffix(entry.Name(), ".velho") && kept[svc.EnvName(id)] {
+				// A restore that stopped between its two renames (decision 102): the data go back.
+				if _, err := os.Stat(filepath.Join(e.Root, envFolder, "demandas", id)); os.IsNotExist(err) {
+					os.Rename(dir, filepath.Join(e.Root, envFolder, "demandas", id))
+					continue
+				}
+			}
 			if entry.Name() != id || !kept[svc.EnvName(id)] {
-				os.RemoveAll(filepath.Join(e.Root, envFolder, "demandas", entry.Name()))
+				os.RemoveAll(dir)
 			}
 		}
 	}
@@ -925,7 +968,7 @@ func (e *Engine) RemoveEnv(ctx context.Context, id, actor string) error {
 	if e.Store.Get(core.DemandEnvKind, id, &rec) != nil || !rec.HasData() {
 		return errors.New("a demanda não tem ambiente para remover")
 	}
-	if e.envInUse(rec.Name) {
+	if e.envInUse(rec.Name) || e.envRepairOf(id) != "" {
 		return busy
 	}
 	var d core.Demand
@@ -944,6 +987,8 @@ type EnvItem struct {
 	Stage   string `json:"stage"`
 	InUse   bool   `json:"in_use"`
 	Waiting string `json:"waiting,omitempty"`
+	// Repair is the operation the environment is in now: restarting or restoring (decision 102).
+	Repair string `json:"repair,omitempty"`
 }
 
 // EnvReport is the resources view of the environments: each one, the disk against the ceiling and the
@@ -982,6 +1027,8 @@ func (e *Engine) Environments() (EnvReport, error) {
 		it := item(r.DemandID)
 		it.DemandEnv = r
 		it.InUse = e.envInUse(r.Name)
+		it.Repair = e.envRepairOf(r.DemandID)
+		it.Ops = nil // the operations are for the measurement, not the list
 		out.Items = append(out.Items, it)
 	}
 	sort.Slice(out.Items, func(i, j int) bool { return out.Items[i].UsedAt > out.Items[j].UsedAt })
@@ -1038,15 +1085,12 @@ func (e *Engine) baseEnv(ctx context.Context, d core.Demand, r *core.Run, u *env
 		return nil, nil, err
 	}
 	// The copy itself was counted while it ran; the temporary environment counts until it goes.
-	mounts := map[string]string{}
-	for _, m := range u.spec.Mounts {
-		if m.Mode == core.EnvShared {
-			mounts[m.To+":ro"] = filepath.Join(ref.dir, filepath.FromSlash(m.From))
-		} else {
-			mounts[m.To] = filepath.Join(dir, filepath.FromSlash(m.From))
-		}
+	run, err := envRunSpec(name, d, u.spec, ref, secret, core.DemandEnv{Subnet: addrs.Subnet}, dir)
+	if err != nil {
+		drop()
+		return nil, nil, err
 	}
-	if _, err := svc.EnvUp(ctx, runner.EnvSpec{Name: name, DemandID: d.ID, Image: u.spec.Image, Command: u.spec.Command, Subnet: addrs.Subnet, Range: addrs.Range, IP: addrs.IP, Mounts: mounts, Secret: secret, ReadyCommand: u.spec.ReadyCommand, ReadySeconds: u.spec.ReadySeconds, MemoryMB: u.spec.MemoryMB, CPUs: u.spec.CPUs}); err != nil {
+	if _, err := svc.EnvUp(ctx, run); err != nil {
 		drop()
 		return nil, nil, err
 	}
@@ -1058,13 +1102,14 @@ func (e *Engine) baseEnv(ctx context.Context, d core.Demand, r *core.Run, u *env
 	return tmp, drop, nil
 }
 
+// gbText and secondsText write sizes and times as the panel does, with a decimal comma.
 func gbText(n int64) string {
 	if n < 1<<30 {
 		return fmt.Sprintf("%.0f MB", float64(n)/(1<<20))
 	}
-	return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	return strings.Replace(fmt.Sprintf("%.1f GB", float64(n)/(1<<30)), ".", ",", 1)
 }
 
 func secondsText(ms int64) string {
-	return fmt.Sprintf("%.1f s", float64(ms)/1000)
+	return strings.Replace(fmt.Sprintf("%.1f s", float64(ms)/1000), ".", ",", 1)
 }

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/marcos14/praxis/internal/core"
 )
 
 // The service of the environment of a demand (decision 101, engine/demandenv.go). It runs in a
@@ -33,8 +35,12 @@ type EnvService interface {
 	// EnvUp makes the service of s run and be ready: it creates the network and the container when
 	// they are missing (Created says so), starts a stopped one and waits for the readiness command.
 	EnvUp(ctx context.Context, s EnvSpec) (EnvUpResult, error)
-	// EnvStop stops the service of name, keeping its container, network and data.
-	EnvStop(ctx context.Context, name string) error
+	// EnvStop stops the service of name, keeping its container, network and data: the stop signal,
+	// then, after seconds, a kill. The result says how it ended; nil when it was not running.
+	EnvStop(ctx context.Context, name string, seconds int) (*core.EnvStop, error)
+	// EnvDiscard removes the container of name, keeping its network: the next EnvUp creates it again,
+	// with the same address (a restore, decision 102).
+	EnvDiscard(ctx context.Context, name string) error
 	// EnvRemove removes the container and the network of name; the data are the engine's.
 	EnvRemove(ctx context.Context, name string) error
 	// EnvList is the containers and networks of environments of this installation.
@@ -56,6 +62,10 @@ type EnvSpec struct {
 	ReadyCommand          string
 	ReadySeconds          int
 	MemoryMB, CPUs        int
+	// StopSeconds is the time a stop gives the service after the stop signal; Init runs it under the
+	// init of Docker, which passes the signal on (decision 102).
+	StopSeconds int
+	Init        bool
 }
 
 type EnvUpResult struct {
@@ -192,6 +202,13 @@ func (d *Docker) EnvUp(ctx context.Context, s EnvSpec) (EnvUpResult, error) {
 
 func (d *Docker) envCreate(ctx context.Context, s EnvSpec) error {
 	args := []string{"create", "--name", s.Name, "--network", s.Name, "--ip", s.IP, "--network-alias", EnvAlias, "--security-opt=no-new-privileges", "--pids-limit=2048", fmt.Sprintf("--memory=%dm", s.MemoryMB), fmt.Sprintf("--cpus=%d", s.CPUs), "--restart", "no"}
+	if s.StopSeconds > 0 {
+		// A stop from outside the controller (the daemon going down) gives the same time.
+		args = append(args, fmt.Sprintf("--stop-timeout=%d", s.StopSeconds))
+	}
+	if s.Init {
+		args = append(args, "--init")
+	}
 	args = append(args, d.envLabels(s.DemandID, s.Image)...)
 	binds, err := d.mountArgs(s.Mounts)
 	if err != nil {
@@ -291,13 +308,35 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func (d *Docker) EnvStop(ctx context.Context, name string) error {
+func (d *Docker) EnvStop(ctx context.Context, name string, seconds int) (*core.EnvStop, error) {
 	exists, running, err := envExists(ctx, "container", name)
 	if err != nil || !exists || !running {
-		return err
+		return nil, err
 	}
-	if out, err := exec.CommandContext(ctx, "docker", "stop", "-t", "20", name).CombinedOutput(); err != nil {
-		return fmt.Errorf("parada do serviço do ambiente: %s", strings.TrimSpace(string(out)))
+	if seconds <= 0 {
+		seconds = core.DefaultEnvStopSeconds
+	}
+	start := time.Now()
+	if out, err := exec.CommandContext(ctx, "docker", "stop", "-t", fmt.Sprint(seconds), name).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("parada do serviço do ambiente: %s", strings.TrimSpace(string(out)))
+	}
+	stop := &core.EnvStop{Seconds: seconds, MS: time.Since(start).Milliseconds(), At: core.Now()}
+	// How it ended: 137 is the kill after the time (or of the lack of memory, which Docker says apart).
+	out, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.State.ExitCode}} {{.State.OOMKilled}}", name).Output()
+	if err == nil {
+		f := strings.Fields(string(out))
+		if len(f) == 2 {
+			fmt.Sscan(f[0], &stop.Exit)
+			stop.OOM = f[1] == "true"
+		}
+	}
+	stop.Forced = stop.Exit == 137 && !stop.OOM
+	return stop, nil
+}
+
+func (d *Docker) EnvDiscard(ctx context.Context, name string) error {
+	if out, err := exec.CommandContext(ctx, "docker", "rm", "-f", name).CombinedOutput(); err != nil && !strings.Contains(strings.ToLower(string(out)), "no such") {
+		return fmt.Errorf("remoção do serviço do ambiente: %s", strings.TrimSpace(string(out)))
 	}
 	return nil
 }

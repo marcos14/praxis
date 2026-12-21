@@ -73,7 +73,13 @@ func (s *Server) demandView(id string, after int64) (map[string]any, error) {
 	// The environment of data of the demand (decision 101), when it has or had one.
 	var env core.DemandEnv
 	if s.Store.Get(core.DemandEnvKind, d.ID, &env) == nil {
+		env.Ops = nil
 		view["demand_env"] = env
+		if s.Engine != nil {
+			if repair := s.Engine.EnvRepair(d.ID); repair != "" {
+				view["demand_env_repair"] = repair
+			}
+		}
 	}
 	if f := findingsView(d); f != nil {
 		view["findings"] = f

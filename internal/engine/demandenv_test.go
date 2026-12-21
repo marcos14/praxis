@@ -31,6 +31,12 @@ type fakeEnvs struct {
 	upErr     error
 	blockUp   chan struct{}
 	upCalled  chan struct{}
+	// upFails makes the next EnvUp calls start the service but not make it ready; forced makes the
+	// stops kill the service; stopSeconds and discards record what the engine asked.
+	upFails     int
+	forced      bool
+	stopSeconds []int
+	discards    []string
 }
 
 func newFakeEnvs() *fakeEnvs {
@@ -63,13 +69,33 @@ func (f *fakeEnvs) EnvUp(ctx context.Context, s runner.EnvSpec) (runner.EnvUpRes
 	}
 	res := runner.EnvUpResult{Created: !f.exists[s.Name], Started: !f.running[s.Name]}
 	f.exists[s.Name], f.running[s.Name] = true, true
+	if f.upFails > 0 {
+		f.upFails--
+		return res, &runner.EnvironmentError{Service: true, TimedOut: true, Seconds: s.ReadySeconds}
+	}
 	return res, nil
 }
-func (f *fakeEnvs) EnvStop(_ context.Context, name string) error {
+func (f *fakeEnvs) EnvStop(_ context.Context, name string, seconds int) (*core.EnvStop, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stops = append(f.stops, name)
+	f.stopSeconds = append(f.stopSeconds, seconds)
+	if !f.running[name] {
+		return nil, nil
+	}
 	f.running[name] = false
+	stop := &core.EnvStop{Seconds: seconds, Exit: 0, At: core.Now()}
+	if f.forced {
+		stop.Exit, stop.Forced, stop.MS = 137, true, int64(seconds)*1000
+	}
+	return stop, nil
+}
+func (f *fakeEnvs) EnvDiscard(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.discards = append(f.discards, name)
+	delete(f.exists, name)
+	delete(f.running, name)
 	return nil
 }
 func (f *fakeEnvs) EnvRemove(_ context.Context, name string) error {

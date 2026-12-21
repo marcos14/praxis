@@ -25,9 +25,18 @@ type FlowEnvironments struct {
 	BaseMedianSeconds   *float64 `json:"base_median_seconds"`
 	DiskWaits           int      `json:"disk_waits"`
 	ConfigStops         int      `json:"config_stops"`
-	DiskGB              float64  `json:"disk_gb"`
-	MaxGB               float64  `json:"max_gb"`
-	Live                int      `json:"live"`
+	// Decision 102: the restarts and restores, by who made them (the ladder of the controller, a person,
+	// the option of restoring before the checks); the ladders of repair and the ones that repaired; and
+	// the stops that had to kill the service.
+	Restarts        FlowEnvBy `json:"restarts"`
+	Restores        FlowEnvBy `json:"restores"`
+	Repairs         int       `json:"repairs"`
+	RepairsResolved int       `json:"repairs_resolved"`
+	ForcedStops     int       `json:"forced_stops"`
+	Stops           int       `json:"stops"`
+	DiskGB          float64   `json:"disk_gb"`
+	MaxGB           float64   `json:"max_gb"`
+	Live            int       `json:"live"`
 }
 
 func flowEnvironments(demands map[string]core.Demand, runsOf map[string][]core.Run, waits []core.Event, within func(time.Time) bool) FlowEnvironments {
@@ -85,4 +94,63 @@ func flowEnvironments(demands map[string]core.Demand, runsOf map[string][]core.R
 	}
 	out.CreateMedianSeconds, out.CopyMedianSeconds, out.StartMedianSeconds, out.BaseMedianSeconds = median(create), median(copies), median(start), median(base)
 	return out
+}
+
+// FlowEnvBy counts operations on the environments by who made them.
+type FlowEnvBy struct {
+	Repair int `json:"repair"`
+	Person int `json:"person"`
+	Checks int `json:"checks"`
+}
+
+func (b *FlowEnvBy) add(by string) {
+	switch by {
+	case core.EnvByRepair:
+		b.Repair++
+	case core.EnvByPerson:
+		b.Person++
+	case core.EnvByChecks:
+		b.Checks++
+	}
+}
+
+// flowEnvOps counts the operations on the environments in the period (decision 102): from the records,
+// each restart, restore and stop; from the runs, each ladder of repair and whether it repaired.
+func flowEnvOps(out *FlowEnvironments, demands map[string]core.Demand, runsOf map[string][]core.Run, envs []core.DemandEnv, within func(time.Time) bool) {
+	for _, rec := range envs {
+		if _, ok := demands[rec.DemandID]; !ok {
+			continue
+		}
+		for _, op := range rec.Ops {
+			at, err := parseTime(op.At)
+			if err != nil || !within(at) {
+				continue
+			}
+			switch op.Kind {
+			case core.EnvOpRestart:
+				out.Restarts.add(op.By)
+			case core.EnvOpRestore:
+				out.Restores.add(op.By)
+			case core.EnvOpStop:
+				out.Stops++
+			}
+			if op.Forced {
+				out.ForcedStops++
+			}
+		}
+	}
+	for _, runs := range runsOf {
+		for _, r := range runs {
+			if r.Environment == nil || len(r.Environment.Repair) == 0 {
+				continue
+			}
+			if started, err := parseTime(r.StartedAt); err != nil || !within(started) {
+				continue
+			}
+			out.Repairs++
+			if r.Environment.Repaired {
+				out.RepairsResolved++
+			}
+		}
+	}
 }

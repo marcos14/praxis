@@ -208,6 +208,12 @@ type Engine struct {
 	envBusy     map[string]int
 	envReserved map[string]bool
 	envRefSize  map[string]int64
+	// envRepairing is the operation of repair each environment is in now (decision 102), under envMu.
+	envRepairing map[string]string
+	// envOps cancel the operations a person asked on an environment and that run now (decision 102),
+	// by the id of the demand; envClosing refuses new ones once the engine shuts down. Under mu.
+	envOps      map[string]context.CancelFunc
+	envClosing  bool
 	envCopying  int64
 	envCopyCh   chan struct{}
 	envSweeping atomic.Bool
@@ -597,6 +603,12 @@ func (e *Engine) shutdown() {
 		a.cancel()
 	}
 	for _, cancel := range e.modelRuns {
+		cancel()
+	}
+	// A restore a person asked would hold the shutdown for as long as its copy lasts: it is cancelled
+	// (the copy leaves the data as they were; a swap already started ends).
+	e.envClosing = true
+	for _, cancel := range e.envOps {
 		cancel()
 	}
 	e.mu.Unlock()
@@ -2300,6 +2312,9 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		defer use.release()
 		env = use.override(env)
 		ctx = use.attach(ctx)
+		e.envAutoDecision(d, &r)
+		// The screen of the demand shows what the stage did with the environment while it runs.
+		e.Store.Put("run", r.ID, r)
 	}
 	// The stage and, in testing, the gates receive the test environment and the sources of
 	// compilation through the context.
@@ -2392,7 +2407,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	// The environment of the demand is its alone (decision 101; the whole section with its tool is of part 5c).
 	if use != nil {
-		sections = append(sections, runner.Section{Name: "environment", Text: core.EnvSection(use.spec)})
+		sections = append(sections, runner.Section{Name: "environment", Text: core.EnvSection(use.spec, use.resetAt, use.resetBy)})
 	}
 	recovery := ""
 	if checkpointBase != nil && r.CheckpointResult != nil {
@@ -2474,6 +2489,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// check (environment.go). Any other end means the check passed, or there is none.
 	var down *runner.EnvironmentError
 	if errors.As(err, &down) {
+		// The check failed in the machine of the stage: with an environment of the demand, the
+		// controller repairs it before any wait, and the stage starts again at once (decision 102).
+		if use != nil && !down.Service && !down.AfterChecks && e.envRepairAfterCheck(ctx, *d, &r, use, env) {
+			e.envAutoDecision(d, &r)
+			return &envRepairedError{err}
+		}
 		return err
 	}
 	d.EnvironmentWait = nil

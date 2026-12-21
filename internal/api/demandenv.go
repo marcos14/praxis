@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"strings"
 
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/engine"
@@ -121,6 +122,33 @@ func (s *Server) removeEnvironment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 200, report)
+}
+
+// repairEnvironment restarts or restores (decision 102) the environment of a demand whose stage is not
+// running. It answers at once (202) with the environment in repair; the events say how it ended.
+func (s *Server) repairEnvironment(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var d core.Demand
+	if err := s.Store.Get("demand", id, &d); err != nil {
+		problem(w, 404, errors.New("demanda não encontrada"))
+		return
+	}
+	var err error
+	if strings.HasSuffix(r.URL.Path, "/restore") {
+		err = s.Engine.RestoreEnv(id, who(r).Name, core.ViaScreen)
+	} else {
+		err = s.Engine.RestartEnv(id, who(r).Name, core.ViaScreen)
+	}
+	if err != nil {
+		problem(w, 409, err)
+		return
+	}
+	report, err := s.Engine.Environments()
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	respond(w, 202, report)
 }
 
 // envReport is the view of the environments, empty without an engine.

@@ -79,8 +79,32 @@ func TestEnvVariablesReplaceHostAndPort(t *testing.T) {
 	if JSON(vars) != JSON(want) {
 		t.Fatal(vars)
 	}
-	text := EnvSection(*validEnvSpec())
+	text := EnvSection(*validEnvSpec(), "", "")
 	if !strings.Contains(text, "só dela") || !strings.Contains(text, "PRAXIS_AMBIENTE_HOST") || !strings.Contains(text, "DADOS_URL") {
+		t.Fatal(text)
+	}
+}
+
+// The section says when the data last went back to the reference, and by whom, and, with the option
+// of the product, that nothing written reaches the official checks.
+func TestEnvSectionSaysWhenTheDataWentBackToTheReference(t *testing.T) {
+	spec := *validEnvSpec()
+	plain := EnvSection(spec, "", "")
+	if strings.Contains(plain, "voltaram à referência") || strings.Contains(plain, "verificações oficiais") || !strings.Contains(plain, "mantido entre as etapas") {
+		t.Fatal(plain)
+	}
+	for by, who := range map[string]string{EnvByRepair: "reparo do controlador", EnvByPerson: "pedido de uma pessoa", EnvByChecks: "antes das verificações oficiais", EnvByRecreated: "recriado"} {
+		text := EnvSection(spec, "2026-12-21T14:03:05.123Z", by)
+		if !strings.Contains(text, "voltaram à referência do produto pela última vez em 21/12/2026 14:03 (UTC)") || !strings.Contains(text, who) || !strings.Contains(text, "não existe mais") || !strings.Contains(text, "refaça") {
+			t.Fatal(by, text)
+		}
+	}
+	spec.RestoreBeforeChecks = true
+	text := EnvSection(spec, "", "")
+	if !strings.Contains(text, "antes de cada rodada das verificações oficiais") || !strings.Contains(text, "nem pelas suas preparações") || strings.Contains(text, "pela última vez") {
+		t.Fatal(text)
+	}
+	if text = EnvSection(spec, "2026-12-21T14:03:05Z", EnvByChecks); !strings.Contains(text, "pela última vez") || !strings.Contains(text, "antes de cada rodada") {
 		t.Fatal(text)
 	}
 }
@@ -142,5 +166,45 @@ func TestProductAndRunWithoutEnvironmentKeepTheirBytes(t *testing.T) {
 	}
 	if RecoveryTries(RecoverEnvConfig) != 0 || RecoveryWatchMinutes(RecoverEnvConfig) != 0 || RecoveryNames[RecoverEnvConfig] == "" {
 		t.Fatal("configuration of the environment re-enters by itself")
+	}
+}
+
+// Decision 102: the time of a stop has a default and a ceiling; the init of Docker is on by itself
+// only when the command replaces the entrypoint of the image; the restore before the checks is off.
+func TestDemandEnvStopTimeAndInit(t *testing.T) {
+	p := envProduct(validEnvSpec())
+	if err := validDemandEnv(&p); err != nil {
+		t.Fatal(err)
+	}
+	s := p.DemandEnvironment
+	if s.StopSeconds != DefaultEnvStopSeconds || s.RestoreBeforeChecks {
+		t.Fatalf("%+v", s)
+	}
+	if s.InitOn() != (len(s.Command) > 0) {
+		t.Fatal("init without the rule of the command")
+	}
+	own := *s
+	own.Command = nil
+	if own.InitOn() {
+		t.Fatal("init over the entrypoint of the image")
+	}
+	off := false
+	own.Command, own.Init = []string{"node", "x.mjs"}, &off
+	if own.InitOn() {
+		t.Fatal("init the product turned off")
+	}
+	for _, bad := range []int{-1, MaxEnvStopSeconds + 1} {
+		q := envProduct(validEnvSpec())
+		q.DemandEnvironment.StopSeconds = bad
+		if validDemandEnv(&q) == nil {
+			t.Fatal("stop time accepted:", bad)
+		}
+	}
+	// A record and a run without the new fields keep their bytes.
+	if b := JSON(DemandEnv{DemandID: "d", State: EnvRunning}); strings.Contains(b, "ops") || strings.Contains(b, "last_stop") || strings.Contains(b, "reference") || strings.Contains(b, "ladder") {
+		t.Fatal(b)
+	}
+	if b := JSON(RunEnvironment{Action: EnvKept}); strings.Contains(b, "repair") || strings.Contains(b, "checks_restores") {
+		t.Fatal(b)
 	}
 }
