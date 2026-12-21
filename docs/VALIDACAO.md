@@ -3113,12 +3113,37 @@ verificável que apontam para o contrato enquanto ele espera.
 | Container real, classe que não volta (`TestDockerAutoRetryNeverForARefusedReport`): parecer de testes recusado depois das correções na sessão para como antes, sem `recovery` e sem `auto_retry` | Aprovado |
 | Todos os `TestDocker` do motor e do executor na árvore final (34, com os 4 novos) | Aprovados (motor 623 s, executor 27 s) |
 | Suíte completa (`v3suite.sh fase4d`) | Aprovado: rc=0 e nenhum `FAIL` no log; `gofmt -l` com só os dois arquivos de antes; motor 1007 s, API 232 s, executor 212 s. A primeira rodada pegou o teste da tela Fluxo (`TestFlowPageDrawsAnyPeriod`): os nomes das classes estavam fora do trecho da página que o teste carrega; corrigido e rodada de novo |
+| Correção de 21/12, depois do lote real (`TestAutoRetryPartialReportIsTheTimeLimit`, `TestAutoRetryAgentVerdictIsNotUnclassified`, `TestPlatformStopIsNotForTheCoordinator`, `TestDockerAutoRetryPartialReportAfterTheTimeLimit`): tempo esgotado com parecer parcial que termina pelo veredito do agente é `timeout` pelo registro da execução (volta uma vez, na hora, com a nota, e passa; o segundo é custo, "Limite de tempo da etapa esgotado de novo…"), também num container de verdade com o testador; veredito do agente sem parcial para como antes, fora dos erros sem classe; a parada por falha do Praxis fica fora do reconciliador, da lista de paradas à espera de análise e das ações do coordenador; `v3suite.sh fase4d2` com rc=0 e nenhum `FAIL` (motor 1028 s) | Aprovado |
 
 Não validado: agentes reais (quantas falhas têm classe, se a espera de 2, 10 e 30 minutos basta
 para o que cai de verdade, se a retomada depois do tempo esgotado aproveita o parecer parcial); VM
 Windows de verdade (VM travada, sessão de verificação perdida, boot que não termina, liberação e
 nova VM na espera); a conferência sozinha do container com uma imagem que volta a existir; a tela
 num navegador (só `node --check`).
+
+## Publicação da parte 4d e cenários com agentes reais — 21/12/2026
+
+Decisão 100 na instalação em uso, versão `6408f77`, com o produto de teste e só contas de Claude
+Code. Suíte completa com `rc=0` e sem `FAIL` e os 34 testes com containers de verdade aprovados
+numa cópia do commit.
+
+| Verificação | Resultado |
+|---|---|
+| Publicação com backup do banco antes; controlador saudável; cadastro de produtos e de contas de agente preservado | Aprovado |
+| Lote F4d, os cinco cards de sempre | 5 PRs em 5, todos no ciclo 1; 20 rodadas, 36 minutos de agente; nenhuma devolução nem parada |
+| Container do harness morto de fora aos 30 segundos do desenvolvimento | Classe `harness`; nova tentativa depois de 2 minutos; conversa do papel retomada com a bancada quente; desenvolvimento aprovado em 2 minutos; PR no ciclo 1 sem uma pessoa |
+| Produto apontando para uma imagem que não existe | Classe `container`; três novas tentativas, depois de 2, 10 e 30 minutos; parada "Falha do Praxis" com as tentativas, as esperas e o último erro; "Tentar de novo agora" no detalhe |
+| A mesma demanda depois que a imagem passou a existir, sem ninguém tocar nela | A conferência do controlador, 15 minutos depois da parada, passou; a demanda seguiu sozinha e chegou ao PR no ciclo 1 |
+| Limite de tempo da etapa de 2 minutos num card cujo desenvolvimento leva 5 | A demanda chegou ao PR no ciclo 1, mas pelo caminho errado: a entrega parcial sem aprovação foi contada como erro sem classe e quem retomou foi o coordenador; só o segundo tempo esgotado, sem parcial, entrou na classe `timeout` e voltou sozinho. Corrigido em seguida (ver a decisão 100) |
+| Painel num Chromium de verdade: card com "Nova tentativa automática às HH:MM (k de n: classe)", detalhe da parada por falha do Praxis, tabela "Falha do Praxis: tentativas automáticas" na tela Fluxo | Aprovado; sem erro de página |
+
+Dois defeitos achados nos cenários e corrigidos em seguida: a entrega parcial fora da classe
+`timeout`, e o coordenador consultado numa parada por falha do Praxis (não aplicou nada: a
+confiança dele foi baixa).
+
+Não validado com agentes reais: verificação oficial interrompida pela infraestrutura; VM travada
+ou perdida; ambiente do produto fora do ar; a parada por falha do Praxis chegando a quem
+administra pelo aviso da instalação; Codex; VM Windows de verdade.
 
 ## O que depende do cadastro real
 

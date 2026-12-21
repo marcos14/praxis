@@ -4301,6 +4301,21 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não faz: consertar o ambiente, reiniciar a VM ou trocar a conta (fase 5 do plano);
       classificar um container de verificação morto como infraestrutura (a saída nunca prova
       infraestrutura, decisão 93: continua falha funcional); nova tentativa da publicação.
+    - Corrigido em 21/12/2026, depois do lote com agentes reais: o tempo esgotado com parecer
+      parcial (decisão 85) que terminava a etapa pelo veredito do agente ("agente não conseguiu
+      comprovar a entrega") caía em "erro sem classe" e parava; só o tempo esgotado sem parcial
+      era classificado. Agora a classe vem do registro da execução, não do texto: execução com
+      `partial` que terminou sem aprovar é `timeout` (volta uma vez, na hora, com a nota da
+      retomada); o segundo tempo esgotado na mesma etapa e ciclo, com ou sem parcial, é custo, e a
+      parada diz "Limite de tempo da etapa esgotado de novo…". Etapa com parcial que aprovou não
+      muda. Continuam nunca voltando, mesmo com parcial: orçamento, publicação, acesso e
+      configuração. E o veredito do próprio agente sem parcial (`lost` `unfinished`) e o parecer
+      recusado (`refused`) deixam de entrar em "erros sem classe": param como antes, sem o evento
+      `auto_retry_unclassified`. No mesmo acerto: a parada por falha do Praxis ficou fora do
+      coordenador também no reconciliador (que abria a análise da parada sem coordenação) e na
+      lista de paradas à espera de análise, e uma ação do coordenador nela é recusada por
+      autorização ou por confiança plena (`core.PlatformStopped`); e o detalhe diz "as tentativas
+      automáticas do desenvolvimento" com a contração de cada etapa.
     Validação em docs/VALIDACAO.md. Não validado: agentes reais; VM Windows de verdade (VM
     travada, sessão de verificação perdida, boot que não termina); o painel num navegador (só
     `node --check`).
