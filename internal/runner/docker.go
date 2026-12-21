@@ -218,6 +218,11 @@ func (d *Docker) container(ctx context.Context, name, image string, labels []str
 	for _, e := range env {
 		create = append(create, "--env", e)
 	}
+	// The variables of the environment of the demand (demandenv.go), which the test environment
+	// passed to this function no longer has.
+	for _, e := range EnvVarsFrom(ctx) {
+		create = append(create, "--env", e)
+	}
 	// Secret variables go by name only: docker takes each value from its own environment,
 	// so no value appears in a command line or in a file.
 	for _, name := range secret.Names() {
@@ -241,6 +246,11 @@ func (d *Docker) container(ctx context.Context, name, image string, labels []str
 		defer cancel()
 		exec.CommandContext(cleanup, "docker", "rm", "-f", name).Run()
 	}()
+	// The network of the environment of the demand, when it has one (demandenv.go): the container
+	// keeps its way out by the default network and reaches its service by this one.
+	if err := joinEnvNetwork(ctx, name, labels); err != nil {
+		return err
+	}
 	if len(args) > 1 && args[0] == "node" && args[1] == adapterMount {
 		SetPhase(ctx, agentPhase(ctx))
 	}
@@ -468,14 +478,22 @@ func (d *Docker) Check(parent context.Context, demand core.Demand, workspace str
 	}
 	return r, err
 }
+
+// Recover removes the containers a controller that stopped left of its stages and checks. The
+// services of the environments of the demands (decision 101) stay, with their data: the engine
+// decides about them.
 func (d *Docker) Recover(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label=praxis.instance="+d.Instance)
+	cmd := exec.CommandContext(ctx, "docker", "ps", "-a", "--filter", "label=praxis.instance="+d.Instance, "--format", `{{.ID}}`+"\t"+`{{.Label "`+LabelUse+`"}}`)
 	b, err := cmd.Output()
 	if err != nil {
 		return errors.New("Docker indisponível; verifique o daemon antes de executar demandas")
 	}
-	for _, id := range strings.Fields(string(b)) {
-		if err = exec.CommandContext(ctx, "docker", "rm", "-f", id).Run(); err != nil {
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		f := strings.Split(line, "\t")
+		if f[0] == "" || len(f) > 1 && f[1] == EnvUse {
+			continue
+		}
+		if err = exec.CommandContext(ctx, "docker", "rm", "-f", f[0]).Run(); err != nil {
 			return err
 		}
 	}

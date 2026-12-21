@@ -48,7 +48,9 @@ func envPrint(ctx context.Context, d core.Demand) string {
 		Binding  *core.InputBinding
 		Database *core.DatabaseSelection
 		Sources  []core.DemandSource
-	}{Database: d.DatabaseSelection}
+		// The revision of the reference of the environment of the demand (decision 101); empty without one.
+		Environment string `json:",omitempty"`
+	}{Database: d.DatabaseSelection, Environment: envRevision(ctx)}
 	if reserved, ok := ctx.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
 		identity.Revision = reserved.revision
 		if b := reserved.binding; b != (core.InputBinding{}) {

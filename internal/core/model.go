@@ -137,6 +137,10 @@ type Product struct {
 	// testing and review (with their gates) use, such as a database shared by every test
 	// environment (resource.go). Empty: no limit besides MaxConcurrent.
 	SharedResources []SharedResource `json:"shared_resources,omitempty"`
+	// DemandEnvironment is how each demand gets an environment of data of its own, created from the
+	// reference of the product (decision 101; demandenv.go); nil: the demands share the environment of
+	// the product, as before.
+	DemandEnvironment *DemandEnvSpec `json:"demand_environment,omitempty"`
 	// Owner is the user responsible for the product (question.go): with one, each stop of a demand
 	// becomes a question with a ladder; empty, every wait is "Sua vez" of whoever has the
 	// permission, as before. OwnerBackup is the user called after the owner. Ladder sets the times
@@ -853,6 +857,9 @@ type Run struct {
 	// Baseline is what the comparison of the failed checks with the base did in the run (decision 96);
 	// nil when no check failed, before it and with it off.
 	Baseline *RunBaseline `json:"baseline,omitempty"`
+	// Environment is what the stage did with the environment of its demand (decision 101); nil when the
+	// demand has none, and in the runs before it.
+	Environment *RunEnvironment `json:"environment,omitempty"`
 }
 
 // EnvironmentWait is a demand whose stage waits for the test environment of its product.
@@ -993,6 +1000,9 @@ func ValidateProduct(p *Product) error {
 		return err
 	}
 	if err := validateResources(p); err != nil {
+		return err
+	}
+	if err := validDemandEnv(p); err != nil {
 		return err
 	}
 	if p.Owner, p.OwnerBackup = strings.TrimSpace(p.Owner), strings.TrimSpace(p.OwnerBackup); p.Owner == "" && p.OwnerBackup != "" {

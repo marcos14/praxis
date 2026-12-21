@@ -42,6 +42,9 @@ type EnvironmentError struct {
 	// AfterChecks: the check ran after an official check of the product failed (decision 93), and the
 	// failure is not taken as the result of the commit. The agent may have run before it.
 	AfterChecks bool
+	// Service: what failed is the service of the environment of the demand (decision 101), which did
+	// not become ready in Seconds; it is waited for as the environment of the product.
+	Service bool
 }
 
 func (e *EnvironmentError) Error() string {
@@ -53,6 +56,9 @@ func (e *EnvironmentError) Error() string {
 		what = "a conferência falhou e o resultado dela não pôde ser lido"
 	}
 	text := EnvironmentDown + ": " + what + "; o agente não foi iniciado"
+	if e.Service {
+		text = fmt.Sprintf("%s: o serviço do ambiente da demanda não ficou pronto em %d s; o agente não foi iniciado", EnvironmentDown, e.Seconds)
+	}
 	if e.AfterChecks {
 		// Run by the controller as a check: its exit status is not kept apart from the output.
 		what = "o comando de conferência falhou"

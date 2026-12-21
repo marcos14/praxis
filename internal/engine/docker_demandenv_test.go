@@ -1,0 +1,299 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/runner"
+)
+
+// The environment of data of the demands (decision 101) with real containers: a small service of data
+// in node, in the image of the tests, created from the reference for two demands at once.
+
+const envServer = `import http from 'node:http';
+import fs from 'node:fs';
+const file = '/dados/registros.json';
+http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://servico');
+  if (u.pathname === '/pronto') { res.end('ok'); return; }
+  if (u.pathname === '/valor') {
+    if (req.method === 'POST') fs.writeFileSync(file, JSON.stringify({valor: u.searchParams.get('v')}));
+    res.end(JSON.parse(fs.readFileSync(file, 'utf8')).valor);
+    return;
+  }
+  res.statusCode = 404; res.end();
+}).listen(8080);
+`
+
+// envValue writes (post) or reads the value of the service by DADOS_URL and fails when it is not want.
+const envValue = `const [op, want] = process.argv.slice(2);
+const url = process.env.DADOS_URL + 'valor' + (op === 'post' ? '?v=' + want : '');
+const r = await fetch(url, {method: op === 'post' ? 'POST' : 'GET', signal: AbortSignal.timeout(5000)});
+const t = await r.text();
+if (t !== want) { console.error('valor', t, 'esperado', want); process.exit(1); }
+`
+
+// envReach fails when the address of another environment answers.
+const envReach = `fetch('http://' + process.argv[2] + ':8080/pronto', {signal: AbortSignal.timeout(3000)}).then(() => { console.error('alcançou'); process.exit(1); }, () => process.exit(0));
+`
+
+func dockerEnvFixture(t *testing.T) (*Engine, *core.Demand, core.Agent, *runner.Docker, string) {
+	t.Helper()
+	if os.Getenv("PRAXIS_DOCKER_TEST") != "1" {
+		t.Skip("explicit Docker integration test; build test/runner.Dockerfile first")
+	}
+	e, d, a, _, _ := fixture(t)
+	docker := &runner.Docker{Root: e.Root, Instance: "test" + core.ID()[:8]}
+	e.Runner, e.EnvPool = docker, "10.231.248.0/24"
+	t.Cleanup(func() { dockerEnvCleanup(docker.Instance) })
+	var p core.Product
+	e.Store.Get("product", d.ProductID, &p)
+	p.DemandEnvironment = &core.DemandEnvSpec{Enabled: true, Image: "praxis-runner:test", Command: []string{"node", "/servico/servidor.mjs"}, Port: 8080, Mounts: []core.EnvMount{{From: "dados", To: "/dados", Mode: core.EnvCopy}, {From: "servico", To: "/servico", Mode: core.EnvShared}}, ReadyCommand: `node -e 'fetch("http://127.0.0.1:8080/pronto").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))'`, ReadySeconds: 60, Variables: map[string]string{"DADOS_URL": "http://{host}:{porta}/"}, MemoryMB: 256, CPUs: 1}
+	if err := core.ValidateProduct(&p); err != nil {
+		t.Fatal(err)
+	}
+	e.Store.Put("product", p.ID, p)
+	ref := EnvReferenceDir(e.Root, p)
+	os.MkdirAll(filepath.Join(ref, "dados"), 0o750)
+	os.MkdirAll(filepath.Join(ref, "servico"), 0o755)
+	os.WriteFile(filepath.Join(ref, "dados", "registros.json"), []byte(`{"valor":"referencia"}`), 0o640)
+	os.WriteFile(filepath.Join(ref, "servico", "servidor.mjs"), []byte(envServer), 0o644)
+	// The service runs with the user of its image: the data of the reference are its.
+	for _, f := range []string{filepath.Join(ref, "dados"), filepath.Join(ref, "dados", "registros.json")} {
+		if err := os.Lchown(f, 1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e, d, a, docker, envWork(e.Root)
+}
+
+// envWork is the workspace of the checks of the test, with its scripts; Recover discards it.
+func envWork(root string) string {
+	work := filepath.Join(root, "runs", "envcheck", "workspace")
+	os.MkdirAll(work, 0o755)
+	os.WriteFile(filepath.Join(work, "valor.mjs"), []byte(envValue), 0o644)
+	os.WriteFile(filepath.Join(work, "alcance.mjs"), []byte(envReach), 0o644)
+	return work
+}
+
+func dockerEnvCleanup(instance string) {
+	for _, kind := range [][]string{{"ps", "-aq"}, {"network", "ls", "-q"}} {
+		out, _ := exec.Command("docker", append(kind, "--filter", "label=praxis.instance="+instance)...).Output()
+		for _, id := range strings.Fields(string(out)) {
+			if kind[0] == "ps" {
+				exec.Command("docker", "rm", "-f", id).Run()
+			} else {
+				exec.Command("docker", "network", "rm", id).Run()
+			}
+		}
+	}
+}
+
+// dockerLeftover makes by hand a network and a service with the name of the environment of the demand,
+// as an earlier generation would leave them.
+func dockerLeftover(t *testing.T, docker *runner.Docker, demand, subnet, folder string) {
+	t.Helper()
+	name := docker.EnvName(demand)
+	label := "praxis.instance=" + docker.Instance
+	if out, err := exec.Command("docker", "network", "create", "--internal", "--subnet", subnet, "--label", label, name).CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	if out, err := exec.Command("docker", "run", "-d", "--name", name, "--network", name, "--label", label, "--mount", "type=bind,source="+folder+",target=/dados", "--entrypoint", "node", "praxis-runner:test", "-e", "setInterval(()=>{},1e9)").CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+}
+
+func dockerExists(kind, name string) (bool, bool) {
+	format := "{{.Name}}"
+	if kind == "container" {
+		format = "{{.State.Running}}"
+	}
+	out, err := exec.Command("docker", kind, "inspect", "--format", format, name).Output()
+	return err == nil, strings.TrimSpace(string(out)) == "true"
+}
+
+// envCheck runs a check of the product in the environment of u.
+func envCheck(t *testing.T, e *Engine, d core.Demand, u *envUse, work, command string) error {
+	t.Helper()
+	ctx := u.attach(runner.WithTestEnv(context.Background(), runner.TestEnv{}))
+	_, err := e.Runner.Check(ctx, d, work, core.Check{Name: "ambiente", Kind: "unit", Command: command, TimeoutSeconds: 60}, nil)
+	return err
+}
+
+func TestDockerDemandEnvironment(t *testing.T) {
+	e, d, a, docker, work := dockerEnvFixture(t)
+	ctx := context.Background()
+	other := *d
+	other.ID, other.Title = core.ID(), "Outra demanda"
+	e.Store.Put("demand", other.ID, other)
+	// A leftover of the name of the other demand, without a record: a network of another subnet and a
+	// service on an old folder. It goes before the copy, and the new copy is the one mounted.
+	old := filepath.Join(e.Root, "runs", "velho", "dados")
+	os.MkdirAll(old, 0o755)
+	os.WriteFile(filepath.Join(old, "registros.json"), []byte(`{"valor":"velho"}`), 0o644)
+	dockerLeftover(t, docker, other.ID, "10.231.249.0/28", old)
+	// Two demands at once: one copy at a time, each with its network and its address.
+	uses, errs := make([]*envUse, 2), make([]error, 2)
+	runs := []*core.Run{{ID: core.ID()}, {ID: core.ID()}}
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i, x := range []core.Demand{*d, other} {
+		wg.Add(1)
+		go func(i int, x core.Demand) {
+			defer wg.Done()
+			uses[i], errs[i] = e.prepareEnv(ctx, x, runs[i])
+		}(i, x)
+	}
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatal(errs)
+	}
+	t.Logf("dois ambientes criados juntos em %s: %d ms e %d ms até o serviço pronto (cópia %d ms e %d ms)", time.Since(start).Round(time.Millisecond), runs[0].Environment.MS, runs[1].Environment.MS, runs[0].Environment.CopyMS, runs[1].Environment.CopyMS)
+	a1, b1 := uses[0], uses[1]
+	if a1.ip == b1.ip || a1.name == b1.name {
+		t.Fatal("the two demands share the environment", a1.ip, b1.ip)
+	}
+	if !strings.HasPrefix(b1.ip, "10.231.248.") || runs[1].Environment.Action != core.EnvCreated {
+		t.Fatal("the leftover decided the address", b1.ip, runs[1].Environment)
+	}
+	// The copy keeps the owner and the mode of the reference.
+	copied, err := os.Stat(filepath.Join(envDataDir(e.Root, d.ID), "dados", "registros.json"))
+	if err != nil || copied.Mode().Perm() != 0o640 || copied.Sys().(*syscall.Stat_t).Uid != 1000 {
+		t.Fatal("copy without the owner or the mode of the reference", err)
+	}
+	// What one demand writes the other does not see.
+	steps := []struct {
+		u       *envUse
+		d       core.Demand
+		command string
+	}{
+		{a1, *d, "node valor.mjs get referencia"},
+		{a1, *d, "node valor.mjs post A"},
+		{b1, other, "node valor.mjs get referencia"},
+		{b1, other, "node valor.mjs post B"},
+		{a1, *d, "node valor.mjs get A"},
+		{a1, *d, "node alcance.mjs " + b1.ip},
+		{b1, other, "node alcance.mjs " + a1.ip},
+	}
+	for _, s := range steps {
+		if err := envCheck(t, e, s.d, s.u, work, s.command); err != nil {
+			t.Fatal(s.command, err)
+		}
+	}
+	a1.release()
+	b1.release()
+	// A stage of the demand reaches its environment by the variables, before its agent (the check of
+	// the environment of decision 86 runs in the stage container).
+	var p core.Product
+	e.Store.Get("product", d.ProductID, &p)
+	p.EnvironmentCheck = `node -e 'fetch(process.env.DADOS_URL+"valor").then(r=>r.text()).then(t=>process.exit(t==="A"?0:1),()=>process.exit(1))'`
+	e.Store.Put("product", p.ID, p)
+	if err := e.Step(ctx, d, stageAgent(a, d.Stage)); err != nil {
+		t.Fatal("stage without its environment", err)
+	}
+	if !strings.Contains(e.lastStageRunText(d.ID), core.EnvKept) {
+		t.Fatal("the stage did not find the environment up")
+	}
+	// The controller restarts with the environment up: Recover keeps the container, the network and the
+	// data; the next stage finds them.
+	if err := e.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if exists, running := dockerExists("container", a1.name); !exists || !running {
+		t.Fatal("Recover removed the environment of a demand")
+	}
+	work = envWork(e.Root)
+	restarted := New(e.Store, e.Vault, e.Git, docker, e.Publisher, e.Root)
+	restarted.EnvPool = e.EnvPool
+	r := &core.Run{ID: core.ID()}
+	again, err := restarted.prepareEnv(ctx, *d, r)
+	if err != nil || r.Environment.Action != core.EnvKept || again.ip != a1.ip {
+		t.Fatal("after the restart", err, r.Environment, again)
+	}
+	if err := envCheck(t, restarted, *d, again, work, "node valor.mjs get A"); err != nil {
+		t.Fatal("data lost with the restart", err)
+	}
+	again.release()
+	// The network of the other demand comes back with another subnet (a store restored from a backup,
+	// for one): network and service are made again at the address of the record, with the data.
+	exec.Command("docker", "rm", "-f", b1.name).Run()
+	exec.Command("docker", "network", "rm", b1.name).Run()
+	if out, err := exec.Command("docker", "network", "create", "--internal", "--subnet", "10.231.250.0/28", "--label", "praxis.instance="+docker.Instance, b1.name).CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	r = &core.Run{ID: core.ID()}
+	b2, err := restarted.prepareEnv(ctx, other, r)
+	if err != nil || r.Environment.Action != core.EnvStarted || b2.ip != b1.ip {
+		t.Fatal("network of another subnet", err, r.Environment)
+	}
+	if err := envCheck(t, restarted, other, b2, work, "node valor.mjs get B"); err != nil {
+		t.Fatal("data lost with the network made again", err)
+	}
+	b2.release()
+	// The demand ends: the service stops at once and goes, with its network and its folder, after the time.
+	d.Status, d.PRURL = "pr_open", "https://forge.test/pr/1"
+	e.Store.Put("demand", d.ID, d)
+	restarted.mu.Lock()
+	restarted.envLeft(*d)
+	restarted.mu.Unlock()
+	restarted.wg.Wait()
+	if _, running := dockerExists("container", a1.name); running {
+		t.Fatal("service of an ended demand still up")
+	}
+	restarted.sweepEnvs(ctx, 0, time.Now().Add(73*time.Hour))
+	if exists, _ := dockerExists("container", a1.name); exists {
+		t.Fatal("container left behind")
+	}
+	if exists, _ := dockerExists("network", a1.name); exists {
+		t.Fatal("network left behind")
+	}
+	if _, err := os.Stat(envDataDir(e.Root, d.ID)); !os.IsNotExist(err) {
+		t.Fatal("folder left behind")
+	}
+	// The other demand, still in the queue, kept its environment.
+	if exists, running := dockerExists("container", b1.name); !exists || !running {
+		t.Fatal("the sweep touched the environment of a demand in the queue")
+	}
+}
+
+func TestDockerDemandEnvironmentIncompleteReferenceIsConfiguration(t *testing.T) {
+	e, d, a, docker, _ := dockerEnvFixture(t)
+	ref := EnvReferenceDir(e.Root, e.currentProduct(*d))
+	os.RemoveAll(filepath.Join(ref, "servico"))
+	err := e.Step(context.Background(), d, stageAgent(a, d.Stage))
+	var cfg *envConfigError
+	if !errors.As(err, &cfg) || !strings.Contains(err.Error(), "falta servico") {
+		t.Fatal(err)
+	}
+	if exists, _ := dockerExists("container", docker.EnvName(d.ID)); exists {
+		t.Fatal("a service was created from an incomplete reference")
+	}
+	if exists, _ := dockerExists("network", docker.EnvName(d.ID)); exists {
+		t.Fatal("a network was created from an incomplete reference")
+	}
+	before := d.ExecutionBudget
+	if !e.recoverStage(d, err, before) || d.Recovery.Stop == nil || d.Recovery.Stop.Class != core.RecoverEnvConfig || !strings.Contains(d.Error, "falta servico") {
+		t.Fatal("not stopped as configuration for whoever administers", d.Error)
+	}
+}
+
+// lastStageRunText is the environment of the latest run of the demand, as JSON, for the checks.
+func (e *Engine) lastStageRunText(id string) string {
+	runs, _ := e.Store.Runs(id)
+	var last core.Run
+	for _, r := range runs {
+		if r.StartedAt > last.StartedAt {
+			last = r
+		}
+	}
+	return core.JSON(last.Environment)
+}

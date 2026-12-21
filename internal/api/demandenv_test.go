@@ -1,0 +1,195 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/engine"
+	"github.com/marcos14/praxis/internal/runner"
+	"github.com/marcos14/praxis/internal/security"
+	"github.com/marcos14/praxis/internal/store"
+)
+
+// apiEnvs is a service of the environments of the demands that only records the removals.
+type apiEnvs struct{ removed []string }
+
+func (a *apiEnvs) EnvUp(context.Context, runner.EnvSpec) (runner.EnvUpResult, error) {
+	return runner.EnvUpResult{}, nil
+}
+func (a *apiEnvs) EnvStop(context.Context, string) error { return nil }
+func (a *apiEnvs) EnvRemove(_ context.Context, name string) error {
+	a.removed = append(a.removed, name)
+	return nil
+}
+func (a *apiEnvs) EnvList(context.Context) ([]runner.EnvUnit, error) { return nil, nil }
+func (a *apiEnvs) EnvSubnets(context.Context) ([]string, error)      { return nil, nil }
+func (a *apiEnvs) EnvName(key string) string                         { return "api-amb-" + key }
+
+func demandEnvAPI(t *testing.T) (*httptest.Server, *store.Store, *security.Vault, *apiEnvs) {
+	t.Helper()
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := security.NewVault(s, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"admin", "requester", "viewer"} {
+		if _, err = s.DB.Exec("INSERT INTO tokens(id,name,hash,role,created) VALUES(?,?,?,?,?)", role, role, security.Hash(role+"-test-token"), role, core.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := engine.New(s, v, nil, nil, nil, dir)
+	envs := &apiEnvs{}
+	e.Envs = envs
+	ts := httptest.NewServer((&Server{Store: s, Vault: v, Engine: e, Web: http.NotFoundHandler()}).Handler())
+	t.Cleanup(func() { ts.Close(); s.Close() })
+	return ts, s, v, envs
+}
+
+func apiEnvSpec() map[string]any {
+	return map[string]any{"enabled": true, "image": "node:22-alpine", "command": []string{"node", "/servico/servidor.mjs"}, "port": 8080, "mounts": []map[string]string{{"from": "dados", "to": "/dados", "mode": "copy"}, {"from": "servico", "to": "/servico", "mode": "shared"}}, "variables": map[string]string{"DADOS_URL": "http://{host}:{porta}/"}, "service_env": []string{"DADOS_SENHA"}, "service_env_id": "forged-id"}
+}
+
+func TestDemandEnvRegistrationKeepsTheValuesOfTheServiceWriteOnly(t *testing.T) {
+	ts, s, v, _ := demandEnvAPI(t)
+	body := productWith(t, map[string]any{"demand_environment": apiEnvSpec(), "demand_environment_values": map[string]string{"DADOS_SENHA": "senha-do-servico-1"}})
+	code, out := req(t, ts, "POST", "/products", "admin", body, nil)
+	if code != 200 || strings.Contains(out, "senha-do-servico-1") {
+		t.Fatal(code, out)
+	}
+	var p core.Product
+	json.Unmarshal([]byte(out), &p)
+	spec := p.DemandEnvironment
+	if spec == nil || spec.ServiceEnvID == "" || spec.ServiceEnvID == "forged-id" || spec.ReadySeconds != core.DefaultEnvReadySeconds || spec.Mounts[0].Mode != core.EnvCopy {
+		t.Fatalf("%+v", spec)
+	}
+	if vaultEnv(t, v, spec.ServiceEnvID)["DADOS_SENHA"] != "senha-do-servico-1" {
+		t.Fatal("value not in the vault")
+	}
+	var stored string
+	s.DB.QueryRow("SELECT body FROM documents WHERE kind='product'").Scan(&stored)
+	if strings.Contains(stored, "senha-do-servico-1") {
+		t.Fatal("plaintext value in the product")
+	}
+	for _, role := range []string{"requester", "viewer"} {
+		if _, list := req(t, ts, "GET", "/products", role, "", nil); strings.Contains(list, "demand_environment") || strings.Contains(list, "DADOS_SENHA") {
+			t.Fatal(role, list)
+		}
+	}
+	path := "/products/" + p.ID
+	// A client of before (no field) keeps the registration and the value.
+	if code, out = req(t, ts, "PUT", path, "admin", productWith(t, map[string]any{"credential": ""}), nil); code != 200 {
+		t.Fatal(code, out)
+	}
+	s.Get("product", p.ID, &p)
+	if p.DemandEnvironment == nil || p.DemandEnvironment.ServiceEnvID != spec.ServiceEnvID || vaultEnv(t, v, spec.ServiceEnvID)["DADOS_SENHA"] != "senha-do-servico-1" {
+		t.Fatal("save without the field lost the environment")
+	}
+	// Listed without a value keeps it; a new value replaces it.
+	edit := apiEnvSpec()
+	if code, out = req(t, ts, "PUT", path, "admin", productWith(t, map[string]any{"credential": "", "demand_environment": edit}), nil); code != 200 || vaultEnv(t, v, spec.ServiceEnvID)["DADOS_SENHA"] != "senha-do-servico-1" {
+		t.Fatal(code, out)
+	}
+	if code, out = req(t, ts, "PUT", path, "admin", productWith(t, map[string]any{"credential": "", "demand_environment": edit, "demand_environment_values": map[string]string{"DADOS_SENHA": "senha-do-servico-2"}}), nil); code != 200 || vaultEnv(t, v, spec.ServiceEnvID)["DADOS_SENHA"] != "senha-do-servico-2" {
+		t.Fatal(code, out)
+	}
+	for name, bad := range map[string]map[string]any{
+		"value of a name not listed": {"demand_environment": edit, "demand_environment_values": map[string]string{"OUTRA": "valor-qualquer"}},
+		"new name without a value":   {"demand_environment": func() map[string]any { x := apiEnvSpec(); x["service_env"] = []string{"DADOS_SENHA", "NOVA"}; return x }()},
+		"no port":                    {"demand_environment": func() map[string]any { x := apiEnvSpec(); x["port"] = 0; return x }()},
+		"unknown placeholder": {"demand_environment": func() map[string]any {
+			x := apiEnvSpec()
+			x["variables"] = map[string]string{"X": "{servidor}"}
+			return x
+		}()},
+		"values without the registration": {"demand_environment_remove": true, "demand_environment_values": map[string]string{"DADOS_SENHA": "x-valor"}},
+	} {
+		fields := map[string]any{"credential": ""}
+		for k, val := range bad {
+			fields[k] = val
+		}
+		if code, out = req(t, ts, "PUT", path, "admin", productWith(t, fields), nil); code != 400 || strings.Contains(out, "senha-do-servico") {
+			t.Error(name, code, out)
+		}
+	}
+	// Removing the registration takes its values from the vault.
+	if code, out = req(t, ts, "PUT", path, "admin", productWith(t, map[string]any{"credential": "", "demand_environment_remove": true}), nil); code != 200 {
+		t.Fatal(code, out)
+	}
+	var removed core.Product
+	s.Get("product", p.ID, &removed)
+	if removed.DemandEnvironment != nil {
+		t.Fatal("registration kept")
+	}
+	if _, err := v.Get(spec.ServiceEnvID); err == nil {
+		t.Fatal("values of the service kept in the vault")
+	}
+}
+
+func TestEnvironmentsListAndRemoval(t *testing.T) {
+	ts, s, _, envs := demandEnvAPI(t)
+	d := core.Demand{ID: core.ID(), ProductID: "p1", Product: core.Product{Name: "Produto"}, Title: "Demanda com ambiente", Status: "running", Stage: core.Testing, CreatedAt: core.Now()}
+	s.Put("demand", d.ID, d)
+	s.Put(core.DemandEnvKind, d.ID, core.DemandEnv{DemandID: d.ID, ProductID: "p1", Name: "api-amb-" + d.ID, Subnet: "10.231.0.0/28", IP: "10.231.0.2", Port: 8080, State: core.EnvRunning, Bytes: 5 << 20, Generation: 1, CreatedAt: core.Now(), UsedAt: core.Now()})
+	code, out := req(t, ts, "GET", "/environments", "viewer", "", nil)
+	var report engine.EnvReport
+	if code != 200 || json.Unmarshal([]byte(out), &report) != nil || len(report.Items) != 1 || report.Items[0].Title != "Demanda com ambiente" || report.UsedBytes != 5<<20 || report.MaxBytes != 120<<30 || !report.On {
+		t.Fatal(code, out)
+	}
+	if code, _ = req(t, ts, "POST", "/demands/"+d.ID+"/environment/remove", "viewer", "{}", nil); code != 403 {
+		t.Fatal("viewer removed an environment", code)
+	}
+	if code, out = req(t, ts, "POST", "/demands/"+d.ID+"/environment/remove", "admin", "{}", nil); code != 409 {
+		t.Fatal("removed the environment of a running demand", code, out)
+	}
+	d.Status = "paused"
+	s.Put("demand", d.ID, d)
+	if code, out = req(t, ts, "POST", "/demands/"+d.ID+"/environment/remove", "admin", "{}", nil); code != 200 || len(envs.removed) != 1 {
+		t.Fatal(code, out)
+	}
+	var rec core.DemandEnv
+	s.Get(core.DemandEnvKind, d.ID, &rec)
+	if rec.State != core.EnvRemoved || !strings.Contains(rec.RemovedWhy, "admin") {
+		t.Fatalf("%+v", rec)
+	}
+	// The demand view shows its environment.
+	if _, out = req(t, ts, "GET", "/demands/"+d.ID, "admin", "", nil); !strings.Contains(out, `"demand_env"`) {
+		t.Fatal(out)
+	}
+	if code, _ = req(t, ts, "POST", "/demands/nada/environment/remove", "admin", "{}", nil); code != 404 {
+		t.Fatal(code)
+	}
+}
+
+func TestSettingsKeepTheEnvironmentsOfTheDemands(t *testing.T) {
+	ts, _, _, _ := demandEnvAPI(t)
+	set := core.DefaultSettings
+	set.DemandEnvironments, set.EnvironmentMaxGB, set.EnvironmentKeepHours, set.EnvironmentIdleDays = "off", 50, 24, 2
+	if code, out := req(t, ts, "PUT", "/settings", "admin", core.JSON(set), nil); code != 200 {
+		t.Fatal(code, out)
+	}
+	// A client that does not know them keeps the saved ones.
+	if code, out := req(t, ts, "PUT", "/settings", "admin", core.JSON(core.DefaultSettings), nil); code != 200 {
+		t.Fatal(code, out)
+	}
+	_, out := req(t, ts, "GET", "/settings", "admin", "", nil)
+	var got core.Settings
+	json.Unmarshal([]byte(out), &got)
+	if got.DemandEnvironments != "off" || got.EnvironmentMaxGB != 50 || got.EnvironmentKeepHours != 24 || got.EnvironmentIdleDays != 2 {
+		t.Fatalf("%+v", got)
+	}
+	bad := core.DefaultSettings
+	bad.DemandEnvironments = "talvez"
+	if code, _ := req(t, ts, "PUT", "/settings", "admin", core.JSON(bad), nil); code != 400 {
+		t.Fatal("invalid switch accepted", code)
+	}
+}

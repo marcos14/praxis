@@ -166,6 +166,15 @@ func run() error {
 	}
 	provider := forge.New()
 	e := engine.New(s, v, &gitops.Git{Root: root}, &runner.Router{Linux: docker, Windows: vm}, provider, root)
+	// The environments of data of the demands run as containers of the Docker host (decision 101), on
+	// internal networks cut from PRAXIS_ENV_SUBNETS (default 10.231.0.0/16).
+	e.Envs, e.EnvPool = docker, os.Getenv("PRAXIS_ENV_SUBNETS")
+	if e.EnvPool != "" {
+		if _, err := core.EnvSubnet(e.EnvPool, nil); err != nil {
+			slog.Error("ambientes por demanda", "erro", err)
+			os.Exit(1)
+		}
+	}
 	// The boards of the products whose triage is on are read with the same client (triage.go).
 	e.Cards = provider
 	// And the same client writes back to them: decisions, order and links of PRs (writeback.go).

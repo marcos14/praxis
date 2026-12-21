@@ -46,7 +46,11 @@ func ReadFlow(st *store.Store) (FlowInput, error) {
 	if err != nil {
 		return FlowInput{}, err
 	}
-	return FlowInput{Demands: demands, Runs: runs, Events: events, Unclassified: unclassified}, nil
+	envWaits, err := st.EventsOf([]string{"environment_disk_wait"}, "", maxUnclassified)
+	if err != nil {
+		return FlowInput{}, err
+	}
+	return FlowInput{Demands: demands, Runs: runs, Events: events, Unclassified: unclassified, EnvWaits: envWaits}, nil
 }
 
 // FlowInput is what Flow measures: the period [From, To) and, when Product is not empty, only the
@@ -58,8 +62,10 @@ type FlowInput struct {
 	// Unclassified are the events of the errors without a class (decision 100), with their text, the
 	// newest first: the other events come without it.
 	Unclassified []core.Event
-	From, To     time.Time
-	Product      string
+	// EnvWaits are the waits for the disk of the environments of the demands (decision 101).
+	EnvWaits []core.Event
+	From, To time.Time
+	Product  string
 }
 
 // FlowReport is the measure of a period.
@@ -92,6 +98,9 @@ type FlowReport struct {
 	Contract FlowContract `json:"contract"`
 	// Recovery measures the re-entries after a failure of the platform and its stops (decision 100).
 	Recovery FlowRecovery `json:"recovery"`
+	// Environments measures the environments of the demands: creations, starts, copies and the waits
+	// for disk (decision 101).
+	Environments FlowEnvironments `json:"environments"`
 }
 
 // FlowSessions are the stage runs finished in the period by how they used the session of their
@@ -440,6 +449,7 @@ func Flow(in FlowInput) FlowReport {
 	out.Cost = flowCost(demands, eventsOf, within)
 	out.Contract = flowContract(demands, eventsOf, within)
 	out.Recovery = flowRecovery(demands, eventsOf, in.Unclassified, within)
+	out.Environments = flowEnvironments(demands, runsOf, in.EnvWaits, within)
 	out.Sessions = flowSessions(runsOf, prAt, within)
 	out.Convergence = flowConvergence(runsOf, within)
 	out.CommitChecks = flowCommitChecks(runsOf, within)

@@ -120,6 +120,14 @@ type Settings struct {
 	// AutoRetry is the switch of the re-entry of a stage after a failure of the platform (decision 100):
 	// "on" or "off"; empty is on.
 	AutoRetry string `json:"auto_retry,omitempty"`
+	// DemandEnvironments is the switch of the environments of the demands (decision 101; demandenv.go):
+	// "on" or "off"; empty is on (a product still has to adhere). EnvironmentMaxGB is the ceiling of
+	// disk of all of them, EnvironmentKeepHours how long one stays after its demand ended and
+	// EnvironmentIdleDays how long one stays while its demand is stopped; zero: the defaults.
+	DemandEnvironments   string `json:"demand_environments,omitempty"`
+	EnvironmentMaxGB     int    `json:"environment_max_gb,omitempty"`
+	EnvironmentKeepHours int    `json:"environment_keep_hours,omitempty"`
+	EnvironmentIdleDays  int    `json:"environment_idle_days,omitempty"`
 }
 
 // ChatBy is who answers the chat when a model is configured: AnswerByModel when not set.
@@ -222,6 +230,9 @@ func (s Settings) Validate() error {
 	}
 	if s.AutoRetry != "" && s.AutoRetry != "on" && s.AutoRetry != "off" {
 		return errors.New("nova tentativa automática depois de falha do Praxis: use on ou off")
+	}
+	if err := s.validEnvironments(); err != nil {
+		return err
 	}
 	return s.validCoordinator()
 }

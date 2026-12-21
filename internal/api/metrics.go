@@ -76,5 +76,11 @@ func (s *Server) flowMetrics(w http.ResponseWriter, r *http.Request) {
 	if !who(r).Can(core.PermSettings) {
 		report.Recovery.Texts = []engine.FlowText{}
 	}
+	// The disk of the environments of the demands now, against its ceiling (decision 101).
+	if envs, err := s.envReport(); err == nil {
+		report.Environments.DiskGB = float64(envs.UsedBytes) / (1 << 30)
+		report.Environments.MaxGB = float64(envs.MaxBytes) / (1 << 30)
+		report.Environments.Live = len(envs.Items)
+	}
 	respond(w, 200, flowView{From: from.Format("2006-01-02"), To: to.AddDate(0, 0, -1).Format("2006-01-02"), Product: in.Product, Zone: core.Zone().String(), FlowReport: report})
 }

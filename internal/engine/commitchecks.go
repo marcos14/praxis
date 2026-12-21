@@ -71,7 +71,9 @@ func (e *Engine) commitKey(ctx context.Context, d core.Demand, decisions []core.
 		WaivedChecks, WaivedCases             map[string][]string
 		Decisions                             []decision
 		Preexisting                           []item
-	}{Contract: commitKeyContract, Tree: tree, Platform: d.Product.Platform, RunnerImage: d.Product.RunnerImage, VMImage: d.Product.VMImage, Setup: d.Product.SetupCommand, Database: d.DatabaseSelection, WaivedChecks: core.WaivedChecks(d), WaivedCases: core.WaivedCases(d)}
+		// The revision of the reference of the environment of the demand (decision 101); empty without one.
+		Environment string `json:",omitempty"`
+	}{Environment: envRevision(ctx), Contract: commitKeyContract, Tree: tree, Platform: d.Product.Platform, RunnerImage: d.Product.RunnerImage, VMImage: d.Product.VMImage, Setup: d.Product.SetupCommand, Database: d.DatabaseSelection, WaivedChecks: core.WaivedChecks(d), WaivedCases: core.WaivedCases(d)}
 	for _, c := range d.Product.Checks {
 		identity.Checks = append(identity.Checks, frozen{c.Name, c.Kind, c.Command, c.Paths})
 	}

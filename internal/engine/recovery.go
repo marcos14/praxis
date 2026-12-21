@@ -59,6 +59,12 @@ func recoveryClass(d core.Demand, err error) (class, never string) {
 	case errors.As(err, &cases):
 		return "", neverConfiguration
 	}
+	// The environment of the demand cannot be created as registered (decision 101): for whoever
+	// administers, without a re-entry.
+	var envConfig *envConfigError
+	if errors.As(err, &envConfig) {
+		return core.RecoverEnvConfig, ""
+	}
 	if sit := core.Classify(core.Demand{Status: "failed"}, text, nil); sit == core.SitCredential || sit == core.SitUsageLimit {
 		return "", neverAccess
 	}

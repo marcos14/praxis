@@ -21,10 +21,13 @@ const (
 	RecoverTimeout      = "timeout"       // the time limit of the stage
 	RecoverCheckTimeout = "check_timeout" // the time limit of an official check
 	RecoverEnvironment  = "environment"   // the test environment of the product, after the waits of decision 86
+	// RecoverEnvConfig: the environment of the demand (decision 101) cannot be created as the product
+	// registered it (the reference is missing or incomplete): no re-entry, for whoever administers.
+	RecoverEnvConfig = "environment_config"
 )
 
 // RecoveryClasses are the classes in the order the panel and the measure show them.
-var RecoveryClasses = []string{RecoverHarness, RecoverContainer, RecoverVM, RecoverChecks, RecoverTimeout, RecoverCheckTimeout, RecoverEnvironment}
+var RecoveryClasses = []string{RecoverHarness, RecoverContainer, RecoverVM, RecoverChecks, RecoverTimeout, RecoverCheckTimeout, RecoverEnvironment, RecoverEnvConfig}
 
 var RecoveryNames = map[string]string{
 	RecoverHarness:      "harness interrompido (container, rede ou provedor)",
@@ -34,6 +37,7 @@ var RecoveryNames = map[string]string{
 	RecoverTimeout:      "tempo da etapa esgotado",
 	RecoverCheckTimeout: "tempo de uma verificação oficial esgotado",
 	RecoverEnvironment:  "ambiente de teste do produto fora do ar",
+	RecoverEnvConfig:    "ambiente da demanda sem configuração completa",
 }
 
 // RecoveryTries is how many re-entries a class has in one stage of one cycle. A time limit has one,
@@ -43,7 +47,7 @@ func RecoveryTries(class string) int {
 	switch class {
 	case RecoverTimeout, RecoverCheckTimeout:
 		return 1
-	case RecoverEnvironment:
+	case RecoverEnvironment, RecoverEnvConfig:
 		return 0
 	}
 	return 3

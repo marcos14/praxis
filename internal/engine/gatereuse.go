@@ -62,6 +62,9 @@ func (e *Engine) prepareGateReuse(ctx context.Context, d core.Demand, r *core.Ru
 	if len(runner.TestEnvFrom(ctx)) != 0 {
 		return refuse("ambiente de teste do cofre impede reuso nesta versão")
 	}
+	if envUseFrom(ctx) != nil {
+		return refuse("ambiente por demanda mutável impede reuso")
+	}
 	var current core.Product
 	if err := e.Store.Get("product", d.ProductID, &current); err != nil {
 		return refuse("cadastro atual indisponível para conferir o ambiente")

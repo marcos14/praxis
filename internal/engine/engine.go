@@ -195,6 +195,24 @@ type Engine struct {
 	deadlineSwept   time.Time
 	// deadlineSaved: a product changed its deadline of a wait; the next tick sweeps (waitdeadline.go).
 	deadlineSaved atomic.Bool
+
+	// The environments of data of the demands (decision 101, demandenv.go). Envs creates them (nil: the
+	// executor, when it can); EnvPool is the range of their networks (PRAXIS_ENV_SUBNETS; empty: the
+	// default). envMu guards the fields below it; it is taken under mu or under the lock of the
+	// environment of one demand (envLocks), and nothing is taken while it is held. envSwept and
+	// envWaits are under mu.
+	Envs        runner.EnvService
+	EnvPool     string
+	envMu       sync.Mutex
+	envLocks    map[string]*sync.Mutex
+	envBusy     map[string]int
+	envReserved map[string]bool
+	envRefSize  map[string]int64
+	envCopying  int64
+	envCopyCh   chan struct{}
+	envSweeping atomic.Bool
+	envSwept    time.Time
+	envWaits    map[string]string
 }
 
 type gate struct {
@@ -223,6 +241,7 @@ func New(s *store.Store, v *security.Vault, g *gitops.Git, r runner.Executor, p 
 	// The first look of the reconciler and of the alert come a while after the start: the stops just
 	// recovered get their own round first.
 	e.reconciled, e.healthLooked, e.reconcileSkip = time.Now(), time.Now(), map[int64]bool{}
+	e.envWaits = map[string]string{}
 	return e
 }
 
@@ -707,6 +726,8 @@ func (e *Engine) Tick(ctx context.Context) {
 	}
 	// The benches of the demands that ended or stayed idle (bench.go).
 	e.benchTick(time.Now())
+	// The environments of the demands out of the queue, ended or orphan (decision 101, demandenv.go).
+	e.envTick(time.Now())
 	// The demands stopped by a failure of the Praxis whose cause the controller checks (recovery.go).
 	e.watchRecovery(ds, time.Now())
 	queue := Queue(ds)
@@ -720,6 +741,26 @@ func (e *Engine) Tick(ctx context.Context) {
 			delete(e.held, id)
 		}
 	}
+	for id := range e.envWaits {
+		waiting := false
+		for _, d := range queue {
+			waiting = waiting || d.ID == id
+		}
+		if !waiting {
+			e.envWaitEnd(id)
+		}
+	}
+	// The records of the environments of the demands, read once in the round when needed.
+	var envRecs []core.DemandEnv
+	envRead := false
+	envRecords := func() []core.DemandEnv {
+		if !envRead {
+			envRecs, _ = store.List[core.DemandEnv](e.Store, core.DemandEnvKind)
+			envRead = true
+		}
+		return envRecs
+	}
+	tickSettings := e.settings()
 	// The waits for a shared resource are those of this round (resource.go).
 	capacities := e.resourceRound(queue)
 	for _, d := range queue {
@@ -781,6 +822,10 @@ func (e *Engine) Tick(ctx context.Context) {
 				e.hold(d, err)
 				continue
 			}
+		}
+		// A new environment of the demand over the ceiling of disk waits here too (demandenv.go).
+		if e.envDiskHold(d, p, tickSettings, envRecords) {
+			continue
 		}
 		var agent core.Agent
 		// A demand of a product with an escalation route starts each authoring stage at its first rung
@@ -905,6 +950,9 @@ func (e *Engine) Tick(ctx context.Context) {
 				// The controller is stopping (a pause or a cancellation was handled above): the
 				// stage did not fail. The demand stays as running and the next start queues it
 				// again (Recover), as after an abrupt stop; no human is called.
+			} else if err != nil && e.envDiskWait(&d, err) {
+				// The new environment of the demand did not fit under the ceiling of disk: back to the
+				// queue, which waits for room while the sweep frees it (demandenv.go).
 			} else if err != nil && errors.Is(err, runner.ErrNoResources) {
 				// The VM did not boot because the server was at its reserve (another one took
 				// the room first): nothing failed. Back to the queue, which waits for room.
@@ -954,6 +1002,8 @@ func (e *Engine) Tick(ctx context.Context) {
 			if k, ok := e.Runner.(runner.Keeper); ok && (d.Stage == core.Publish || !core.Contains([]string{"queued", "running", "waiting_agent"}, d.Status) || recoveryWaiting(d, time.Now())) {
 				k.Release(d.ID)
 			}
+			// The environment of a demand that left the queue stops, with its data (demandenv.go).
+			e.envLeft(d)
 			delete(e.active, d.ID)
 			finished = len(d.Sources) > 0 && core.Finished(d)
 		}(d, agent)
@@ -1862,7 +1912,8 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		// A stage that did not start (no room for its VM, the environment of the product down)
 		// spent no attempt.
 		var down *runner.EnvironmentError
-		if errors.Is(stepErr, runner.ErrNoResources) || errors.As(stepErr, &down) {
+		var envConfig *envConfigError
+		if errors.Is(stepErr, runner.ErrNoResources) || errors.As(stepErr, &down) || errors.As(stepErr, &envConfig) {
 			d.ExecutionBudget.Attempts--
 		}
 		if stepErr != nil && parent.Err() == nil && !errors.Is(stepErr, runner.ErrNoResources) {
@@ -2238,6 +2289,18 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	if err != nil {
 		return err
 	}
+	// The environment of data of the demand (decision 101, demandenv.go), before the agent: created from
+	// the reference of the product or found as the stages before left it. The stage and its checks join
+	// its network and receive its variables, which replace the ones of the product with the same name.
+	use, err := e.prepareEnv(ctx, *d, &r)
+	if err != nil {
+		return err
+	}
+	if use != nil {
+		defer use.release()
+		env = use.override(env)
+		ctx = use.attach(ctx)
+	}
 	// The stage and, in testing, the gates receive the test environment and the sources of
 	// compilation through the context.
 	ctx = runner.WithBuildSources(runner.WithTestEnv(ctx, env), sources)
@@ -2326,6 +2389,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// A re-entry after the time limit of the stage continues from where it stopped (decision 100, recovery.go).
 	if text := retrySection(*d); text != "" {
 		sections = append(sections, runner.Section{Name: "retry", Text: text})
+	}
+	// The environment of the demand is its alone (decision 101; the whole section with its tool is of part 5c).
+	if use != nil {
+		sections = append(sections, runner.Section{Name: "environment", Text: core.EnvSection(use.spec)})
 	}
 	recovery := ""
 	if checkpointBase != nil && r.CheckpointResult != nil {

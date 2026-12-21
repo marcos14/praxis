@@ -174,6 +174,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/runs/{id}/activity", s.auth("", http.HandlerFunc(s.activity)))
 	m.Handle("GET /api/v1/team", s.auth("", http.HandlerFunc(s.team)))
 	m.Handle("GET /api/v1/resources", s.auth("", http.HandlerFunc(s.resources)))
+	m.Handle("GET /api/v1/environments", s.auth("", http.HandlerFunc(s.environments)))
+	m.Handle("POST /api/v1/demands/{id}/environment/remove", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.removeEnvironment)))
 	m.Handle("GET /api/v1/settings", s.auth("", http.HandlerFunc(s.settings)))
 	m.Handle("PUT /api/v1/settings", s.auth(core.PermSettings, http.HandlerFunc(s.saveSettings)))
 	m.Handle("GET /api/v1/screens/{id}/frame", s.auth(core.PermScreen, http.HandlerFunc(s.screenFrame)))
@@ -362,6 +364,10 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		Credential            string                       `json:"credential"`
 		TestEnvValues         map[string]string            `json:"test_env_values"` // write-only; see prepareTestEnv
 		DatabaseProfileValues map[string]map[string]string `json:"database_profile_values"`
+		// The values of the variables of the service of the environment of the demands (decision 101),
+		// write-only as the ones of the test environment; remove takes the registration away.
+		DemandEnvironmentValues map[string]string `json:"demand_environment_values"`
+		DemandEnvironmentRemove bool              `json:"demand_environment_remove"`
 		// The webhook for notices is write-only too: empty keeps the current one, remove clears it.
 		NotifyWebhook       string `json:"notify_webhook"`
 		NotifyWebhookRemove bool   `json:"notify_webhook_remove"`
@@ -465,6 +471,8 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		if p.WaitDeadlineDays > 0 && old.WaitDeadlineDays <= 0 {
 			p.WaitDeadlineAt = core.Now()
 		}
+		// A client that does not know the environment of the demands keeps it.
+		keepDemandEnv(&p, old, in.DemandEnvironmentRemove)
 		if err := s.validateProduct(&p, products); err != nil {
 			failureStatus = 400
 			return err
@@ -483,6 +491,14 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		for key, value := range profileWrites {
+			secretWrites[key] = value
+		}
+		serviceWrites, status, err := s.prepareServiceEnv(&p, old, in.DemandEnvironmentValues)
+		if err != nil {
+			failureStatus = status
+			return err
+		}
+		for key, value := range serviceWrites {
 			secretWrites[key] = value
 		}
 		if in.Credential != "" {
@@ -505,6 +521,9 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		if old.NotifyWebhookID != "" && p.NotifyWebhookID == "" {
 			s.Vault.Delete(old.NotifyWebhookID)
+		}
+		if old.DemandEnvironment != nil && old.DemandEnvironment.ServiceEnvID != "" && (p.DemandEnvironment == nil || p.DemandEnvironment.ServiceEnvID == "") {
+			s.Vault.Delete(old.DemandEnvironment.ServiceEnvID)
 		}
 		return nil
 

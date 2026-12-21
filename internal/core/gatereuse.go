@@ -60,6 +60,9 @@ func GateReuseIneligible(p Product) string {
 	if len(p.SharedResources) != 0 {
 		return "recurso compartilhado mutável impede reuso"
 	}
+	if p.DemandEnvOn() {
+		return "ambiente por demanda mutável impede reuso"
+	}
 	for _, s := range p.Sources {
 		if s.Use == "build" {
 			return "fontes externas de compilação ainda não admitem reuso"

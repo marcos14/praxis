@@ -64,7 +64,10 @@ func (e *Engine) baselineKey(ctx context.Context, d core.Demand, target string) 
 		Database                              *core.DatabaseSelection
 		Sources                               []core.DemandSource
 		Supplements                           []string
-	}{Contract: core.BaselineContract, Product: d.ProductID, Tree: tree, Revision: d.Product.TestEnvironmentRevision, Platform: d.Product.Platform, RunnerImage: d.Product.RunnerImage, VMImage: d.Product.VMImage, Setup: d.Product.SetupCommand, Database: d.DatabaseSelection}
+		// The revision of the reference the temporary environment of the round copies (decision 101);
+		// empty without an environment of the demand.
+		Environment string `json:",omitempty"`
+	}{Environment: envReferenceRevision(ctx), Contract: core.BaselineContract, Product: d.ProductID, Tree: tree, Revision: d.Product.TestEnvironmentRevision, Platform: d.Product.Platform, RunnerImage: d.Product.RunnerImage, VMImage: d.Product.VMImage, Setup: d.Product.SetupCommand, Database: d.DatabaseSelection}
 	for _, c := range d.Product.Checks {
 		identity.Checks = append(identity.Checks, frozen{c.Name, c.Kind, c.Command, c.Paths})
 	}
@@ -199,6 +202,17 @@ func (e *Engine) runBase(ctx context.Context, d core.Demand, r *core.Run, env ru
 		return nil, 0, err
 	}
 	sources := caseSourceDigest(ctx, d.Workspace, target)
+	// With an environment of the demand (decision 101), the round runs in a temporary one created from the
+	// reference: its results are shared by the demands of the product, and the environment of one demand
+	// holds what its stages changed.
+	if u := envUseFrom(ctx); u != nil {
+		tmp, drop, err := e.baseEnv(ctx, d, r, u)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer drop()
+		ctx = tmp.attach(ctx)
+	}
 	out := []core.BaselineCheck{}
 	var total int64
 	for i, check := range checks {

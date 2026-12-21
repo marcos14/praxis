@@ -117,7 +117,10 @@ func keepBench(in *core.Settings, saved core.Settings) {
 	if in.AutoRetry == "" {
 		in.AutoRetry = saved.AutoRetry
 	}
-	for _, f := range []struct{ in, saved *int }{{&in.SessionMaxEntries, &saved.SessionMaxEntries}, {&in.SessionMaxMB, &saved.SessionMaxMB}, {&in.RoleAccountWaitMinutes, &saved.RoleAccountWaitMinutes}, {&in.BenchMaxGB, &saved.BenchMaxGB}, {&in.BenchIdleDays, &saved.BenchIdleDays}} {
+	if in.DemandEnvironments == "" {
+		in.DemandEnvironments = saved.DemandEnvironments
+	}
+	for _, f := range []struct{ in, saved *int }{{&in.SessionMaxEntries, &saved.SessionMaxEntries}, {&in.SessionMaxMB, &saved.SessionMaxMB}, {&in.RoleAccountWaitMinutes, &saved.RoleAccountWaitMinutes}, {&in.BenchMaxGB, &saved.BenchMaxGB}, {&in.BenchIdleDays, &saved.BenchIdleDays}, {&in.EnvironmentMaxGB, &saved.EnvironmentMaxGB}, {&in.EnvironmentKeepHours, &saved.EnvironmentKeepHours}, {&in.EnvironmentIdleDays, &saved.EnvironmentIdleDays}} {
 		if *f.in == 0 {
 			*f.in = *f.saved
 		}

@@ -164,6 +164,8 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.SliceStable(demands, func(i, j int) bool { return engine.Before(demands[i], demands[j]) })
 	now, resourceWaits := time.Now(), s.Engine.Waits()
+	// The demands that wait for the disk of the environments of the demands (decision 101).
+	envWaits := s.Engine.EnvWaits()
 	settings := engine.LoadSettings(s.Store, s.Defaults)
 	staleDays, costOn := settings.Stale(), settings.CostCeilingOn()
 	coordinated := s.boardCoordinations()
@@ -285,6 +287,9 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			c.Attachment = &boardFile{Name: a.Name, Size: a.Size, Files: a.Files}
 		}
 		c.Wait, c.WaitUntil, c.WaitKind = waitOf(d, c.Attention, agents, resourceWaits, now)
+		if w := envWaits[d.ID]; w != "" && c.Wait == "" && c.Attention == nil && (d.Status == "queued" || d.Status == "waiting_agent") {
+			c.Wait, c.WaitKind = "Aguardando "+w+".", "environment_disk"
+		}
 		moments := []string{d.CreatedAt, d.UpdatedAt}
 		for _, run := range list {
 			moments = append(moments, run.FinishedAt)
