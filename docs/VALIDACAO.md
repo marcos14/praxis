@@ -3406,6 +3406,36 @@ Não validado: um reinício de verdade na instalação com etapas rodando verifi
 desta correção ainda encerra com o código anterior; só o reinício seguinte mostra o texto novo);
 VM Windows.
 
+## Verificação que reprova as mesmas falhas no mesmo código — 21/12/2026
+
+Decisão 106. No primeiro dia de demandas reais na v3, quatro demandas ficaram de três a quatro horas
+dentro do desenvolvimento, uma no ciclo 5 de 12, sem chegar aos testes: a verificação de navegação do
+fim do desenvolvimento reprovava por falhas que não eram delas e o desenvolvedor devolvia o mesmo
+commit. Cada volta custava de 36 a 96 minutos.
+
+| Conferência | Resultado |
+|---|---|
+| Caso que esgota o tempo dos dois lados, com a mesma assinatura, é coberto pela base | Passou (`TestCompareWithBaseCoversACaseThatTimesOutOnBothSides`) |
+| Caso que esgota o tempo com outra assinatura, que passou na base ou que terminou lá de outro jeito continua da demanda; o instável e o sem assinatura também | Passou (`TestCompareWithBaseIsOfTheDemandWhenTheBaseDiffers`) |
+| A primeira reprovação devolve a demanda; a segunda igual, sobre a mesma árvore, segue aos testes com ressalva, sem ciclo novo | Passou (`TestStalledCheckGoesOnWithAReservation`) |
+| Testes e homologação recebem a seção com os casos; o PR/MR sai em rascunho, com a ressalva e a decisão, e nunca diz que a falha não é da demanda | Passou (mesmo teste) |
+| A mesma falha no fim dos testes, no commit com os testes do testador, continua com a ressalva, sem decisão nova | Passou (mesmo teste) |
+| Falha nova devolve de novo; só a rodada que a repete é liberada | Passou (`TestStalledNeedsTheSameFailures`) |
+| Verificação inteira que passa na base: devolve na primeira, segue com ressalva na segunda, sem problema separado nem card | Passou (`TestStalledWholeCheckIsNeverSaidOlderThanTheDemand`) |
+| Compilação que falha só com a demanda nunca é liberada | Passou (`TestStalledNeverReleasesABuild`) |
+| O que não dá para comparar (limite de tempo, infraestrutura, suíte incompleta ou cortada, compilação) nunca libera | Passou (`TestUnresolvedSaysWhatCanBeCompared`) |
+| Três testes da decisão 96 fixavam a regra anterior na segunda rodada; passaram a conferir a primeira | Ajustados (`TestBaselinePassedAtBaseReturnsTheDemand`, `TestBaselineWholeCheckPassingAtBaseIsNeverReleased`, `TestBaselineSwitchOffRunsNoBase`) |
+
+Conferência com os resultados gravados das demandas reais (leitura única de cada uma pela API, num
+teste temporário que não entrou no repositório): em duas demandas do produto web, a regra do caso que
+não termina passa a cobrir os 5 casos reprovados de 20, e a verificação deixa de devolver a demanda;
+na demanda do produto desktop, a base cobre 12 dos 15 casos e os 3 restantes (a suíte nova da própria
+demanda, que não existe na base) são os mesmos do último resultado gravado, então a rodada seguinte
+sobre a mesma árvore segue com ressalva.
+
+Não validado: VM Windows de verdade; agentes reais julgando a ressalva; o painel no navegador com uma
+verificação em `stalled` (só a sintaxe e os testes do pacote do painel).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

@@ -3931,8 +3931,10 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       variante, sem a impressão do arquivo), falhou na base e tem o mesmo `failure_type` e a mesma
       `signature` (o tipo e a mensagem mascarada da última tentativa). Não é coberto: caso que
       passou na base, que falhou lá com outra assinatura, que não está entre as falhas guardadas
-      (até 100 por verificação), que é instável (`flaky`) ou não terminou no candidato, suíte do
-      candidato incompleta ou cortada, base sem casos com o candidato com casos e o contrário.
+      (até 100 por verificação), que é instável (`flaky`) ou sem assinatura no candidato, suíte do
+      candidato incompleta ou cortada, base sem casos com o candidato com casos e o contrário. O
+      caso que não terminou no candidato (o limite de tempo do próprio caso) é comparado como os
+      outros desde a decisão 106.
       Caso aceito por decisão exata (decisão 67) não precisa da base. A base nunca é repetida
       para "confirmar": falha intermitente que passou uma vez na base é da demanda.
     - Resultado por verificação (`CheckResult.baseline`, `baseline_applications`, de
@@ -4615,4 +4617,47 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não muda: a execução interrompida continua fechada como falha, na classe "Interrompida por
       pausa, cancelamento ou parada" (decisão 88); a verificação que terminou antes da parada vale;
       o aviso de ponto de recuperação não validado, que a parada também provoca.
+    Validação em docs/VALIDACAO.md.
+106. 2026-12-21: a verificação oficial que reprova as mesmas falhas no mesmo código não devolve a
+     demanda outra vez. Visto no primeiro dia de demandas reais na v3: quatro demandas ficaram horas
+     dando voltas dentro do desenvolvimento, uma delas no ciclo 5. O código de cada uma estava
+     pronto; a verificação de navegação do fim do desenvolvimento reprovava por falhas que não eram
+     da demanda, o controlador a devolvia, o desenvolvedor respondia que não tinha o que corrigir
+     sem mudar o commit, e a mesma verificação rodava de novo, até o teto de ciclos. Duas causas, e
+     uma regra para cada.
+    - Caso que não termina dos dois lados (ajusta a decisão 96). Num produto, um caso da suíte
+      esgotava o limite de tempo do próprio caso, igual com e sem a demanda; a regra da mesma
+      assinatura nunca cobria o caso que "não terminou no candidato", e esse único caso devolvia
+      toda demanda do produto. Agora ele é comparado como os outros: coberto quando falhou na base
+      com o mesmo `failure_type` e a mesma `signature` (o passo em que ficou esperando). Continuam
+      fora: o caso instável (`flaky`), o caso sem assinatura, a suíte que não terminou ou foi
+      cortada.
+    - Mesmas falhas no mesmo código (`engine/stalled.go`). Uma rodada que reprova pelo código
+      devolve a demanda, como antes. Se a rodada seguinte roda sobre a mesma árvore do commit e não
+      acha nada novo (cada falha que devolveria a demanda já estava no último resultado dessa
+      árvore, que também reprovou), outra volta não muda nada e a rodada não devolve: as
+      verificações seguem com ressalva, pelo caminho da verificação que falha inteira dos dois
+      lados (decisão 96). `CheckResult.baseline.result` fica `stalled`, o resultado do commit
+      guarda as verificações em `stalled`, o candidato vira conferência humana (PR/MR em rascunho,
+      `Demand.autonomy.whole` com `stalled`, os casos e as identidades das falhas) e a decisão
+      `stalled_check` entra na seção das decisões tomadas sem uma pessoa.
+    - Quem julga: os testes e a homologação recebem a seção "VERIFICAÇÃO REPROVADA QUE SEGUE COM
+      RESSALVA", com os casos que a base não cobriu e o pedido de dizer se a falha é da demanda
+      (`changes_requested`, com a reprodução) ou do ambiente e de algo anterior a ela (`preexisting`).
+      Nenhum texto diz que a falha não é da demanda: a ressalva só diz que outra volta ao
+      desenvolvimento não mudaria o resultado. Nenhum problema anterior é separado e nenhum card de
+      acompanhamento é aberto por ela.
+    - As mesmas falhas continuam com a ressalva nas rodadas seguintes da demanda (o fim dos testes,
+      no commit com os testes que o testador gravou), sem decisão nova. Uma falha nova devolve a
+      demanda, como antes, e só a rodada que a repetir é liberada.
+    - Nunca liberado por esta regra: a compilação (`kind` `build`) que falha só com a demanda, a
+      verificação que não terminou (limite de tempo, infraestrutura), a suíte que não terminou ou
+      foi cortada, a rodada em que as verificações alteraram arquivos versionáveis, o ambiente do
+      produto fora do ar depois da reprovação (decisão 86).
+    - Muda o que a decisão 96 dizia: a verificação que passa na base e falha com a demanda era
+      "nunca liberada". A comparação com a base continua sem liberá-la; a segunda reprovação igual
+      do mesmo código agora segue com a ressalva, para quem testa e homologa julgar, em vez de dar
+      voltas até o teto de ciclos.
+    - Não validado: uma VM Windows de verdade, agentes reais julgando a ressalva, e o efeito sobre
+      a qualidade dos PRs de um produto real.
     Validação em docs/VALIDACAO.md.
