@@ -3485,10 +3485,19 @@ Foi também o primeiro reinício com a decisão 105 instalada e etapas no meio d
 oficial: o histórico de duas demandas diz "interrompida pela parada do controlador, antes de
 terminar; não é um resultado da verificação", e nenhuma delas ganhou uma reprovação que não houve.
 
-Não validado: o efeito das duas decisões nas demandas reais (a base de cada produto roda de novo na
-primeira reprovação; a demanda do produto desktop recebe uma VM nova sem a bancada antiga); a VM
-mantida desde antes da publicação (só com a VM simulada); outras ferramentas de teste com outro ruído
-na mensagem.
+Primeira rodada das demandas reais depois da publicação (uma leitura da API por demanda, às 21:31
+UTC):
+
+| Observado | Resultado |
+|---|---|
+| Produto desktop: a VM nova da demanda depois do reinício | O controlador descartou a bancada gravada do jeito antigo ("a VM nova começa fria"); a compilação oficial passou nessa VM, sem conserto manual; a verificação do robô passou e a demanda chegou à homologação |
+| Produto web, duas demandas: a base rodou de novo com o contrato novo | Os 5 casos reprovados da navegação casaram com a base "com o mesmo caso e assinatura" nas duas; nenhuma voltou ao desenvolvimento; as duas passaram pelos testes e chegaram à homologação |
+
+Não validado: a regra das mesmas falhas identificando a falha pelo caso num produto real (nesta rodada
+a base cobriu todos os casos, e ela não foi exercida); a VM mantida desde antes da publicação (só com
+a VM simulada); outras ferramentas de teste com outro ruído na mensagem. As duas demandas do produto
+web rodaram a base ao mesmo tempo, cada uma a sua: o resultado da base só é reaproveitado depois de
+gravado.
 
 ## O que depende do cadastro real
 
