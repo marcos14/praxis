@@ -31,7 +31,7 @@ func (e *Engine) WaitingStops() ([]WaitingStop, error) {
 	}
 	out := []WaitingStop{}
 	for _, d := range demands {
-		if !core.Stopped(d) || !core.Classify(d, "", nil).Coordinated() {
+		if !core.Stopped(d) || !core.Classify(d, "", nil).Coordinated() || core.PlatformStopped(d) {
 			continue
 		}
 		stop := e.currentStop(d.ID)

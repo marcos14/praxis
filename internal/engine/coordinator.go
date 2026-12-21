@@ -86,7 +86,8 @@ func (e *Engine) openCoordination(d core.Demand, eventKind, noticeKind, reason s
 		return coordOff
 	}
 	sit := core.Classify(d, "", nil)
-	if !sit.Coordinated() {
+	if !sit.Coordinated() || core.PlatformStopped(d) {
+		// A failure of the Praxis (decision 100) is for whoever administers, not for the coordinator.
 		return coordNotForIt
 	}
 	// The model answers without an account (coordmodel.go); while it rests or reached its ceiling of

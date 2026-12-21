@@ -129,6 +129,14 @@ if(resuming&&req.resume==='1'){
   // the reopening delivers what the stage had proved until then, a defect it had found.
   if(prompt.includes('O TEMPO DESTA ETAPA ACABOU')){
     action('cat /out/evidencia-da-etapa.txt',fs.readFileSync('/out/evidencia-da-etapa.txt','utf8'));
+    // [parcial-bloqueado] (decision 100): the partial report only says the agent did not finish, with a
+    // criterion it could not verify here (already accepted on the demand): the stage ends by its verdict.
+    if(has('parcial-bloqueado')){
+      Object.assign(report,{verdict:'blocked',summary:'Entrega parcial: o tempo da etapa acabou antes do roteiro inteiro.',findings:[],finding_details:[],
+        unverifiable:[{criterion:'CA1',needs:'physical_peripheral',tried:'a tela',proven:'a soma pelo teste'}]});
+      deliver(report);
+      process.exit(0);
+    }
     Object.assign(report,{verdict:'changes_requested',summary:'Parcial: a soma de negativos falhou; o restante do roteiro não foi conferido.',findings:['A soma de negativos devolve o valor errado.']});
     report.finding_details=[{id:'TST-01',title:'Soma de negativos',criterion:'A soma aceita negativos.',reproduce:'node --test',kind:'defect',state:'open',discovery:'regression',justification:'',evidence:'evidencia-da-etapa.txt',
       basis:'criterion',criterion_id:'CA1',base_evidence:'',usage:'',location:''}];
@@ -455,8 +463,9 @@ if(req.stage==='testing'){
     break;
   }
   // [agente-sem-fim] in the request: the tester writes its evidence and never delivers; only
-  // the time limit of the stage ends it. The conversation it keeps is what a reopening finds.
-  if(prompt.includes('[agente-sem-fim]')){
+  // the time limit of the stage ends it. The conversation it keeps is what a reopening finds. The
+  // re-entry after the time limit (decision 100) finishes.
+  if(prompt.includes('[agente-sem-fim]')&&!prompt.includes('RETOMADA DEPOIS DO LIMITE DE TEMPO')){
     fs.writeFileSync('/out/evidencia-da-etapa.txt','evidência escrita antes de o tempo acabar\n');
     if(process.env.PRAXIS_SESSION)fs.writeFileSync(sessionStore,JSON.stringify(report));
     await new Promise(()=>setInterval(()=>{},1000));

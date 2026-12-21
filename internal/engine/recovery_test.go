@@ -250,16 +250,16 @@ func TestAutoRetryChecksInterrupted(t *testing.T) {
 // that a re-entry would not fix never re-enters.
 func TestAutoRetryUnclassifiedAndNever(t *testing.T) {
 	e, d, r := recoveryFixture(t)
-	r.errs = []error{errors.New("parecer ausente: o harness terminou sem entregar")}
+	r.errs = []error{errors.New("git fetch: could not resolve host")}
 	saved := tickDemand(t, e, d.ID)
-	if saved.Status != "failed" || saved.Error != "parecer ausente: o harness terminou sem entregar" || saved.Recovery != nil {
+	if saved.Status != "failed" || saved.Error != "git fetch: could not resolve host" || saved.Recovery != nil {
 		t.Fatalf("%s %q %+v", saved.Status, saved.Error, saved.Recovery)
 	}
-	if ev := lastEvent(t, e, d.ID, "auto_retry_unclassified"); ev.Message != "Desenvolvimento: erro sem classe conhecida; a demanda para como antes. parecer ausente: o harness terminou sem entregar" {
+	if ev := lastEvent(t, e, d.ID, "auto_retry_unclassified"); ev.Message != "Desenvolvimento: erro sem classe conhecida; a demanda para como antes. git fetch: could not resolve host" {
 		t.Fatal(ev.Message)
 	}
 	flow := recoveryFlow(t, e)
-	if flow.Unclassified != 1 || len(flow.Texts) != 1 || flow.Texts[0].Text != "parecer ausente: o harness terminou sem entregar" {
+	if flow.Unclassified != 1 || len(flow.Texts) != 1 || flow.Texts[0].Text != "git fetch: could not resolve host" {
 		t.Fatalf("%+v", flow)
 	}
 	agentErr := func(err error) error { return &agentError{err} }
@@ -411,4 +411,166 @@ func recoveryFlow(t *testing.T, e *Engine) FlowRecovery {
 	}
 	in.From, in.To = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
 	return Flow(in).Recovery
+}
+
+// partialRunner makes the next development entries (hangs) run out of time, and the reopening of the
+// session delivers report: the partial report of decision 85.
+type partialRunner struct {
+	*flakyRunner
+	hangs  int
+	report core.Report
+	// blocked: development delivers report itself, in time.
+	blocked bool
+}
+
+func (r *partialRunner) Execute(ctx context.Context, req runner.Request) (runner.Result, error) {
+	if req.Run.Stage == core.Development && r.blocked {
+		r.prompts = append(r.prompts, req.Prompt)
+		return runner.Result{Report: r.report}, nil
+	}
+	if req.Run.Stage == core.Development && r.hangs > 0 {
+		r.hangs--
+		r.prompts = append(r.prompts, req.Prompt)
+		<-ctx.Done()
+		return runner.Result{}, ctx.Err()
+	}
+	return r.flakyRunner.Execute(ctx, req)
+}
+
+func (r *partialRunner) Repair(context.Context, runner.Request, string) (runner.Result, error) {
+	return runner.Result{Report: r.report}, nil
+}
+
+// The time of development ends and the partial report says the agent did not finish, with a criterion it
+// could not verify: the stage ends by the verdict of the agent, not by the error of the time limit. Its
+// class is still the time limit, by the record of the run (decision 85): it goes back once, right away,
+// with the note of the re-entry, and passes. A second time limit in the same stage and cycle, with the
+// partial report again, is cost, for a person.
+func TestAutoRetryPartialReportIsTheTimeLimit(t *testing.T) {
+	for _, twice := range []bool{false, true} {
+		e, d, r := recoveryFixture(t)
+		p := &partialRunner{flakyRunner: r, hangs: 1, report: core.Report{Verdict: "blocked", Summary: "Entrega parcial: o tempo da etapa acabou antes da Fase 3.",
+			Evidence: []core.Evidence{{Criterion: "CA1", Action: "node --test", Result: "passou até a Fase 2"}}, Tests: []core.TestEvidence{},
+			Unverifiable: []core.Unverifiable{{Criterion: "CA1", Needs: "physical_peripheral", Tried: "a tela", Proven: "o cálculo"}}}}
+		if twice {
+			p.hangs = 2
+		}
+		e.Runner = p
+		// The criterion the partial report declares was already accepted without verification here, as in
+		// the batch: the report has nothing for a person to decide, and the stage ends by its verdict.
+		d.Unverifiable = &core.UnverifiableBlock{Items: []core.UnverifiableItem{{Unverifiable: p.report.Unverifiable[0], Decision: core.UnverifiableAccept, By: "Ana", At: core.Now()}}}
+		e.Store.Put("demand", d.ID, d)
+		stageMinute = 600 * time.Millisecond
+		saved := tickDemand(t, e, d.ID)
+		stageMinute = time.Minute
+		run := lastRun(t, e, &saved)
+		if run.Partial == nil || run.Partial.Result != "delivered" || run.Lost != core.LostUnfinished || !strings.Contains(run.Error, "não conseguiu comprovar a entrega") {
+			t.Fatalf("not the case of the batch: %s %q %q %+v %s %q", run.Status, run.Lost, run.Error, run.Partial, saved.Status, saved.Error)
+		}
+		if saved.Status != "queued" || saved.Recovery == nil || saved.Recovery.Pending == nil || saved.Recovery.Pending.Class != core.RecoverTimeout || saved.Recovery.Lines[0].WaitMinutes != 0 {
+			t.Fatalf("%s %q %+v", saved.Status, saved.Error, saved.Recovery)
+		}
+		if kinds := eventKinds(t, e, d.ID); strings.Contains(kinds, "auto_retry_unclassified") || strings.Contains(kinds, ",error") {
+			t.Fatal(kinds)
+		}
+		stageMinute = 600 * time.Millisecond
+		saved = tickDemand(t, e, d.ID)
+		stageMinute = time.Minute
+		if !strings.Contains(p.prompts[len(p.prompts)-1], "RETOMADA DEPOIS DO LIMITE DE TEMPO") {
+			t.Fatal("the re-entry did not say it continues")
+		}
+		if !twice {
+			if saved.Stage != core.Testing || saved.Iteration != 1 || saved.Recovery.Pending != nil || saved.Recovery.Lines[0].Result != core.RecoveryResolved {
+				t.Fatalf("%s %s %q %+v", saved.Stage, saved.Status, saved.Error, saved.Recovery)
+			}
+			continue
+		}
+		if saved.Status != "failed" || !strings.HasPrefix(saved.Error, "Limite de tempo da etapa esgotado de novo depois da nova tentativa automática (Desenvolvimento, ciclo 1). O agente entregou o parecer parcial: agente não conseguiu comprovar a entrega") || saved.Recovery.Stop != nil {
+			t.Fatalf("%s %q %+v", saved.Status, saved.Error, saved.Recovery)
+		}
+		if last := saved.Recovery.Lines[len(saved.Recovery.Lines)-1]; last.Result != core.RecoveryCost {
+			t.Fatalf("%+v", last)
+		}
+		if cause := core.StopCause("error", saved.Error, true); cause != core.CauseCost {
+			t.Fatal(cause)
+		}
+		if kinds := eventKinds(t, e, d.ID); strings.Contains(kinds, "auto_retry_unclassified") {
+			t.Fatal(kinds)
+		}
+	}
+}
+
+// The verdict of the agent itself, without a partial report (it declared it could not prove the
+// delivery), is no error of the platform: the stop of before, without the event of an error without a
+// class and outside its count.
+func TestAutoRetryAgentVerdictIsNotUnclassified(t *testing.T) {
+	e, d, r := recoveryFixture(t)
+	e.Runner = &partialRunner{flakyRunner: r, blocked: true, report: core.Report{Verdict: "blocked", Summary: "Não consegui reproduzir o cenário pedido.", Evidence: []core.Evidence{{Criterion: "CA1", Action: "node --test", Result: "não reproduziu"}}, Tests: []core.TestEvidence{}}}
+	saved := tickDemand(t, e, d.ID)
+	if saved.Status != "failed" || !strings.HasPrefix(saved.Error, "agente não conseguiu comprovar a entrega") || saved.Recovery != nil {
+		t.Fatalf("%s %q %+v", saved.Status, saved.Error, saved.Recovery)
+	}
+	if kinds := eventKinds(t, e, d.ID); strings.Contains(kinds, "auto_retry") {
+		t.Fatal(kinds)
+	}
+	if flow := recoveryFlow(t, e); flow.Unclassified != 0 {
+		t.Fatalf("%+v", flow)
+	}
+}
+
+// The stop of a failure of the Praxis is for whoever administers, never for the coordinator: the
+// reconciler opens no analysis of it, it is not among the stops that wait for one, and an action of the
+// coordinator on it is refused, by an authorization or by the full trust of the product. The same stop
+// without the record of the recovery is analysed as always.
+func TestPlatformStopIsNotForTheCoordinator(t *testing.T) {
+	s := coordFixture(t)
+	tick(s.e)
+	o := otherDemand(s)
+	o.Stage, o.Iteration = core.Development, 1
+	o.Recovery = &core.Recovery{Stop: &core.RecoveryStop{Class: core.RecoverContainer, Stage: core.Development, Iteration: 1, Attempts: 3, Waits: []int{2, 10, 30}, Error: "criação do container: No such image", At: core.Now(), Watch: 15,
+		NextCheck: time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339Nano)}}
+	if err := s.e.Store.Put("demand", o.ID, o); err != nil {
+		t.Fatal(err)
+	}
+	s.e.platformStop(o)
+	if err := s.e.Store.Put("demand", o.ID, o); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(s.e)
+	tick(s.e)
+	if list := coordinations(t, s.e, o.ID); len(list) != 0 {
+		t.Fatalf("the coordinator analysed a failure of the Praxis: %+v", list)
+	}
+	waiting, err := s.e.WaitingStops()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range waiting {
+		if w.Demand.ID == o.ID {
+			t.Fatal("a failure of the Praxis waits for an analysis of the coordinator")
+		}
+	}
+	setMode(t, s.e, core.CoordinatorAuto)
+	action := Action{Kind: core.ActResume, Demand: o.ID}
+	if _, _, err := s.e.authorize(action, Actor{Kind: ActorCoordinator, Name: CoordinatorName}); err == nil || !strings.Contains(err.Error(), "falha do Praxis") {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.e.authorizeFull(action, Actor{Kind: ActorCoordinator, Name: CoordinatorName}); err == nil || !strings.Contains(err.Error(), "falha do Praxis") {
+		t.Fatal(err)
+	}
+	if kinds := eventKinds(t, s.e, o.ID); !strings.Contains(kinds, core.NoticePraxisFailure) || strings.Contains(kinds, "coordination") || strings.Contains(kinds, "autonomy_skipped") {
+		t.Fatal(kinds)
+	}
+	// "Tentar de novo agora" ends the stop: the next failure of the demand is an ordinary stop again,
+	// which the coordinator analyses.
+	setMode(t, s.e, core.CoordinatorShadow)
+	if err := s.e.Control(o.ID, "retry", "Ada"); err != nil {
+		t.Fatal(err)
+	}
+	var again core.Demand
+	s.e.Store.Get("demand", o.ID, &again)
+	stop(t, s.e, &again, "limite de tempo da etapa esgotado (5 min)")
+	if list := coordinations(t, s.e, o.ID); len(list) != 1 {
+		t.Fatalf("%+v", list)
+	}
 }

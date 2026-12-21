@@ -66,6 +66,16 @@ func RecoveryWatchMinutes(class string) int {
 	return 0
 }
 
+// PlatformStopped says that d waits at the stop of a failure of the Praxis: for whoever administers, with
+// "Tentar de novo agora", never for the coordinator, whose actions would only try again what the
+// controller already tried until the end of its re-entries.
+func PlatformStopped(d Demand) bool {
+	return d.Status == "failed" && d.Recovery != nil && d.Recovery.Stop != nil
+}
+
+// PlatformStopReason is why the coordinator does not act on that stop.
+const PlatformStopReason = "a parada é uma falha do Praxis, depois das tentativas automáticas: quem administra confere a causa e usa “Tentar de novo agora”"
+
 // PlatformStopPrefix starts the message of a stop for a failure of the Praxis (StopCause).
 const PlatformStopPrefix = "Falha do Praxis: "
 

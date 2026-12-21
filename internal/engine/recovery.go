@@ -77,9 +77,8 @@ func recoveryClass(d core.Demand, err error) (class, never string) {
 	return "", ""
 }
 
-// refusedAfterRepairs says that the last run of the stage of d ended with its report still refused after
-// the corrections in the session.
-func (e *Engine) refusedAfterRepairs(d core.Demand) bool {
+// lastStageRun is the last run of the stage of d: the one that just ended, recorded by Step.
+func (e *Engine) lastStageRun(d core.Demand) core.Run {
 	runs, _ := e.Store.Runs(d.ID)
 	var last core.Run
 	for _, r := range runs {
@@ -87,8 +86,21 @@ func (e *Engine) refusedAfterRepairs(d core.Demand) bool {
 			last = r
 		}
 	}
-	n := len(last.Repairs)
-	return n >= runner.MaxRepairs && last.Repairs[n-1].Result == "refused"
+	return last
+}
+
+// refusedAfterRepairs says that the run ended with its report still refused after the corrections in
+// the session.
+func refusedAfterRepairs(r core.Run) bool {
+	n := len(r.Repairs)
+	return n >= runner.MaxRepairs && r.Repairs[n-1].Result == "refused"
+}
+
+// partialEnd says that the run ended after the time of its agent ran out and its session was reopened
+// for the partial report (decision 85, Run.Partial), whatever the verdict of that report: the cause of
+// the end is the time limit. A cause that a re-entry would not fix still never re-enters.
+func partialEnd(r core.Run, never string) bool {
+	return r.Partial != nil && never != neverBudget && never != neverPublication && never != neverAccess && never != neverConfiguration
 }
 
 // recoveryText is the error of a failure as the records keep it: masked and cut.
@@ -199,10 +211,22 @@ func budgetSnapshot(b core.ExecutionBudget) core.ExecutionBudget {
 // operational count stays as it was; the attempt it spent stays spent. The caller holds mu and saves.
 func (e *Engine) recoverStage(d *core.Demand, err error, before core.ExecutionBudget) bool {
 	class, never := recoveryClass(*d, err)
-	if e.refusedAfterRepairs(*d) {
+	last := e.lastStageRun(*d)
+	partial := partialEnd(last, never)
+	switch {
+	case partial:
+		// The partial report of decision 85 ended the stage without an approval: its verdict is what the
+		// agent proved before its time ran out, so the class is the time limit, by the record of the run
+		// and not by the text of the error.
+		class, never = core.RecoverTimeout, ""
+	case refusedAfterRepairs(last):
 		// The controller refused the report after the corrections in the session (decision 84): what it
 		// refused is in the work, which a re-entry would not change.
 		class, never = "", neverReport
+	case class == "" && never == "" && (last.Lost == core.LostUnfinished || last.Lost == core.LostRefused):
+		// The verdict of the agent itself (it declared it could not finish) or a report the controller
+		// refused is no failure of the platform: the stop of before, outside the errors without a class.
+		return false
 	}
 	if class == "" {
 		if never == "" {
@@ -231,6 +255,14 @@ func (e *Engine) recoverStage(d *core.Demand, err error, before core.ExecutionBu
 	// The stop counts this failure in the budget, as before.
 	d.ExecutionBudget = after
 	if core.TimeLimitClass(class) {
+		if partial && !errors.Is(err, context.DeadlineExceeded) {
+			// A time limit again whose partial report ended the stage: the stop says it is the time
+			// limit, cost, and not the verdict of the agent.
+			d.Status = "failed"
+			d.Error = fmt.Sprintf("Limite de tempo da etapa esgotado de novo depois da nova tentativa automática (%s, ciclo %d). O agente entregou o parecer parcial: %s. É teto de custo: uma pessoa amplia o limite da etapa ou orienta a demanda.", capitalStage(d.Stage), d.Iteration, text)
+			e.waitHuman(*d, "error", d.Error)
+			return true
+		}
 		// A time limit again: cost, the stop of before (a person extends the limit).
 		return false
 	}

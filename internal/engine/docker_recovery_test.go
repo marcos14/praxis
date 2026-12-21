@@ -216,3 +216,40 @@ func TestDockerAutoRetryNeverForARefusedReport(t *testing.T) {
 		t.Fatalf("%+v", run.Repairs)
 	}
 }
+
+// The case of the batch, with a real container: the time of the tester ends in the middle of the work,
+// the session is reopened and the partial report only says it did not finish, with a criterion already
+// accepted without verification here. The stage ends by that verdict, and still its class is the time
+// limit (the record of the run, decision 85): it goes back once, right away, with the note of the re-entry,
+// and the re-entry finishes testing. No stop, no error without a class.
+func TestDockerAutoRetryPartialReportAfterTheTimeLimit(t *testing.T) {
+	e, d, a, _ := dockerRecovery(t, "[agente-sem-fim] [parcial-bloqueado]")
+	for d.Stage != core.Testing {
+		stage := d.Stage
+		if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {
+			t.Fatalf("%s: %v", stage, err)
+		}
+	}
+	u := core.Unverifiable{Criterion: "CA1", Needs: "physical_peripheral", Tried: "a tela", Proven: "a soma pelo teste"}
+	d.Unverifiable = &core.UnverifiableBlock{Items: []core.UnverifiableItem{{Unverifiable: u, Decision: core.UnverifiableAccept, By: "Ana", At: core.Now()}}}
+	d.Status = "queued"
+	e.Store.Put("demand", d.ID, d)
+	// 5 "minutes" of the fixture: 20 s for the agent of the stage.
+	stageMinute = 4 * time.Second
+	defer func() { stageMinute = time.Minute }()
+	saved := tickNow(e, d.ID)
+	run := lastRun(t, e, &saved)
+	if run.Partial == nil || run.Partial.Result != "delivered" || run.Lost != core.LostUnfinished || !strings.HasPrefix(run.Error, "agente não conseguiu comprovar a entrega: Entrega parcial") {
+		t.Fatalf("not the case of the batch: %s %q %q %+v", run.Status, run.Lost, run.Error, run.Partial)
+	}
+	if saved.Status != "queued" || saved.Recovery == nil || saved.Recovery.Pending == nil || saved.Recovery.Pending.Class != core.RecoverTimeout {
+		t.Fatalf("%s %q %+v", saved.Status, saved.Error, saved.Recovery)
+	}
+	saved = tickNow(e, d.ID)
+	if saved.Stage != core.Review || saved.Iteration != 1 || saved.Recovery.Pending != nil || saved.Recovery.Lines[0].Result != core.RecoveryResolved {
+		t.Fatalf("%s %s %q %+v", saved.Stage, saved.Status, saved.Error, saved.Recovery)
+	}
+	if kinds := eventKinds(t, e, d.ID); strings.Contains(kinds, "auto_retry_unclassified") || strings.Contains(kinds, ",error") || !strings.Contains(kinds, "auto_retry_resolved") {
+		t.Fatal(kinds)
+	}
+}

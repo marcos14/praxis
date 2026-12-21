@@ -1583,6 +1583,8 @@ function guidanceLine(g){
 // and "Sua vez" show the same buttons with nextButtons and bindNext, given the demand and its runs
 // (GET /demands/{id}): the proposal dialog reads its versions from the runs.
 const stageThe={analysis:'a análise',development:'o desenvolvimento',testing:'os testes',review:'a homologação',publish:'a publicação'};
+// "de" with the article of the stage: "as tentativas automáticas do desenvolvimento".
+const stageOfThe={analysis:'da análise',development:'do desenvolvimento',testing:'dos testes',review:'da homologação'};
 const stageWho={analysis:'A análise',development:'O desenvolvimento',testing:'O teste',review:'A homologação',publish:'A publicação'};
 const count=(n,one,many)=>`${n} ${n===1?one:many}`;
 // How long ago, kept current by tick (data-wait).
@@ -1681,7 +1683,7 @@ function stepOf(d,c){
     case 'publish_failed':return step('Retomar a publicação','O pull request não foi aberto (motivo logo abaixo). Corrija a causa e retome, ou oriente e retome.'+since('Parada'),['retry','guide']);
     case 'failed':if(d.recovery?.stop){const r=d.recovery.stop;
       // A failure of the Praxis (decision 100): for whoever administers, after the automatic re-entries.
-      return step('Falha do Praxis: tentar de novo',`As tentativas automáticas ${the==='a publicação'?'':'de '+esc(the)+' '}acabaram: ${esc(recoveryNames[r.class]||r.class)}. Quem administra confere a causa e tenta de novo agora.${r.watch_minutes?` O Praxis confere a causa sozinho a cada ${r.watch_minutes} min e retoma a demanda quando ela passar.`:''}`+since('Parada'),['retry']);}
+      return step('Falha do Praxis: tentar de novo',`As tentativas automáticas ${stageOfThe[r.stage]?esc(stageOfThe[r.stage])+' ':''}acabaram: ${esc(recoveryNames[r.class]||r.class)}. Quem administra confere a causa e tenta de novo agora.${r.watch_minutes?` O Praxis confere a causa sozinho a cada ${r.watch_minutes} min e retoma a demanda quando ela passar.`:''}`+since('Parada'),['retry']);}
       return step('Retomar '+the,'A execução parou com erro (motivo logo abaixo). Oriente e retome, ou só retome se a causa já foi corrigida.'+since('Parada'),['guide','retry']);
     case 'product_disabled':{const p=can('products.manage')&&state.products.find(x=>x.id===d.product_id);
       return step('Reativar o produto '+d.product.name,'O produto está inativo: a demanda só avança quando ele for reativado no cadastro.'+(p?'':' Peça a quem administra os produtos.')+since('Parada'),[],p?[{act:'product',label:'Abrir produto',primary:true}]:[]);}

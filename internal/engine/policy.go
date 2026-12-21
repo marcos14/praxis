@@ -574,6 +574,9 @@ func (e *Engine) authorize(a Action, actor Actor) (core.CoordinationDoc, core.Po
 	if err := e.Store.Get("demand", a.Demand, &d); err != nil {
 		return no("a demanda não foi encontrada")
 	}
+	if core.PlatformStopped(d) {
+		return no(core.PlatformStopReason)
+	}
 	c, ok := e.CurrentCoordination(d)
 	if !ok || c.ID != actor.Coordination || c.Status != core.CoordDone || c.Answer == nil {
 		return no("a parada mudou desde o diagnóstico")
