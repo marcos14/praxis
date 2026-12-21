@@ -181,6 +181,51 @@ func TestCaseResultsMaskSemanticallyBeforeSignatures(t *testing.T) {
 	}
 }
 
+// The signature of a failure does not read how many times the tool repeated a step while it waited
+// (decision 107): the same failure gives the same signature in two runs, the message is kept whole, and
+// another failure still gives another signature.
+func TestCaseSignatureIgnoresHowManyTimesAStepWasRepeated(t *testing.T) {
+	message := func(times, received string) string {
+		return "Error: expect(locator).toHaveText(expected) failed\n\nExpected: \"Padrão\"\nReceived: \"" + received + "\"\nTimeout:  15000ms\n\nCall log:\n  - waiting for getByRole('button')\n    " + times + " × locator resolved to <button id=\"x\">…</button>\n       - unexpected value \"" + received + "\""
+	}
+	signature := func(m string) (string, string) {
+		raw := caseFixture()
+		raw.Cases[1].Attempts[0].Message = m
+		cr, _, _ := normalizeFixture(t, raw, nil, false, nil)
+		if cr.CaseResults.ReportState != "valid" {
+			t.Fatalf("%+v", cr.CaseResults)
+		}
+		return cr.CaseResults.Cases[1].Signature, cr.CaseResults.Cases[1].Message
+	}
+	a, kept := signature(message("19", "À vista"))
+	b, _ := signature(message("18", "À vista"))
+	other, _ := signature(message("19", "30 dias"))
+	if a == "" || a != b || a == other {
+		t.Fatalf("19: %s 18: %s other failure: %s", a, b, other)
+	}
+	if !strings.Contains(kept, "19 × locator resolved") {
+		t.Fatalf("the message lost what the tool said: %q", kept)
+	}
+	// Only the count at the start of a line of the call log: a number of the failure itself stays.
+	if signatureText("expected 19 × 2 items") != "expected 19 × 2 items" || signatureText("  7 × waiting") != "  N × waiting" {
+		t.Fatal(signatureText("expected 19 × 2 items"), signatureText("  7 × waiting"))
+	}
+	// The picture of the element the locator found shows what the page had loaded: it leaves the
+	// signature, with or without a count; the step waited on and an element named by the error stay.
+	fill := func(label string) string {
+		return "Error: locator.fill: Error: Element is not an <input>\nCall log:\n  - waiting for locator('#campo')\n    - locator resolved to <button id=\"campo\" aria-label=\"" + label + "\">…</button>\n    - fill(\"2\")"
+	}
+	loaded, _ := signature(fill("Endereço, rua A"))
+	loading, _ := signature(fill("Endereço, carregando…"))
+	if loaded != loading {
+		t.Fatal("the picture of the element changed the signature")
+	}
+	want := "Error: resolved to 2 elements:\n    1) <button id=\"a\">\nCall log:\n  - waiting for locator('#x')\n    N × locator resolved to <...>\n    - locator resolved to <...>"
+	if got := signatureText("Error: resolved to 2 elements:\n    1) <button id=\"a\">\nCall log:\n  - waiting for locator('#x')\n    3 × locator resolved to <a b=\"1\">…</a>\n    - locator resolved to <a b=\"2\">…</a>"); got != want {
+		t.Fatalf("%q", got)
+	}
+}
+
 func TestCaseResultsPartialRetryAndNoGranularity(t *testing.T) {
 	raw := caseFixture()
 	raw.Cases[1].Attempts = append(raw.Cases[1].Attempts, GuestAttempt{Status: "passed", DurationMS: 40, DurationComplete: true})

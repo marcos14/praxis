@@ -22,6 +22,24 @@ const CaseManifest = "casos.json"
 const CaseNormalized = "casos-normalizados.json"
 const maxCaseManifest = 4 << 20
 
+// What the call log of a failure says that follows the timing of the run, not the failure:
+// repeatCount, how many times the tool repeated a step while it waited, at the start of a line
+// ("19 × locator resolved to ..."); resolvedElement, the picture of the element a locator found at
+// that moment, whose attributes show what the page had loaded by then.
+var (
+	repeatCount     = regexp.MustCompile(`(?m)^([ \t]*)[0-9]+ × `)
+	resolvedElement = regexp.MustCompile(`(?m)^([ \t]*(?:N × |- )?locator resolved to )<.*$`)
+)
+
+// signatureText is the message of a failure as its signature reads it: without what changes from one
+// run to another of the same failure (decision 107). The message itself is kept whole. Before it the
+// same failure had one signature when the tool had repeated a step 18 times and another when 19, or
+// when the page had loaded a little more, and the comparison with the base took it for a new failure
+// by chance. The step the tool waited on, what it expected and what it received stay in the signature.
+func signatureText(message string) string {
+	return resolvedElement.ReplaceAllString(repeatCount.ReplaceAllString(message, "${1}N × "), "${1}<...>")
+}
+
 var caseToolVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+){1,3}(?:(?:a|b|rc|dev)[0-9]+|-(?:alpha|beta|rc|next|dev)(?:[.-][0-9]+)*)?$`)
 
 // GuestCaseReport is the shared wire format of the platform reporters. Even a
@@ -451,7 +469,7 @@ func NormalizeCases(cr *core.CheckResult, product, output string, secrets []stri
 			}
 			attempt.Evidence = append(attempt.Evidence, manifest)
 			if a.Status == "failed" {
-				attempt.Signature = core.CaseDigest([]string{core.CaseContract, a.FailureType, a.Message})
+				attempt.Signature = core.CaseDigest([]string{core.CaseContract, a.FailureType, signatureText(a.Message)})
 			}
 			n.Attempts = append(n.Attempts, attempt)
 			n.DurationMS += a.DurationMS

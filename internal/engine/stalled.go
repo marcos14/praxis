@@ -10,9 +10,12 @@ import (
 
 // The official check that reproves the same failures of the same code again (decision 106). A round
 // that fails for the code returns the demand to development with what failed. When development delivers
-// the same code (the same tree) and the round finds nothing new, every failure being one the last result
-// of that code already had, another return changes nothing: development has said twice it has nothing
-// to correct, and the demand would go round until its ceiling. The round then does not return it. The
+// the same code (the same tree) and the round finds nothing new, every failure being of a case that
+// already failed in a result of that code, another return changes nothing: development has said twice
+// it has nothing to correct, and the demand would go round until its ceiling. The round then does not
+// return it. A failure is the case that failed, whatever its message (decision 107): on the same code,
+// a message that differs is the timing of the run, and a suite whose failing cases change from one
+// round to another would never repeat a round whole. The
 // checks go on with a reservation, as the whole check of decision 96 does: testing and review receive
 // the failures to judge whether they are of the demand, the PR/MR leaves as a draft with them in the
 // human check, and nothing says the failures are not of the demand.
@@ -22,8 +25,12 @@ import (
 // that is new returns the demand, as before. A build that fails only with the demand, a round that did
 // not end and a suite cut short are never released by this rule.
 
+// stalledKey is the identity of a failure for this rule: the case of a check, or the check itself when
+// it has no cases. Never the signature: see above.
+func stalledKey(check, caseID string) string { return core.GateKey(check, caseID, "") }
+
 // unresolvedCheck is a check of a round that would return the demand: its place in the checks of the
-// run, the identities of its failures the base did not cover (core.GateKey) and the names of the cases.
+// run, the identities of its failures the base did not cover (stalledKey) and the names of the cases.
 type unresolvedCheck struct {
 	index int
 	keys  []string
@@ -60,22 +67,24 @@ func unresolved(checks []core.CheckResult) ([]unresolvedCheck, bool) {
 				if x.Status != "failed" || x.ExpectedFailure || handled[x.CaseID] {
 					continue
 				}
-				u.keys = append(u.keys, core.GateKey(c.Name, x.CaseID, x.Signature))
+				u.keys = append(u.keys, stalledKey(c.Name, x.CaseID))
 				u.cases = append(u.cases, x.Name)
 			}
 		}
 		if len(u.keys) == 0 {
-			u.keys = []string{core.GateKey(c.Name, "", "")}
+			u.keys = []string{stalledKey(c.Name, "")}
 		}
 		out = append(out, u)
 	}
 	return out, true
 }
 
-// stalledRound says whether the round r has just run on the code tree found nothing new: every failure
-// that would return the demand was in the last result of that code, which failed too, or is already
-// under the reservation in this demand. It gives the checks to reserve.
-func (e *Engine) stalledRound(d core.Demand, r core.Run, tree string) ([]unresolvedCheck, bool) {
+// stalledRound says whether the round r has just run under key (the code and what it is checked with)
+// found nothing new: every failure that would return the demand is of a case that already failed in a
+// round of that key that returned it (covered by the base then or not), or is already under the
+// reservation in this demand. It gives the checks to reserve. The rounds before are read from the runs
+// of the demand: the demand keeps one result for each key, the last.
+func (e *Engine) stalledRound(d core.Demand, r core.Run, key string) ([]unresolvedCheck, bool) {
 	now, ok := unresolved(r.Checks)
 	if !ok || len(now) == 0 {
 		return nil, false
@@ -90,23 +99,39 @@ func (e *Engine) stalledRound(d core.Demand, r core.Run, tree string) ([]unresol
 			}
 		}
 	}
-	for i := len(d.CommitResults) - 1; i >= 0; i-- {
-		prev := d.CommitResults[i]
-		if prev.Tree != tree {
+	runs, err := e.Store.Runs(d.ID)
+	if err != nil {
+		return nil, false
+	}
+	for _, origin := range runs {
+		// A run whose last round was of this key and returned the demand for the code: its checks are
+		// the ones of that round.
+		if origin.ID == r.ID || origin.CommitChecks == nil || origin.CommitChecks.Key != key || len(origin.CommitChecks.Rounds) == 0 {
 			continue
 		}
-		// The last result of this code: the failures of the run that holds it.
-		var origin core.Run
-		if !prev.Passed && prev.RunID != r.ID && e.Store.Get("run", prev.RunID, &origin) == nil && origin.DemandID == d.ID && origin.CommitChecks != nil && origin.CommitChecks.Key == prev.Key {
-			if old, ok := unresolved(origin.Checks); ok {
-				for _, u := range old {
-					for _, k := range u.keys {
-						known[k] = true
-					}
+		if last := origin.CommitChecks.Rounds[len(origin.CommitChecks.Rounds)-1]; last.Key != key || last.Outcome != core.RoundFunctional || last.Reused {
+			continue
+		}
+		if old, ok := unresolved(origin.Checks); ok {
+			for _, u := range old {
+				for _, k := range u.keys {
+					known[k] = true
 				}
 			}
 		}
-		break
+		// And every case that failed in it, the ones the base covered then too: with another message
+		// in this round the base no longer covers the case, and it is still the same failure of the
+		// same code.
+		for _, c := range origin.Checks {
+			if c.CaseResults == nil || c.CaseResults.ReportState != "valid" {
+				continue
+			}
+			for _, x := range c.CaseResults.Cases {
+				if x.Status == "failed" && !x.ExpectedFailure {
+					known[stalledKey(c.Name, x.CaseID)] = true
+				}
+			}
+		}
 	}
 	for _, u := range now {
 		for _, k := range u.keys {

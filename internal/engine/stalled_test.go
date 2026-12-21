@@ -95,8 +95,9 @@ func TestStalledCheckGoesOnWithAReservation(t *testing.T) {
 	}
 }
 
-// A failure that is new returns the demand again, also after a first return: only the round that finds
-// nothing new is released.
+// A failure of a case that had not failed on this code returns the demand again. The round whose
+// failures are all of cases that already failed on it is released, whatever their messages (decision
+// 107) and even when no round before had all of them at once.
 func TestStalledNeedsTheSameFailures(t *testing.T) {
 	e, d, a, g, _ := baselineFixture(t)
 	g.cases = func(base bool, ws string) map[string]string {
@@ -107,24 +108,49 @@ func TestStalledNeedsTheSameFailures(t *testing.T) {
 		case 1:
 			return map[string]string{"soma": "expected 3, received 4"}
 		case 2:
-			// Another failure of the same case: another signature.
-			return map[string]string{"soma": "expected 3, received 9"}
+			// A case that had not failed on this code: a new failure.
+			return map[string]string{"relatorio": "tela de relatórios: erro 500"}
 		}
+		// The two of them, the first with another message: nothing new.
 		return map[string]string{"soma": "expected 3, received 9", "relatorio": "tela de relatórios: erro 500"}
 	}
 	runTo(t, e, d, a, core.Development)
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 2; i++ {
 		step(t, e, d, a)
 		if d.Stage != core.Development || len(d.GateFeedback) != 1 || core.HumanCheck(*d) {
 			t.Fatalf("round %d: a new failure returns the demand: %s %+v", i+1, d.Stage, d.GateFeedback)
 		}
 	}
-	if d.Iteration != 4 || d.Autonomy != nil && len(d.Autonomy.Whole) != 0 {
+	if d.Iteration != 3 || d.Autonomy != nil && len(d.Autonomy.Whole) != 0 {
 		t.Fatalf("cycle %d %+v", d.Iteration, d.Autonomy)
 	}
-	// The fourth round repeats the third one: released.
 	step(t, e, d, a)
 	if d.Stage != core.Testing || len(d.Autonomy.Whole) != 1 || len(d.Autonomy.Whole[0].Keys) != 2 {
+		t.Fatalf("%s %+v", d.Stage, d.Autonomy)
+	}
+}
+
+// A case the base covered in a round, that fails with another message in the next round of the same
+// code, is no new failure (decision 107): the base no longer covers it, and the round is released with
+// it under the reservation instead of returning the demand for the timing of a run.
+func TestStalledKnowsACaseTheBaseCoveredBefore(t *testing.T) {
+	e, d, a, g, _ := baselineFixture(t)
+	g.cases = func(base bool, ws string) map[string]string {
+		if base {
+			return reportsFail(nil)
+		}
+		if len(runsOfStage(t, e, d, core.Development)) == 1 {
+			return map[string]string{"relatorio": "tela de relatórios: erro 500", "soma": "expected 3, received 4"}
+		}
+		return map[string]string{"relatorio": "tela de relatórios: erro 502", "soma": "expected 3, received 4"}
+	}
+	runTo(t, e, d, a, core.Development)
+	step(t, e, d, a)
+	if d.Stage != core.Development || len(d.GateFeedback) != 1 || core.HumanCheck(*d) {
+		t.Fatalf("the first round returns the demand for its own failure: %s %+v", d.Stage, d.GateFeedback)
+	}
+	step(t, e, d, a)
+	if d.Stage != core.Testing || !core.HumanCheck(*d) || len(d.Autonomy.Whole) != 1 || !d.Autonomy.Whole[0].Stalled || len(d.Autonomy.Whole[0].Keys) != 2 {
 		t.Fatalf("%s %+v", d.Stage, d.Autonomy)
 	}
 }
@@ -185,7 +211,7 @@ func TestUnresolvedSaysWhatCanBeCompared(t *testing.T) {
 			BaselineApplications: []core.BaselineApplication{{CaseID: "a"}}, Baseline: &core.CheckBaseline{Result: core.BaseNotCovered}},
 		{Name: "integração", Failure: functional},
 	})
-	if !ok || len(list) != 2 || list[0].index != 3 || len(list[0].keys) != 1 || list[0].keys[0] != core.GateKey("e2e", "b", "s2") || list[0].cases[0] != "caso b" || list[1].keys[0] != core.GateKey("integração", "", "") {
+	if !ok || len(list) != 2 || list[0].index != 3 || len(list[0].keys) != 1 || list[0].keys[0] != core.GateKey("e2e", "b", "") || list[0].cases[0] != "caso b" || list[1].keys[0] != core.GateKey("integração", "", "") {
 		t.Fatalf("%v %+v", ok, list)
 	}
 	for name, c := range map[string]core.CheckResult{
@@ -221,5 +247,26 @@ func TestStalledSectionOfTheStages(t *testing.T) {
 	in.Checks[0].Baseline = &core.CheckBaseline{Result: core.BaseCovered}
 	if text := runner.CommitChecksSection(d, core.Testing, in); strings.Contains(text, "SEGUE COM RESSALVA") || !strings.Contains(text, "não é desta demanda") {
 		t.Fatal(text)
+	}
+}
+
+// The base covers a failure whose message differs from the one of the candidate only in how many times
+// the tool repeated a step while it waited (decision 107): the same failure, the same signature.
+func TestBaselineCoversTheSameFailureWithAnotherRepeatCount(t *testing.T) {
+	e, d, a, g, pub := baselineFixture(t)
+	g.cases = func(base bool, _ string) map[string]string {
+		times := "18"
+		if base {
+			times = "19"
+		}
+		return map[string]string{"relatorio": "tela de relatórios: erro 500\nCall log:\n  - waiting for the screen\n    " + times + " × locator resolved to <div>…</div>"}
+	}
+	runTo(t, e, d, a, core.Publish)
+	step(t, e, d, a)
+	if d.Status != "pr_open" || pub.calls != 1 || len(runsOfStage(t, e, d, core.Development)) != 1 || core.HumanCheck(*d) {
+		t.Fatalf("%s %s dev %d", d.Status, d.Error, len(runsOfStage(t, e, d, core.Development)))
+	}
+	if dev := lastStage(t, e, d, core.Development); len(dev.Checks) != 1 || dev.Checks[0].Baseline == nil || dev.Checks[0].Baseline.Result != core.BaseCovered {
+		t.Fatalf("%+v", dev.Checks)
 	}
 }

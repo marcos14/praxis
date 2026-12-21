@@ -18,8 +18,9 @@ import (
 // (draft PR/MR), because it showed nothing about the demand.
 
 // BaselineContract versions the key of a result of the base: a change of it makes every older one
-// unusable.
-const BaselineContract = "baseline/1"
+// unusable. "baseline/2": the signature of a failure stopped reading how many times the tool repeated
+// a step (decision 107), and a result kept with the signatures of before would not match the new ones.
+const BaselineContract = "baseline/2"
 
 // Bounds of a result of the base.
 const (
@@ -161,8 +162,9 @@ type BaselineRound struct {
 // WholeCoverage is a check that failed on the candidate SHA and goes on with a reservation: the demand
 // goes on, and a person checks by hand what the check would have checked. Without Stalled, a check
 // without cases that failed whole on the candidate and on the base (decision 96). With Stalled, a check
-// the base did not cover whose failures (Cases, by name; Keys, their identities: GateKey) the same code
-// repeated after development changed nothing (decision 106).
+// the base did not cover whose failures (Cases, by name; Keys, their identities: the check and the case,
+// without the signature, decision 107) the same code repeated after development changed nothing
+// (decision 106).
 type WholeCoverage struct {
 	Check     string   `json:"check"`
 	SHA       string   `json:"sha"`

@@ -157,7 +157,7 @@ func (e *Engine) commitRound(ctx context.Context, d *core.Demand, r *core.Run, e
 		// (decision 106, stalled.go): another return changes nothing, and the checks go on with a
 		// reservation. A failure of the round that is not of a check (files the checks changed) and a
 		// check that did not end are never released this way.
-		if list, ok := e.stalledRound(*d, *r, tree); ok && len(list) == len(rr.structured) {
+		if list, ok := e.stalledRound(*d, *r, key); ok && len(list) == len(rr.structured) {
 			e.reserveStalled(d, r, list)
 			rr.failures, rr.structured, rr.functional = nil, nil, false
 			outcome = core.RoundPassed
