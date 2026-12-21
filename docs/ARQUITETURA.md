@@ -273,6 +273,27 @@ tempo, remove órfãos e libera disco, sempre sob o lock do ambiente e pulando o
 `environment_config` (decisão 100) para a demanda sem nova tentativa quando a referência está
 incompleta. `Docker.Recover` não remove os containers de ambiente.
 
+Reiniciar e restaurar (decisão 102; engine/demandenvrepair.go): `envRestartLocked` chama
+`EnvStop` com `stop_seconds` (o `runner.Docker` lê depois o código de saída e o `OOMKilled`: 137
+sem falta de memória é parada forçada, guardada em `last_stop`) e `EnvUp`. `envRestoreLocked` confere
+o teto contando a cópia nova ao lado da atual, copia a referência para `<demanda>.novo`
+(`envCopyNovo`, cancelável), e daí em diante, com um contexto que não cancela, para o serviço,
+remove só o container (`EnvDiscard`; a rede fica), troca as pastas (`<demanda>` → `.velho`, `.novo`
+→ `<demanda>`) e chama `EnvUp`, que cria o container de novo no endereço do registro. A escada
+(`envLadderLocked`) roda em `prepareEnv`, quando o `EnvUp` de um ambiente que já existia termina em
+`EnvironmentError` de serviço, e em `Step`, quando a conferência do ambiente falhou na máquina da
+etapa (`envRepairAfterCheck`, que confere de novo pelo executor das verificações na rede da
+demanda, `envCheckNow`); `ladder_for` limita a uma por etapa e ciclo, e `envRepairedError` faz
+`environmentDown` recolocar a demanda na fila na hora. `envBeforeChecks`, no começo de
+`officialRound`, restaura quando o produto pede; `commitRound` recalcula a chave quando a revisão
+mudou. Pela pessoa, `RestartEnv` e `RestoreEnv` conferem na hora e rodam numa goroutine sob o lock
+do ambiente, com o estado de reparo em memória (`envRepairing`) e o cancelamento em `envOps`, que
+`shutdown` chama junto com o das etapas. A restauração grava o registro logo depois da troca e só
+então apaga o `.velho`; um `.velho` com os dados presentes é apagado antes do primeiro renome. A
+restauração e a recriação gravam `reset_at` e `reset_by`, que `prepareEnv` passa a `envUse` e
+`core.EnvSection` transforma no aviso do prompt. Cada operação entra em `ops` do registro, que a tela
+Fluxo conta. Nada disso roda sob o `mu`.
+
 Isso impede vazamento acidental de conversas; não garante ausência absoluta de viés.
 O código pode refletir decisões do autor e modelos podem compartilhar limitações.
 Gates e teste independente precisam desafiar as hipóteses da implementação.

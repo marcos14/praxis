@@ -3218,6 +3218,42 @@ Não validado com agentes reais: a rodada na base num ambiente temporário (nenh
 falhou nos lotes); a espera pelo teto de disco; a referência ausente ou incompleta; o ambiente
 recriado depois de removido; um servidor de banco de verdade como serviço; Codex; VM Windows (5d).
 
+## Reiniciar e restaurar o ambiente da demanda — 21/12/2026
+
+Decisão 102 (fase 5, parte 5b), branch `praxis_v3_fase5`: serviço falso de ambiente no motor e na
+API; containers reais com serviços de dados em node dentro da imagem `praxis-runner:test` (sem
+reconstruir); nenhum agente real. Medido à parte, em containers `fase5-*` removidos no fim: a parada
+do Firebird 5.0.1 (imagem com `tini`) em 0,4 s com código 143, com e sem `--init`; um servidor em
+node sem tratador do sinal, 5,4 s e 137 sem `--init` (prazo 5 s), 0,4 s e 143 com.
+
+| Verificação | Resultado |
+|---|---|
+| Cadastro (`TestDemandEnvStopTimeAndInit`): `stop_seconds` com padrão 20 e teto 300; init ligado sozinho só com `command`, desligável; `restore_before_checks` desligado; registro e execução sem os campos novos com os bytes de antes | Aprovado |
+| Escada na preparação (`TestDemandEnvLadderRestartsThenRestoresBeforeTheAgent`): serviço que não fica pronto, reinício resolve e os dados ficam (prazo de parada do produto); no ciclo seguinte, reinício não resolve e a restauração resolve, com os dados da referência, sem `.novo` nem `.velho`, no mesmo endereço e sub-rede; a mesma etapa e ciclo não repara de novo e segue para as esperas da decisão 86; num ciclo em que nada resolve, as esperas, com o evento "não resolveu"; a medida conta 3 reinícios e 2 restaurações do reparo | Aprovado |
+| Escada pela conferência do ambiente (`TestDemandEnvRepairAfterTheCheckOfTheEnvironment`): a conferência falha na máquina da etapa; o controlador reinicia e confere de novo pelo executor, na rede da demanda; a demanda volta à fila na hora, sem espera; o reparo vira decisão tomada sem uma pessoa; de novo na mesma etapa e ciclo, as esperas; num ciclo novo com a conferência ainda falhando, reinício e restauração sem sucesso e as esperas | Aprovado |
+| Pela pessoa (`TestRestartAndRestoreEnvByAPerson`): recusado com o ambiente em uso por uma etapa; reinício com parada forçada guardada (`last_stop.forced`) e evento "à força", com quem pediu e o canal; restauração recusada sem disco para a cópia ao lado; restauração apaga o que a demanda gravou e mantém o endereço; parado, reinício recusado e restauração que não o liga; a medida conta por pessoa, paradas e paradas forçadas | Aprovado |
+| Cancelamento (`TestDemandEnvRestoreCancelledLeavesTheData`): restauração cancelada deixa os dados, nenhum `.novo`, nenhum container removido, a revisão de antes | Aprovado |
+| Referência nova (`TestDemandEnvNewReferenceIsTakenOnlyByARestore`): o ambiente fica com a cópia e as chaves da revisão copiada; um evento `environment_reference_changed`, uma vez; a restauração aplica a revisão nova | Aprovado |
+| Antes das verificações (`TestDemandEnvRestoredBeforeTheOfficialChecks`): com a opção, o ambiente volta à referência antes de cada rodada oficial e a execução conta `checks_restores` | Aprovado |
+| API (`TestEnvironmentRestartAndRestoreByAPerson`): 403 sem `demands.operate`; 409 com a etapa rodando e com a referência ausente na restauração; 202 com a lista; o evento leva quem pediu; 404 para demanda que não existe | Aprovado |
+| Container real (`TestDockerDemandEnvironmentRestartAndRestore`): serviço sem tratador do sinal e sem init reiniciado por uma pessoa: parada forçada no prazo de 3 s (código 137), dita no evento, reinício em 4,4 s; dados quebrados de propósito: a escada da etapa seguinte reinicia (o serviço não sobe) e restaura (sobe), no mesmo endereço, com os dados e o dono da referência, em 23 s (prontidão de 8 s); com `init` ligado, a restauração cria o serviço de novo com o init e o reinício seguinte para em 0,4 s com 143 | Aprovado |
+| Aviso no prompt (`TestEnvSectionSaysWhenTheDataWentBackToTheReference`, e nos testes da escada, da pessoa, da troca interrompida e de antes das verificações): sem restauração, a seção de antes; depois de uma restauração pelo reparo, por uma pessoa, antes das verificações ou de uma recriação, a frase com quando e por quem e que o que foi gravado antes não existe mais; com `restore_before_checks`, a frase fixa em toda etapa, desde a análise | Aprovado |
+| Troca interrompida (`TestDemandEnvSwapStoppedInTheMiddle`): (a) dados ausentes e `.velho` com registro, a varredura devolve os dados; a preparação antes da varredura recria da referência (`recreated`) e a varredura apaga o `.velho`; (b) dados e `.velho`, a restauração seguinte funciona sem esperar a varredura, e a varredura também apaga o `.velho`; (c) `.novo` sozinho sai | Aprovado |
+| Encerramento do controlador (`TestDemandEnvPersonOpsEndWithTheController`): restauração pedida por uma pessoa esperando a cópia, cancelada, deixa os dados, a revisão e nenhum `.novo`; com a troca feita e o serviço subindo, a troca fica e o evento diz isso; o encerramento não espera um reinício em curso, o evento diz que os dados ficaram, e pedidos novos são recusados | Aprovado |
+| Escada que não resolveu: o evento diz que os dados gravados antes se perderam na restauração; pela conferência do ambiente, lembra que ela deve testar o serviço da demanda | Aprovado |
+| Container criado sem `--stop-timeout` nem `--init` (como os da 5a), em `fase5-*`: `docker stop -t 3` encerra em 3,3 s com 137 (o prazo da chamada vale sobre o do container) e `docker start` sobe de novo | Aprovado |
+| Todos os `TestDocker` do motor e do executor (38, com o novo), antes dos quatro ajustes da pré-leitura | Aprovados (motor 950 s, executor 31 s) |
+| Suíte completa (`v3suite.sh fase5b`), antes dos quatro ajustes da pré-leitura | Aprovado: rc=0 e nenhum `FAIL` no log; `gofmt -l` com só os dois arquivos de antes; motor 1274 s, API 282 s, executor 215 s |
+| Depois dos ajustes: `go vet` de core, motor e API; `go test` de core inteiro; motor e API com `-run "Env\|Environment"`; os testes novos e os da escada 5 vezes seguidas; `go test ./web/`; `node --check` do painel; `gofmt -l` com só os dois arquivos de antes | Aprovado |
+
+Não validado: agentes reais (se a escada resolve o que trava de verdade e quanto custa em tempo de
+etapa); um servidor de banco de verdade parado à força e a recuperação dele na subida; a restauração
+de uma base de gigabytes (só projeção: 14 s para 3,6 GB no ensaio do desenho); uma queda real do
+controlador no meio da troca (a regra está testada com as pastas montadas à mão); o encerramento do
+controlador com uma restauração real de gigabytes em curso; o efeito do aviso no prompt sobre um
+agente real; a suíte completa e os `TestDocker` depois dos quatro ajustes (o orquestrador roda na
+árvore final); o painel num navegador (só `node --check` e os testes da página).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

@@ -4416,3 +4416,101 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       (5b), a seção do prompt com a ferramenta (5c), VM Windows (5d); prova no commit de destino
       (proof.go) e saúde do produto continuam no ambiente comum do produto.
     Validação em docs/VALIDACAO.md.
+102. 2026-12-21: o ambiente da demanda é reiniciado e restaurado da referência pelo controlador, antes
+    do agente, quando não fica pronto ou a conferência do ambiente falha, e por uma pessoa no painel;
+    a parada diz quando foi forçada. Fase 5 do pivot `praxis_v3`, parte 5b.
+    - Motivo: na 5a, um serviço travado ou com os dados quebrados só tinha as esperas da decisão 86 e
+      a parada da decisão 100, embora o remédio seja mecânico (reiniciar; se não bastar, voltar à
+      referência). E a parada do serviço era sempre de 20 s e, quando o serviço não terminava, o
+      evento dizia só "parado": num servidor de banco, parada forçada é recuperação na subida
+      seguinte.
+    - Reiniciar: o sinal de parada, depois de `stop_seconds` (cadastro, padrão 20, até 300) o
+      encerramento à força, e o serviço sobe de novo com os dados. Restaurar: a referência como está
+      agora é copiada ao lado dos dados (`<demanda>.novo`; o teto de disco conta as duas cópias;
+      sem folga, não restaura), o serviço para, o container é removido (a rede fica), as pastas são
+      trocadas e o serviço é criado de novo no mesmo endereço e sub-rede. O que a demanda gravou se
+      perde, e o evento e o diálogo dizem isso. Cancelada durante a cópia, a restauração deixa os
+      dados como estavam e nenhum `.novo`; terminada a cópia, a troca termina mesmo se a etapa for
+      cancelada. O registro passa a dizer a revisão nova logo depois da troca, antes de apagar a
+      cópia antiga (`<demanda>.velho`).
+    - Troca interrompida por uma queda do controlador: (a) entre os dois renomes (`<demanda>`
+      ausente, `.velho` presente, registro com dados), a varredura devolve os dados, e o registro,
+      ainda com a revisão anterior, confere com eles; se a preparação de uma etapa chega antes da
+      varredura, ela não acha os dados e recria o ambiente da referência (ação `recreated`, rede e
+      sub-rede novas), e a varredura depois apaga o `.velho`: o resultado é o da restauração que
+      estava em curso, o que é aceitável (a restauração tinha sido pedida). (b) Depois da troca
+      (`<demanda>` e `.velho` presentes), o `.velho` é lixo: a varredura o apaga, e a restauração
+      seguinte o apaga antes do primeiro renome, com o lock do ambiente na mão, sem esperar a
+      varredura. (c) `.novo` sozinho sai na varredura.
+    - O encerramento do controlador cancela as operações pedidas por uma pessoa em curso (como as
+      etapas e as análises pelo modelo), em vez de esperar uma cópia de gigabytes: cancelada na
+      cópia, a restauração deixa os dados como estavam; com a troca já feita, ela termina e o serviço
+      sobe na próxima etapa. O evento `environment_repair` diz que o pedido foi interrompido pelo
+      encerramento do controlador e o que ficou. Pedidos novos depois do encerramento são recusados.
+    - O prompt da etapa avisa quando os dados voltaram à referência: a seção "AMBIENTE DA DEMANDA"
+      ganha uma frase com a última vez (`reset_at`, `reset_by` no registro: reparo do controlador,
+      pessoa, antes das verificações ou recriação) e que o que foi gravado antes disso não existe
+      mais e deve ser refeito se a etapa precisar; com `restore_before_checks`, uma frase fixa: o
+      ambiente volta à referência antes de cada rodada das verificações oficiais, não conte com
+      dados gravados por etapas anteriores nem pelas suas preparações. O resto da seção é da 5c.
+    - Toda parada (saída da fila, reinício, restauração) lê o código de saída do container: 137
+      sem falta de memória é parada forçada (`last_stop.forced`), e o evento diz que o serviço não
+      terminou no prazo e foi encerrado à força, com o que fazer (aumentar `stop_seconds` ou ligar o
+      init). Falta de memória é dita à parte.
+    - Init do Docker (`init`): ligado sozinho só quando `command` substitui o ponto de entrada da
+      imagem (o processo do produto vira o primeiro do container e não repassa o sinal; medido: o
+      serviço em node sem tratador leva os 20 s e sai com 137; com o init, 0,4 s e 143); sem
+      `command` fica desligado, porque a imagem pode ter um ponto de entrada que precisa ser o
+      primeiro processo (a do Firebird já roda o `tini` e encerra em 0,4 s). O campo liga ou desliga
+      à mão. Vale para containers criados a partir de agora (criação, recriação e restauração).
+    - Escada de reparo do controlador, antes do agente (engine/demandenvrepair.go): quando o serviço
+      de um ambiente que a demanda já tinha não fica pronto (na preparação da etapa) ou quando a
+      conferência do ambiente do produto (decisão 86) falha na máquina da etapa: reiniciar; se o
+      serviço não ficar pronto ou a conferência, rodada de novo pelo controlador na rede da demanda,
+      falhar, restaurar da referência; se ainda falhar, as esperas da decisão 86 e depois a classe
+      `environment` da decisão 100. Uma vez por etapa e ciclo (`ladder_for`). Na preparação, a etapa
+      segue no mesmo passo; depois da conferência, a demanda volta à fila na hora, sem espera nem
+      ciclo. Um ambiente recém-copiado que não fica pronto não tem escada (o defeito é da
+      referência). Eventos `environment_repair` (início, o que resolveu ou que não resolveu),
+      `environment_restarted` e `environment_restored`; `Run.environment.repair` com cada passo e
+      `repaired`. É decisão tomada sem uma pessoa. A execução interrompida pela conferência fica
+      registrada com o erro e `environment.repair`, e não conta ciclo nem tentativa da decisão 100
+      (a demanda volta à fila antes da classificação). O evento "não resolveu" diz também que os
+      dados gravados antes se perderam, quando houve restauração.
+    - A escada pela conferência do ambiente dispara com qualquer falha da conferência do produto na
+      máquina da etapa, tenha ou não a ver com o serviço da demanda. Se a causa for outra (pasta do
+      sistema quebrada, licença, rede), o reinício não resolve, a restauração apaga o que a demanda
+      gravou e também não resolve, uma vez por etapa e ciclo. Por isso, num produto com ambiente por
+      demanda, a conferência do ambiente deve testar o serviço da demanda (pelas variáveis entregues à
+      etapa, como `PRAXIS_AMBIENTE_HOST` e `PRAXIS_AMBIENTE_PORTA`), porque é ela que decide o
+      reparo. Sem opção nova por enquanto; o evento "não resolveu" lembra isso.
+    - Por uma pessoa (`demands.operate`), em Recursos e na página da demanda: Reiniciar (só com o
+      serviço ligado), Restaurar e Remover, com o diálogo do painel; recusados com a etapa da demanda
+      rodando, com o ambiente em uso ou já em reparo. A resposta vem na hora (202) e a operação roda
+      em segundo plano; a lista e a demanda mostram "Reiniciando…" ou "Restaurando da referência…",
+      e os eventos levam quem pediu. Uma etapa que começa nesse meio espera a operação terminar
+      (lock do ambiente) e usa o ambiente que ficou. Restaurar um ambiente parado não o liga.
+    - Restaurar antes das verificações oficiais (`restore_before_checks` no cadastro, desligado por
+      padrão): antes de cada rodada das verificações oficiais da etapa (`officialRound`), o ambiente
+      volta à referência, e o resultado do commit é sempre o da referência com o commit. Sem disco
+      para a cópia ao lado, a rodada roda nos dados como estão e o evento diz isso.
+    - Referência nova num ambiente que existe: a preparação da etapa nota a revisão nova, grava em
+      `reference` e escreve uma vez `environment_reference_changed`. O ambiente continua com a cópia
+      que tinha, e as chaves das verificações por commit (93) e do livro (94) continuam as da
+      revisão copiada: restaurar da mesma revisão não as derruba. Quem troca é uma pessoa
+      (Restaurar), a escada de reparo ou a opção de restaurar antes das verificações, que copiam a
+      referência como está; então a revisão do ambiente muda, as chaves mudam e as verificações do
+      commit rodam de novo (a rodada que restaurou já grava o resultado na chave nova). A rodada na
+      base (96) sempre usa a referência atual.
+    - `Run.environment` passa a ser gravado logo depois da preparação (a página da demanda mostra a
+      ação durante a etapa), e as execuções contam `checks_restores`.
+    - Textos com vírgula decimal (`0,7 s`, `1,5 GB`), como o resto do painel.
+    - Medida (`environments` em `GET /metrics/flow`, tabela "Ambiente por demanda" do Fluxo):
+      reparos do controlador e quantos resolveram; reinícios pelo reparo e por uma pessoa;
+      restaurações pelo reparo, por uma pessoa e antes das verificações; paradas do serviço e quantas
+      foram forçadas. Vêm das operações guardadas no registro do ambiente (`ops`, até 100) e das
+      execuções.
+    - Registros antigos carregam sem os campos novos; um produto sem `stop_seconds` usa 20.
+    - Não faz nesta parte: a ferramenta do agente para reiniciar e restaurar o seu ambiente e a seção
+      inteira do prompt (5c); VM Windows (5d).
+    Validação em docs/VALIDACAO.md.

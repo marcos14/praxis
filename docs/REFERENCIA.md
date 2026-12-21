@@ -668,7 +668,7 @@ falha do Praxis" (`auto_retry`), ligado por padrão; a demanda de teste e a manu
 
 ### Ambiente por demanda
 
-Decisão 101 (fase 5, parte 5a). Interruptor em Recursos: "Ambiente por demanda"
+Decisões 101 e 102 (fase 5, partes 5a e 5b). Interruptor em Recursos: "Ambiente por demanda"
 (`demand_environments`), ligado por padrão; vale só no produto Linux que cadastrou e ligou o
 ambiente (`demand_environment` com `enabled`). Sem cadastro ou desligado, tudo como antes.
 
@@ -684,13 +684,21 @@ ambiente (`demand_environment` com `enabled`). Sem cadastro ou desligado, tudo c
   (opcional: substitui o ponto de entrada da imagem), `port`, `mounts` (`from`, `to`, `mode`),
   `ready_command` (opcional: roda dentro do serviço até terminar bem), `ready_seconds` (padrão
   60), `variables` (as variáveis das etapas; `{host}` e `{porta}` viram o endereço e a porta do
-  serviço), `memory_mb` (2048) e `cpus` (2). As variáveis do serviço (senhas de administrador do
+  serviço), `memory_mb` (2048), `cpus` (2), `stop_seconds` (padrão 20, até 300: quanto a parada
+  espera o serviço terminar sozinho depois do sinal de parada antes de encerrá-lo à força), `init`
+  (o init do Docker como primeiro processo, que repassa o sinal de parada; sem o campo, ligado só
+  quando `command` substitui o ponto de entrada da imagem) e `restore_before_checks` (restaurar o
+  ambiente da referência antes de cada rodada das verificações oficiais; desligado). As variáveis do serviço (senhas de administrador do
   banco, por exemplo) ficam nas linhas de baixo: os valores vão para o cofre, nunca são exibidos e
   só o serviço as recebe.
 - **O que a etapa recebe:** `PRAXIS_AMBIENTE=1`, `PRAXIS_AMBIENTE_HOST`, `PRAXIS_AMBIENTE_PORTA` e
   as `variables`; uma delas com o nome de uma variável do ambiente de teste a substitui. A etapa e
   as verificações oficiais alcançam o serviço por uma rede só da demanda, pelo endereço ou pelo
-  nome `ambiente`. O prompt diz em duas frases que o ambiente é só da demanda.
+  nome `ambiente`. O prompt diz em duas frases que o ambiente é só da demanda. Depois que os dados
+  voltaram à referência (restauração pelo reparo, por uma pessoa ou antes das verificações, ou
+  recriação), ele diz também quando e por quem, e que o que tinha sido gravado antes não existe
+  mais e deve ser refeito se a etapa precisar; com `restore_before_checks`, diz que o ambiente volta
+  à referência antes de cada rodada das verificações oficiais.
 - **Quando:** criado na primeira etapa da demanda, desde a análise (uma cópia de cada vez na
   instalação); mantido entre etapas e ciclos, com o mesmo endereço; parado, com os dados, quando a
   demanda sai da fila (pausa, parada, PR/MR, cancelamento); removido 72 horas depois do fim da
@@ -708,19 +716,55 @@ ambiente (`demand_environment` com `enabled`). Sem cadastro ou desligado, tudo c
 - **Rodada na base (decisão 96):** roda num ambiente temporário criado da referência, removido no
   fim.
 - **Reinício do controlador:** os ambientes continuam de pé, com os dados; a próxima etapa os usa.
-- **Recursos:** a lista dos ambientes (demanda, estado, endereço, disco, criação, último uso), o
-  disco contra o teto, as demandas que esperam disco e o botão Remover (a próxima etapa cria um
-  novo). Reiniciar e Restaurar chegam na parte 5b.
-- **API:** `GET /environments` (lista, `used_bytes`, `max_bytes`, `waiting`), `POST
-  /demands/{id}/environment/remove` (`demands.operate`; 409 com a etapa rodando),
-  `demand_env` em `GET /demands/{id}`, `environment` em cada execução (`action` `created`,
-  `recreated`, `started` ou `kept`, `ms`, `copy_ms`, `bytes`, `generation`, `revision`,
-  `base_ms`), `environments` em `GET /metrics/flow` e o quadro com `wait_kind:
-  environment_disk`. No produto: `demand_environment` e, só de escrita,
+- **Reiniciar e restaurar** (decisão 102): reiniciar para o serviço (no prazo de `stop_seconds`,
+  à força depois dele) e o sobe de novo com os dados. Restaurar troca os dados por uma cópia nova da
+  referência como ela está agora, no mesmo endereço e sub-rede: o que a demanda gravou se perde. A
+  cópia nova é feita ao lado dos dados (o teto de disco conta as duas; sem folga, não restaura); a
+  restauração cancelada durante a cópia deixa os dados como estavam. Uma troca interrompida por
+  uma queda do controlador é desfeita pela varredura (os dados voltam) ou, se já tinha terminado,
+  só perde a cópia antiga; a restauração seguinte não depende da varredura. O encerramento do
+  controlador interrompe a operação pedida por uma pessoa, e o histórico diz o que ficou.
+- **Reparo pelo controlador, antes do agente:** quando o serviço de um ambiente que a demanda já
+  tinha não fica pronto, ou a conferência do ambiente do produto falha, o controlador reinicia o
+  serviço e, se não bastar, restaura da referência; só então vêm as esperas do ambiente e a falha
+  do Praxis. Uma vez por etapa e ciclo; vira "decisão tomada sem uma pessoa" no PR/MR e no painel.
+  Depois de um reparo pela conferência, a etapa recomeça na hora. **Atenção:** a escada dispara
+  com qualquer falha da conferência do ambiente do produto, tenha ou não a ver com o serviço da
+  demanda; se a causa for outra (pasta do sistema, licença, rede), o reinício não resolve e a
+  restauração apaga o que a demanda gravou, também sem resolver. Num produto com ambiente por
+  demanda, a conferência do ambiente deve testar o serviço da demanda, pelas variáveis
+  (`PRAXIS_AMBIENTE_HOST`, `PRAXIS_AMBIENTE_PORTA` ou as do cadastro), porque é ela que decide o
+  reparo.
+- **Parada forçada:** quando o serviço não termina no prazo e é encerrado à força (código 137), o
+  evento diz isso e o que fazer (aumentar `stop_seconds` ou ligar `init`); a lista mostra "última
+  parada forçada". Num banco de dados, parada forçada é recuperação na subida seguinte.
+- **Referência nova:** quando a referência muda, o ambiente de uma demanda continua com a cópia que
+  tinha (as verificações e as evidências continuam valendo para ela) e o histórico diz uma vez que
+  há uma referência nova; a lista mostra "referência nova". Restaurar (pela pessoa, pelo reparo ou
+  antes das verificações) aplica a nova, e as verificações do commit rodam de novo. Restaurar da
+  mesma revisão não as derruba.
+- **Recursos e página da demanda:** a lista dos ambientes (demanda, estado, endereço, disco,
+  criação, último uso), o disco contra o teto, as demandas que esperam disco e os botões
+  Reiniciar (só com o serviço ligado), Restaurar e Remover, para quem conduz demandas, nunca com a
+  etapa da demanda rodando. O pedido volta na hora e a operação roda em segundo plano; o estado
+  mostra "Reiniciando…" ou "Restaurando da referência…" e o histórico diz como terminou e quem
+  pediu. A página da demanda mostra o ambiente (estado, endereço, revisão) com os mesmos botões.
+- **API:** `GET /environments` (lista, com `repair` `restarting` ou `restoring`, `reference` quando
+  há referência nova e `last_stop` com `forced`, `oom`, `exit`, `seconds`, `ms`; `used_bytes`,
+  `max_bytes`, `waiting`), `POST /demands/{id}/environment/remove` (`demands.operate`; 409 com a
+  etapa rodando), `POST /demands/{id}/environment/restart` e `.../restore` (`demands.operate`; 202
+  com a lista; 409 com a etapa rodando, sem ambiente, já em reparo, parado no reinício, sem disco
+  ou com a referência incompleta na restauração), `demand_env` e `demand_env_repair` em `GET
+  /demands/{id}`, `environment` em cada execução (`action` `created`, `recreated`, `started` ou
+  `kept`, `ms`, `copy_ms`, `bytes`, `generation`, `revision`, `base_ms`, `repair` com os passos do
+  reparo, `repaired`, `checks_restores`), `environments` em `GET /metrics/flow` (com `repairs`,
+  `repairs_resolved`, `restarts` e `restores` por `repair`, `person` e `checks`, `stops`,
+  `forced_stops`) e o quadro com `wait_kind: environment_disk`. No produto: `demand_environment` e, só de escrita,
   `demand_environment_values` (nome → valor) e `demand_environment_remove`; sem o campo, o
   cadastro salvo fica. Eventos `environment_created`, `environment_recreated`,
   `environment_started`, `environment_stopped`, `environment_removed`,
-  `environment_disk_wait` e `environment_base`.
+  `environment_disk_wait`, `environment_base`, `environment_restarted`, `environment_restored`,
+  `environment_repair` e `environment_reference_changed`.
 - **Rede:** cada ambiente usa um `/28` de `PRAXIS_ENV_SUBNETS` (variável do controlador, padrão
   `10.231.0.0/16`, 4096 ambientes); escolha uma faixa que não colida com a rede, a VPN ou a nuvem
   da empresa. A rede do ambiente não tem saída.
@@ -1420,7 +1464,7 @@ com atualização a cada 5 segundos:
 - **Ambiente por demanda** (só para quem tem `settings.manage`; decisão 101): interruptor, teto de
   disco dos ambientes (padrão 120 GB), horas até remover o de uma demanda encerrada (72) e dias
   até remover o de uma demanda parada (3). A lista "Ambientes das demandas" aparece para todos
-  quando existe um, com o botão Remover para quem conduz demandas. Veja "Ambiente por demanda".
+  quando existe um, com os botões Reiniciar, Restaurar e Remover para quem conduz demandas. Veja "Ambiente por demanda".
 - **Última hora:** processador e memória, um ponto a cada 15 segundos. O histórico fica na
   memória do controlador e recomeça quando ele reinicia.
 - **Consumo por demanda:** containers e VMs de cada demanda em execução, com processador
@@ -4440,6 +4484,8 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET | /api/v1/runs/{id}/activity?after=N | Ações da execução com seq maior que N (até 500 por chamada) |
 | GET | /api/v1/team | Agentes, o que cada um faz agora e verificações em execução |
 | GET | /api/v1/environments | Ambientes por demanda (decisão 101): cada um com a demanda, o estado, o endereço, o disco e as datas; `used_bytes` contra `max_bytes`; `waiting`, as demandas que esperam disco |
+| POST | /api/v1/demands/{id}/environment/restart | Reinicia o serviço do ambiente da demanda que não está rodando (decisão 102): parada no prazo do cadastro, à força depois dele, e subida com os dados. Responde 202 e roda em segundo plano. Exige `demands.operate` |
+| POST | /api/v1/demands/{id}/environment/restore | Restaura o ambiente da demanda que não está rodando da referência do produto, no mesmo endereço: o que a demanda gravou se perde. Responde 202 e roda em segundo plano. Exige `demands.operate` |
 | POST | /api/v1/demands/{id}/environment/remove | Remove o ambiente da demanda que não está rodando (serviço, rede e dados); a próxima etapa cria um novo da referência. Exige `demands.operate` |
 | GET | /api/v1/resources | Uso do servidor (processador, memória, disco), histórico da última hora, consumo por demanda, por imagem e por container, e as demandas que aguardam recursos do servidor (`waiting`, com o motivo) |
 | GET | /api/v1/settings | Limites de execução em vigor: `max_concurrent`, `max_vms` e `reserve_percent`; e as sessões por papel: `role_sessions` (`on`/`off`; vazio é ligado), `session_max_entries`, `session_max_mb`, `role_account_wait_minutes`, `bench_max_gb`, `bench_idle_days` (zero é o padrão); e a regra do que devolve a demanda: `convergence` (`on`/`off`; vazio é ligada; decisão 92); e as verificações uma vez por commit: `commit_checks` (`on`/`off`; vazio é ligado; decisão 93); e o livro de evidências: `evidence_book` (`on`/`off`; vazio é ligado; decisão 94); e o problema anterior tratado separadamente: `preexisting_separate` (`on`/`off`; vazio é ligado; decisão 95); e o teto de custo e a arbitragem: `cost_ceiling` e `arbitration` (decisões 97 e 98); e o contrato da análise: `analysis_contract` (`on`/`off`; vazio é ligado; decisão 99); e a nova tentativa automática depois de falha do Praxis: `auto_retry` (`on`/`off`; vazio é ligada; decisão 100); e o ambiente por demanda: `demand_environments` (`on`/`off`; vazio é ligado), `environment_max_gb`, `environment_keep_hours`, `environment_idle_days` (zero é o padrão; decisão 101) |
