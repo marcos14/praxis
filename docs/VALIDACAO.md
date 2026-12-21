@@ -3464,7 +3464,22 @@ fica com uma assinatura só.
 | O script da VM percorre as pastas sem a busca que segue junções, pula o ponto de nova análise antes de entrar na pasta e continua ASCII | Passou (`TestGuestScriptsHandleTheSources`, estendido) |
 | VM simulada: a saída atrás de um link de pasta chega à bancada uma vez, onde realmente está, e a VM nova não recebe nada no lugar do link | Passou (`TestKeptVMBenchHoldsWhatIsBehindALinkOnce`) |
 | VM simulada: a bancada sem formato é descartada na VM nova (que começa fria e passa a ser seguida) e na VM mantida desde antes | Passou (`TestKeptVMBenchOfAnotherFormatIsDiscarded`) |
-| VM Windows de verdade, imagem `win11-leve-v2` (`TestWindowsVMBenchDoesNotFollowAJunction`): um build que grava 20 arquivos por uma junção e recusa pasta real no lugar dela; a bancada guarda os 20 uma vez, onde realmente estão, e tem o formato; na mesma VM nada vem pela junção; na VM nova a pasta do link não existe, os 20 arquivos estão no destino, o build recria a junção e passa | Passou (884 s) |
+| VM Windows de verdade, imagem `win11-leve-v2` (`TestWindowsVMBenchDoesNotFollowAJunction`): um build que grava 20 arquivos por uma junção e recusa pasta real no lugar dela; a bancada guarda os 20 uma vez, onde realmente estão, e tem o formato; na mesma VM nada vem pela junção; na VM nova a pasta do link não existe, os 20 arquivos estão no destino, o build recria a junção e passa | Passou duas vezes (884 s e 842 s) |
+| Suíte completa numa cópia idêntica ao commit | rc=0, 16 pacotes, nenhum `FAIL` |
+| Todos os `TestDocker` do motor e do executor, na mesma árvore | 39 passaram, rc=0 |
+
+Observado nas duas execuções na VM de verdade, e não ligado à decisão 108: a entrada do workspace de
+um trabalho pequeno (26 arquivos) levou de 4 a 5 minutos uma vez em cada execução, poucos minutos
+depois de a VM ligar. Na primeira foi no trabalho seguinte ao que cria a junção; na segunda, no
+anterior, quando a junção ainda não existia. O tempo ficou na extração (`workspace.ps1 in`, que esta
+decisão não mexe). No log da instalação em uso as entradas dos trabalhos seguintes de uma VM mantida
+levam cerca de 1 minuto. Fica anotado, sem correção.
+
+Não publicadas em 21/12/2026: esperam o aceite do dono, porque publicar reinicia o controlador com
+demandas reais rodando.
+
+Não validado: um produto real depois da publicação; a VM mantida desde antes da publicação (só com a
+VM simulada); outras ferramentas de teste com outro ruído na mensagem.
 
 ## O que depende do cadastro real
 
