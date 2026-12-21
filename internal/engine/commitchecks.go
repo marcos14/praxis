@@ -152,16 +152,29 @@ func (e *Engine) commitRound(ctx context.Context, d *core.Demand, r *core.Run, e
 	default:
 		outcome = core.RoundOperational
 	}
+	if outcome == core.RoundFunctional && !rr.operational && len(rr.failures) == len(rr.structured) {
+		// The same failures of the same code again, with development in between changing nothing
+		// (decision 106, stalled.go): another return changes nothing, and the checks go on with a
+		// reservation. A failure of the round that is not of a check (files the checks changed) and a
+		// check that did not end are never released this way.
+		if list, ok := e.stalledRound(*d, *r, tree); ok && len(list) == len(rr.structured) {
+			e.reserveStalled(d, r, list)
+			rr.failures, rr.structured, rr.functional = nil, nil, false
+			outcome = core.RoundPassed
+		}
+	}
 	round := core.CommitRound{Trigger: trigger, SHA: d.CandidateSHA, Key: key, Outcome: outcome, DurationMS: rr.durationMS, At: core.Now()}
 	if r.CommitChecks == nil {
 		r.CommitChecks = &core.RunCommitChecks{}
 	}
 	r.CommitChecks.Rounds = append(r.CommitChecks.Rounds, round)
 	r.CommitChecks.Key = key
-	failed, covered, whole := []string{}, []string{}, []string{}
+	failed, covered, whole, stalled := []string{}, []string{}, []string{}, []string{}
 	for _, c := range r.Checks {
 		switch {
 		case c.Passed:
+		case c.BaseStalled():
+			stalled = append(stalled, c.Name)
 		case c.Baseline != nil && c.Baseline.Result == core.BaseWhole:
 			whole = append(whole, c.Name)
 		case c.BaseCovered():
@@ -171,9 +184,9 @@ func (e *Engine) commitRound(ctx context.Context, d *core.Demand, r *core.Run, e
 		}
 	}
 	if outcome == core.RoundPassed || outcome == core.RoundFunctional {
-		core.RecordResult(d, core.CommitResult{Key: key, SHA: d.CandidateSHA, Tree: tree, RunID: r.ID, Trigger: trigger, Passed: outcome == core.RoundPassed, Failed: failed, Covered: covered, Whole: whole, DurationMS: rr.durationMS, At: round.At})
+		core.RecordResult(d, core.CommitResult{Key: key, SHA: d.CandidateSHA, Tree: tree, RunID: r.ID, Trigger: trigger, Passed: outcome == core.RoundPassed, Failed: failed, Covered: covered, Whole: whole, Stalled: stalled, DurationMS: rr.durationMS, At: round.At})
 	}
-	e.Store.Event(d.ID, "commit_checks", roundText(round, failed, covered, whole))
+	e.Store.Event(d.ID, "commit_checks", roundText(round, failed, covered, whole, stalled))
 	if r.Baseline != nil && len(r.Baseline.Rounds) > 0 && r.Baseline.Rounds[len(r.Baseline.Rounds)-1].Trigger == "" {
 		r.Baseline.Rounds[len(r.Baseline.Rounds)-1].Trigger = trigger
 	}
@@ -181,12 +194,13 @@ func (e *Engine) commitRound(ctx context.Context, d *core.Demand, r *core.Run, e
 }
 
 // roundText is the event of a round: a round that passed with checks that failed and did not return the
-// demand, covered by the base (decision 96), says so instead of "passaram".
-func roundText(round core.CommitRound, failed, covered, whole []string) string {
+// demand, covered by the base (decision 96) or under the reservation of decision 106, says so instead
+// of "passaram".
+func roundText(round core.CommitRound, failed, covered, whole, stalled []string) string {
 	head := fmt.Sprintf("Verificações oficiais do commit %.12s (%s)", round.SHA, core.TriggerNames[round.Trigger])
 	switch round.Outcome {
 	case core.RoundPassed:
-		if notReturned := core.NotReturnedText(covered, whole); notReturned != "" {
+		if notReturned := core.NotReturnedText(covered, whole, stalled); notReturned != "" {
 			return head + ": não devolveram a demanda: " + notReturned + "; o resultado vale para as próximas etapas deste commit."
 		}
 		return head + ": passaram; o resultado vale para as próximas etapas deste commit."

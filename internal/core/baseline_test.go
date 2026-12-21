@@ -33,22 +33,43 @@ func TestCompareWithBaseIsOfTheDemandWhenTheBaseDiffers(t *testing.T) {
 		want  string
 	}{
 		// A case that passed on the base once is of the demand: the base is never repeated.
-		"passed at base":      {granular(caseOf("b", "failed", "s1")), baseOf(failedA), "passou ou não falhou na base"},
-		"other signature":     {granular(caseOf("a", "failed", "s2")), baseOf(failedA), "outra assinatura"},
-		"other failure type":  {granular(CaseResult{CaseID: "a", Name: "a", Status: "failed", FailureType: "timeout", Signature: "s1", DurationComplete: true}), baseOf(failedA), "outra assinatura"},
-		"flaky on candidate":  {granular(CaseResult{CaseID: "a", Name: "a", Status: "failed", FailureType: "assertion", Signature: "s1", DurationComplete: true, Flaky: true}), baseOf(failedA), "instável"},
-		"interrupted case":    {granular(CaseResult{CaseID: "a", Name: "a", Status: "failed", FailureType: "assertion", Signature: "s1"}), baseOf(failedA), "instável"},
-		"truncated base":      {granular(caseOf("b", "failed", "s1")), BaselineCheck{Complete: true, Granular: true, Truncated: true, Failed: []BaselineCase{failedA}}, "limite"},
-		"base without cases":  {granular(caseOf("a", "failed", "s1")), BaselineCheck{Complete: true}, "não deu casos"},
-		"candidate no cases":  {CheckResult{Name: "e2e"}, baseOf(failedA), "deu casos na base"},
-		"whole passed base":   {CheckResult{Name: "e2e"}, BaselineCheck{Complete: true, Passed: true}, "passou na base"},
-		"incomplete suite":    {CheckResult{Name: "e2e", CaseResults: &CaseResults{ReportState: "valid", State: "incomplete", Cases: []CaseResult{caseOf("a", "failed", "s1")}}}, baseOf(failedA), "não terminou"},
-		"truncated candidate": {CheckResult{Name: "e2e", CaseResults: &CaseResults{ReportState: "valid", State: "complete", Truncated: true, Cases: []CaseResult{caseOf("a", "failed", "s1")}}}, baseOf(failedA), "limite de casos"},
+		"passed at base":       {granular(caseOf("b", "failed", "s1")), baseOf(failedA), "passou ou não falhou na base"},
+		"other signature":      {granular(caseOf("a", "failed", "s2")), baseOf(failedA), "outra assinatura"},
+		"other failure type":   {granular(CaseResult{CaseID: "a", Name: "a", Status: "failed", FailureType: "timeout", Signature: "s1", DurationComplete: true}), baseOf(failedA), "outra assinatura"},
+		"flaky on candidate":   {granular(CaseResult{CaseID: "a", Name: "a", Status: "failed", FailureType: "assertion", Signature: "s1", DurationComplete: true, Flaky: true}), baseOf(failedA), "instável"},
+		"no signature":         {granular(CaseResult{CaseID: "a", Name: "a", Status: "failed", FailureType: "assertion", DurationComplete: true}), baseOf(failedA), "não tem assinatura"},
+		"timeout, other step":  {granular(CaseResult{CaseID: "a", Name: "a", Status: "failed", FailureType: "timeout", Signature: "s2"}), baseOf(BaselineCase{CaseID: "a", Signature: "s1", FailureType: "timeout"}), "outra assinatura"},
+		"timeout, base ended":  {granular(CaseResult{CaseID: "a", Name: "a", Status: "failed", FailureType: "timeout", Signature: "s1"}), baseOf(failedA), "outra assinatura"},
+		"timeout, base passed": {granular(CaseResult{CaseID: "b", Name: "b", Status: "failed", FailureType: "timeout", Signature: "s1"}), baseOf(failedA), "passou ou não falhou na base"},
+		"truncated base":       {granular(caseOf("b", "failed", "s1")), BaselineCheck{Complete: true, Granular: true, Truncated: true, Failed: []BaselineCase{failedA}}, "limite"},
+		"base without cases":   {granular(caseOf("a", "failed", "s1")), BaselineCheck{Complete: true}, "não deu casos"},
+		"candidate no cases":   {CheckResult{Name: "e2e"}, baseOf(failedA), "deu casos na base"},
+		"whole passed base":    {CheckResult{Name: "e2e"}, BaselineCheck{Complete: true, Passed: true}, "passou na base"},
+		"incomplete suite":     {CheckResult{Name: "e2e", CaseResults: &CaseResults{ReportState: "valid", State: "incomplete", Cases: []CaseResult{caseOf("a", "failed", "s1")}}}, baseOf(failedA), "não terminou"},
+		"truncated candidate":  {CheckResult{Name: "e2e", CaseResults: &CaseResults{ReportState: "valid", State: "complete", Truncated: true, Cases: []CaseResult{caseOf("a", "failed", "s1")}}}, baseOf(failedA), "limite de casos"},
 	} {
 		result, detail, _ := CompareWithBase(tc.check, tc.base, nil)
 		if result != BaseNotCovered || !strings.Contains(detail, tc.want) {
 			t.Errorf("%s: got %s %q", name, result, detail)
 		}
+	}
+}
+
+// A case that did not end on the candidate (its own time limit) and did not end on the base the same
+// way, waiting for the same step, is older than the demand as any other (decision 106): before it such
+// a case was never covered, and one test of the product that always times out returned every demand.
+func TestCompareWithBaseCoversACaseThatTimesOutOnBothSides(t *testing.T) {
+	timeout := CaseResult{CaseID: "t", Name: "faturar", Status: "failed", FailureType: "timeout", Signature: "s7"}
+	c := granular(caseOf("a", "failed", "s1"), timeout, caseOf("b", "passed", ""))
+	base := baseOf(BaselineCase{CaseID: "a", Signature: "s1", FailureType: "assertion"}, BaselineCase{CaseID: "t", Signature: "s7", FailureType: "timeout"})
+	result, detail, apps := CompareWithBase(c, base, nil)
+	if result != BaseCovered || len(apps) != 2 || apps[1].CaseID != "t" || apps[1].FailureType != "timeout" {
+		t.Fatalf("got %s %q %+v", result, detail, apps)
+	}
+	// A flaky case stays of the demand, ended or not.
+	timeout.Flaky = true
+	if result, detail, _ := CompareWithBase(granular(timeout), base, nil); result != BaseNotCovered || !strings.Contains(detail, "instável") {
+		t.Fatalf("flaky: %s %q", result, detail)
 	}
 }
 

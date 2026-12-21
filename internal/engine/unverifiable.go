@@ -99,13 +99,18 @@ func (e *Engine) humanCheck(d *core.Demand, where string) bool {
 	// The checks that failed whole on the base too (decision 96): they showed nothing about the demand.
 	whole := core.WholeCovered(*d)
 	for _, w := range whole {
+		if w.Stalled {
+			// The same failures of the same code again (decision 106): never said to be older than the demand.
+			names = append(names, "verificação "+w.Check+" (reprovou de novo as mesmas falhas no mesmo código e seguiu com ressalva, decidido sem uma pessoa)")
+			continue
+		}
 		names = append(names, "verificação "+w.Check+" (falha inteira também sem a demanda, decidido sem uma pessoa)")
 	}
 	message := fmt.Sprintf("%s. %s. Não verificado pela plataforma: %s.", core.HumanCheckMark, where, strings.Join(names, "; "))
 	e.Store.Event(d.ID, "human_check", message)
 	line := fmt.Sprintf("Não verificado pela plataforma: %d critério(s), a conferir por quem tem o que falta.", len(accepted)+len(reserved))
 	if len(whole) > 0 {
-		line = fmt.Sprintf("Não verificado pela plataforma: %d critério(s) e %d verificação(ões) que já falhavam antes da demanda, a conferir por quem tem o que falta.", len(accepted)+len(reserved), len(whole))
+		line = fmt.Sprintf("Não verificado pela plataforma: %d critério(s) e %d verificação(ões) reprovada(s) que seguiram com ressalva, a conferir por quem tem o que falta.", len(accepted)+len(reserved), len(whole))
 	}
 	e.noticeWith(*d, core.NoticeHumanCheck, where, line)
 	e.queueCardCheck(d, where)

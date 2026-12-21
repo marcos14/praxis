@@ -55,7 +55,44 @@ func CommitChecksSection(d core.Demand, stage core.Stage, in *CommitChecksInput)
 	}
 	b.WriteString("\n")
 	b.WriteString(wholeSection(d, stage, in))
+	b.WriteString(stalledSection(d, stage, in))
 	return b.String()
+}
+
+// stalledSection hands to testing and review the checks that reproved the same failures of the same
+// code again and were not returned to development once more (decision 106): they judge whether the
+// failures are of the demand. Empty without such a check: the prompt is the one of before.
+func stalledSection(d core.Demand, stage core.Stage, in *CommitChecksInput) string {
+	if in == nil || stage != core.Testing && stage != core.Review {
+		return ""
+	}
+	var b strings.Builder
+	for _, c := range in.Checks {
+		if !c.BaseStalled() {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("\nVERIFICAÇÃO REPROVADA QUE SEGUE COM RESSALVA\n")
+		}
+		fmt.Fprintf(&b, "- %s: reprovou no commit %s", c.Name, short(in.SHA))
+		if _, rest := core.UncoveredCases(c); len(rest) > 0 {
+			fmt.Fprintf(&b, " nos casos: %s", strings.Join(clipNames(rest, 12), "; "))
+		}
+		b.WriteString(".\n")
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	fmt.Fprintf(&b, "O desenvolvimento recebeu essas falhas, devolveu o mesmo código dizendo não ter o que corrigir, e elas se repetiram iguais; a comparação com o commit de destino, sem a demanda, não as explicou. O controlador não as devolveu de novo, porque outra volta não mudaria nada: cabe a você julgar. Em %s estão os casos que falharam (failed_cases), o fim da saída (output_tail) e os arquivos de evidência (artifacts). Se a falha é causada pelo que esta demanda alterou, é defeito dela e pede verdict=changes_requested, com a reprodução. Se ela vem do ambiente de teste ou de algo anterior à demanda (o mesmo erro em casos que a demanda não toca, um teste novo da demanda barrado antes de chegar ao que ele testa), siga com a sua etapa e declare o problema em preexisting, com o que ele impede de provar. Não repita a verificação inteira para confirmar: rode só o caso que precisar.\n", stagePath(d, "input", CommitChecksFileName))
+	return b.String()
+}
+
+// clipNames keeps at most max names and says how many were left out.
+func clipNames(names []string, max int) []string {
+	if len(names) <= max {
+		return names
+	}
+	return append(append([]string{}, names[:max]...), fmt.Sprintf("e mais %d", len(names)-max))
 }
 
 // wholeChecks are the checks of in without cases that failed whole on the candidate and on the commit
@@ -114,7 +151,7 @@ func checkLine(c core.CheckResult) string {
 		text = "falhou, aceita por decisão exata registrada"
 	case c.BaseCovered():
 		text = "falhou, " + core.BaselineLine(c)
-		if c.Baseline.Result != core.BaseWhole {
+		if c.Baseline.Result == core.BaseCovered {
 			text += "; não é desta demanda"
 		}
 	case c.Waived:

@@ -55,16 +55,22 @@ type CommitResult struct {
 	Failed  []string `json:"failed,omitempty"`
 	// Covered and Whole are the checks that failed and did not return the demand, covered by the base
 	// by cases or failed whole with and without it (decision 96; 20/12/2026); empty before it.
-	Covered    []string `json:"covered,omitempty"`
-	Whole      []string `json:"whole,omitempty"`
+	Covered []string `json:"covered,omitempty"`
+	Whole   []string `json:"whole,omitempty"`
+	// Stalled are the checks that failed and did not return the demand because the same code had
+	// already failed the same way and development changed nothing (decision 106): a reservation.
+	Stalled    []string `json:"stalled,omitempty"`
 	DurationMS int64    `json:"duration_ms"`
 	At         string   `json:"at"`
 }
 
-// NotReturnedText says which checks failed and did not return the demand, covered by the base: empty
-// when none.
-func NotReturnedText(covered, whole []string) string {
+// NotReturnedText says which checks failed and did not return the demand, covered by the base or under
+// the reservation of decision 106 (stalled): empty when none.
+func NotReturnedText(covered, whole, stalled []string) string {
 	parts := []string{}
+	for _, n := range stalled {
+		parts = append(parts, n+" reprovou de novo as mesmas falhas no mesmo código e segue com ressalva")
+	}
 	for _, n := range whole {
 		parts = append(parts, n+" falhou inteira com e sem a demanda")
 	}

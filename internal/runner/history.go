@@ -109,7 +109,7 @@ func historyEntry(r core.Run) string {
 		}
 		if c.BaseCovered() {
 			state = "falhou, " + core.BaselineLine(c)
-			if c.Baseline.Result != core.BaseWhole {
+			if c.Baseline.Result == core.BaseCovered {
 				state += "; não é desta demanda"
 			}
 		}

@@ -39,6 +39,9 @@ const (
 	BaseWhole      = "whole"       // a check without cases failed whole on both sides: a reservation
 	BaseNotCovered = "not_covered" // some failure is of the demand: it returns it, as before
 	BaseUnknown    = "unavailable" // the base could not be observed: as before
+	// BaseStalled: the base did not cover the failure, and the same code failed the same way twice
+	// with development in between changing nothing: a reservation, never a cover (decision 106).
+	BaseStalled = "stalled"
 )
 
 // BaselineResult is what the checks did on the commit of the target, under its key: the tree of the
@@ -119,9 +122,16 @@ type CheckBaseline struct {
 	BaseArtifacts []string `json:"base_artifacts,omitempty"`
 }
 
-// BaseCovered says that the comparison with the base took the failure of c out of the demand.
+// BaseCovered says that the failure of c does not return the demand: the base covers it, or it goes on
+// with a reservation (a whole check that fails on both sides, or the same failures of the same code
+// twice: decision 106).
 func (c CheckResult) BaseCovered() bool {
-	return c.Baseline != nil && (c.Baseline.Result == BaseCovered || c.Baseline.Result == BaseWhole)
+	return c.Baseline != nil && (c.Baseline.Result == BaseCovered || c.Baseline.Result == BaseWhole || c.Baseline.Result == BaseStalled)
+}
+
+// BaseStalled says that c failed and went on with the reservation of decision 106.
+func (c CheckResult) BaseStalled() bool {
+	return c.Baseline != nil && c.Baseline.Result == BaseStalled
 }
 
 // RunBaseline is what the comparison with the base did in one run: each round that compared.
@@ -148,16 +158,22 @@ type BaselineRound struct {
 	At          string   `json:"at"`
 }
 
-// WholeCoverage is a check without cases that failed whole on the candidate SHA and on the base: the
-// demand goes on, and a person checks by hand what the check would have checked.
+// WholeCoverage is a check that failed on the candidate SHA and goes on with a reservation: the demand
+// goes on, and a person checks by hand what the check would have checked. Without Stalled, a check
+// without cases that failed whole on the candidate and on the base (decision 96). With Stalled, a check
+// the base did not cover whose failures (Cases, by name; Keys, their identities: GateKey) the same code
+// repeated after development changed nothing (decision 106).
 type WholeCoverage struct {
-	Check     string `json:"check"`
-	SHA       string `json:"sha"`
-	TargetSHA string `json:"target_sha"`
-	RunID     string `json:"run_id"`
-	Problem   string `json:"problem,omitempty"`
-	FollowRef string `json:"follow_up_ref,omitempty"`
-	Iteration int    `json:"iteration"`
+	Check     string   `json:"check"`
+	SHA       string   `json:"sha"`
+	TargetSHA string   `json:"target_sha"`
+	RunID     string   `json:"run_id"`
+	Problem   string   `json:"problem,omitempty"`
+	FollowRef string   `json:"follow_up_ref,omitempty"`
+	Iteration int      `json:"iteration"`
+	Stalled   bool     `json:"stalled,omitempty"`
+	Cases     []string `json:"cases,omitempty"`
+	Keys      []string `json:"keys,omitempty"`
 }
 
 // GateProblem is, in a problem the controller separated, the check and the cases the base covered.
@@ -199,7 +215,8 @@ func SameGate(a, b []string) bool {
 	return false
 }
 
-// WholeCovered are the whole checks covered on the current candidate of d.
+// WholeCovered are the checks that go on with a reservation on the current candidate of d: the whole
+// ones covered by the base and the ones of decision 106 (Stalled).
 func WholeCovered(d Demand) []WholeCoverage {
 	out := []WholeCoverage{}
 	if d.Autonomy == nil || d.CandidateSHA == "" {
@@ -262,8 +279,13 @@ func BaseObservation(c CheckResult, runID, demandID string) BaselineCheck {
 // file, project, suite, name and variant: core.StableCaseID), it failed on the base, and its failure
 // type and its signature (the type and the masked message of its last attempt) are equal. A case that
 // passed on the base, that failed there with another signature, that is not among the failures of the
-// base or that is flaky or interrupted on the candidate is of the demand. The base is never run again
-// to confirm: a failure that comes and goes and passed on the base once is of the demand.
+// base or that is flaky or has no signature on the candidate is of the demand. The base is never run
+// again to confirm: a failure that comes and goes and passed on the base once is of the demand.
+//
+// A case that did not end on the candidate (its own time limit) is compared as the others since
+// decision 106: it ended the same way on the base, with the same type and the same signature (the step
+// it waited for), and then it is older than the demand as any other. Before it such a case was never
+// covered, and a suite of the product with one test that always times out returned every demand.
 func CompareWithBase(c CheckResult, base BaselineCheck, handled func(string) bool) (string, string, []BaselineApplication) {
 	if !base.Complete {
 		return BaseUnknown, base.Reason, nil
@@ -298,8 +320,8 @@ func CompareWithBase(c CheckResult, base BaselineCheck, handled func(string) boo
 		b, ok := failed[x.CaseID]
 		reason := ""
 		switch {
-		case x.Flaky || !x.DurationComplete || x.Signature == "":
-			reason = fmt.Sprintf("o caso %q é instável ou não terminou no candidato", x.Name)
+		case x.Flaky || x.Signature == "":
+			reason = fmt.Sprintf("o caso %q é instável ou não tem assinatura no candidato", x.Name)
 		case !ok && base.Truncated:
 			reason = fmt.Sprintf("o caso %q não está entre as falhas guardadas da base (limite de %d)", x.Name, MaxBaselineCases)
 		case !ok:
@@ -351,6 +373,10 @@ func UncoveredCases(c CheckResult) (covered, rest []string) {
 // is not of the demand, only that the check cannot tell.
 const BaseWholeLine = "falhou inteira com e sem a demanda (também no commit de destino, sem ela); por isso não separa o que é desta demanda"
 
+// BaseStalledLine says a check that goes on with the reservation of decision 106: it never says the
+// failure is not of the demand, only that another return to development would change nothing.
+const BaseStalledLine = "reprovou de novo as mesmas falhas no mesmo código, que o desenvolvimento devolveu sem mudar; segue com ressalva, e a conferência dessas falhas fica com os testes e a homologação"
+
 // BaselineLine is how the panel, the prompts and the PR/MR say a covered check.
 func BaselineLine(c CheckResult) string {
 	if !c.BaseCovered() {
@@ -364,8 +390,11 @@ func BaselineLine(c CheckResult) string {
 		}
 	}
 	text := "falhou também na base (mesmo caso e assinatura)"
-	if c.Baseline.Result == BaseWhole {
+	switch c.Baseline.Result {
+	case BaseWhole:
 		text = BaseWholeLine
+	case BaseStalled:
+		return BaseStalledLine
 	}
 	if ref != "" {
 		text += "; separado em " + ref

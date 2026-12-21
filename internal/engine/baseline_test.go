@@ -163,7 +163,8 @@ func TestBaselineCoveredCaseGoesOnWithoutCycle(t *testing.T) {
 }
 
 // A case that passes on the base is a defect of the demand: it returns to development, as before, and
-// nothing is separated. The base is not run again to confirm.
+// nothing is separated. The base is not run again to confirm. (The same failure of the same code a
+// second time is decision 106: stalled_test.go.)
 func TestBaselinePassedAtBaseReturnsTheDemand(t *testing.T) {
 	e, d, a, g, _ := baselineFixture(t)
 	g.cases = func(base bool, _ string) map[string]string {
@@ -173,9 +174,7 @@ func TestBaselinePassedAtBaseReturnsTheDemand(t *testing.T) {
 		return map[string]string{"soma": "expected 3, received 4"}
 	}
 	runTo(t, e, d, a, core.Development)
-	for i := 0; i < 3 && len(runsOfStage(t, e, d, core.Development)) < 2 && d.Stage != core.Testing; i++ {
-		step(t, e, d, a)
-	}
+	step(t, e, d, a)
 	if d.Stage != core.Development || len(d.GateFeedback) != 1 || len(d.GateFeedback[0].Cases) != 1 || !strings.Contains(d.GateFeedback[0].Message, "passou ou não falhou na base") {
 		t.Fatalf("%s %+v", d.Stage, d.GateFeedback)
 	}
@@ -310,7 +309,9 @@ func hasKind(list []core.AutoDecision, kind string) bool {
 	return false
 }
 
-// A whole check that passes on the base is of the demand: never released.
+// A whole check that passes on the base is of the demand: the comparison with the base never releases
+// it. (The same failure of the same code a second time goes on with the reservation of decision 106,
+// which never says it is older than the demand: TestStalledWholeCheckIsNeverSaidOlderThanTheDemand.)
 func TestBaselineWholeCheckPassingAtBaseIsNeverReleased(t *testing.T) {
 	e, d, a, g, pub := baselineFixture(t)
 	g.whole = func(base bool, _ string) bool { return !base }
@@ -320,9 +321,7 @@ func TestBaselineWholeCheckPassingAtBaseIsNeverReleased(t *testing.T) {
 		res.Report.Preexisting = []core.Preexisting{failingUnit()}
 	}
 	runTo(t, e, d, a, core.Development)
-	for i := 0; i < 3 && len(runsOfStage(t, e, d, core.Development)) < 2 && d.Stage != core.Testing; i++ {
-		step(t, e, d, a)
-	}
+	step(t, e, d, a)
 	if d.TestedSHA != "" || d.Stage != core.Development || pub.calls != 0 || (d.Autonomy != nil && len(d.Autonomy.Problems) != 0) || len(followUps(t, e)) != 0 || core.HumanCheck(*d) {
 		t.Fatalf("%s %s %+v", d.Stage, d.Status, d.Autonomy)
 	}
@@ -392,9 +391,7 @@ func TestBaselineSwitchOffRunsNoBase(t *testing.T) {
 	setSeparate(e, "off")
 	g.cases = func(bool, string) map[string]string { return reportsFail(nil) }
 	runTo(t, e, d, a, core.Development)
-	for i := 0; i < 3 && len(runsOfStage(t, e, d, core.Development)) < 2 && d.Stage != core.Testing; i++ {
-		step(t, e, d, a)
-	}
+	step(t, e, d, a)
 	if len(g.baseRuns()) != 0 || d.Stage != core.Development || len(d.GateFeedback) != 1 {
 		t.Fatalf("%d %s", len(g.baseRuns()), d.Stage)
 	}

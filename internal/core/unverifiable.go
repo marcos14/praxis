@@ -413,6 +413,18 @@ func stageAfter(a, b Stage) bool {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+// stalledOnly says that every check that goes on with a reservation on the candidate of d is one of
+// decision 106: the words that open the section then never say the failures are older than the demand.
+func stalledOnly(d Demand) bool {
+	list := WholeCovered(d)
+	for _, w := range list {
+		if !w.Stalled {
+			return false
+		}
+	}
+	return len(list) > 0
+}
+
 // HumanCheckSection is the list of the accepted items, in Markdown, for the PR/MR and the card.
 func HumanCheckSection(d Demand) string {
 	accepted := AcceptedUnverifiable(d)
@@ -426,6 +438,9 @@ func HumanCheckSection(d Demand) string {
 		b.WriteString("**" + HumanCheckMark + ".** Os critérios abaixo não puderam ser verificados pela plataforma e foram aceitos por decisão humana: confira cada um antes do merge.\n\n")
 	} else if len(ReservedCriteria(d)) > 0 {
 		b.WriteString("**" + HumanCheckMark + ".** Os critérios abaixo não puderam ser provados por causa de um problema anterior à demanda: confira cada um antes do merge.\n\n")
+	} else if stalledOnly(d) {
+		// Decision 106: reproved, and never said to be older than the demand.
+		b.WriteString("**" + HumanCheckMark + ".** As verificações abaixo reprovaram e seguiram com ressalva, sem que a plataforma soubesse dizer se a falha é desta demanda: confira cada uma à mão antes do merge.\n\n")
 	} else {
 		b.WriteString("**" + HumanCheckMark + ".** As verificações abaixo não mostraram nada sobre esta demanda, porque já falhavam antes dela: confira à mão o que elas verificariam antes do merge.\n\n")
 	}
@@ -474,6 +489,10 @@ func HumanCheckText(d Demand, name, where string) string {
 	}
 	n := len(accepted) + len(ShownReservations(d))
 	for i, w := range WholeCovered(d) {
+		if w.Stalled {
+			fmt.Fprintf(&b, "\n%d. Verificação %s\n- Por quê: ela reprovou de novo as mesmas falhas no mesmo código, que o desenvolvimento devolveu sem ter o que mudar, e o commit de destino, sem a demanda, não as explicou; a conferência dessas falhas foi pedida aos testes e à homologação (decidido sem uma pessoa; veja o PR/MR).\n", n+i+1, w.Check)
+			continue
+		}
 		fmt.Fprintf(&b, "\n%d. Verificação %s\n- Por quê: ela falha inteira com e sem a demanda (também no commit de destino) e não separa casos, então não mostrou nada sobre esta demanda; a comparação das duas saídas foi pedida aos testes e à homologação (decidido sem uma pessoa; veja o PR/MR).\n", n+i+1, w.Check)
 	}
 	return strings.TrimSpace(b.String())

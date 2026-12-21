@@ -61,10 +61,11 @@ const (
 	AutoRuleContract    = "rule_contract"         // review flagged the rule change a person accepted in the contract (decision 99)
 	AutoRetried         = "auto_retry"            // a stage that failed by the platform was queued again by itself (decision 100)
 	AutoEnvRepair       = "environment_repair"    // the controller restarted or restored the environment of the demand (decision 102)
+	AutoStalled         = "stalled_check"         // a check that reproved the same failures of the same code again: a reservation (decision 106)
 )
 
 // AutonomyKinds are the kinds in the order the panel and the measure show them, with their names.
-var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoConfirm, AutoWhole, AutoNotStopped, AutoFindingSeparate, AutoArbitrated, AutoUnverifiable, AutoRuleContract, AutoRetried, AutoEnvRepair}
+var AutonomyKinds = []string{AutoSeparate, AutoSeparateCited, AutoSeparateNoCard, AutoObservation, AutoReserve, AutoReservePending, AutoReserveDropped, AutoConfirm, AutoWhole, AutoNotStopped, AutoFindingSeparate, AutoArbitrated, AutoUnverifiable, AutoRuleContract, AutoRetried, AutoEnvRepair, AutoStalled}
 
 var AutonomyNames = map[string]string{
 	AutoSeparate:        "problema anterior tratado separadamente, com card de acompanhamento aberto",
@@ -83,6 +84,7 @@ var AutonomyNames = map[string]string{
 	AutoRuleContract:    "mudança de regra já aceita no contrato da análise",
 	AutoRetried:         "falha do Praxis: nova tentativa automática da etapa",
 	AutoEnvRepair:       "ambiente da demanda reparado pelo controlador (reiniciado ou restaurado da referência)",
+	AutoStalled:         "verificação que reprovou de novo as mesmas falhas no mesmo código: segue com ressalva",
 }
 
 // States of a reservation of a criterion.
@@ -687,11 +689,29 @@ func criterionName(names []string, id string) (string, bool) {
 	return "", false
 }
 
+// stalledLine is, in the section of the human check, a check that reproved the same failures of the same
+// code again and went on (decision 106): what failed, why it was not returned once more, how to check.
+func stalledLine(w WholeCoverage) string {
+	line := fmt.Sprintf("**Verificação %s** (reprovada, seguiu com ressalva, decidido sem uma pessoa)", oneLine(w.Check))
+	what := "a verificação reprovou"
+	if len(w.Cases) > 0 {
+		what = "a verificação reprovou nos casos " + oneLine(strings.Join(w.Cases, "; "))
+	}
+	line += fmt.Sprintf("\n   - Por quê: %s, no commit %.12s. O desenvolvimento recebeu essas falhas, devolveu o mesmo código sem ter o que mudar, e elas se repetiram iguais; a comparação com o commit de destino, sem a demanda, não as explicou. Outra volta ao desenvolvimento não mudaria nada, então a demanda seguiu e os testes e a homologação receberam o pedido de conferir se a falha é desta demanda.", what, w.SHA)
+	line += "\n   - Como conferir: rode esses casos à mão, com e sem a demanda, antes do merge. Esta ressalva não diz que a falha não é da demanda."
+	return line
+}
+
 // wholeLines list, in the section of the human check, the checks without cases that failed whole on
-// the base too (decision 96): in simple words, they showed nothing about this demand.
+// the base too (decision 96): in simple words, they showed nothing about this demand. The checks of
+// decision 106 come in the same list, each with its own words.
 func wholeLines(d Demand) []string {
 	out := []string{}
 	for _, w := range WholeCovered(d) {
+		if w.Stalled {
+			out = append(out, stalledLine(w))
+			continue
+		}
 		line := fmt.Sprintf("**Verificação %s** (falhou inteira também sem a demanda, decidido sem uma pessoa)", oneLine(w.Check))
 		line += fmt.Sprintf("\n   - Por quê: esta verificação não mostrou nada sobre esta demanda: ela falha inteira com e sem a demanda (também no commit de destino, %.12s, sem ela) e não separa casos, então não dá para saber por ela se a demanda quebrou mais alguma coisa que ela verifica. A comparação das duas saídas, com e sem a demanda, foi pedida aos testes e à homologação.", w.TargetSHA)
 		if w.FollowRef != "" {
