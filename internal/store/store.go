@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -16,6 +17,18 @@ type Store struct {
 	DB *sql.DB
 	// changes counts the writes of documents and events in this process (Changes).
 	changes atomic.Uint64
+	// runMu guards what RunsShared keeps: the runs it decoded, by id (runCache), their list in the
+	// order of List (runList) and the generation of the runs it was read at (runGen).
+	runMu    sync.Mutex
+	runCache map[string]sharedRun
+	runList  []core.Run
+	runGen   int64
+}
+
+// sharedRun is a run as RunsShared decoded it, with the stored text it came from.
+type sharedRun struct {
+	body string
+	run  core.Run
 }
 
 // Changes grows whenever a document or an event is written. Whoever shows stored data (the
@@ -41,6 +54,13 @@ CREATE INDEX IF NOT EXISTS coordination_stop ON documents(json_extract(body,'$.d
 CREATE INDEX IF NOT EXISTS room_messages ON documents(json_extract(body,'$.chat_id'),json_extract(body,'$.sequence')) WHERE kind='chat_message';
 CREATE INDEX IF NOT EXISTS room_review_open ON documents(json_extract(body,'$.status'),id) WHERE kind='room_review';
 CREATE INDEX IF NOT EXISTS room_review_room ON documents(json_extract(body,'$.room_id')) WHERE kind='room_review';
+CREATE INDEX IF NOT EXISTS run_demand ON documents(json_extract(body,'$.demand_id')) WHERE kind='run';
+CREATE INDEX IF NOT EXISTS run_status ON documents(json_extract(body,'$.status')) WHERE kind='run';
+CREATE TABLE IF NOT EXISTS generations(kind TEXT PRIMARY KEY,n INTEGER NOT NULL);
+INSERT OR IGNORE INTO generations(kind,n) VALUES('run',0);
+CREATE TRIGGER IF NOT EXISTS run_inserted AFTER INSERT ON documents WHEN NEW.kind='run' BEGIN UPDATE generations SET n=n+1 WHERE kind='run'; END;
+CREATE TRIGGER IF NOT EXISTS run_updated AFTER UPDATE ON documents WHEN NEW.kind='run' OR OLD.kind='run' BEGIN UPDATE generations SET n=n+1 WHERE kind='run'; END;
+CREATE TRIGGER IF NOT EXISTS run_deleted AFTER DELETE ON documents WHEN OLD.kind='run' BEGIN UPDATE generations SET n=n+1 WHERE kind='run'; END;
 CREATE UNIQUE INDEX IF NOT EXISTS room_message_key ON documents(json_extract(body,'$.chat_id'),json_extract(body,'$.author_id'),json_extract(body,'$.client_key')) WHERE kind='chat_message' AND json_extract(body,'$.client_key') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY,cipher BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,demand_id TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL,created TEXT NOT NULL);
@@ -308,16 +328,90 @@ func (s *Store) CreateLinked(linked, origin core.Demand) error {
 	s.changes.Add(1)
 	return err
 }
+
+// Runs are the runs of one demand, in the order of List. The query reads only the documents of
+// that demand (index run_demand): the page of a demand asks for them every second while a stage
+// runs, and decoding every run of the installation each time kept the only connection busy.
 func (s *Store) Runs(id string) ([]core.Run, error) {
-	all, err := List[core.Run](s, "run")
+	return s.runsWhere("json_extract(body,'$.demand_id')=?", id)
+}
+
+// RunsWithStatus are the runs in one status (index run_status), in the order of List.
+func (s *Store) RunsWithStatus(status string) ([]core.Run, error) {
+	return s.runsWhere("json_extract(body,'$.status')=?", status)
+}
+
+// runsWhere reads the runs a condition on the document selects. kind='run' is written in the
+// query, not bound: SQLite only uses a partial index when it can see that its condition holds.
+func (s *Store) runsWhere(where string, arg any) ([]core.Run, error) {
+	rows, err := s.DB.Query("SELECT body FROM documents WHERE kind='run' AND "+where+" ORDER BY created DESC,id", arg)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	out := []core.Run{}
-	for _, r := range all {
-		if r.DemandID == id {
-			out = append(out, r)
+	for rows.Next() {
+		var b string
+		var r core.Run
+		if err = rows.Scan(&b); err != nil {
+			return nil, err
 		}
+		if err = json.Unmarshal([]byte(b), &r); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
 	}
+	return out, rows.Err()
+}
+
+// RunsShared is List of the runs for whoever only reads them (the board, every few seconds for
+// each open panel). While no run was written it reads nothing but a number: the triggers of
+// Open count in generations every insert, update and delete of a run, whatever wrote it, so no
+// way of writing a run can leave an old one here. When the number moved, a run whose stored text
+// is the one already decoded is not decoded again. The runs are shared between the calls: the
+// caller may reorder the list it gets, but must not change a run, nor what one points to.
+func (s *Store) RunsShared() ([]core.Run, error) {
+	// The generation first: a run written between the two readings leaves the list newer than the
+	// number kept with it, and the next call only reads again.
+	var gen int64
+	if err := s.DB.QueryRow("SELECT n FROM generations WHERE kind='run'").Scan(&gen); err != nil {
+		return nil, err
+	}
+	s.runMu.Lock()
+	if s.runList != nil && s.runGen == gen {
+		out := append([]core.Run{}, s.runList...)
+		s.runMu.Unlock()
+		return out, nil
+	}
+	s.runMu.Unlock()
+	rows, err := s.DB.Query("SELECT id,body FROM documents WHERE kind='run' ORDER BY created DESC,id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	next := make(map[string]sharedRun, len(s.runCache))
+	out := []core.Run{}
+	for rows.Next() {
+		var id string
+		var b sql.RawBytes
+		if err = rows.Scan(&id, &b); err != nil {
+			return nil, err
+		}
+		c, ok := s.runCache[id]
+		if !ok || c.body != string(b) {
+			c = sharedRun{body: string(b)}
+			if err = json.Unmarshal(b, &c.run); err != nil {
+				return nil, err
+			}
+		}
+		next[id] = c
+		out = append(out, c.run)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	s.runCache, s.runList, s.runGen = next, append([]core.Run{}, out...), gen
 	return out, nil
 }

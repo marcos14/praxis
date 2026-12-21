@@ -5,7 +5,6 @@ import (
 	"github.com/marcos14/praxis/internal/core"
 	"github.com/marcos14/praxis/internal/engine"
 	"github.com/marcos14/praxis/internal/runner"
-	"github.com/marcos14/praxis/internal/store"
 	"net/http"
 	"sort"
 	"strconv"
@@ -93,7 +92,8 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 		problem(w, 500, err)
 		return
 	}
-	runs, err := store.List[core.Run](s.Store, "run")
+	// Only the runs in progress (the panel asks every two seconds), not every run of the installation.
+	runs, err := s.Store.RunsWithStatus("running")
 	if err != nil {
 		problem(w, 500, err)
 		return
@@ -101,9 +101,7 @@ func (s *Server) team(w http.ResponseWriter, r *http.Request) {
 	// Recovery marks interrupted runs at startup, so a running run is in progress.
 	running := map[string]core.Run{}
 	for _, run := range runs {
-		if run.Status == "running" {
-			running[run.AgentID] = run
-		}
+		running[run.AgentID] = run
 	}
 	demands, gates := s.Engine.Live()
 	cache := map[string]*core.Demand{}

@@ -135,7 +135,8 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		problem(w, 500, err)
 		return
 	}
-	runs, err := store.List[core.Run](s.Store, "run")
+	// Read only: the runs are the ones the store keeps decoded between the calls (RunsShared).
+	runs, err := s.Store.RunsShared()
 	if err != nil {
 		problem(w, 500, err)
 		return
