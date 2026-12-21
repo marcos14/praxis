@@ -4661,3 +4661,64 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não validado: uma VM Windows de verdade, agentes reais julgando a ressalva, e o efeito sobre
       a qualidade dos PRs de um produto real.
     Validação em docs/VALIDACAO.md.
+107. 2026-12-21: a mesma falha não vira falha nova pelo ruído da mensagem. Visto na primeira rodada
+     das demandas reais depois da decisão 106: a regra do caso que não termina funcionou, e duas
+     demandas voltaram ao desenvolvimento mesmo assim. A suíte de navegação do produto falha em
+     casos que não são das demandas, e a mensagem de um mesmo caso muda de uma execução para outra:
+     o registro de chamadas da ferramenta conta as tentativas enquanto ela esperava ("19 ×" na
+     base, "18 ×" na rodada) e mostra o elemento que o localizador achou naquele instante, com o
+     que a página já tinha carregado. O conjunto de casos que falha também varia de rodada para
+     rodada (de 2 a 6 no mesmo código). Como a assinatura era o resumo da mensagem inteira e a
+     regra das mesmas falhas olhava só o último resultado, a mesma falha virou "outra assinatura".
+    - Assinatura (`runner.signatureText`): `CaseAttempt.signature` é calculada sobre a mensagem sem
+      o contador de repetições no começo de uma linha (vira `N ×`) e sem o retrato do elemento
+      numa linha `locator resolved to <...>`. A mensagem guardada e mostrada continua inteira. O
+      erro, o passo em que a ferramenta esperava, o esperado e o recebido continuam na assinatura,
+      e também o elemento que o próprio erro cita.
+    - `core.BaselineContract` passa a `baseline/2`: o resultado da base guardado com as assinaturas
+      de antes não casaria com as novas, então a base roda de novo na primeira reprovação depois
+      da publicação.
+    - Regra das mesmas falhas (ajusta a decisão 106, `engine/stalled.go`): a identidade de uma
+      falha passa a ser o caso da verificação, sem a assinatura (`stalledKey`). No mesmo código,
+      uma mensagem diferente é o tempo da execução, não outra falha.
+    - A regra passa a ler todas as rodadas anteriores do mesmo código que devolveram a demanda (as
+      execuções da demanda cuja última rodada tem a mesma chave do resultado do commit), e não só o
+      último resultado, e conta todo caso que falhou nelas, também o que a base cobriu na hora. A
+      rodada é liberada quando cada falha que devolveria a demanda é de um caso que já falhou
+      nesse código, mesmo que nenhuma rodada anterior tenha tido todos de uma vez.
+    - Continua devolvendo a demanda: o caso que nunca tinha falhado nesse código e a verificação
+      sem casos que nunca tinha reprovado nele. O que a decisão 106 nunca libera continua igual.
+    - A decisão de uma pessoa e o card de acompanhamento continuam usando a assinatura
+      (`core.GateKey`): os gravados com a assinatura de antes deixam de casar com um caso cuja
+      mensagem tem esse ruído, e a falha é julgada de novo.
+    - Não validado: outras ferramentas de teste com outro ruído na mensagem (só o formato visto
+      foi tratado na assinatura; a identidade pelo caso cobre o resto na segunda rodada); o efeito
+      nas demandas reais depois da publicação.
+    Validação em docs/VALIDACAO.md.
+108. 2026-12-21: a entrega do workspace de uma VM Windows não entra em link de pasta, e a bancada
+     gravada de outro jeito é descartada (ajusta a decisão 91). Visto na primeira troca de VM de uma
+     demanda real de um produto Windows: a compilação oficial, que passava, reprovou na VM nova com
+     o erro do próprio script de build do produto ("a pasta de saída é uma pasta real e a pasta do
+     perfil já existe"). O produto guarda a saída da compilação atrás de uma junção (a pasta de
+     saída aponta para a pasta do perfil). A entrega da VM seguia a junção e entregava os mesmos
+     arquivos duas vezes; a bancada guardava os dois caminhos e dava à VM nova uma pasta real onde
+     o produto mantém a junção. O controlador leu a reprovação como falha do código (a conferência
+     do ambiente passou) e devolveu a demanda ao desenvolvimento, que não tinha o que corrigir.
+    - `workspace.ps1` (modo `out`): a entrega percorre as pastas ela mesma e não entra em nenhuma
+      que seja um ponto de nova análise (junção ou link simbólico); um arquivo que é link já ficava
+      de fora. O que está atrás do link é entregue onde realmente está, quando está no workspace.
+      O que o controlador conhecia pelo caminho do link sai como removido (linha `D`).
+    - Formato da bancada (`vmBenchFormat`, arquivo `format` na pasta da bancada da VM, valor `2`):
+      escrito quando a bancada começa a seguir uma VM nova. Uma bancada sem esse formato foi
+      gravada por uma entrega que seguia links e é descartada inteira, nunca lida: na VM nova
+      (`plantSeed`), que começa fria e passa a ser seguida; e na VM mantida desde antes
+      (`keepBench`), cuja próxima VM começa fria. Parte de uma saída de compilação é pior que
+      nenhuma, por isso não há conserto no lugar.
+    - Não muda: a semente continua sem levar link, arquivo do commit nem nome que o Windows recusa;
+      a junção não é recriada pelo Praxis, quem a cria é o build do produto.
+    - Fica como estava, e é um limite conhecido: uma falha do ambiente da própria VM (como esta)
+      numa verificação de compilação é lida como falha do código quando a conferência do ambiente
+      do produto passa.
+    - Não validado: um produto real depois da publicação; a VM mantida desde antes da publicação
+      (só com a VM simulada).
+    Validação em docs/VALIDACAO.md.

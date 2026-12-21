@@ -3442,6 +3442,30 @@ contas (9 ativas), 230 cards, quadro em 0,65 s. As quatro demandas foram retomad
 Não validado: VM Windows de verdade; agentes reais julgando a ressalva; o painel no navegador com uma
 verificação em `stalled` (só a sintaxe e os testes do pacote do painel).
 
+## Assinatura estável da falha e link de pasta na bancada da VM — 21/12/2026
+
+Decisões 107 e 108. A primeira rodada das demandas reais depois da decisão 106 mostrou dois defeitos
+do Praxis: a mesma falha tratada como nova por causa do ruído da mensagem (duas demandas do produto
+web voltaram ao desenvolvimento por isso), e a bancada que dava à VM nova uma pasta real onde o
+produto mantém uma junção (a compilação oficial do produto desktop reprovou na primeira troca de VM).
+
+Nos resultados gravados de três demandas do produto web (15 rodadas da verificação de navegação,
+lidas uma vez pela API): o conjunto de casos reprovados variou de 2 a 6 no mesmo código; um caso teve
+2 assinaturas (o contador de tentativas) e outro teve 3 (o retrato do elemento). Aplicando a mesma
+regra da assinatura nova às mensagens gravadas, fora do Praxis, cada um dos seis casos que reprovaram
+fica com uma assinatura só.
+
+| Conferência | Resultado |
+|---|---|
+| A mesma falha com 18 e com 19 repetições dá a mesma assinatura; outra falha dá outra; a mensagem fica inteira; só o contador no começo de uma linha é trocado; o retrato do elemento achado sai da assinatura e o elemento citado pelo erro fica | Passou (`TestCaseSignatureIgnoresHowManyTimesAStepWasRepeated`) |
+| Um caso que nunca falhou nesse código devolve a demanda; a rodada só com casos que já falharam nele é liberada, com outra mensagem e sem que uma rodada anterior tivesse todos | Passou (`TestStalledNeedsTheSameFailures`) |
+| O caso que a base cobriu numa rodada e que falha com outra mensagem na seguinte, no mesmo código, não devolve a demanda | Passou (`TestStalledKnowsACaseTheBaseCoveredBefore`) |
+| A base cobre a falha cuja mensagem difere só nesse contador, e a demanda chega ao PR sem voltar | Passou (`TestBaselineCoversTheSameFailureWithAnotherRepeatCount`) |
+| O script da VM percorre as pastas sem a busca que segue junções, pula o ponto de nova análise antes de entrar na pasta e continua ASCII | Passou (`TestGuestScriptsHandleTheSources`, estendido) |
+| VM simulada: a saída atrás de um link de pasta chega à bancada uma vez, onde realmente está, e a VM nova não recebe nada no lugar do link | Passou (`TestKeptVMBenchHoldsWhatIsBehindALinkOnce`) |
+| VM simulada: a bancada sem formato é descartada na VM nova (que começa fria e passa a ser seguida) e na VM mantida desde antes | Passou (`TestKeptVMBenchOfAnotherFormatIsDiscarded`) |
+| VM Windows de verdade, imagem `win11-leve-v2` (`TestWindowsVMBenchDoesNotFollowAJunction`): um build que grava 20 arquivos por uma junção e recusa pasta real no lugar dela; a bancada guarda os 20 uma vez, onde realmente estão, e tem o formato; na mesma VM nada vem pela junção; na VM nova a pasta do link não existe, os 20 arquivos estão no destino, o build recria a junção e passa | Passou (884 s) |
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
