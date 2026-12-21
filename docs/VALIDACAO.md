@@ -3475,11 +3475,20 @@ anterior, quando a junção ainda não existia. O tempo ficou na extração (`wo
 decisão não mexe). No log da instalação em uso as entradas dos trabalhos seguintes de uma VM mantida
 levam cerca de 1 minuto. Fica anotado, sem correção.
 
-Não publicadas em 21/12/2026: esperam o aceite do dono, porque publicar reinicia o controlador com
-demandas reais rodando.
+Publicadas em 21/12/2026 às 20:07 UTC, com o aceite do dono e backup do banco antes
+(`/srv/praxis/backups/2026-12-21-antes-das-decisoes-107-108`). Três etapas de demandas reais estavam
+rodando e foram interrompidas pela parada: as três foram recuperadas na subida e recomeçaram em 1
+minuto, cada uma com a conta que tinha. Depois da publicação: controlador saudável, 4 produtos, 12
+contas (9 ativas), 232 cards, quadro em 0,3 s.
 
-Não validado: um produto real depois da publicação; a VM mantida desde antes da publicação (só com a
-VM simulada); outras ferramentas de teste com outro ruído na mensagem.
+Foi também o primeiro reinício com a decisão 105 instalada e etapas no meio de uma verificação
+oficial: o histórico de duas demandas diz "interrompida pela parada do controlador, antes de
+terminar; não é um resultado da verificação", e nenhuma delas ganhou uma reprovação que não houve.
+
+Não validado: o efeito das duas decisões nas demandas reais (a base de cada produto roda de novo na
+primeira reprovação; a demanda do produto desktop recebe uma VM nova sem a bancada antiga); a VM
+mantida desde antes da publicação (só com a VM simulada); outras ferramentas de teste com outro ruído
+na mensagem.
 
 ## O que depende do cadastro real
 
