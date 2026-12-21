@@ -3290,6 +3290,53 @@ executor real com o código novo (só no executor falso, e no real com o código
 uma conferência por script do repositório que depende de arquivos gerados pela etapa (a cópia é a do
 commit, como a da rodada oficial).
 
+## Publicação da parte 5b e cenários com agentes reais — 21/12/2026
+
+Decisão 102 publicada em 21/12/2026 às 10:27 UTC (commit do código `0f09892`) e a correção dela às
+11:45 UTC (`f7de685`), cada uma com backup do banco antes. Nas duas, a suíte completa numa cópia
+idêntica ao commit deu rc=0 e nenhum `FAIL`, e todos os `TestDocker` do motor e do executor passaram
+(38 e depois 39). Produto de teste com ambiente por demanda (serviço de dados falso em node,
+referência de 200 MB), só contas do Claude, três demandas por vez. A conferência do ambiente do
+produto passou a ler os dados pelo serviço da demanda.
+
+Os defeitos foram plantados na pasta de dados da demanda com o serviço parado, entre a análise e o
+desenvolvimento: a demanda foi segurada no contrato da análise ou, quando seguiu sem parar, pausada
+assim que entrou no desenvolvimento, e liberada depois do plantio.
+
+Na primeira publicação (`0f09892`):
+
+| Verificação | Resultado |
+|---|---|
+| Lote de 5 cards, 3 com defeito plantado e 2 limpos | 5 PRs em 5, todos no ciclo 1; 24 execuções, 36 min de etapa |
+| A: serviço que trava na subida e volta com um reinício | Escada na preparação do desenvolvimento: reinício em 0,9 s, "o reinício resolveu", dados mantidos; 17,0 s no total, 15 deles da prontidão |
+| B: arquivo de dados com lixo, o serviço não sobe | Reinício não resolve (16,1 s), restauração resolve (1,8 s) no mesmo endereço; 34,6 s no total; `reset_by: repair`; decisão tomada sem uma pessoa na página da demanda |
+| C: dados válidos marcados como quebrados, que só a conferência do produto percebe | **Defeito.** Reinício e restauração feitos, mas a conferência refeita pelo controlador não pôde rodar (montava uma pasta que não existe antes do agente): "não resolveu" e espera de 2 min da decisão 86, embora os dados estivessem consertados; a etapa seguiu sozinha depois e a demanda chegou ao PR no ciclo 1 |
+| Paradas do serviço com o init ligado sozinho | Nenhuma forçada: 0,3 a 0,6 s, código 143 |
+| D: um card com o ambiente sem init (`stop_seconds` 5) e a conferência do produto forçada a falhar por causa de fora do ambiente | Escada com "encerrado à força (código 137)" nos dois eventos; não resolveu; espera da decisão 86 |
+| D, na espera: Reiniciar e Restaurar por uma pessoa, pela API | 202 nos dois; eventos com quem pediu; 6,2 s e 7,6 s, com a parada forçada; `reset_by: person` e `last_stop.forced` no registro |
+| D, depois | Com a conferência de volta ao normal a etapa seguiu sozinha ao fim dos 2 min; PR no ciclo 1. Com a etapa rodando, Reiniciar, Restaurar e Remover deram 409 |
+| Navegador (Chromium): Recursos, Fluxo, formulário do produto | Lista de ambientes com "Restaurar" e "Remover" nos parados e nenhum botão nos em uso; linhas novas da tabela "Ambiente por demanda"; seção do cadastro com a dica nova |
+| Navegador: "Decisões tomadas sem uma pessoa" na demanda B | O reparo, com o que foi feito e que os dados se perderam |
+| Navegador: página da demanda | **Defeito.** O ambiente e os botões não apareciam: o painel lia `demand_env` de dentro de `demand`, e a API manda no topo da visão |
+| Medida do Fluxo | Reparos 4, resolvidos 2; reinícios 4 pelo reparo e 1 por pessoa; restaurações 3 e 1. **Incoerência:** 12 paradas e 6 forçadas, porque as forçadas contavam também as de dentro de reinícios e restaurações |
+
+Na correção (`f7de685`), os mesmos três defeitos em três cards novos:
+
+| Verificação | Resultado |
+|---|---|
+| Lote de 3 cards com defeito plantado | 3 PRs em 3, ciclo 1, em 6 min de relógio |
+| C de novo | Reinício (1,1 s), restauração (2,9 s) e "a restauração resolveu" 8 s depois da falha: a conferência refeita pelo controlador rodou e passou; a execução ficou gravada como reparada e o desenvolvimento recomeçou 3 s depois, sem espera e sem contar ciclo |
+| A e B de novo | Iguais; o evento final passou a dizer "pronto depois do reparo do controlador (reinício), com os dados que tinha" e "com os dados da referência do produto (…; o que a demanda tinha gravado se perdeu)" |
+| Navegador: página da demanda | "Ambiente da demanda: Parado · endereço · revisão", com "Restaurar" e "Remover" |
+| Navegador: histórico, filtro "Decisões e falhas" | Traz o reparo, o reinício e a restauração |
+
+Não validado com agentes reais: o aviso no prompt de que os dados voltaram à referência (teste de
+unidade; a API não mostra o prompt e nenhuma etapa dependia de dados gravados antes); a escada que
+para sem restaurar quando a conferência não pode ser refeita; a restauração antes das verificações
+oficiais (`restore_before_checks`); a referência nova num ambiente que existe; a espera pelo teto de
+disco; um servidor de banco de verdade; a restauração de gigabytes; VM Windows (5d). A medida de
+paradas depois da correção não foi relida com um ambiente sem init.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

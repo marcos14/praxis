@@ -17,7 +17,7 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 
 | 2 | Bancada e sessão persistentes | média | Implementada (decisões 89, 90 e 91) |
 | 3 | Livro de evidências e novos papéis das etapas | grande | Desenho aprovado em três partes. 3a publicada e medida com agentes reais (decisão 92): 5 PRs em 5 demandas de teste, contra 4 em 5 antes, com metade do tempo de agente; 3b publicada e medida (decisão 93): as verificações rodaram depois do desenvolvimento nas 5 demandas de teste e o fim dos testes reaproveitou o resultado sempre que o testador não mudou arquivos; 3c publicada e medida (decisão 94): o desenvolvimento registra uma prova por critério e a homologação cita em média 9 provas por entrada em vez de refazer |
 | 4 | Análise como contrato e autonomia | grande | Desenho aprovado em partes (4a1, 4a2, 4b, depois 4c e 4d). 4a1 publicada e medida (decisão 95): num cenário com agentes reais em que o defeito chega pelo destino depois da análise, as três etapas declararam o problema e a demanda foi publicada sem uma pessoa, com a ressalva no PR; 4a2 publicada e medida (decisão 96): num cenário com agentes reais em que o destino recebe um teste que falha, a verificação foi comparada com o destino em segundos e a demanda foi publicada sem uma pessoa, com conferência humana no PR; 4b publicada (decisões 97 e 98): o lote de sempre passou sem regressão, mas o teto e a arbitragem não apareceram com agentes reais e seguem validados só por teste com container; 4c publicada e medida (decisão 99): com agentes reais, um card com dúvidas parou uma vez só na análise, com cinco perguntas, e chegou ao PR sem outra parada, sem custo a mais nos cards simples; 4d publicada e medida (decisão 100): com agentes reais, o harness morto no meio da etapa e a imagem ausente voltaram sozinhos e as demandas chegaram ao PR sem uma pessoa; a entrega parcial fora da classe do tempo esgotado foi corrigida depois do cenário. Fase 4 completa |
-| 5 | Ambiente isolado | média | Parte 5a publicada e medida (decisão 101): um container de serviço por demanda, criado de uma referência, em rede própria; lote de 5 PRs em 5 no ciclo 1, isolamento e reinício do controlador conferidos. Parte 5b implementada (decisão 102): reiniciar e restaurar pelo controlador (escada de reparo antes do agente) e por uma pessoa, parada forçada dita, restaurar antes das verificações como opção; falta o lote com agentes reais. Faltam 5c (ferramenta do agente) e 5d (VM Windows) |
+| 5 | Ambiente isolado | média | Parte 5a publicada e medida (decisão 101): um container de serviço por demanda, criado de uma referência, em rede própria; lote de 5 PRs em 5 no ciclo 1, isolamento e reinício do controlador conferidos. Parte 5b publicada e medida (decisão 102): reiniciar e restaurar pelo controlador (escada de reparo antes do agente) e por uma pessoa, parada forçada dita, restaurar antes das verificações como opção; três defeitos plantados consertados sozinhos, 5 PRs em 5 no ciclo 1; a medição achou dois defeitos (a conferência refeita pelo controlador e a página da demanda), corrigidos e conferidos de novo. Faltam 5c (ferramenta do agente) e 5d (VM Windows) |
 | 6 | Limpeza | média | Espera revisão |
 
 ## O que os números de produção diziam em 19/12/2026
@@ -262,14 +262,14 @@ proprietário; o resto é implementação.
     temporário. Interruptor `demand_environments`. No produto de teste: 5 PRs em 5 no ciclo 1,
     criação em 2,9 s, etapas seguintes em 0,2 s; isolamento de rede e reinício do controlador
     conferidos (`docs/VALIDACAO.md`).
-  - **5b, implementada (decisão 102), em validação:** reiniciar (parada no prazo `stop_seconds` do
+  - **5b, publicada e medida (decisão 102):** reiniciar (parada no prazo `stop_seconds` do
     cadastro, dizendo quando foi forçada) e restaurar da referência no mesmo endereço, pelo
     controlador, como escada de reparo antes do agente quando o serviço não fica pronto ou a
     conferência do ambiente falha (reiniciar, restaurar, depois as esperas da decisão 86 e a falha
     do Praxis; uma vez por etapa e ciclo; decisão tomada sem uma pessoa), e por uma pessoa em
     Recursos e na página da demanda; restaurar antes das verificações oficiais como opção do
     produto (`restore_before_checks`); referência nova aplicada só por uma restauração; medida no
-    Fluxo. Falta o lote com agentes reais.
+    Fluxo. Medida com agentes reais e corrigida no mesmo dia (docs/VALIDACAO.md).
   - **5c:** a ferramenta do agente para reiniciar e restaurar o seu ambiente e a seção inteira
     do prompt.
   - **5d:** VM Windows ligada à rede da demanda.
