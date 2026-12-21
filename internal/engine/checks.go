@@ -173,6 +173,13 @@ func (e *Engine) officialRound(ctx context.Context, d *core.Demand, r *core.Run,
 			cr.Output = "[primeira tentativa: " + reason + "; verificação repetida numa VM nova]\n" + cr.Output
 		}
 		e.setGate(d.ID, nil)
+		if checkErr != nil && stageStopped(ctx) {
+			// The stage was stopped while the check ran: what the executor returned is the stop, not a
+			// result of the check. Nothing is recorded as reproved, compared with the base or decided
+			// from it; the round ends here and the next entry of the stage runs it again (decision 105).
+			e.Store.Event(d.ID, "check", check.Name+": "+e.stoppedText()+"; não é um resultado da verificação.")
+			return out, ctx.Err()
+		}
 		cr.TimedOut = gateTimedOut(ctx, checkErr)
 		complete := checkErr == nil || waivable(ctx, checkErr)
 		cr.DurationComplete, cr.Environment = &complete, observation
@@ -237,6 +244,11 @@ func (e *Engine) officialRound(ctx context.Context, d *core.Demand, r *core.Run,
 			session = nil
 		}
 		e.compareWithBase(ctx, d, r, env, functional)
+		if stageStopped(ctx) {
+			// Stopped during the round on the base: the failures are not counted without their
+			// comparison, which the next entry makes (decision 105).
+			return out, ctx.Err()
+		}
 	}
 	for _, i := range failing {
 		cr := r.Checks[i]
@@ -267,6 +279,24 @@ func (e *Engine) officialRound(ctx context.Context, d *core.Demand, r *core.Run,
 		out.failures = append(out.failures, "Verificações alteraram arquivos versionáveis: "+strings.Join(changed, ", "))
 	}
 	return out, nil
+}
+
+// stageStopped says that the stage itself was stopped while it ran (the controller is shutting down, a
+// pause or a cancellation of the demand). A time limit of the stage also ends its context, with a cause
+// that says so (runner.WithPhaseBudget): that is a limit, with a result of its own, and not a stop.
+func stageStopped(ctx context.Context) bool {
+	return ctx.Err() != nil && !errors.Is(context.Cause(ctx), context.DeadlineExceeded)
+}
+
+// stoppedText says, for the event of a check the stop of the stage interrupted, what stopped it.
+func (e *Engine) stoppedText() string {
+	e.mu.Lock()
+	closing := e.envClosing
+	e.mu.Unlock()
+	if closing {
+		return "interrompida pela parada do controlador, antes de terminar"
+	}
+	return "interrompida pela pausa ou pelo cancelamento da demanda, antes de terminar"
 }
 
 // failureTailBytes is how much of the end of the output of a failed check development receives.

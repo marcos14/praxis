@@ -223,6 +223,12 @@ func (e *Engine) runBase(ctx context.Context, d core.Demand, r *core.Run, env ru
 		e.setGate(d.ID, g)
 		cr, checkErr := e.Runner.Check(ctx, base, dir, check, g.output)
 		e.setGate(d.ID, nil)
+		if checkErr != nil && stageStopped(ctx) {
+			// The stop of the stage is not an observation of the base (decision 105): the checks that
+			// finished before it are kept, and this one is observed again by the next entry.
+			e.Store.Event(d.ID, "baseline", fmt.Sprintf("%s no commit de destino %s, sem a demanda: %s; não é uma observação da base.", check.Name, short(target), e.stoppedText()))
+			return out, total, ctx.Err()
+		}
 		cr.TimedOut = gateTimedOut(ctx, checkErr)
 		complete := checkErr == nil || waivable(ctx, checkErr)
 		cr.DurationComplete = &complete
@@ -296,7 +302,7 @@ func setAside(output, name string) {
 // covers are separated: a follow-up card, the record of the demand, the PR/MR. It never fails the
 // round: a base that cannot be observed leaves the failures as they were.
 func (e *Engine) compareWithBase(ctx context.Context, d *core.Demand, r *core.Run, env runner.TestEnv, failing []int) {
-	if !baselineOn(*d) || len(failing) == 0 {
+	if !baselineOn(*d) || len(failing) == 0 || stageStopped(ctx) {
 		return
 	}
 	target := targetOf(*d)
@@ -351,6 +357,12 @@ func (e *Engine) compareWithBase(ctx context.Context, d *core.Demand, r *core.Ru
 		if err != nil {
 			round.Unavailable = "a rodada na base foi interrompida"
 		}
+	}
+	if stageStopped(ctx) {
+		// Nothing is compared nor separated in a stage that was stopped: the round is recorded as
+		// interrupted and the comparison is the next entry's (decision 105).
+		round.Unavailable = "a rodada na base foi interrompida pela parada da etapa"
+		return
 	}
 	for _, i := range failing {
 		c := &r.Checks[i]
