@@ -17,7 +17,7 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 
 | 2 | Bancada e sessão persistentes | média | Implementada (decisões 89, 90 e 91) |
 | 3 | Livro de evidências e novos papéis das etapas | grande | Desenho aprovado em três partes. 3a publicada e medida com agentes reais (decisão 92): 5 PRs em 5 demandas de teste, contra 4 em 5 antes, com metade do tempo de agente; 3b publicada e medida (decisão 93): as verificações rodaram depois do desenvolvimento nas 5 demandas de teste e o fim dos testes reaproveitou o resultado sempre que o testador não mudou arquivos; 3c publicada e medida (decisão 94): o desenvolvimento registra uma prova por critério e a homologação cita em média 9 provas por entrada em vez de refazer |
 | 4 | Análise como contrato e autonomia | grande | Desenho aprovado em partes (4a1, 4a2, 4b, depois 4c e 4d). 4a1 publicada e medida (decisão 95): num cenário com agentes reais em que o defeito chega pelo destino depois da análise, as três etapas declararam o problema e a demanda foi publicada sem uma pessoa, com a ressalva no PR; 4a2 publicada e medida (decisão 96): num cenário com agentes reais em que o destino recebe um teste que falha, a verificação foi comparada com o destino em segundos e a demanda foi publicada sem uma pessoa, com conferência humana no PR; 4b publicada (decisões 97 e 98): o lote de sempre passou sem regressão, mas o teto e a arbitragem não apareceram com agentes reais e seguem validados só por teste com container; 4c publicada e medida (decisão 99): com agentes reais, um card com dúvidas parou uma vez só na análise, com cinco perguntas, e chegou ao PR sem outra parada, sem custo a mais nos cards simples; 4d publicada e medida (decisão 100): com agentes reais, o harness morto no meio da etapa e a imagem ausente voltaram sozinhos e as demandas chegaram ao PR sem uma pessoa; a entrega parcial fora da classe do tempo esgotado foi corrigida depois do cenário. Fase 4 completa |
-| 5 | Ambiente isolado | média | Desenho aprovado em partes (5a a 5d): um container de serviço por demanda, criado de uma referência, em rede própria; ensaio com Firebird e com VM Windows de verdade feito; em implementação |
+| 5 | Ambiente isolado | média | Parte 5a publicada e medida (decisão 101): um container de serviço por demanda, criado de uma referência, em rede própria; lote de 5 PRs em 5 no ciclo 1, isolamento e reinício do controlador conferidos. Faltam 5b (reiniciar e restaurar), 5c (ferramenta do agente) e 5d (VM Windows) |
 | 6 | Limpeza | média | Espera revisão |
 
 ## O que os números de produção diziam em 19/12/2026
@@ -252,14 +252,16 @@ proprietário; o resto é implementação.
 - **Desenho aprovado em 21/12, em quatro partes:** um container de serviço por demanda,
   criado de uma referência do produto, numa rede interna só da demanda (o ensaio mediu 14 s
   para copiar 3,6 GB, 1,5 a 3 s até o banco aceitar conexão e 11 s para restaurar).
-  - **5a, implementada (decisão 101), em validação:** cadastro `demand_environment` do produto
+  - **5a, publicada e medida com agentes reais (decisão 101):** cadastro `demand_environment` do produto
     (imagem, comando, porta, montagens `copy`/`shared` da referência, prontidão, variáveis do
     serviço no cofre, variáveis das etapas com `{host}` e `{porta}`); ambiente criado desde a
     análise, uma cópia de cada vez, mantido entre etapas e ciclos, parado quando a demanda sai
     da fila e removido 72 h depois do fim ou 3 dias parado; teto de disco de 120 GB com espera
     sem agente; o reinício do controlador mantém os ambientes; referência ausente ou incompleta
     para como falha do Praxis, para quem administra; a rodada na base roda num ambiente
-    temporário. Interruptor `demand_environments`. Falta o lote com agentes reais.
+    temporário. Interruptor `demand_environments`. No produto de teste: 5 PRs em 5 no ciclo 1,
+    criação em 2,9 s, etapas seguintes em 0,2 s; isolamento de rede e reinício do controlador
+    conferidos (`docs/VALIDACAO.md`).
   - **5b:** reiniciar e restaurar pela pessoa (Recursos) e pelo controlador (escada de reparo
     quando a conferência do ambiente falha), restaurar antes das verificações oficiais como
     opção do produto.

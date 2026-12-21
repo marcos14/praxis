@@ -3183,8 +3183,40 @@ Não validado: agentes reais (se o agente usa o ambiente pelas variáveis e se a
 prompt bastam); o servidor de banco de verdade como serviço (só o ensaio do desenho, com base
 inventada, e a projeção para a base de 1,7 GB); a imagem com as UDFs e a referência montada por
 quem administra; o teto de disco com cópias de gigabytes; um banco restaurado de backup com
-ambientes de pé (só a sobra simulada no teste); VM Windows (5d); o painel num navegador (só
-`node --check` e os testes da página).
+ambientes de pé (só a sobra simulada no teste); VM Windows (5d). Os agentes reais e o painel num
+navegador estão na seção seguinte.
+
+## Publicação da parte 5a e cenários com agentes reais — 21/12/2026
+
+Decisão 101 na instalação em uso, versão `e65b91a`, com o produto de teste e só contas de Claude
+Code. Suíte completa com `rc=0` e sem `FAIL` e os 37 testes com containers de verdade aprovados
+numa cópia do commit. O produto de teste passou a cadastrar o ambiente: um serviço de dados
+inventado em `node:22-alpine` (um registro em JSON, uma rota que grava e uma que ocupa o serviço de
+propósito), com 200 MB de volume na referência; o repositório ganhou um teste que só roda quando a
+etapa recebe o ambiente, grava nele e relê, e falha se o serviço não responde.
+
+| Verificação | Resultado |
+|---|---|
+| Publicação com backup do banco antes; controlador saudável; cadastro de produtos e de contas de agente preservado | Aprovado |
+| Lote F5a, os cinco cards de sempre, três ao mesmo tempo | 5 PRs em 5, todos no ciclo 1; 20 rodadas, 37 minutos de agente (36 no lote anterior, sem ambiente); nenhuma devolução nem parada |
+| O que cada etapa fez com o ambiente | 5 criações da referência (mediana de 2,9 s até o serviço pronto, 0,7 s só da cópia de 200 MB); 3 inícios de ambiente parado, depois da parada do contrato da análise (0,6 s); 12 etapas o encontraram de pé (0,2 s) |
+| Verificações oficiais no ambiente da demanda | A verificação de testes do commit rodou o teste do ambiente (não pulado) e passou; cada ambiente guardou só as gravações das etapas e verificações da sua demanda |
+| Isolamento conferido de fora, com três ambientes ligados | Da rede da demanda A, o serviço dela responde pelo endereço e pelo nome `ambiente`; o serviço de outra demanda, a internet e o servidor do Praxis ficam inalcançáveis; cada ambiente com a sua sub-rede `/28` e nenhuma porta publicada |
+| Serviço de uma demanda ocupado de propósito por 20 s, com outra demanda rodando | No serviço ocupado, 4 de 12 consultas falharam; no da outra demanda, nenhuma falha e resposta em até 147 ms; as duas demandas chegaram ao PR no ciclo 1 |
+| Controlador reiniciado com dois ambientes ligados e as duas demandas no desenvolvimento | Containers dos ambientes com o mesmo início, mesmos dados e mesmas gravações; a etapa interrompida rodou de novo e encontrou o ambiente de pé (`kept`); nenhuma recriação; PR no ciclo 1 |
+| Fim da demanda | Ambiente parado com os dados quando o PR abriu (`environment_stopped`) |
+| Remoção por uma pessoa, de um ambiente de demanda encerrada | Serviço, rede e pasta removidos; evento com quem removeu; a lista de Recursos e o disco em uso atualizados |
+| Painel num Chromium de verdade: Recursos com "Ambientes das demandas" (estado, endereço, disco, Remover só no parado), os campos do interruptor e dos limites, e a tabela "Ambiente por demanda" do Fluxo | Aprovado |
+
+Achado para a parte 5b: o serviço inventado não encerra ao receber o pedido de parada, e o
+controlador o encerra à força depois de 20 segundos sem dizer isso no evento; num servidor de banco,
+uma parada forçada significa recuperação na subida seguinte, então o evento deve dizer quando
+aconteceu e o prazo deve ser do cadastro. Os textos dos eventos escrevem os números com ponto
+(`0.7 s`).
+
+Não validado com agentes reais: a rodada na base num ambiente temporário (nenhuma verificação
+falhou nos lotes); a espera pelo teto de disco; a referência ausente ou incompleta; o ambiente
+recriado depois de removido; um servidor de banco de verdade como serviço; Codex; VM Windows (5d).
 
 ## O que depende do cadastro real
 
