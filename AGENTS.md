@@ -4553,3 +4553,28 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não faz nesta parte: a ferramenta do agente para reiniciar e restaurar o seu ambiente e a seção
       inteira do prompt (5c); VM Windows (5d).
     Validação em docs/VALIDACAO.md.
+103. 2026-12-21: o painel deixa de reler todas as execuções do banco a cada consulta. Achado no
+     primeiro dia de demandas reais na v3: com seis etapas rodando e o painel aberto, toda resposta
+     da API passou a levar de 9 a 29 s.
+    - Causa: `Store.Runs(id)` lia e decodificava todas as execuções da instalação para devolver
+      as de uma demanda, e o banco tem uma só conexão. A página de uma demanda pede a visão dela a
+      cada segundo enquanto algo é gravado (o fluxo), a tela da equipe a cada 2 s (`GET /team`) e o
+      quadro a cada 5 s (`GET /board`), os três lendo todas as execuções. Com cerca de 1.500
+      execuções (as dos lotes de teste do pivot e as conversas do coordenador entram na conta),
+      cada leitura custava perto de 0,8 s: uma página de demanda aberta já ocupava a conexão.
+    - `Store.Runs(id)` e `Store.RunsWithStatus(status)` consultam só o que foi pedido, por dois
+      índices parciais (`run_demand` e `run_status`, sobre o `demand_id` e o `status` do documento,
+      onde `kind='run'`). A ordem é a de `List`. `GET /team` pede só as execuções em andamento.
+    - `Store.RunsShared()` é a lista de todas as execuções para quem só lê (o quadro): enquanto
+      nenhuma execução foi gravada, lê só um número. O número é a geração das execuções
+      (`generations`), contada por três gatilhos do banco em toda inserção, alteração e remoção de
+      um documento `run`, qualquer que seja o caminho de gravação: nenhuma escrita deixa uma
+      execução antiga na lista. Quando o número anda, a execução cujo texto guardado é o que já
+      estava decodificado não é decodificada de novo. Quem chama pode reordenar a lista que
+      recebe, mas não altera uma execução.
+    - Medido com 1.500 execuções de 25 KB: todas, 777 ms; as de uma demanda, 2,9 ms; as em
+      andamento, 2,5 ms; a lista compartilhada sem gravação, 0,5 ms, e 368 ms logo depois de uma.
+    - Um binário anterior abre o mesmo banco: ignora os índices, a tabela e os gatilhos.
+    - Não faz: mais de uma conexão de leitura; a mesma economia para a lista de demandas do
+      quadro; a remoção das execuções de cards encerrados.
+    Validação em docs/VALIDACAO.md.

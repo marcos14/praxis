@@ -3337,6 +3337,26 @@ oficiais (`restore_before_checks`); a referência nova num ambiente que existe; 
 disco; um servidor de banco de verdade; a restauração de gigabytes; VM Windows (5d). A medida de
 paradas depois da correção não foi relida com um ambiente sem init.
 
+## Leituras do painel sem reler todas as execuções — 21/12/2026
+
+Decisão 103. Sintoma na instalação, no primeiro dia de demandas reais na v3 (seis etapas rodando,
+painel aberto e um vigia de leitura do orquestrador consultando a API a cada minuto): toda rota
+passou a responder em 9 a 29 s (`/agents`, de 4 KB, em 8,8 s; `/board` em 29 s), com o controlador
+saudável e uma CPU ocupada. Parado o vigia, voltou a 1,0 s no quadro e 0,6 a 1,6 s na visão de uma
+demanda, ainda com uma CPU ocupada pelo painel.
+
+| Verificação | Resultado |
+|---|---|
+| `Runs(id)`, `RunsWithStatus(status)` e `RunsShared()` contra o filtro de `List`, com execução nova, regravada (upsert), alterada por `UPDATE` direto e removida por `DELETE` direto | Mesmas execuções na mesma ordem em todos os passos |
+| Plano das duas consultas (`EXPLAIN QUERY PLAN`) | Usam `run_demand` e `run_status` |
+| Geração das execuções | Não anda com documento de outro tipo nem com evento; anda um passo a cada regravação |
+| Lista compartilhada reordenada por quem chamou | A chamada seguinte responde na ordem de `List` |
+| Tempo com 1.500 execuções de 25 KB | Todas 777 ms; de uma demanda 2,9 ms; em andamento 2,5 ms; compartilhada sem gravação 0,5 ms; compartilhada depois de uma gravação 368 ms |
+
+Não validado antes da publicação: o tempo das rotas na instalação com o banco real; o custo que
+sobra no quadro (a lista de demandas continua lida inteira a cada consulta); mais de um navegador
+com a página de uma demanda aberta durante etapas.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

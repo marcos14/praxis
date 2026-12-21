@@ -25,6 +25,11 @@ O coordenador operacional é uma máquina de estados determinística. O papel de
 do controlador, sem depender de o modelo lembrar uma instrução.
 
 Go 1.26, SQLite WAL, interface sem build embutida no binário. Uma instância por pasta.
+
+O banco tem uma só conexão: uma consulta longa segura todas as outras. As rotas que o painel
+consulta sozinho (a visão de uma demanda a cada segundo, a equipe a cada 2 s, o quadro a cada 5 s)
+não leem a lista inteira de execuções: usam `Store.Runs`, `Store.RunsWithStatus` e
+`Store.RunsShared` (decisão 103).
 Fila em disco, reservas em memória sob mutex e trava de sistema operacional impedindo
 dois controladores. Até quatro demandas ativas, respeitando concorrência do produto.
 Uma conta por execução simultânea.
