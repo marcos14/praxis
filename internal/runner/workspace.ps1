@@ -126,24 +126,34 @@ try {
 
     $list = New-Object System.Collections.Generic.List[string]
     $changed = New-Object System.Collections.Generic.List[string]
-    $root = New-Object IO.DirectoryInfo $ws
-    foreach ($file in $root.EnumerateFiles('*', [IO.SearchOption]::AllDirectories)) {
-        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-        $rel = $file.FullName.Substring($ws.Length + 1).Replace('\', '/')
-        $seconds = [long][Math]::Floor(($file.LastWriteTimeUtc - $epoch).TotalSeconds)
-        $before = $null
-        if ($known.TryGetValue($rel, [ref]$before)) {
-            [void]$known.Remove($rel)
-            $p = $before.Split($tab)
-            if ([long]$p[0] -eq $file.Length -and [Math]::Abs($seconds - [long]$p[1]) -lt 2) { continue }
-            # A pack of git is named after its content, and git renews its time, not its bytes,
-            # when an object it already holds is written again (git add -N writes the empty
-            # blob). With the name and the size it had it is the same file: delivering it
-            # would send the whole repository back (seen in a real VM: a pack of 2 GB).
-            if ([long]$p[0] -eq $file.Length -and $rel.StartsWith('.git/objects/pack/pack-', [StringComparison]::Ordinal)) { continue }
+    # The files of the workspace, without going into a link to a folder (a junction, a symbolic link):
+    # what is behind one is delivered where it really is, or is not of the workspace. Followed, the
+    # build output a project reaches through a junction (out -> out-profiles\<name>) was delivered
+    # twice, and the bench gave a new VM a real folder where the project keeps its junction: the
+    # build of the project refused it (decision 108, seen in a real VM).
+    $todo = New-Object 'System.Collections.Generic.Stack[string]'
+    $todo.Push($ws)
+    while ($todo.Count -gt 0) {
+        $current = New-Object IO.DirectoryInfo $todo.Pop()
+        foreach ($file in $current.EnumerateFileSystemInfos()) {
+            if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($file.Attributes -band [IO.FileAttributes]::Directory) { $todo.Push($file.FullName); continue }
+            $rel = $file.FullName.Substring($ws.Length + 1).Replace('\', '/')
+            $seconds = [long][Math]::Floor(($file.LastWriteTimeUtc - $epoch).TotalSeconds)
+            $before = $null
+            if ($known.TryGetValue($rel, [ref]$before)) {
+                [void]$known.Remove($rel)
+                $p = $before.Split($tab)
+                if ([long]$p[0] -eq $file.Length -and [Math]::Abs($seconds - [long]$p[1]) -lt 2) { continue }
+                # A pack of git is named after its content, and git renews its time, not its bytes,
+                # when an object it already holds is written again (git add -N writes the empty
+                # blob). With the name and the size it had it is the same file: delivering it
+                # would send the whole repository back (seen in a real VM: a pack of 2 GB).
+                if ([long]$p[0] -eq $file.Length -and $rel.StartsWith('.git/objects/pack/pack-', [StringComparison]::Ordinal)) { continue }
+            }
+            $changed.Add($rel)
+            $list.Add('C' + $tab + $file.Length + $tab + $seconds + $tab + $rel)
         }
-        $changed.Add($rel)
-        $list.Add('C' + $tab + $file.Length + $tab + $seconds + $tab + $rel)
     }
     # What is left in the list of the controller no longer exists.
     foreach ($rel in $known.Keys) { $list.Add('D' + $tab + $rel) }

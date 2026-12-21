@@ -347,3 +347,97 @@ func TestSelectSeed(t *testing.T) {
 		}
 	}
 }
+
+// A bench written before decision 108 (it has no format) is discarded, never read: its build output
+// came through links and holds as real folders what the project keeps as a junction. The new VM
+// starts cold and the bench follows it from there; the bench of a VM kept since before goes whole.
+func TestKeptVMBenchOfAnotherFormatIsDiscarded(t *testing.T) {
+	b := newBenchTest(t)
+	work := filepath.Join(b.bench, vmBenchWork)
+	os.MkdirAll(filepath.Join(work, "saida"), 0755)
+	os.WriteFile(filepath.Join(work, "saida", "velho.dcu"), []byte("de antes"), 0644)
+	os.WriteFile(filepath.Join(b.bench, vmBenchMirror), []byte("uma-vm-de-antes"), 0600)
+	k := b.keptTest
+	var seen string
+	k.act = func(_, job, ws string) int {
+		seen = files(t, ws)
+		os.WriteFile(filepath.Join(ws, "novo.dcu"), []byte("compilado"), 0644)
+		report(job)
+		return 0
+	}
+	res := b.stage(b.ctx, "etapa-1")
+	if strings.Contains(seen, "velho.dcu") || res.VMBench.Files != 0 || !res.VMBench.Saved {
+		t.Fatalf("the new VM received a bench of another format: %q %+v", seen, res.VMBench)
+	}
+	if got := files(t, work); got != "novo.dcu" {
+		t.Fatal("bench after the first job of the new VM:", got)
+	}
+	if f, _ := os.ReadFile(filepath.Join(b.bench, vmBenchFormat)); string(f) != vmBenchCurrent {
+		t.Fatalf("format of the bench: %q", f)
+	}
+	if m, _ := os.ReadFile(filepath.Join(b.bench, vmBenchMirror)); string(m) != k.boots[0] {
+		t.Fatalf("the bench does not follow the new VM: %q", m)
+	}
+
+	// The VM kept since before: the bench follows it and has no format.
+	os.Remove(filepath.Join(b.bench, vmBenchFormat))
+	k.act = func(_, job, ws string) int {
+		os.WriteFile(filepath.Join(ws, "outro.dcu"), []byte("compilado"), 0644)
+		report(job)
+		return 0
+	}
+	res = b.stage(b.ctx, "etapa-2")
+	if !res.VMBench.Discarded || res.VMBench.Saved || realDir(work) || len(k.boots) != 1 {
+		t.Fatalf("%+v work %v boots %d", res.VMBench, realDir(work), len(k.boots))
+	}
+	// The next new VM starts cold and is followed again.
+	k.Release(b.d.ID)
+	k.act = func(_, job, ws string) int {
+		seen = files(t, ws)
+		os.WriteFile(filepath.Join(ws, "terceiro.dcu"), []byte("compilado"), 0644)
+		report(job)
+		return 0
+	}
+	res = b.stage(b.ctx, "etapa-3")
+	if strings.Contains(seen, ".dcu") || !res.VMBench.Saved || files(t, work) != "terceiro.dcu" || !benchCurrent(b.bench) {
+		t.Fatalf("%q %+v %s", seen, res.VMBench, files(t, work))
+	}
+}
+
+// The build output a project reaches through a link to a folder reaches the bench once, where it
+// really is (decision 108): the VM does not go into the link, so the next VM never receives a real
+// folder where the project keeps its link. (The guest is simulated here; the real one is in
+// TestWindowsVMBenchDoesNotFollowAJunction.)
+func TestKeptVMBenchHoldsWhatIsBehindALinkOnce(t *testing.T) {
+	b := newBenchTest(t)
+	work := filepath.Join(b.bench, vmBenchWork)
+	k := b.keptTest
+	k.act = func(_, job, ws string) int {
+		os.MkdirAll(filepath.Join(ws, "saida-perfis", "padrao"), 0755)
+		os.Symlink(filepath.Join("saida-perfis", "padrao"), filepath.Join(ws, "saida"))
+		os.WriteFile(filepath.Join(ws, "saida", "u.dcu"), []byte("compilado pela ligação"), 0644)
+		report(job)
+		return 0
+	}
+	if res := b.stage(b.ctx, "etapa-1"); !res.VMBench.Saved {
+		t.Fatalf("%+v", res.VMBench)
+	}
+	if got := files(t, work); got != "saida-perfis/padrao/u.dcu" {
+		t.Fatal("bench:", got)
+	}
+	k.Release(b.d.ID)
+	var seen string
+	var link os.FileInfo
+	k.act = func(_, job, ws string) int {
+		seen = files(t, ws)
+		link, _ = os.Lstat(filepath.Join(ws, "saida"))
+		report(job)
+		return 0
+	}
+	if res := b.stage(b.ctx, "etapa-2"); res.VMBench.Reason != core.BenchVMRestored || res.VMBench.Files != 1 {
+		t.Fatalf("%+v", res.VMBench)
+	}
+	if !strings.Contains(seen, "saida-perfis/padrao/u.dcu") || link != nil {
+		t.Fatalf("the new VM: %q, and where the project keeps its link: %v", seen, link)
+	}
+}

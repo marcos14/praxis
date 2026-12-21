@@ -110,6 +110,7 @@ func benchRepo(t *testing.T, sources int) (core.Demand, string) {
 	put("ferramentas/claude-stream.jsonl", string(fixture))
 	put("gera.ps1", generateScript)
 	put("confere.ps1", verifyScript)
+	put("perfil.ps1", profileScript)
 	git := func(args ...string) string {
 		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false"}, args...)...)
 		cmd.Dir = repo
@@ -151,6 +152,25 @@ $epoch = New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
 'FONTE=' + [long][Math]::Floor(((Get-Item 'C:\w\workspace\src\u001.pas').LastWriteTimeUtc - $epoch).TotalSeconds)
 'CONTEUDO=' + (Get-Content -LiteralPath 'C:\w\workspace\src\u001.pas' -TotalCount 1)
 foreach ($name in @('aux.dcu', 'link.dcu', 'nota.txt')) { if (Test-Path -LiteralPath (Join-Path 'C:\w\workspace' $name)) { 'PRESENTE=' + $name } }
+`
+
+// profileScript is the build of a project that reaches its output through a junction (saida ->
+// saida-perfis\padrao) and refuses a real folder where the junction goes, when the output of the
+// profile is already there: n files of 64 KB written through the junction.
+const profileScript = `param([int]$n = 20)
+$ws = 'C:\w\workspace'
+$link = Join-Path $ws 'saida'
+$target = Join-Path (Join-Path $ws 'saida-perfis') 'padrao'
+$item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+if (-not $item) { 'ANTES=ausente' } elseif ($item.LinkType -eq 'Junction') { 'ANTES=juncao' } else { 'ANTES=pasta' }
+if ($item -and $item.LinkType -ne 'Junction' -and (Test-Path -LiteralPath $target)) { 'ERRO=pasta real onde o projeto guarda a juncao'; exit 1 }
+if (-not (Test-Path -LiteralPath $target)) { New-Item -ItemType Directory -Force -Path $target | Out-Null }
+'JA=' + @(Get-ChildItem -LiteralPath $target -File -Filter '*.dcu').Count
+if (-not $item) { New-Item -ItemType Junction -Path $link -Target $target | Out-Null }
+$b = New-Object byte[] (64KB)
+$r = New-Object Random 7
+for ($i = 0; $i -lt $n; $i++) { $r.NextBytes($b); [IO.File]::WriteAllBytes((Join-Path $link ('p' + $i + '.dcu')), $b) }
+'PELA_JUNCAO=' + @(Get-ChildItem -LiteralPath $link -File -Filter '*.dcu').Count
 `
 
 // benchSnapshot is what the engine does before a job: the times of the VM of the demand or, when it
@@ -296,6 +316,70 @@ func TestWindowsVMBenchSurvivesSwap(t *testing.T) {
 	if b, _ := os.ReadFile(outside); string(b) != "fora" {
 		t.Fatal("the link was followed")
 	}
+}
+
+// The delivery of a real VM does not go into a junction (decision 108): the build output a project
+// reaches through one reaches the bench once, where it really is, and the new VM receives it there,
+// with no real folder where the project keeps its junction, so its build runs (before, the bench
+// gave the new VM both folders and the build of the project refused them).
+//
+//	PRAXIS_WINVM_TEST=1 PRAXIS_VM_IMAGES_DIR=/srv/praxis/imagens PRAXIS_VM_TEST_IMAGE=<imagem com agente de sessão>
+//	go test -v ./internal/runner -run TestWindowsVMBenchDoesNotFollowAJunction -count=1 -timeout 60m
+func TestWindowsVMBenchDoesNotFollowAJunction(t *testing.T) {
+	w, root := benchVM(t)
+	d, _ := benchRepo(t, 20)
+	defer w.Release(d.ID)
+	bench := VMBenchDir(root, d.ID)
+	os.MkdirAll(bench, 0700)
+	work := filepath.Join(bench, vmBenchWork)
+	const build = "powershell -NoProfile -ExecutionPolicy Bypass -File perfil.ps1 -n "
+	held := func(when string) {
+		t.Helper()
+		var names []string
+		filepath.Walk(work, func(p string, info os.FileInfo, err error) error {
+			if err == nil && info.Mode().IsRegular() {
+				rel, _ := filepath.Rel(work, p)
+				names = append(names, filepath.ToSlash(rel))
+			}
+			return nil
+		})
+		if len(names) != 20 {
+			t.Fatalf("%s: the bench holds %d files: %v", when, len(names), names)
+		}
+		for _, name := range names {
+			if !strings.HasPrefix(name, "saida-perfis/padrao/") {
+				t.Fatalf("%s: the bench holds %s", when, name)
+			}
+		}
+		if _, err := os.Lstat(filepath.Join(work, "saida")); err == nil {
+			t.Fatalf("%s: the bench holds what is behind the junction as a real folder", when)
+		}
+		if !benchCurrent(bench) {
+			t.Fatalf("%s: the bench has no format", when)
+		}
+	}
+	benchStage(t, w, root, d, "etapa-1", "", "")
+	out, _ := benchGate(t, w, root, d, "compila", build+"20")
+	if field(t, out, "ANTES") != "ausente" || field(t, out, "PELA_JUNCAO") != "20" {
+		t.Fatal("the build of the first VM:", out)
+	}
+	held("after the build")
+	// The same VM, with the junction in place: nothing comes through it.
+	out, _ = benchGate(t, w, root, d, "compila-2", build+"0")
+	if field(t, out, "ANTES") != "juncao" || field(t, out, "JA") != "20" {
+		t.Fatal("the second build of the first VM:", out)
+	}
+	held("after the second build")
+
+	// The VM is replaced: the output is where it really is, and the build makes its junction again.
+	w.Release(d.ID)
+	waitGone(t, w, 0)
+	out, _ = benchGate(t, w, root, d, "confere", build+"0")
+	if field(t, out, "ANTES") != "ausente" || field(t, out, "JA") != "20" || field(t, out, "PELA_JUNCAO") != "20" {
+		t.Fatal("the build of the new VM:", out)
+	}
+	mustContain(t, "confere", out, "restaurada na VM nova")
+	held("after the build of the new VM")
 }
 
 // The conversation of a role survives the swap of the VM (decision 89 in a VM): the development

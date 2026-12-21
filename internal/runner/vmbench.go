@@ -44,6 +44,11 @@ const (
 	// VMBenchStamps are the times of the versioned files of the VM the bench follows.
 	VMBenchStamps = "stamps.json"
 	vmBenchMirror = "mirror" // the name of the VM the bench follows
+	// vmBenchFormat names how the bench was written; vmBenchCurrent is the way of now. A bench of
+	// another way is discarded, never read: until decision 108 the delivery of the VM followed a
+	// link to a folder, and such a bench holds as real folders what the project keeps as a junction.
+	vmBenchFormat  = "format"
+	vmBenchCurrent = "2"
 
 	guestWorkspacePrefix = `C:\w\workspace\`
 	windowsPathMax       = 259 // MAX_PATH without the final null
@@ -93,6 +98,12 @@ type seedPlan struct {
 	skipped []string
 	pack    time.Duration
 	failed  string // why the seed could not be sent
+}
+
+// benchCurrent reports a bench written as the benches of now are.
+func benchCurrent(bench string) bool {
+	b, err := gitops.ReadCheckpointFile(bench, vmBenchFormat, 16)
+	return err == nil && string(b) == vmBenchCurrent
 }
 
 // realDir reports a folder that is not a link.
@@ -240,6 +251,12 @@ func (w *WinVM) plantSeed(ctx context.Context, v *poolVM, job, dir string, next 
 	if !plan.on || !realDir(work) {
 		return nil
 	}
+	if !benchCurrent(bench) {
+		// Written before decision 108: the new VM starts cold and the bench follows it from here.
+		slog.Info("Bancada da VM gravada de outro jeito; descartada, a VM nova começa fria", "vm", v.name, "demanda", v.demand)
+		discardVMBench(bench)
+		return nil
+	}
 	started := time.Now()
 	picked, skipped, err := selectSeed(ctx, work, dir)
 	plan.skipped = skipped
@@ -384,8 +401,20 @@ func (w *WinVM) keepBench(ctx context.Context, v *poolVM, dir string, changed, r
 			fail(err)
 			return
 		}
+		if err := writeAtomic(filepath.Join(bench, vmBenchFormat), []byte(vmBenchCurrent)); err != nil {
+			fail(err)
+			return
+		}
 	}
 	if b, err := gitops.ReadCheckpointFile(bench, vmBenchMirror, 4096); err != nil || string(b) != v.name || !realDir(work) {
+		return
+	}
+	if !benchCurrent(bench) {
+		// The bench of a VM kept since before decision 108: what it holds came through links. It is
+		// discarded whole (a part of a build output is worse than none); the next new VM starts cold.
+		slog.Info("Bancada da VM gravada de outro jeito; descartada", "vm", v.name, "demanda", v.demand)
+		discardVMBench(bench)
+		info.Discarded = true
 		return
 	}
 	var names []string

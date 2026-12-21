@@ -200,7 +200,7 @@ func (k *keptTest) run(name, job, disk string) int {
 	z := zip.NewWriter(out)
 	var list strings.Builder
 	filepath.Walk(disk, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+		if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return err
 		}
 		rel, _ := filepath.Rel(disk, p)

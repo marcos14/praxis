@@ -357,6 +357,17 @@ func TestGuestScriptsHandleTheSources(t *testing.T) {
 			t.Fatalf("fontes.ps1 must be ASCII (Windows PowerShell reads it as ANSI): %q at %d", r, i)
 		}
 	}
+	// The delivery of the workspace never goes into a link to a folder (decision 108): it walks the
+	// folders itself, and a search of all the folders at once, which follows a junction, is not used.
+	if strings.Contains(workspacePS1, "AllDirectories") || !strings.Contains(workspacePS1, "$current.EnumerateFileSystemInfos()") ||
+		!strings.Contains(workspacePS1, "if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }\n            if ($file.Attributes -band [IO.FileAttributes]::Directory) { $todo.Push($file.FullName); continue }") {
+		t.Fatal("workspace.ps1 must walk the folders without going into a link")
+	}
+	for i, r := range workspacePS1 {
+		if r > 127 {
+			t.Fatalf("workspace.ps1 must be ASCII (Windows PowerShell reads it as ANSI): %q at %d", r, i)
+		}
+	}
 	// Windows PowerShell 5.1 loses the exit code of a quick process of Start-Process: in a real
 	// VM a workspace of small parts failed with code 90. Both scripts start tar through .NET.
 	for name, script := range map[string]string{"fontes.ps1": sourcesPS1, "workspace.ps1": workspacePS1} {
