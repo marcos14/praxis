@@ -4484,12 +4484,47 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       demanda, a conferência do ambiente deve testar o serviço da demanda (pelas variáveis entregues à
       etapa, como `PRAXIS_AMBIENTE_HOST` e `PRAXIS_AMBIENTE_PORTA`), porque é ela que decide o
       reparo. Sem opção nova por enquanto; o evento "não resolveu" lembra isso.
+    - A conferência refeita pelo controlador roda nas condições da máquina da etapa, tanto quanto dá:
+      numa cópia do código da demanda feita como a da rodada oficial (`runs/<execução>/envcheck`,
+      pasta própria, refeita a cada conferência e removida no fim, para não atrapalhar a rodada
+      oficial que vem depois; um produto pode ter a conferência como script do repositório), com o
+      ambiente de teste da etapa e na rede da demanda. Na medição da 5b com o executor de verdade,
+      ela rodava com a pasta `gates`, que antes do agente ainda não existe, e o Docker recusava a
+      montagem; o executor falso dos testes não montava nada. Corrigido em 21/12/2026, com o teste
+      de container de verdade que faltava.
+    - "A conferência não pôde ser rodada" não é "a conferência rodou e reprovou". Só conta como
+      rodada a conferência cujo comando o executor rodou: terminou, saiu com código de erro ou passou
+      do tempo. A cópia do código que falha, o container que não é criado ou não começa (erro de
+      infraestrutura do executor) e qualquer outro erro antes do comando não contam. Sem resultado
+      da conferência depois do reinício, a escada para ali e não restaura, porque restaurar apaga o
+      que a demanda gravou e não há sinal de que os dados sejam a causa. O evento diz que o reinício
+      foi feito, que a conferência não pôde ser refeita pelo controlador e que os dados foram
+      mantidos. A etapa segue pelo caminho da falha da conferência na máquina da etapa, que rodou e
+      reprovou: as esperas da decisão 86 e depois a classe `environment` da decisão 100. O
+      cancelamento segue como cancelamento. Se a conferência deixa de rodar só depois da
+      restauração, o evento diz que a restauração foi feita e os dados se perderam, sem confirmação.
+    - Depois de uma escada na preparação, o evento `environment_started` diz com que dados o
+      ambiente ficou pronto: "pronto depois do reparo do controlador, com os dados da referência do
+      produto (revisão …; o que a demanda tinha gravado se perdeu)" quando houve restauração, "(reinício),
+      com os dados que tinha" quando só o reinício bastou, com o tempo total. A ação da execução
+      continua `started`, e `Run.environment.repair` diz o que foi feito.
     - Por uma pessoa (`demands.operate`), em Recursos e na página da demanda: Reiniciar (só com o
       serviço ligado), Restaurar e Remover, com o diálogo do painel; recusados com a etapa da demanda
       rodando, com o ambiente em uso ou já em reparo. A resposta vem na hora (202) e a operação roda
       em segundo plano; a lista e a demanda mostram "Reiniciando…" ou "Restaurando da referência…",
       e os eventos levam quem pediu. Uma etapa que começa nesse meio espera a operação terminar
       (lock do ambiente) e usa o ambiente que ficou. Restaurar um ambiente parado não o liga.
+    - A página da demanda lê o ambiente do topo da visão (`demand_env` e `demand_env_repair` em `GET
+      /demands/{id}`, ao lado de `criteria` e `evidence_book`), não de dentro de `demand`. Até a
+      correção de 21/12/2026 o painel lia de `demand` e a página não mostrava o ambiente nem os
+      botões (visto num navegador contra a instalação); o teste agora monta a visão pela própria API.
+    - Histórico da demanda, filtro "Decisões e falhas": `environment_repair`,
+      `environment_restored`, `environment_restarted` e `environment_removed` entram, porque o
+      reparo é decisão tomada sem uma pessoa e a restauração apaga o que a demanda gravou. O reparo
+      do controlador tem a marca do Praxis; o pedido de uma pessoa (o evento leva `actor`; a remoção
+      passou a levar também) é ação humana; o reparo que não resolveu, a conferência que não pôde
+      ser refeita e o pedido que falhou, não foi feito ou foi interrompido são falha.
+      `environment_created`, `environment_started` e `environment_stopped` ficam só em "Tudo".
     - Restaurar antes das verificações oficiais (`restore_before_checks` no cadastro, desligado por
       padrão): antes de cada rodada das verificações oficiais da etapa (`officialRound`), o ambiente
       volta à referência, e o resultado do commit é sempre o da referência com o commit. Sem disco
@@ -4509,7 +4544,11 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       reparos do controlador e quantos resolveram; reinícios pelo reparo e por uma pessoa;
       restaurações pelo reparo, por uma pessoa e antes das verificações; paradas do serviço e quantas
       foram forçadas. Vêm das operações guardadas no registro do ambiente (`ops`, até 100) e das
-      execuções.
+      execuções. As paradas contam toda parada do serviço (saída da fila e as de dentro de reinícios
+      e restaurações de um serviço ligado, `ops[].stopped`), e as forçadas são sempre uma parte
+      delas; até a correção de 21/12/2026, `stops` contava só a saída da fila e `forced_stops` contava
+      todas (medido: 12 e 6, para 6 forçadas de verdade). Registros de antes da correção não têm
+      `stopped`: neles, reinício ou restauração conta como parada só quando foi forçada.
     - Registros antigos carregam sem os campos novos; um produto sem `stop_seconds` usa 20.
     - Não faz nesta parte: a ferramenta do agente para reiniciar e restaurar o seu ambiente e a seção
       inteira do prompt (5c); VM Windows (5d).

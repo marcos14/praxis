@@ -3254,6 +3254,42 @@ controlador com uma restauração real de gigabytes em curso; o efeito do aviso 
 agente real; a suíte completa e os `TestDocker` depois dos quatro ajustes (o orquestrador roda na
 árvore final); o painel num navegador (só `node --check` e os testes da página).
 
+## Escada pela conferência do ambiente com o executor de verdade — 21/12/2026
+
+Correção da decisão 102 depois da medição da 5b: a conferência refeita pelo controlador rodava com a
+pasta `gates`, que antes do agente não existe, e o Docker recusava a montagem ("bind source path does
+not exist"). A etapa ia para a espera da decisão 86 embora a restauração tivesse consertado os dados.
+Branch `praxis_v3_fase5` sobre `b6adb04`, containers reais do teste (instância própria, removidos no
+fim), nenhum agente real.
+
+| Verificação | Resultado |
+|---|---|
+| Container real (`TestDockerDemandEnvironmentRepairByTheCheck`), conferência do produto que lê os dados pelo serviço da demanda na máquina da etapa: (b) trava que só a conferência vê, o reinício resolve, nada é restaurado, os dados ficam (4,7 s a etapa inteira); (a) dados marcados como quebrados, o reinício não resolve, a restauração conserta, a conferência refeita pelo controlador no executor real passa (7,6 s); nos dois a demanda volta à fila na hora, sem espera; a pasta da conferência não fica; a etapa seguinte anda com os dados da referência | Aprovado |
+| O mesmo teste numa cópia da árvore com o defeito de antes (pasta `gates`) | Reprova com a mesma saída da medição ("bind source path does not exist"), o que prova que o teste pega o defeito; com a regra nova, a escada para depois do reinício, sem restaurar, e diz que os dados foram mantidos |
+| Conferência que não pôde ser rodada (`TestDemandEnvLadderStopsWhenTheCheckCannotRun`, executor falso com erro de infraestrutura do container): só reinício, nenhuma restauração, os dados da demanda ficam, evento "o reinício foi feito, mas a conferência do ambiente não pôde ser refeita pelo controlador… os dados da demanda foram mantidos", esperas da decisão 86 | Aprovado |
+| Cópia do código para a conferência (`TestDemandEnvRepairAfterTheCheckOfTheEnvironment`): a conferência do controlador roda em `runs/<execução>/envcheck`, com o código da demanda, e a pasta é removida no fim | Aprovado |
+| Evento depois da escada na preparação (`TestDemandEnvStartedAfterARepairSaysWithWhichData`): com restauração, "pronto depois do reparo do controlador, com os dados da referência" e o tempo total, sem "com os dados que tinha"; só reinício, "(reinício), com os dados que tinha" | Aprovado |
+| Página da demanda (`TestDemandPageReadsTheEnvironmentFromTheView`, na API, com as funções do painel em node sobre a visão devolvida por `GET /demands/{id}`): a linha "Ambiente da demanda" com estado, endereço, revisão e os três botões; em reparo, "Restaurando da referência…" sem botões; removido ou de outra demanda, nada; a API não põe o ambiente dentro de `demand`. Antes da correção o painel lia `demand.demand_env` e a página não mostrava o ambiente | Aprovado |
+| Histórico, filtro "Decisões e falhas" (mesmo teste): reparo do controlador com a marca do Praxis, "não resolveu" e pedido que falhou como falha, restauração por uma pessoa como ação humana; `environment_repair`, `environment_restored`, `environment_restarted` e `environment_removed` no filtro, `environment_created`, `environment_started` e `environment_stopped` fora; a remoção por uma pessoa leva quem pediu (`TestEnvironmentsListAndRemoval`) | Aprovado |
+| Fluxo, paradas (`TestRestartAndRestoreEnvByAPerson`): `stops` conta a saída da fila e as paradas de dentro do reinício e da restauração de um serviço ligado (3), e `forced_stops` é parte delas (1). Antes, `stops` contava só a saída da fila e `forced_stops` contava todas (na instalação: 12 e 6) | Aprovado |
+| Todos os `TestDockerDemandEnvironment*` do motor (4), depois de todos os ajustes | Aprovados (105 s) |
+| `go vet` de core, motor, API e painel; `go test` de core e `./web/`; motor com `-run "Env\|Environment\|Flow"`; API com `-run "Env\|Environment\|DemandPage"`; `node --check` | Aprovado |
+| Suíte completa (`v3suite.sh fase5b-fix`), depois de todos os ajustes | Aprovado: rc=0 e nenhum `FAIL` no log; `gofmt -l` com só os dois arquivos de antes; motor 1112 s, API 277 s, executor 215 s |
+
+Revisão dos outros pontos em que o código da 5a e da 5b chama o executor ou o Docker com uma pasta:
+`envBeforeChecks` roda dentro de `officialRound` depois do `snapshot` e só chama o serviço de
+ambiente, que monta a pasta de dados recém-trocada e a referência inteira; `baseEnv` monta a cópia
+temporária feita antes dele, e as verificações na base rodam na pasta que `baseRound` acabou de
+copiar; `environmentAfterFailure` roda depois de uma rodada, com `gates` criada; `prepareEnv` e as
+operações da pessoa montam a pasta de dados conferida antes e a referência. Único ponto frágil: o
+reinício pedido por uma pessoa com a referência incompleta segue sem ela; se o container do serviço
+tiver sumido, a criação falha com o Docker recusando a montagem, e o evento "falhou" diz isso.
+
+Não validado: agentes reais nesta correção; uma conferência que não pôde ser rodada provocada no
+executor real com o código novo (só no executor falso, e no real com o código antigo, como acima);
+uma conferência por script do repositório que depende de arquivos gerados pela etapa (a cópia é a do
+commit, como a da rodada oficial).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

@@ -728,7 +728,10 @@ ambiente (`demand_environment` com `enabled`). Sem cadastro ou desligado, tudo c
   tinha não fica pronto, ou a conferência do ambiente do produto falha, o controlador reinicia o
   serviço e, se não bastar, restaura da referência; só então vêm as esperas do ambiente e a falha
   do Praxis. Uma vez por etapa e ciclo; vira "decisão tomada sem uma pessoa" no PR/MR e no painel.
-  Depois de um reparo pela conferência, a etapa recomeça na hora. **Atenção:** a escada dispara
+  Depois de um reparo pela conferência, a etapa recomeça na hora. A conferência refeita pelo
+  controlador roda numa cópia do código da demanda, com o ambiente de teste da etapa e na rede da
+  demanda. Se o controlador não consegue rodá-la (cópia do código, container), a escada para depois
+  do reinício, sem restaurar, os dados ficam, e a etapa segue para as esperas do ambiente. **Atenção:** a escada dispara
   com qualquer falha da conferência do ambiente do produto, tenha ou não a ver com o serviço da
   demanda; se a causa for outra (pasta do sistema, licença, rede), o reinício não resolve e a
   restauração apaga o que a demanda gravou, também sem resolver. Num produto com ambiente por
@@ -749,6 +752,9 @@ ambiente (`demand_environment` com `enabled`). Sem cadastro ou desligado, tudo c
   etapa da demanda rodando. O pedido volta na hora e a operação roda em segundo plano; o estado
   mostra "Reiniciando…" ou "Restaurando da referência…" e o histórico diz como terminou e quem
   pediu. A página da demanda mostra o ambiente (estado, endereço, revisão) com os mesmos botões.
+  No histórico da demanda, o filtro "Decisões e falhas" mostra o reparo do controlador, as
+  restaurações, os reinícios e as remoções (os pedidos de uma pessoa como ação humana, o reparo que
+  não resolveu como falha); a criação, o início e a parada ficam em "Tudo".
 - **API:** `GET /environments` (lista, com `repair` `restarting` ou `restoring`, `reference` quando
   há referência nova e `last_stop` com `forced`, `oom`, `exit`, `seconds`, `ms`; `used_bytes`,
   `max_bytes`, `waiting`), `POST /demands/{id}/environment/remove` (`demands.operate`; 409 com a
@@ -758,8 +764,9 @@ ambiente (`demand_environment` com `enabled`). Sem cadastro ou desligado, tudo c
   /demands/{id}`, `environment` em cada execução (`action` `created`, `recreated`, `started` ou
   `kept`, `ms`, `copy_ms`, `bytes`, `generation`, `revision`, `base_ms`, `repair` com os passos do
   reparo, `repaired`, `checks_restores`), `environments` em `GET /metrics/flow` (com `repairs`,
-  `repairs_resolved`, `restarts` e `restores` por `repair`, `person` e `checks`, `stops`,
-  `forced_stops`) e o quadro com `wait_kind: environment_disk`. No produto: `demand_environment` e, só de escrita,
+  `repairs_resolved`, `restarts` e `restores` por `repair`, `person` e `checks`, `stops`, toda parada
+  do serviço, inclusive dentro de reinícios e restaurações, e `forced_stops`, as que dela foram
+  forçadas) e o quadro com `wait_kind: environment_disk`. No produto: `demand_environment` e, só de escrita,
   `demand_environment_values` (nome → valor) e `demand_environment_remove`; sem o campo, o
   cadastro salvo fica. Eventos `environment_created`, `environment_recreated`,
   `environment_started`, `environment_stopped`, `environment_removed`,

@@ -283,7 +283,9 @@ remove só o container (`EnvDiscard`; a rede fica), troca as pastas (`<demanda>`
 (`envLadderLocked`) roda em `prepareEnv`, quando o `EnvUp` de um ambiente que já existia termina em
 `EnvironmentError` de serviço, e em `Step`, quando a conferência do ambiente falhou na máquina da
 etapa (`envRepairAfterCheck`, que confere de novo pelo executor das verificações na rede da
-demanda, `envCheckNow`); `ladder_for` limita a uma por etapa e ciclo, e `envRepairedError` faz
+demanda, `envCheckNow`, sobre uma cópia do código feita por `snapshot` em `runs/<execução>/envcheck`,
+removida no fim; um comando que não rodou, `envCheckUnrunError`, para a escada depois do reinício);
+`ladder_for` limita a uma por etapa e ciclo, e `envRepairedError` faz
 `environmentDown` recolocar a demanda na fila na hora. `envBeforeChecks`, no começo de
 `officialRound`, restaura quando o produto pede; `commitRound` recalcula a chave quando a revisão
 mudou. Pela pessoa, `RestartEnv` e `RestoreEnv` conferem na hora e rodam numa goroutine sob o lock
