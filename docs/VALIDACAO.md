@@ -3357,6 +3357,18 @@ Não validado antes da publicação: o tempo das rotas na instalação com o ban
 sobra no quadro (a lista de demandas continua lida inteira a cada consulta); mais de um navegador
 com a página de uma demanda aberta durante etapas.
 
+## Ordem dos cards nas colunas do quadro — 21/12/2026
+
+Decisão 104. Só o painel muda (`web/app.js`).
+
+| Verificação | Resultado |
+|---|---|
+| `boardSort` em node: mais recentes, mais antigas, sem escolha e escolha desconhecida; demanda sem fim de execução usa a criação; empate mantém a ordem do quadro; a lista recebida não é alterada | Passou (`TestBoardOrderInsideTheColumns`) |
+| O quadro usa a escolha em cada grupo das raias e nas encerradas | Passou (mesmo teste) |
+| Navegador (Chromium), com o painel novo servido à parte sobre a API da instalação, só leitura, 114 cards esperando o merge | Seletor ao lado do produto com as três ordens; "Mais recentes primeiro" traz para o topo da raia do pull request os PRs abertos há 7 e 58 minutos, onde a ordem do quadro mostra os de 26 dias; análise e desenvolvimento reordenam junto; "Mais antigas primeiro" inverte; a escolha resiste à atualização automática; nenhum erro de página |
+
+Não validado: teclado e leitor de tela no seletor novo; a tela estreita.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

@@ -4578,3 +4578,19 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não faz: mais de uma conexão de leitura; a mesma economia para a lista de demandas do
       quadro; a remoção das execuções de cards encerrados.
     Validação em docs/VALIDACAO.md.
+104. 2026-12-21: o quadro oferece a ordem dos cards dentro das colunas. Pedido do dono no primeiro
+     dia de demandas reais na v3: a raia do pull request tinha 114 cards esperando o merge, da espera
+     mais longa para a mais curta, e os PRs do dia ficavam no fim, atrás de "Ver os 114".
+    - Ao lado dos filtros do quadro (busca, produto), um seletor: "Ordem do quadro" (a de sempre:
+      prioridade, depois o que está mais perto da entrega; no grupo do merge, a espera mais longa),
+      "Mais recentes primeiro" e "Mais antigas primeiro".
+    - As duas ordens novas seguem o último movimento de cada demanda: o fim da última execução dela
+      ou, enquanto nenhuma terminou, a criação (`waiting_since` de `GET /board`). Valem dentro de
+      cada grupo de uma raia (em execução, na fila, falta o merge) e nas encerradas; os grupos e as
+      contagens não mudam. "Sua vez" continua da espera mais longa para a mais curta.
+    - A escolha é da tela (como a busca e o produto do quadro): resiste à atualização automática
+      de 5 s e volta à ordem do quadro quando a página é recarregada. Nada muda no controlador nem
+      na fila dos agentes.
+    - Não faz: ordenação na lista de Demandas; ordem por número ou por produto; guardar a escolha
+      entre sessões.
+    Validação em docs/VALIDACAO.md.
