@@ -3399,8 +3399,8 @@ Decisão 105. Muda `internal/engine/checks.go` e `internal/engine/baseline.go`.
 | Suíte completa numa cópia idêntica ao commit | rc=0, 16 pacotes, nenhum `FAIL` |
 | Todos os `TestDocker` do motor e do executor, na mesma árvore | 39 passaram, rc=0 |
 
-Não publicada em 21/12/2026: por decisão do dono, entra com a próxima publicação, para não
-reiniciar o controlador com etapas de demandas reais rodando só por ela.
+Publicada em 21/12/2026 às 17:59 UTC, junto com a decisão 106, sem nenhuma etapa rodando (por
+decisão do dono ela esperou a publicação seguinte, para não reiniciar o controlador só por ela).
 
 Não validado: um reinício de verdade na instalação com etapas rodando verificações (a publicação
 desta correção ainda encerra com o código anterior; só o reinício seguinte mostra o texto novo);
@@ -3434,6 +3434,10 @@ não termina passa a cobrir os 5 casos reprovados de 20, e a verificação deixa
 na demanda do produto desktop, a base cobre 12 dos 15 casos e os 3 restantes (a suíte nova da própria
 demanda, que não existe na base) são os mesmos do último resultado gravado, então a rodada seguinte
 sobre a mesma árvore segue com ressalva.
+
+Publicada em 21/12/2026 às 17:59 UTC, com a decisão 105: as quatro demandas tinham sido pausadas a
+pedido do dono e nenhuma etapa rodava; backup do banco antes; controlador saudável, 4 produtos, 12
+contas (9 ativas), 230 cards, quadro em 0,65 s. As quatro demandas foram retomadas em seguida.
 
 Não validado: VM Windows de verdade; agentes reais julgando a ressalva; o painel no navegador com uma
 verificação em `stalled` (só a sintaxe e os testes do pacote do painel).
