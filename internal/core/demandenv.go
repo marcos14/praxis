@@ -378,6 +378,15 @@ type EnvOp struct {
 	OK       bool   `json:"ok"`
 	Forced   bool   `json:"forced,omitempty"`
 	Revision string `json:"revision,omitempty"`
+	// Stopped says that a restart or a restore stopped the service (it was running); Forced is then
+	// whether that stop had to kill it. A stop (EnvOpStop) always stopped it.
+	Stopped bool `json:"stopped,omitempty"`
+}
+
+// StoppedService says that op stopped the service: a stop, or a restart or a restore of a service that
+// was running (a forced one, in records written before Stopped).
+func (op EnvOp) StoppedService() bool {
+	return op.Kind == EnvOpStop || op.Stopped || op.Forced
 }
 
 // AddOp keeps op in the record, dropping the oldest past MaxEnvOps.

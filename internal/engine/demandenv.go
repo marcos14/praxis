@@ -420,7 +420,14 @@ func (e *Engine) prepareEnv(ctx context.Context, d core.Demand, r *core.Run) (*e
 	case core.EnvRecreated:
 		e.Store.Event(d.ID, "environment_recreated", fmt.Sprintf("%s: ambiente da demanda recriado da referência do produto (revisão %s), porque o anterior foi removido; os dados gravados nele se perderam. %s copiados em %s; serviço pronto em %s, em %s.", capitalStage(d.Stage), ref.revision, gbText(copied), secondsText(copyMS), secondsText(ms), where))
 	case core.EnvStarted:
-		e.Store.Event(d.ID, "environment_started", fmt.Sprintf("%s: ambiente da demanda iniciado de novo, com os dados que tinha, em %s.", capitalStage(d.Stage), secondsText(ms)))
+		switch {
+		case envRestored(repair):
+			e.Store.Event(d.ID, "environment_started", fmt.Sprintf("%s: ambiente da demanda pronto depois do reparo do controlador, com os dados da referência do produto (revisão %s; o que a demanda tinha gravado se perdeu), em %s no total.", capitalStage(d.Stage), rec.Revision, secondsText(ms)))
+		case len(repair) > 0:
+			e.Store.Event(d.ID, "environment_started", fmt.Sprintf("%s: ambiente da demanda pronto depois do reparo do controlador (reinício), com os dados que tinha, em %s no total.", capitalStage(d.Stage), secondsText(ms)))
+		default:
+			e.Store.Event(d.ID, "environment_started", fmt.Sprintf("%s: ambiente da demanda iniciado de novo, com os dados que tinha, em %s.", capitalStage(d.Stage), secondsText(ms)))
+		}
 	}
 	r.Environment = &core.RunEnvironment{Action: action, MS: ms, CopyMS: copyMS, Bytes: copied, Generation: rec.Generation, Revision: rec.Revision, Repair: repair, Repaired: len(repair) > 0}
 	done = true
@@ -975,6 +982,9 @@ func (e *Engine) RemoveEnv(ctx context.Context, id, actor string) error {
 	if e.Store.Get("demand", id, &d) == nil && d.Status == "running" {
 		return busy
 	}
+	// The event carries who asked, as the restart and the restore (the history marks it human).
+	before, _ := e.Store.LastEventID(id)
+	defer e.Store.MarkEvents(id, before, []string{"environment_removed"}, actor, core.ViaScreen)
 	return e.envRemoveLocked(ctx, svc, rec, "removido por "+actor, false)
 }
 

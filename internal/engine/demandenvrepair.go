@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -140,7 +141,7 @@ func (e *Engine) envRestartLocked(ctx context.Context, svc runner.EnvService, d 
 		return op, &runner.InfrastructureError{Err: err}
 	}
 	if stop != nil {
-		rec.LastStop, op.Forced = stop, stop.Forced
+		rec.LastStop, op.Forced, op.Stopped = stop, stop.Forced, true
 	}
 	_, err = svc.EnvUp(ctx, run)
 	op.MS, op.OK = time.Since(start).Milliseconds(), err == nil
@@ -197,7 +198,7 @@ func (e *Engine) envRestoreLocked(ctx context.Context, svc runner.EnvService, d 
 		return fail(err)
 	}
 	if stop != nil {
-		rec.LastStop, op.Forced = stop, stop.Forced
+		rec.LastStop, op.Forced, op.Stopped = stop, stop.Forced, true
 		rec.State, rec.StoppedAt = core.EnvStopped, core.Now()
 	}
 	// The container mounts the folder of the data: it goes, and the next start creates it again.
@@ -268,6 +269,14 @@ func (e *Engine) envLadderLocked(ctx context.Context, svc runner.EnvService, d c
 	if ctx.Err() != nil {
 		return ops, ctx.Err()
 	}
+	var unrun *envCheckUnrunError
+	if errors.As(err, &unrun) {
+		// The controller could not run the check again: there is no sign that the data are the cause,
+		// and a restore would lose what the demand wrote. The ladder stops here.
+		e.envLadderSaved(d, rec, ops)
+		e.Store.Event(d.ID, "environment_repair", fmt.Sprintf("%s: o reinício foi feito, mas a conferência do ambiente não pôde ser refeita pelo controlador (%s). Sem o resultado dela, o controlador não restaura: os dados da demanda foram mantidos. Segue a espera do ambiente: a etapa é conferida de novo depois de um tempo, sem gastar agente.", capitalStage(d.Stage), security.Redact(unrun.err.Error())))
+		return ops, err
+	}
 	last := err
 	op, err = e.envRestoreLocked(ctx, svc, d, rec, spec, ref, run, core.EnvByRepair, "pelo controlador (reparo antes do agente)", true)
 	if op.Kind != "" {
@@ -288,6 +297,10 @@ func (e *Engine) envLadderLocked(ctx context.Context, svc runner.EnvService, d c
 	var down *runner.EnvironmentError
 	if errors.As(err, &down) {
 		last = err
+	}
+	if errors.As(err, &unrun) {
+		e.Store.Event(d.ID, "environment_repair", fmt.Sprintf("%s: a restauração foi feita (os dados que a demanda tinha gravado no ambiente se perderam; ele tem agora os dados da referência), mas a conferência do ambiente não pôde ser refeita pelo controlador para confirmar (%s). Segue a espera do ambiente: a etapa é conferida de novo depois de um tempo, sem gastar agente.", capitalStage(d.Stage), security.Redact(unrun.err.Error())))
+		return ops, err
 	}
 	lost := ""
 	for _, op := range ops {
@@ -314,6 +327,16 @@ func (e *Engine) envLadderSaved(d core.Demand, rec *core.DemandEnv, ops []core.E
 		rec.Ops[len(rec.Ops)-n+i].OK = ops[i].OK
 	}
 	_ = e.Store.Put(core.DemandEnvKind, d.ID, *rec)
+}
+
+// envRestored says that the ladder that made ops restored the data from the reference.
+func envRestored(ops []core.EnvOp) bool {
+	for _, op := range ops {
+		if op.Kind == core.EnvOpRestore {
+			return true
+		}
+	}
+	return false
 }
 
 // envAutoDecision records the repair the ladder made in the run r as a decision taken without a
@@ -345,8 +368,38 @@ func (e *envRepairedError) Error() string {
 }
 func (e *envRepairedError) Unwrap() error { return e.err }
 
+// envCheckUnrunError is a check of the environment the controller could not run (the copy of the code,
+// the creation of the container): no result, so no sign that the data of the demand are the cause.
+type envCheckUnrunError struct{ err error }
+
+func (e *envCheckUnrunError) Error() string {
+	return "a conferência do ambiente não pôde ser refeita pelo controlador: " + e.err.Error()
+}
+func (e *envCheckUnrunError) Unwrap() error { return e.err }
+
+// envCheckRan says that the executor ran the command of a check: it ended, failed with its exit code or
+// outlived its time. A container that was not created or did not start, or another error before the
+// command, did not run it.
+func envCheckRan(err error) bool {
+	var infra *runner.InfrastructureError
+	var limit *runner.LimitError
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &infra):
+		return false
+	case errors.As(err, &limit), errors.As(err, &exit):
+		return true
+	}
+	return false
+}
+
 // envCheckNow runs the check of the environment of the product (decision 86) by the executor of the
-// checks, in the environment of the demand: nil when it passes or the product has none.
+// checks, in the environment of the demand and as the machine of the stage ran it: on a copy of the code
+// of the demand (as the official round makes it, in a folder of its own, removed at the end), with the
+// test environment of the stage and the network of the demand. nil when it passes or the product has
+// none; an EnvironmentError when it ran and failed; envCheckUnrunError when it could not run.
 func (e *Engine) envCheckNow(ctx context.Context, d core.Demand, r *core.Run, env runner.TestEnv) error {
 	reserved, ok := ctx.Value(reservedEnvironmentKey{}).(reservedEnvironment)
 	if !ok || strings.TrimSpace(reserved.check) == "" {
@@ -356,17 +409,30 @@ func (e *Engine) envCheckNow(ctx context.Context, d core.Demand, r *core.Run, en
 	if seconds <= 0 {
 		seconds = core.DefaultEnvironmentCheckSeconds
 	}
+	dir := filepath.Join(e.Root, "runs", r.ID, "envcheck")
+	os.RemoveAll(dir)
+	defer os.RemoveAll(dir)
+	if _, err := e.snapshot(ctx, &d, dir); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &envCheckUnrunError{fmt.Errorf("cópia do código da demanda: %w", err)}
+	}
 	check := core.Check{Name: environmentCheckName, Kind: "environment", Command: reserved.check, TimeoutSeconds: seconds}
 	gated := d
 	gated.Product.Checks = []core.Check{check}
-	cr, err := e.Runner.Check(runner.WithTestEnv(ctx, env), gated, filepath.Join(e.Root, "runs", r.ID, "gates"), check, io.Discard)
+	cr, err := e.Runner.Check(runner.WithTestEnv(ctx, env), gated, dir, check, io.Discard)
 	if err == nil && cr.Passed {
 		return nil
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return &runner.EnvironmentError{Exit: -1, TimedOut: cr.TimedOut, Seconds: seconds, Output: security.Redact(core.OutputTail(cr.Output, 1500), env.Values()...)}
+	if !envCheckRan(err) {
+		return &envCheckUnrunError{err}
+	}
+	var limit *runner.LimitError
+	return &runner.EnvironmentError{Exit: -1, TimedOut: cr.TimedOut || errors.As(err, &limit), Seconds: seconds, Output: security.Redact(core.OutputTail(cr.Output, 1500), env.Values()...)}
 }
 
 // envRepairAfterCheck runs the ladder after the check of the environment failed in the machine of the

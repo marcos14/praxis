@@ -133,6 +133,11 @@ type envCheckRunner struct {
 	down   int
 	ok     bool
 	checks int
+	// unrun makes the check of the controller fail before its command (the container not created);
+	// dirs are the folders it ran in and whether they had the code of the demand.
+	unrun bool
+	dirs  []string
+	code  []bool
 }
 
 func (r *envCheckRunner) Execute(ctx context.Context, req runner.Request) (runner.Result, error) {
@@ -146,8 +151,13 @@ func (r *envCheckRunner) Execute(ctx context.Context, req runner.Request) (runne
 func (r *envCheckRunner) Check(ctx context.Context, d core.Demand, ws string, c core.Check, live io.Writer) (core.CheckResult, error) {
 	if c.Kind == "environment" {
 		r.checks++
+		entries, _ := os.ReadDir(ws)
+		r.dirs, r.code = append(r.dirs, ws), append(r.code, len(entries) > 0)
 		if runner.EnvNetworkFrom(ctx) == "" {
 			return core.CheckResult{Name: c.Name}, errors.New("check out of the network of the environment")
+		}
+		if r.unrun {
+			return core.CheckResult{Name: c.Name}, &runner.InfrastructureError{Err: errors.New("criação do container: bind source path does not exist")}
 		}
 		return core.CheckResult{Name: c.Name, Passed: r.ok}, nil
 	}
@@ -175,6 +185,11 @@ func TestDemandEnvRepairAfterTheCheckOfTheEnvironment(t *testing.T) {
 	var repaired *envRepairedError
 	if !errors.As(err, &repaired) || run.checks != 1 {
 		t.Fatal("not repaired", err, run.checks)
+	}
+	// The check of the controller ran on a copy of the code of the demand, in a folder of its own that
+	// is gone at the end.
+	if !run.code[0] || filepath.Base(run.dirs[0]) != "envcheck" || exists(run.dirs[0]) {
+		t.Fatal("the check of the controller without the code of the demand, or its folder left", run.dirs, run.code)
 	}
 	last := lastRun(t, e, d)
 	if last.Environment == nil || !last.Environment.Repaired || len(last.Environment.Repair) != 1 || envs.stops == nil {
@@ -292,7 +307,7 @@ func TestRestartAndRestoreEnvByAPerson(t *testing.T) {
 	in, _ := ReadFlow(e.Store)
 	in.From, in.To = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
 	got := Flow(in).Environments
-	if got.Restarts.Person != 1 || got.Restores.Person != 2 || got.ForcedStops != 1 || got.Stops != 1 {
+	if got.Restarts.Person != 1 || got.Restores.Person != 2 || got.ForcedStops != 1 || got.Stops != 3 {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -555,4 +570,71 @@ func TestDemandEnvPersonOpsEndWithTheController(t *testing.T) {
 		t.Fatal("a request accepted after the shutdown", err)
 	}
 	close(block)
+}
+
+// The controller cannot run the check of the environment again (the container of the check is not
+// created): the ladder stops after the restart, without a restore, the data stay, the event says so and
+// the waits of decision 86 follow.
+func TestDemandEnvLadderStopsWhenTheCheckCannotRun(t *testing.T) {
+	e, d, a, seen, envs := envFixture(t)
+	run := &envCheckRunner{envSeen: seen, unrun: true}
+	e.Runner = run
+	var p core.Product
+	e.Store.Get("product", d.ProductID, &p)
+	p.EnvironmentCheck = "conferir-base"
+	e.Store.Put("product", p.ID, p)
+	ctx := context.Background()
+	if err := e.Step(ctx, d, stageAgent(a, d.Stage)); err != nil {
+		t.Fatal(err)
+	}
+	written := envWrite(t, e, d.ID)
+	run.down = 1
+	err := e.Step(ctx, d, stageAgent(a, d.Stage))
+	var repaired *envRepairedError
+	if errors.As(err, &repaired) || run.checks != 1 {
+		t.Fatal("repaired without a result of the check", err, run.checks)
+	}
+	last := lastRun(t, e, d)
+	if last.Environment == nil || last.Environment.Repaired || len(last.Environment.Repair) != 1 || last.Environment.Repair[0].Kind != core.EnvOpRestart || len(envs.discards) != 0 {
+		t.Fatalf("%+v", last.Environment)
+	}
+	if !exists(written) {
+		t.Fatal("the data of the demand were lost without a result of the check")
+	}
+	text := envEventText(t, e, d.ID, "environment_repair")
+	if !strings.Contains(text, "o reinício foi feito, mas a conferência do ambiente não pôde ser refeita pelo controlador") || !strings.Contains(text, "os dados da demanda foram mantidos") || strings.Contains(text, "restauração resolveu") {
+		t.Fatal(text)
+	}
+	if !e.environmentDown(d, err) || d.EnvironmentWait == nil {
+		t.Fatal("the waits of decision 86 do not follow")
+	}
+}
+
+// After a ladder in the preparation, the event of the start says what the environment came up with.
+func TestDemandEnvStartedAfterARepairSaysWithWhichData(t *testing.T) {
+	e, d, _, _, envs := envFixture(t)
+	ctx := context.Background()
+	u, err := e.prepareEnv(ctx, *d, &core.Run{ID: core.ID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.release()
+	envs.upFails = 2
+	if u, err = e.prepareEnv(ctx, *d, &core.Run{ID: core.ID()}); err != nil {
+		t.Fatal(err)
+	}
+	u.release()
+	text := envEventText(t, e, d.ID, "environment_started")
+	if !strings.Contains(text, "pronto depois do reparo do controlador, com os dados da referência") || strings.Contains(text, "com os dados que tinha") || !strings.Contains(text, "no total") {
+		t.Fatal(text)
+	}
+	d.Iteration++
+	envs.upFails = 1
+	if u, err = e.prepareEnv(ctx, *d, &core.Run{ID: core.ID()}); err != nil {
+		t.Fatal(err)
+	}
+	u.release()
+	if text = envEventText(t, e, d.ID, "environment_started"); !strings.Contains(text, "(reinício), com os dados que tinha") {
+		t.Fatal(text)
+	}
 }

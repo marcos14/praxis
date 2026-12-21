@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -163,6 +165,11 @@ func TestEnvironmentsListAndRemoval(t *testing.T) {
 	if rec.State != core.EnvRemoved || !strings.Contains(rec.RemovedWhy, "admin") {
 		t.Fatalf("%+v", rec)
 	}
+	// The event carries who asked: the history marks it as an action of a person.
+	events, _ := s.Events(d.ID, 0)
+	if len(events) == 0 || events[len(events)-1].Kind != "environment_removed" || events[len(events)-1].Actor != "admin" || events[len(events)-1].Via != core.ViaScreen {
+		t.Fatalf("%+v", events)
+	}
 	// The demand view shows its environment.
 	if _, out = req(t, ts, "GET", "/demands/"+d.ID, "admin", "", nil); !strings.Contains(out, `"demand_env"`) {
 		t.Fatal(out)
@@ -243,5 +250,77 @@ func TestEnvironmentRestartAndRestoreByAPerson(t *testing.T) {
 	}
 	if code, _ := req(t, ts, "POST", "/demands/nada/environment/restart", "admin", "{}", nil); code != 404 {
 		t.Fatal(code)
+	}
+}
+
+// The page of a demand shows its environment and the buttons from the view exactly as GET
+// /demands/{id} returns it (demand_env and demand_env_repair at the top, beside criteria), and the
+// history opens on the repairs, the restores and the requests of a person. The functions of the panel
+// run in node, when there is one.
+func TestDemandPageReadsTheEnvironmentFromTheView(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found")
+	}
+	ts, s, _, _ := demandEnvAPI(t)
+	d := core.Demand{ID: core.ID(), ProductID: "p1", Product: core.Product{Name: "Produto"}, Title: "Demanda com ambiente", Status: "paused", Stage: core.Development, CreatedAt: core.Now()}
+	s.Put("demand", d.ID, d)
+	s.Put(core.DemandEnvKind, d.ID, core.DemandEnv{DemandID: d.ID, ProductID: "p1", Name: "api-amb-" + d.ID, Subnet: "10.231.0.0/28", IP: "10.231.0.2", Port: 8080, Revision: "r1", State: core.EnvRunning, Bytes: 5 << 20, Generation: 1, CreatedAt: core.Now(), UsedAt: core.Now()})
+	// The events as the engine writes them; a request of a person carries who asked.
+	s.Event(d.ID, "environment_started", "Desenvolvimento: ambiente da demanda iniciado de novo, com os dados que tinha, em 0,6 s.")
+	s.Event(d.ID, "environment_repair", "Desenvolvimento: a conferência do ambiente do produto falhou no ambiente da demanda. Antes do agente, o controlador reinicia o serviço e, se não bastar, restaura os dados da referência do produto (o que a demanda gravou nele se perde).")
+	s.Event(d.ID, "environment_repair", "Desenvolvimento: o reparo do ambiente da demanda não resolveu (base fora). Os dados que a demanda tinha gravado no ambiente se perderam na restauração: o ambiente tem agora os dados da referência. Segue a espera do ambiente.")
+	before, _ := s.LastEventID(d.ID)
+	s.Event(d.ID, "environment_restored", "Ambiente da demanda restaurado da referência do produto (revisão r1) por Ana: o que a demanda tinha gravado nele se perdeu; o endereço continua o mesmo (10.231.0.2:8080).")
+	s.MarkEvents(d.ID, before, []string{"environment_restored"}, "Ana", core.ViaScreen)
+	code, out := req(t, ts, "GET", "/demands/"+d.ID, "admin", "", nil)
+	if code != 200 {
+		t.Fatal(code, out)
+	}
+	source, err := os.ReadFile(filepath.Join("..", "..", "web", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := strings.ReplaceAll(string(source), "\r\n", "\n")
+	slice := func(from, to string) string {
+		start := strings.Index(js, from)
+		end := strings.Index(js[start+1:], to) + start + 1
+		if start < 0 || end <= start {
+			t.Fatal("panel code missing:", from)
+		}
+		return js[start:end]
+	}
+	code1 := slice("// Decision 102: restart, restore and remove the environment", "function bindEnvActions(")
+	code2 := slice("const historyHuman=", "function historyItems(")
+	check := `
+const assert=require('assert');
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const can=()=>true;
+const view=` + out + `;
+let state={detail:view};
+const d=view.demand;
+assert.equal(d.demand_env,undefined,'the API keeps the environment at the top of the view');
+let row=envFactRow(d);
+assert.ok(row&&row[0]==='Ambiente da demanda','no line of the environment: '+JSON.stringify(row));
+for(const part of ['Ligado','10.231.0.2:8080','r1','data-env-act="restart"','data-env-act="restore"','data-env-act="remove"'])assert.ok(row[1].includes(part),part+' in '+row[1]);
+state={detail:{...view,demand_env_repair:'restoring'}};
+row=envFactRow(d);
+assert.ok(row[1].includes('Restaurando da referência')&&!row[1].includes('data-env-act'),row[1]);
+state={detail:{...view,demand_env:{...view.demand_env,state:'removed'}}};
+assert.equal(envFactRow(d),false);
+state={detail:{...view,demand:{...d,id:'outra'}}};
+assert.equal(envFactRow(d),false,'the environment of another demand');
+const marks=Object.fromEntries(view.events.map(e=>[e.message.slice(0,40),historyEventMarks(e,false)]));
+const by=prefix=>Object.entries(marks).find(([m])=>m.startsWith(prefix))[1];
+assert.deepEqual(by('Desenvolvimento: ambiente da demanda ini'),{cls:'',key:false});
+assert.deepEqual(by('Desenvolvimento: a conferência do ambien'),{cls:'is-auto',key:true});
+assert.deepEqual(by('Desenvolvimento: o reparo do ambiente da'),{cls:'is-fail',key:true});
+assert.deepEqual(by('Ambiente da demanda restaurado da refer'),{cls:'is-human',key:true});
+for(const kind of ['environment_repair','environment_restored','environment_restarted','environment_removed'])assert.ok(historyKey.includes(kind),kind);
+for(const kind of ['environment_created','environment_started','environment_stopped'])assert.ok(!historyKey.includes(kind),kind);
+assert.equal(historyEventMarks({kind:'environment_repair',message:'O pedido de Ana para restaurar o ambiente da demanda falhou: x',actor:'Ana',via:'screen'},false).cls,'is-fail');
+`
+	if out, err := exec.Command(node, "-e", code1+code2+check).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

@@ -1980,7 +1980,7 @@ function detailView(){
   }catch(err){toast(err.message);}};
   bindMore($('.detail-head'),act=>act==='owner'?ownerForm(d):demandAction(act,d,runs));
   bindBells($('#content'));bindProductHealth($('#content'));bindBenchReset($('#content'),d);
-  if(d.demand_env)bindEnvActions($('#content'),[envItemOf(d)],()=>setTimeout(refresh,800));
+  if(demandEnvOf(d))bindEnvActions($('#content'),[envItemOf(d)],()=>setTimeout(refresh,800));
   bindTabs();
   if(dec)bindPageDecision(d,dec);
   bindAsk(d);
@@ -2149,7 +2149,12 @@ function envStateText(x){
   if(x.repair)return `<strong>${esc(envRepairNames[x.repair]||x.repair)}</strong>`;
   return esc(envStates[x.state]||x.state)+(x.in_use?' · em uso':'')+(x.reference?' · <span title="A referência do produto mudou depois da cópia; Restaurar aplica a nova.">referência nova</span>':'')+(x.last_stop?.forced?' · <span title="Na última parada o serviço não terminou no prazo e foi encerrado à força.">última parada forçada</span>':'');
 }
-function envItemOf(d){return {...d.demand_env,title:d.title,demand_status:d.status,repair:d.demand_env_repair||''};}
+// The environment of a demand comes at the top of its view (GET /demands/{id}: demand_env and
+// demand_env_repair), beside criteria and evidence_book, not inside the demand.
+function demandEnvOf(d){const v=state.detail;return v?.demand?.id===d.id&&v.demand_env?v.demand_env:null;}
+function envItemOf(d){const v=state.detail;return {...demandEnvOf(d),title:d.title,demand_status:d.status,repair:(v?.demand?.id===d.id&&v.demand_env_repair)||''};}
+// The line of the environment in the data of the demand: false without one, or with one removed.
+function envFactRow(d){const x=demandEnvOf(d);return !!x&&x.state!=='removed'&&['Ambiente da demanda',envFact(d)];}
 function envActions(x){
   if(!can('demands.operate')||x.in_use||x.repair||x.demand_status==='running')return '';
   const b=(act,label)=>` <button type="button" class="btn text small" data-env-act="${act}" data-env-id="${esc(x.demand_id)}">${label}</button>`;
@@ -2193,7 +2198,7 @@ function factsHTML(d,c){
     d.kind==='test'?['Rodada',esc(d.iteration)]:['Ciclo',`${esc(d.iteration)} de ${esc(cycleMax(d))}${d.cost?` · ${esc(hoursText(d.cost.hours))} de ${esc(d.cost.hour_ceiling)} h de execução`:''}`],
     ['Passagens por etapa',flowPassesText(d)],
     d.bench?.roles&&Object.keys(d.bench.roles).length>0&&['Sessões dos papéis',benchText(d)],
-    d.demand_env&&d.demand_env.state!=='removed'&&['Ambiente da demanda',envFact(d)],
+    envFactRow(d),
     d.execution_budget?.attempts&&['Execuções',esc(d.execution_budget.attempts)+' de '+esc(d.execution_budget.attempt_limit)],
     d.execution_budget?.integrations&&['Integrações com o destino',esc(d.execution_budget.integrations)+' de '+esc(d.execution_budget.integration_limit)],
     Object.keys(d.execution_budget?.operational||{}).length>0&&['Interrupções operacionais',esc(Object.values(d.execution_budget.operational).reduce((a,n)=>a+n,0))+' · sem gastar ciclo funcional'],
@@ -2369,7 +2374,22 @@ const historyHuman=['coordination_outcome','question_answered','owner','guided',
 const historyFail=['error','agent_invalid','cycle_limit','impasse','vm_retry','card_link_failed','card_refine_failed','link_cancelled','target_conflict'];
 // The lines of the coordinator carry the mark of Praxis (is-auto); a failure of it is neutral.
 const historyAuto=['coordination','coordination_failed','coordination_retry','coordinated','autonomy_skipped','coordination_loop','proof'];
-const historyKey=['prerequisites_pending','prerequisite_supplement','prerequisites_recheck','prerequisites_checked','prerequisite_dismissed','prerequisites_uncataloged','coordination','coordinated','coordination_loop','proof','question_sent','question_expired','created','pr_open','closed','awaiting_approval','rule_blocked','link_pending','preexisting_pending','unverifiable_pending','unverifiable_declared','human_check','given_up','person_asked',...historyHuman,...historyFail];
+// The environment of the demand (decision 102): a repair of the controller is a decision taken without
+// a person, a restore loses what the demand wrote, so they open in the main filter; the requests of a
+// person carry who asked (actor) and are human; a repair that did not resolve, or a request that failed
+// or was interrupted, is a failure. Creation, start and stop stay in "Tudo".
+const historyEnv=['environment_repair','environment_restored','environment_restarted','environment_removed'];
+const historyEnvFail=e=>historyEnv.includes(e.kind)&&/não resolveu|não pôde ser refeita|^O pedido de .*(falhou|não foi feito|foi interrompido)/s.test(e.message||'');
+const historyKey=['prerequisites_pending','prerequisite_supplement','prerequisites_recheck','prerequisites_checked','prerequisite_dismissed','prerequisites_uncataloged','coordination','coordinated','coordination_loop','proof','question_sent','question_expired','created','pr_open','closed','awaiting_approval','rule_blocked','link_pending','preexisting_pending','unverifiable_pending','unverifiable_declared','human_check','given_up','person_asked',...historyHuman,...historyFail,...historyEnv];
+// How a line of the history is marked (historyEntry): its class and whether it opens in the main filter.
+// failed is a failure the text of the event showed (a check that failed).
+function historyEventMarks(e,failed){
+  const env=historyEnv.includes(e.kind),fail=!!failed||historyFail.includes(e.kind)||historyEnvFail(e),human=!fail&&(historyHuman.includes(e.kind)||(env&&!!e.actor&&e.via!=='authorization'));
+  // An action the coordinator took by itself (via authorization) is a line of the coordinator; the
+  // repair of the environment by the controller is one too.
+  const auto=historyAuto.includes(e.kind)||e.via==='authorization'||(env&&!e.actor&&!fail);
+  return {cls:auto?'is-auto':human?'is-human':fail?'is-fail':'',key:fail||historyKey.includes(e.kind)};
+}
 const historyAll={};
 function historyItems(data){
   const runs=data.runs,runErrors=new Set(runs.map(r=>r.error).filter(Boolean)),items=[];
@@ -2404,11 +2424,8 @@ function historyEntry(d,it){
     const took=r.finished_at?'duração '+span(Date.parse(r.finished_at)-Date.parse(r.started_at)):'em andamento';
     return `<li class="${cls}${key?' is-key':''}"><span class="px-timeline__icon">${icon(stageIcons[r.stage]||'info')}</span><div class="px-timeline__what">${esc(stageLabel(r.stage))} · ciclo ${esc(r.iteration)}: ${esc(s.label.toLowerCase())}<span>${esc(agentName(r.agent_id)||'Conta removida')} · ${esc(took)} · <a href="${esc(demandHref(d.id,'execucoes'))}" data-open-run="${esc(r.id)}">Ver a execução</a></span></div><time datetime="${esc(r.started_at)}">${esc(date(r.started_at))}</time></li>`;
   }
-  const e=it.e,t=eventText(e),human=historyHuman.includes(e.kind),fail=t.fail||historyFail.includes(e.kind);
-  // An action the coordinator took by itself (via authorization) is a line of the coordinator; the
-  // event coordinated names the authorization that allowed it, a link for who may see it.
-  const auto=historyAuto.includes(e.kind)||e.via==='authorization';
-  const cls=auto?'is-auto':human?'is-human':fail?'is-fail':t.ok?'is-ok':'',key=fail||historyKey.includes(e.kind);
+  // The event coordinated names the authorization that allowed it, a link for who may see it.
+  const e=it.e,t=eventText(e),marks=historyEventMarks(e,t.fail),cls=marks.cls||(t.ok?'is-ok':''),key=marks.key;
   const use=e.kind==='coordinated'&&state.detail?.demand.id===d.id?state.detail.policy_uses?.[e.id]:null;
   // The message already says the rule; the line links to it, for who may see the authorizations.
   const by=use?.policy_id?`<span><a href="#/coordenador/autorizacoes" title="${esc(use.summary)}">Ver a autorização (${esc(lowerFirst(use.text))})</a></span>`:'';
@@ -6218,7 +6235,7 @@ function flowTables(a,b){
     ['Reparos do controlador antes do agente · resolveram',m=>`${flowNum(ev(m).repairs)} · ${flowNum(ev(m).repairs_resolved)}`],
     ['Reinícios: pelo reparo · por uma pessoa',m=>{const x=ev(m).restarts||{};return `${flowNum(x.repair)} · ${flowNum(x.person)}`;}],
     ['Restaurações: pelo reparo · por uma pessoa · antes das verificações',m=>{const x=ev(m).restores||{};return `${flowNum(x.repair)} · ${flowNum(x.person)} · ${flowNum(x.checks)}`;}],
-    ['Paradas do serviço · encerradas à força',m=>`${flowNum(ev(m).stops)} · ${flowNum(ev(m).forced_stops)}`],
+    ['Paradas do serviço, com as de reinícios e restaurações · encerradas à força',m=>`${flowNum(ev(m).stops)} · ${flowNum(ev(m).forced_stops)}`],
     ['Agora: disco dos ambientes · teto · ambientes com dados',m=>{const x=ev(m);return `${(x.disk_gb||0).toLocaleString('pt-BR',{maximumFractionDigits:1})} GB · ${(x.max_gb||0).toLocaleString('pt-BR',{maximumFractionDigits:0})} GB · ${flowNum(x.live)}`;}]];
   return flowTable('Resumo','',summary,a,b)+
     flowTable('Ambiente por demanda','O ambiente de dados de cada demanda (decisões 101 e 102): quantas etapas o criaram da referência do produto, o recriaram depois de uma remoção, o iniciaram de novo com os dados que tinha ou o encontraram de pé, quanto tempo levou, o que foi copiado, as rodadas na base num ambiente temporário, as esperas por disco, os reparos (reiniciar e restaurar) e as paradas em que o serviço não terminou no prazo e foi encerrado à força. A última linha é de agora, igual nos dois períodos.',environments,a,b)+

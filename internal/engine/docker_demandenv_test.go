@@ -399,3 +399,105 @@ func TestDockerDemandEnvironmentRestartAndRestore(t *testing.T) {
 	}
 	t.Logf("parada com init: código %d em %d ms", rec.LastStop.Exit, rec.LastStop.MS)
 }
+
+// envServerLock is the service of data with a lock that only the check of the environment sees: after
+// /travar, /valor answers 503 until the service starts again; /pronto still answers.
+const envServerLock = `import http from 'node:http';
+import fs from 'node:fs';
+const file = '/dados/registros.json';
+let locked = false;
+http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://servico');
+  if (u.pathname === '/pronto') { res.end('ok'); return; }
+  if (u.pathname === '/travar') { locked = true; res.end('ok'); return; }
+  if (u.pathname === '/valor') {
+    if (locked) { res.statusCode = 503; res.end(); return; }
+    if (req.method === 'POST') fs.writeFileSync(file, JSON.stringify({valor: u.searchParams.get('v')}));
+    res.end(JSON.parse(fs.readFileSync(file, 'utf8')).valor);
+    return;
+  }
+  res.statusCode = 404; res.end();
+}).listen(8080);
+`
+
+// The ladder by the check of the environment with real containers (decision 102): the check of the
+// product reads the data by the service in the machine of the stage. A lock that only the check sees is
+// repaired by the restart, with the data kept; data marked as broken are repaired by the restore, and
+// the check run again by the controller, on a copy of the code of the demand in the real executor,
+// passes; the demand goes back to the queue at once each time.
+func TestDockerDemandEnvironmentRepairByTheCheck(t *testing.T) {
+	e, d, a, _, work := dockerEnvFixture(t)
+	ctx := context.Background()
+	var p core.Product
+	e.Store.Get("product", d.ProductID, &p)
+	p.DemandEnvironment.ReadySeconds = 15
+	p.EnvironmentCheck = `node -e 'fetch(process.env.DADOS_URL+"valor",{signal:AbortSignal.timeout(5000)}).then(r=>r.ok?r.text():Promise.reject(r.status)).then(t=>process.exit(t==="quebrado"?1:0),()=>process.exit(1))'`
+	e.Store.Put("product", p.ID, p)
+	os.WriteFile(filepath.Join(EnvReferenceDir(e.Root, p), "servico", "servidor.mjs"), []byte(envServerLock), 0o644)
+	if err := e.Step(ctx, d, stageAgent(a, d.Stage)); err != nil {
+		t.Fatal("first stage", err)
+	}
+	inEnv := func(command string) {
+		t.Helper()
+		u, err := e.prepareEnv(ctx, *d, &core.Run{ID: core.ID()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer u.release()
+		if err := envCheck(t, e, *d, u, work, command); err != nil {
+			t.Fatal(command, err)
+		}
+	}
+	// (b) A lock only the check sees: the restart is enough, nothing is restored, the data stay.
+	inEnv("node valor.mjs post A")
+	inEnv(`node -e 'fetch(process.env.DADOS_URL+"travar").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))'`)
+	stage := d.Stage
+	start := time.Now()
+	err := e.Step(ctx, d, stageAgent(a, d.Stage))
+	var repaired *envRepairedError
+	if !errors.As(err, &repaired) {
+		t.Fatal("not repaired by the restart", err, envEventText(t, e, d.ID, "environment_repair"))
+	}
+	t.Logf("conferência falhou na máquina da etapa; reinício resolveu em %s (etapa inteira)", time.Since(start).Round(time.Millisecond))
+	last := lastRun(t, e, d)
+	if last.Environment == nil || !last.Environment.Repaired || len(last.Environment.Repair) != 1 || last.Environment.Repair[0].Kind != core.EnvOpRestart || !last.Environment.Repair[0].OK {
+		t.Fatalf("%+v", last.Environment)
+	}
+	if !e.environmentDown(d, err) || d.Status != "queued" || d.EnvironmentWait != nil || d.Stage != stage {
+		t.Fatal("the demand is not back in the queue at once", d.Status, d.EnvironmentWait)
+	}
+	inEnv("node valor.mjs get A")
+	// (a) Data marked as broken: the restart changes nothing, the restore repairs them, and the check run
+	// again by the controller in the real executor passes.
+	inEnv("node valor.mjs post quebrado")
+	d.Status, d.Iteration = "running", d.Iteration+1
+	start = time.Now()
+	err = e.Step(ctx, d, stageAgent(a, d.Stage))
+	if !errors.As(err, &repaired) {
+		t.Fatal("not repaired by the restore", err, envEventText(t, e, d.ID, "environment_repair"))
+	}
+	t.Logf("conferência falhou na máquina da etapa; reinício não resolveu, restauração resolveu em %s (etapa inteira)", time.Since(start).Round(time.Millisecond))
+	last = lastRun(t, e, d)
+	if last.Environment == nil || !last.Environment.Repaired || len(last.Environment.Repair) != 2 || last.Environment.Repair[0].OK || last.Environment.Repair[1].Kind != core.EnvOpRestore || !last.Environment.Repair[1].OK {
+		t.Fatalf("%+v", last.Environment)
+	}
+	if text := envEventText(t, e, d.ID, "environment_repair"); !strings.Contains(text, "a restauração resolveu") || strings.Contains(text, "não pôde ser refeita") {
+		t.Fatal(text)
+	}
+	if !e.environmentDown(d, err) || d.Status != "queued" || d.EnvironmentWait != nil {
+		t.Fatal("the demand is not back in the queue at once", d.Status, d.EnvironmentWait)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(e.Root, "runs", last.ID)); len(entries) > 0 {
+		for _, entry := range entries {
+			if entry.Name() == "envcheck" {
+				t.Fatal("the folder of the check of the controller was left")
+			}
+		}
+	}
+	// The stage starts again and goes on, with the data of the reference.
+	d.Status = "running"
+	if err := e.Step(ctx, d, stageAgent(a, d.Stage)); err != nil {
+		t.Fatal("the stage after the repair", err)
+	}
+	inEnv("node valor.mjs get referencia")
+}

@@ -27,7 +27,8 @@ type FlowEnvironments struct {
 	ConfigStops         int      `json:"config_stops"`
 	// Decision 102: the restarts and restores, by who made them (the ladder of the controller, a person,
 	// the option of restoring before the checks); the ladders of repair and the ones that repaired; and
-	// the stops that had to kill the service.
+	// the stops of the service (leaving the queue, and inside restarts and restores) and, of them, the
+	// ones that had to kill it.
 	Restarts        FlowEnvBy `json:"restarts"`
 	Restores        FlowEnvBy `json:"restores"`
 	Repairs         int       `json:"repairs"`
@@ -131,11 +132,14 @@ func flowEnvOps(out *FlowEnvironments, demands map[string]core.Demand, runsOf ma
 				out.Restarts.add(op.By)
 			case core.EnvOpRestore:
 				out.Restores.add(op.By)
-			case core.EnvOpStop:
-				out.Stops++
 			}
-			if op.Forced {
-				out.ForcedStops++
+			// Every stop of the service (leaving the queue, inside a restart or a restore) counts in
+			// both, so the forced ones are always a part of the stops.
+			if op.StoppedService() {
+				out.Stops++
+				if op.Forced {
+					out.ForcedStops++
+				}
 			}
 		}
 	}
