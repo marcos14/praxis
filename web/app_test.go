@@ -143,6 +143,51 @@ assert.ok(!listMatch(c,'boleto','q')&&!listMatch(c,'#330 ',''));
 	}
 }
 
+// The order of the cards inside the columns of the board (boardSort), chosen beside its filters: by
+// the last movement of each demand (the end of its last run, or its creation), the newest or the
+// oldest first; without a choice, or with one the board does not know, the list is the one given.
+// The board offers the choice and uses it in every group of a column and in the closed ones.
+func TestBoardOrderInsideTheColumns(t *testing.T) {
+	b, _ := assets.ReadFile("app.js")
+	js := strings.ReplaceAll(string(b), "\r\n", "\n")
+	for _, part := range []string{`id="board-sort"`, `$('#board-sort').onchange=e=>{state.boardSort=e.target.value;drawBoard()};`, `running=boardSort(inGroup(mine,'running'),state.boardSort)`, `queued=boardSort(inGroup(mine,'queued'),state.boardSort)`, `merge=boardSort(inGroup(mine,'merge'),state.boardSort)`, `ended=boardSort(inGroup(cards,'closed'),state.boardSort)`, `boardSearch:'',boardSort:''`} {
+		if !strings.Contains(js, part) {
+			t.Fatal("the board does not have:", part)
+		}
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found")
+	}
+	var code []string
+	for _, name := range []string{"boardSorts", "cardMoved", "boardSort"} {
+		m := regexp.MustCompile(`(?m)^const ` + name + `=.*$`).FindString(js)
+		if m == "" {
+			t.Fatal("not found in app.js:", name)
+		}
+		code = append(code, m)
+	}
+	check := `
+const assert=require('assert'),ids=l=>l.map(c=>c.id);
+const cs=[{id:'a',waiting_since:'2026-01-02T10:00:00Z',created_at:'2026-01-01T00:00:00Z'},{id:'b',waiting_since:'2026-01-03T09:30:00.5Z',created_at:'2025-12-01T00:00:00Z'},
+  {id:'c',created_at:'2026-01-02T12:00:00Z'},{id:'d'},{id:'e',waiting_since:'2026-01-01T00:00:00Z',created_at:'2026-01-01T00:00:00Z'}];
+assert.equal(boardSort(cs,''),cs);
+assert.equal(boardSort(cs,'outra'),cs);
+assert.deepEqual(ids(boardSort(cs,'recentes')),['b','c','a','e','d']);
+assert.deepEqual(ids(boardSort(cs,'antigas')),['d','e','a','c','b']);
+assert.deepEqual(ids(cs),['a','b','c','d','e']);
+// Two demands that moved at the same instant keep the order of the board.
+const same=[{id:'x',waiting_since:'2026-01-01T00:00:00Z'},{id:'y',waiting_since:'2026-01-01T00:00:00Z'}];
+assert.deepEqual(ids(boardSort(same,'recentes')),['x','y']);
+assert.deepEqual(ids(boardSort(same,'antigas')),['x','y']);
+assert.deepEqual(boardSorts.map(s=>s[0]),['','recentes','antigas']);
+`
+	cmd := exec.Command(node, "-e", strings.Join(code, "\n")+check)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 // The findings of an agent fold only what looks like tool output (logParts): an indented block, a
 // log, a stack trace, a fenced block; a lone line, a list and plain text stay visible as prose, and
 // every line lands in a part, in order. The function runs in node, when there is one.

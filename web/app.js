@@ -101,7 +101,7 @@ const demandPill=(id,status)=>statusPill(situation(cardOf(id),status));
 const runPill=status=>statusPill(runSituation(status));
 const date = v => v ? new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
 const safeURL = v => {try{const u=new URL(v);return ['https:','http:'].includes(u.protocol)?u.href:'#'}catch{return '#'}};
-let state = {user:null,products:[],agents:[],demands:[],users:[],roles:null,tokens:[],page:'sua-vez',detail:null,detailError:null,list:{tab:'sua-vez',q:'',product:'',page:1},board:null,boardSearch:'',boardProduct:'',boardClosed:false,triage:null,triageProduct:'',triageDecided:false};
+let state = {user:null,products:[],agents:[],demands:[],users:[],roles:null,tokens:[],page:'sua-vez',detail:null,detailError:null,list:{tab:'sua-vez',q:'',product:'',page:1},board:null,boardSearch:'',boardSort:'',boardProduct:'',boardClosed:false,triage:null,triageProduct:'',triageDecided:false};
 let refreshBusy = false, refreshAgain = false;
 const modal = $('#modal');
 // The confirmation of an action (confirmDialog), stacked over the modal when one is open.
@@ -5050,19 +5050,27 @@ async function decideFromCard(b,decided){
 const boardCache={},boardOpen={merge:false};
 // In the lane Pull request the oldest PRs show first, up to this many until "Ver os N".
 const mergeShown=3;
+// The order of the cards inside each column of the board, chosen beside its filters (state.boardSort):
+// the one of the board, or by the last movement of each demand (cardMoved: the end of its last run,
+// or its creation while none ended), the newest or the oldest first. It orders each group of a column
+// (running, in the queue, waiting for the merge) and the closed ones; "Sua vez" keeps its own order.
+const boardSorts=[['','Ordem do quadro'],['recentes','Mais recentes primeiro'],['antigas','Mais antigas primeiro']];
+const cardMoved=c=>Date.parse(c.waiting_since)||Date.parse(c.created_at)||0;
+const boardSort=(list,sort)=>sort==='recentes'?[...list].sort((a,b)=>cardMoved(b)-cardMoved(a)):sort==='antigas'?[...list].sort((a,b)=>cardMoved(a)-cardMoved(b)):list;
 function boardView(){
   const products=state.products.map(p=>`<option value="${esc(p.id)}" ${state.boardProduct===p.id?'selected':''}>${esc(p.name)}</option>`).join('');
   const lane=l=>`<section class="px-lane board-lane" data-lane="${esc(l.id)}" aria-labelledby="lane-${esc(l.id)}"><div class="px-lane__head"><h2 class="px-lane__title" id="lane-${esc(l.id)}">${esc(l.name)}</h2><span class="px-count" data-count></span></div><div class="board-lane__body" data-list></div>${l.id==='publish'?'<button type="button" class="px-btn px-btn--sm px-btn--quiet board-more" data-more="merge" aria-expanded="false" hidden></button>':''}</section>`;
   $('#content').innerHTML=`<div class="px board-page"><header class="board-head"><h1 class="px-display board-title">Quadro</h1>`+
-    `<div class="board-filters"><label class="search board-search">${icon('search')}<input id="board-search" placeholder="Buscar por título" aria-label="Buscar no quadro" value="${esc(state.boardSearch)}"></label><select class="px-select board-product" id="board-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${products}</select><label class="px-row board-check"><input type="checkbox" id="board-closed" ${state.boardClosed?'checked':''}>Mostrar encerradas</label></div>`+
+    `<div class="board-filters"><label class="search board-search">${icon('search')}<input id="board-search" placeholder="Buscar por título" aria-label="Buscar no quadro" value="${esc(state.boardSearch)}"></label><select class="px-select board-product" id="board-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${products}</select><select class="px-select board-product" id="board-sort" aria-label="Ordenar os cards de cada coluna">${boardSorts.map(([k,n])=>`<option value="${k}" ${state.boardSort===k?'selected':''}>${esc(n)}</option>`).join('')}</select><label class="px-row board-check"><input type="checkbox" id="board-closed" ${state.boardClosed?'checked':''}>Mostrar encerradas</label></div>`+
     `<div class="head-actions">${importCardsButton('px-btn')}${newDemandButton('px-btn px-btn--primary')}</div></header>`+
     `<div id="board-root">${state.board?`<section class="px-lane px-lane--wide board-band" data-section="band" aria-labelledby="band-title"><div class="px-lane__head"><h2 class="px-lane__title" id="band-title">Sua vez</h2><div class="px-row"><span class="px-count" data-count></span><a class="px-btn px-btn--sm px-btn--quiet" href="#/sua-vez" data-band-more hidden></a></div></div><div class="px-lane__cards" data-list></div><div class="board-them" data-them hidden><p class="px-overline px-lane__group">Com outras pessoas · <span data-them-n></span></p><div class="px-lane__cards" data-them-list></div></div></section>`+
     `<div class="px-board">${state.board.lanes.map(lane).join('')}</div>`+
     `<section class="px-lane board-closed" data-section="closed" aria-labelledby="closed-title" hidden><div class="px-lane__head"><h2 class="px-lane__title" id="closed-title">Encerradas</h2><span class="px-count" data-count></span></div><div data-list></div></section>`:'<p class="px-muted">Carregando o quadro…</p>'}</div>`+
-    '<p class="px-caption px-muted board-foot">Sua vez: da espera mais longa para a mais curta. Nas raias, prioridade primeiro; depois, o que está mais perto da entrega. Atualização automática a cada 5 segundos.</p></div>';
+    '<p class="px-caption px-muted board-foot">Sua vez: da espera mais longa para a mais curta. Nas raias, prioridade primeiro; depois, o que está mais perto da entrega. Com outra ordem escolhida ao lado dos filtros, cada grupo de uma raia segue o último movimento de cada demanda. Atualização automática a cada 5 segundos.</p></div>';
   for(const k in boardCache)delete boardCache[k];
   $('#board-search').oninput=e=>{state.boardSearch=e.target.value;drawBoard()};
   $('#board-product').onchange=e=>{state.boardProduct=e.target.value;drawBoard()};
+  $('#board-sort').onchange=e=>{state.boardSort=e.target.value;drawBoard()};
   $('#board-closed').onchange=e=>{state.boardClosed=e.target.checked;drawBoard()};
   const root=$('#board-root');bindCards(root);
   root.addEventListener('click',e=>{const m=e.target.closest('[data-more]');if(!m)return;boardOpen[m.dataset.more]=!boardOpen[m.dataset.more];drawBoard();m.focus({preventScroll:true});});
@@ -5095,12 +5103,12 @@ function drawBoard(){
   box.hidden=!others.length;setText($('[data-them-n]',box),others.length);
   if(boardCache.them!==key){$('[data-them-list]',box).innerHTML=html;boardCache.them=key;}
   for(const l of b.lanes){
-    const mine=cards.filter(c=>c.lane===l.id&&!['you','them'].includes(cardGroup(c))),running=inGroup(mine,'running'),queued=inGroup(mine,'queued');
-    const merge=inGroup(mine,'merge'),shown=boardOpen.merge?merge:merge.slice(0,mergeShown);
+    const mine=cards.filter(c=>c.lane===l.id&&!['you','them'].includes(cardGroup(c))),running=boardSort(inGroup(mine,'running'),state.boardSort),queued=boardSort(inGroup(mine,'queued'),state.boardSort);
+    const merge=boardSort(inGroup(mine,'merge'),state.boardSort),shown=boardOpen.merge?merge:merge.slice(0,mergeShown);
     put($(`[data-lane="${l.id}"]`,root),mine.length?group(groupNames.running,running,{inLane:true})+group(groupNames.queued,queued,{inLane:true})+group(groupNames.merge,shown,{inLane:true},merge.length):'<p class="px-muted board-empty">Nada nesta etapa agora.</p>',mine.length);
     if(l.id==='publish')more('merge',merge.length,mergeShown,`Ver os ${merge.length}`);
   }
-  const closedSec=$('[data-section="closed"]',root),ended=inGroup(cards,'closed');
+  const closedSec=$('[data-section="closed"]',root),ended=boardSort(inGroup(cards,'closed'),state.boardSort);
   closedSec.hidden=!state.boardClosed;
   put(closedSec,state.boardClosed?(ended.length?group('Encerradas sem conclusão',ended.filter(c=>c.status==='given_up'))+group('Concluídas sem PR',ended.filter(c=>c.status==='closed'))+group('Canceladas',ended.filter(c=>c.status!=='closed'&&c.status!=='given_up')):'<p class="px-muted board-empty">Nenhuma demanda encerrada.</p>'):'',ended.length);
   fitBand();
