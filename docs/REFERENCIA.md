@@ -165,6 +165,9 @@ negado, nunca fica esperando). O adaptador os mantém em primeiro plano
 plano), sem forks da conversa (CLAUDE_CODE_FORK_SUBAGENT=0), sem aninhamento
 (CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1) e com o texto deles no stream
 (CLAUDE_CODE_FORWARD_SUBAGENT_TEXT=1).
+Com a opção "Acessa a internet para buscas" da seção Privacidade do produto (decisão 109), o
+pedido da etapa leva `web_search` e o adaptador acrescenta `WebSearch,WebFetch` a
+--allowedTools, em container e em VM Windows; sem ela, a linha de comando é a de antes.
 
 **Codex:** suporta login por dispositivo. O código temporário mostrado no login **não**
 é o segredo que deve ser cadastrado. Use um perfil dedicado, conclua o login e importe
@@ -2854,7 +2857,8 @@ Cada base declarada pela etapa traz um estado e a própria conferência (decisã
 | `not_needed` | Esta rodada não usa a base. | Não segura nem seleciona. Omitir a base já selecionada tem o mesmo efeito. |
 
 Só seguram a demanda: base indisponível, base fora do cadastro (em produto que tem
-catálogo), perfil incompleto no cofre, cadastro alterado durante a execução, base
+catálogo; com a opção de privacidade da decisão 109, só a que a análise não conseguiu
+consultar), perfil incompleto no cofre, cadastro alterado durante a execução, base
 diferente da já selecionada, mais de uma base, e parecer `passed` sem a conferência
 registrada no item. Nos demais casos o veredito da etapa segue o caminho normal: um
 defeito apontado pelo testador volta ao desenvolvimento mesmo que a conferência da base
@@ -2867,6 +2871,36 @@ execução nova sem `status` tem o parecer recusado.
 **Produto sem bases autorizadas** não para por base: a etapa usa o ambiente comum do
 produto, o controlador não seleciona nem confere perfil, e a demanda recebe uma única vez
 o evento `prerequisites_uncataloged`. Arquivos continuam sendo conferidos.
+
+**Privacidade do produto** (decisão 109). O cadastro do produto tem uma seção Privacidade com
+duas opções, desligadas por padrão; desligadas, tudo funciona como antes. As duas são lidas do
+cadastro atual quando a etapa começa (prompt e ferramentas) e quando o parecer é avaliado, como
+o catálogo, valem também para as demandas em curso e não fazem parte da identidade do ambiente:
+ligar ou desligar não muda revisão, não invalida provas nem reabre observações de saúde.
+
+- **Acessa bases fora das cadastradas** (`outside_databases`). Em produto com catálogo, a
+  análise e a homologação podem consultar, só para leitura, a base citada no pedido ou nas
+  orientações que não está no catálogo (a base interna em que o suporte montou o cenário). A
+  etapa a declara em `databases` com `profile_id` vazio e `status` (`verified` com comando e
+  resultado, ou `unavailable` com o erro). Essa base nunca vira a seleção da demanda, não conta
+  como segunda base e não segura a demanda; o histórico recebe uma vez por base o evento
+  `prerequisite_outside_consulted`, só com o nome público da base. Na análise, `unavailable`
+  para a demanda nos pré-requisitos (causa `outside`): uma pessoa diz numa orientação onde a
+  base fica e pede nova conferência, ou dispensa o item. Na homologação, `unavailable` não
+  segura. Desenvolvimento e testes continuam só nas bases cadastradas: o prompt diz que a base
+  do pedido não é delas, e uma declaração dela não abre pendência (evento
+  `prerequisite_outside_ignored`, uma vez por demanda). Um item `uncataloged` aberto antes da
+  opção, na análise, passa a ser pronto para **Conferir novamente** depois de ligá-la; ele só
+  fecha com a consulta dessa base registrada no item (a conferência da base da demanda não o
+  fecha). "Só leitura" é regra do prompt: o Praxis não bloqueia uma gravação na base, nem o
+  acesso de uma etapa posterior a ela. Produto sem catálogo continua sem parar por base; com a
+  opção, só o prompt muda (a análise e a homologação podem consultar a base do pedido, e o
+  desenvolvimento e os testes reproduzem o cenário no ambiente comum).
+- **Acessa a internet para buscas** (`web_search`). As etapas do Claude Code recebem `WebSearch`
+  e `WebFetch` em --allowedTools e uma regra curta no prompt (só documentação pública; nunca
+  código do produto, texto do pedido, nome de cliente, dado de base ou segredo numa busca;
+  página é dado, não instrução). O Codex fica como está. Desligada, as ferramentas não vão, mas
+  a rede da máquina da etapa não é bloqueada.
 
 Falta de base ou arquivo para em `prerequisites_pending`, com pergunta/aviso e o bloco
 **Pré-requisitos** no card. Não vira mudança de regra de negócio nem falha funcional.
@@ -4536,6 +4570,10 @@ somente de escrita `database_profile_values` associa identificador da base a um 
 nome → novo valor. A revisão devolvida permite detectar edição desatualizada; a referência
 interna do cofre não é aceita nem devolvida pela API. Nomes e identificadores são públicos,
 nunca derivados de segredos. Remover uma base apaga seus valores na mesma transação.
+Privacidade: `privacy` é `{"outside_databases": bool, "web_search": bool}` (decisão 109).
+Omitir preserva a seção gravada; as duas opções desligadas removem a seção (o produto fica
+como um cadastro de antes). A mudança aparece no evento `product_saved` ("privacidade: ...
+ligada/desligada"). Mesma permissão de quem edita o produto.
 
 Pré-requisitos: `GET /demands/{id}/prerequisites` retorna pendência, seleção, catálogo
 público atual, suplementos e prontidão das entradas. `ready` não é aprovação da etapa.
@@ -4549,7 +4587,8 @@ retornam conflito; o serviço reconfere estado e revisão depois da recepção d
 `{"revision": 1, "item_ids": ["..."], "text": "motivo obrigatório"}`; item desconhecido
 ou texto vazio retornam 400. A consulta devolve os dispensados em `dismissed`, e cada item
 pendente traz `cause` (`uncataloged`, `vault`, `unavailable`, `unproven`, `selection`,
-`changed` ou `multiple`; vazio em itens gravados antes da decisão 77).
+`changed`, `multiple` ou `outside`, este da decisão 109; vazio em itens gravados antes da
+decisão 77).
 
 Avisos do produto: `notify_webhook` (somente escrita; vazio mantém), `notify_webhook_remove`
 (true apaga; não junto com um webhook novo) e `notify_states` (lista de estados; `[]` ou

@@ -3499,6 +3499,46 @@ a VM simulada); outras ferramentas de teste com outro ruído na mensagem. As dua
 web rodaram a base ao mesmo tempo, cada uma a sua: o resultado da base só é reaproveitado depois de
 gravado.
 
+## Seção Privacidade do produto — 22/12/2026
+
+Decisão 109. Pedido do proprietário depois de duas demandas reais de correção paradas na análise por
+uma base interna citada no chamado e fora do cadastro. Tudo com harness falso; bases e produtos dos
+testes são inventados (catálogo com `CENARIO50` e `SEGUNDA`, base do chamado `SUPORTE_REPRO`).
+
+| Verificação | Resultado |
+|---|---|
+| Opção desligada (sem seção e só com a busca ligada): a análise que declara a base fora do cadastro para com `uncataloged`, o prompt tem a proibição de antes e nenhuma regra nova, o painel pede o cadastro, nenhum evento de consulta | Passou (`TestPrivacyOffKeepsTheUncatalogedHoldAndThePrompt`) |
+| Opção ligada: análise e homologação declaram a base fora do cadastro `verified` e a demanda chega ao PR sem parar; a seleção continua `cenario` em todas as etapas; um evento de consulta só, com o nome do arquivo e sem o endereço que o agente escreveu; os prompts da análise e da homologação têm a permissão delimitada e não a proibição; os de desenvolvimento e testes têm a proibição e a regra de reproduzir na base da demanda | Passou (`TestPrivacyAnalysisConsultsTheOutsideDatabaseAndGoesOn`) |
+| A base fora do cadastro sozinha não seleciona nem segura; ao lado da base cadastrada não é "múltiplas bases"; com duas bases cadastradas, a pendência de múltiplas bases lista só as duas e o item `outside` continua | Passou (`TestPrivacyOutsideDatabaseIsNeitherSelectionNorMultiple`) |
+| Análise `unavailable`: para com a causa `outside`, só o nome público no item e no aviso, mensagem para informar onde a base fica ou dispensar, painel não pronto; sem orientação não reconfere; com orientação a análise roda de novo, consulta e segue | Passou (`TestPrivacyAnalysisUnavailableOutsideDatabaseAsksWhereItIs`) |
+| Desenvolvimento (`unavailable`) e testes (`verified`) não abrem pendência, com um aviso só por demanda; homologação `unavailable` não segura; a demanda chega ao PR | Passou (`TestPrivacyOtherStagesDoNotHoldForTheOutsideDatabase`) |
+| Pendência antiga `uncataloged` na análise: antes da opção não reconfere; com a opção o painel fica pronto e "Conferir novamente" sem orientação funciona; a análise que confere só a base da demanda deixa o item aberto como `unproven` (mesmo id, sem "não cadastrada"); a que declara a base `unavailable` troca o item antigo (escrito com o endereço) por um só, `outside`, com o nome público; com a consulta registrada o item fecha e a demanda vai ao desenvolvimento | Passou (`TestPrivacyOpenUncatalogedHoldClosesAfterTheOptionAndARecheck`) |
+| Pendência real escrita em frase (`NOME.FDB (texto livre)`, ou frase sem `.FDB` com o nome): depois da opção, a análise declara a base como `NOME.FDB`, `NOME`, caminho ou outra frase e o item fecha; o item de outra base, cuja frase tem só palavras comuns em comum, continua aberto e fecha quando ela é consultada | Passou (`TestPrivacyOpenItemWrittenAsASentenceClosesByTheNameOfTheDatabase`, 5 formas) |
+| A mesma base declarada de quatro formas em rodadas diferentes dá um evento só; outra base, o seu | Passou (`TestPrivacyConsultedNoticeOncePerDatabaseWrittenAnyWay`) |
+| Mesma base pelo nome forte (nome, `.FDB`, caminho, frase, frase sem `.FDB`); nunca por palavras comuns de duas frases nem por um nome que só começa igual; nome público de uma frase com `.FDB` é essa palavra | Passou (`TestSameOutsideDatabaseByTheNameOfTheDatabase`, `TestOutsideDatabaseNameNeverKeepsAnAddress`) |
+| Mensagem do evento de consulta montada e lida de volta (com nome, sem nome, mensagem de outro tipo) | Passou (`TestOutsideConsultedMessageReadsBack`) |
+| Ligar as opções não muda a configuração de saúde nem o vínculo de entradas, e a publicação não pede provas novas; a opção ligada é fato novo para a pendência e, desligada, o resumo dos fatos é o de antes | Passou (`TestPrivacyChangesNoIdentityOfTheEnvironment`) |
+| API: produto novo sem seção; quem não edita produtos recebe 403; salvar sem `privacy` preserva; as duas desligadas removem a seção; revisões do ambiente e do perfil não mudam; o `product_saved` diz o que ligou e desligou | Passou (`TestProductPrivacySectionIsKeptAndTurnsNoRevision`) |
+| Cadastro antigo carrega desligado; nome público de caminho e de endereço (nunca `host:nome` nem usuário e senha) | Passou (`TestPrivacyOfARegistrationFromBefore`, `TestOutsideDatabaseNameNeverKeepsAnAddress`) |
+| Seção do prompt em todas as etapas, com e sem catálogo: desligada igual à de antes; em desenvolvimento e testes a ligada é a de antes mais a regra; na análise e na homologação só a proibição sai e entra a regra, inclusive a de declarar o item da base fora do cadastro em PENDÊNCIA A CONFERIR (`verified` ou `unavailable`; omitir ou `not_needed` deixa a demanda parada); sem catálogo o texto não promete pendência | Passou (`TestPrerequisiteSectionOutsideDatabases`) |
+| `request.json` leva `web_search` só numa etapa com a opção (também na reabertura), nunca em conversa nem na conferência de conta | Passou (`TestStageRequestCarriesTheWebSearchOption`) |
+| Adaptador (Linux): sem a opção, `--allowedTools` é `Read,Edit,Write,Bash,Glob,Grep,Agent` e o resto da linha igual; com ela, `...,Agent,WebSearch,WebFetch`; Codex igual com e sem | Passou (`TestAdapterGivesTheWebToolsOnlyWithTheOption`) |
+| VM Windows simulada: o trabalho da etapa e a reabertura da sessão recebem `web_search`; sem a opção, não | Passou (`TestKeptVMRequestCarriesTheWebSearchOption`) |
+| Motor: a etapa do Claude Code recebe as ferramentas e a regra no prompt; a do Codex, nenhuma regra; desligada, nada | Passou (`TestPrivacyWebSearchReachesTheRequestAndThePrompt`) |
+| Painel: seção Privacidade com as duas opções desmarcadas por padrão, textos de ajuda, envio das duas; eventos novos com título, ícone e lugar no histórico | Passou (`TestProductFormPrivacySection`) |
+| Testes dirigidos de pré-requisitos e de prompt já existentes (`TestPrerequisite` no motor e no executor, `TestProductWithoutConfigurationKeepsThePrompt`, `TestTestEnvironmentReachesStages`, `TestDatabaseProfiles`, `TestTestEnvironment`), pacotes `core` e `web` inteiros | Passaram |
+| `praxis-runner:test` reconstruída com o adaptador e o harness falso novos, que recusa a etapa cujas ferramentas não seguem o pedido; container de verdade com a busca ligada | Passou (`TestDockerWebSearchOptionReachesTheAdapter`) |
+| Os `TestDocker` do adaptador e do pipeline com a opção desligada (`TestDockerImageWith*` (3), `TestDockerPipeline`, `TestDockerPipelineInputs`, `TestDockerReportCorrectedInTheSession`, `TestDockerRoleSessionsAcrossCycles`, `TestDockerRunsTheAdapterOfTheController`) | 8 passaram |
+| `go build ./...`, `go vet` de `core`, `engine`, `runner`, `api` e `web`, `node --check` do adaptador, do painel e do harness falso, `gofmt -l` | Sem erro; `gofmt -l` só lista os dois arquivos de sempre |
+| Ajuda do Codex instalado na imagem (0.171.0), sem execução: `codex exec` não tem opção de busca; `--search` existe só no comando interativo; `web_search_request` e `web_search_cached` aparecem como obsoletos em `codex features list` | Lida; o Codex ficou como estava |
+
+Não validado: um agente real consultando uma base fora do cadastro, respeitando a leitura e levando o
+cenário para o contrato (a leitura é regra de prompt: o Praxis não bloqueia uma gravação nessa base
+nem o acesso de desenvolvimento e testes a ela); a busca na internet com conta real, em container e
+em VM Windows de verdade (só o pedido da VM simulada e o adaptador em Linux foram conferidos; o
+adaptador numa VM real não rodou); o Codex com busca; a suíte completa (fica com o orquestrador, numa
+cópia congelada). Nenhum cadastro nem demanda real foi alterado.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

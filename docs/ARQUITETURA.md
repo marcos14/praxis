@@ -550,6 +550,18 @@ flowchart LR
   `Skill` a --allowedTools. Para o Codex, a documentação não confirma o carregamento de
   skills pelo `codex exec` (as skills de usuário ficam em $HOME/.agents/skills, não em
   CODEX_HOME), então fica só arquivos e prompt.
+- **Privacidade do produto (decisão 109):** Product.Privacy (core/privacy.go), nil por
+  padrão. captureDemandEnvironment guarda a seção do cadastro atual em reservedEnvironment,
+  junto com o catálogo: runner.PrerequisiteSection troca, na análise e na homologação, a
+  proibição de bases citadas por endereço pela permissão delimitada (só leitura, declaração
+  no item, nunca a base da demanda) e diz ao desenvolvimento e aos testes que a base do pedido
+  não é deles; runner.Request.WebSearch vira `web_search` no request.json (runner/stage.go,
+  o mesmo caminho do container e da VM) e o adaptador acrescenta WebSearch e WebFetch às
+  ferramentas do Claude Code. evaluatePrerequisites relê o cadastro (currentProduct):
+  outsideDatabase separa a base fora do catálogo antes da seleção e da regra de múltiplas
+  bases; prerequisiteContext e RecheckPrerequisites não pedem cadastro para ela, e
+  prerequisiteFacts conta a opção ligada como fato novo. Nada disso entra em
+  healthConfiguration, InputBinding, TestEnvironmentRevision ou nas revisões dos perfis.
 - **Ambiente de teste:** cadastrado em Product.TestEnv (nomes) e um segredo JSON no cofre
   (TestEnvID). O motor lê o segredo do cadastro atual (não do snapshot), como a rotação da
   credencial Git, e o passa pelo contexto (runner.WithTestEnv) para Execute e Check, sem
