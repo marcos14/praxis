@@ -3532,12 +3532,21 @@ testes são inventados (catálogo com `CENARIO50` e `SEGUNDA`, base do chamado `
 | `go build ./...`, `go vet` de `core`, `engine`, `runner`, `api` e `web`, `node --check` do adaptador, do painel e do harness falso, `gofmt -l` | Sem erro; `gofmt -l` só lista os dois arquivos de sempre |
 | Ajuda do Codex instalado na imagem (0.171.0), sem execução: `codex exec` não tem opção de busca; `--search` existe só no comando interativo; `web_search_request` e `web_search_cached` aparecem como obsoletos em `codex features list` | Lida; o Codex ficou como estava |
 
+Verificação completa do orquestrador, na árvore congelada do commit `9afc63a`:
+
+| Verificação | Resultado |
+|---|---|
+| Suíte completa (`v3suite.sh d109`) | Passou, rc=0, 16 pacotes `ok` (motor 1509 s, API 351 s, executor 234 s) |
+| Todos os `TestDocker` do motor e do executor, com `praxis-runner:test` reconstruída dessa árvore | 40 passaram, rc=0 |
+| As duas cópias testadas contra o commit (`git ls-tree` e `git hash-object`) | 786 arquivos, nenhum diferente |
+| Regra da mesma base com os textos dos itens das duas demandas reais paradas, num teste temporário fora do repositório (`-overlay`) | Cada item casa com a base declarada como nome com e sem `.FDB`, caminho, frase e frase sem `.FDB`; o item de uma não casa com a base da outra nem com a base padrão do produto |
+| Formulário do produto num Chromium de verdade, com o painel desta árvore servido por um proxy só de leitura sobre a API em uso | Seção Privacidade depois de "Bases autorizadas", as duas opções desmarcadas, textos de ajuda completos, nenhuma gravação tentada pela página |
+
 Não validado: um agente real consultando uma base fora do cadastro, respeitando a leitura e levando o
 cenário para o contrato (a leitura é regra de prompt: o Praxis não bloqueia uma gravação nessa base
 nem o acesso de desenvolvimento e testes a ela); a busca na internet com conta real, em container e
 em VM Windows de verdade (só o pedido da VM simulada e o adaptador em Linux foram conferidos; o
-adaptador numa VM real não rodou); o Codex com busca; a suíte completa (fica com o orquestrador, numa
-cópia congelada). Nenhum cadastro nem demanda real foi alterado.
+adaptador numa VM real não rodou); o Codex com busca. Nenhum cadastro nem demanda real foi alterado.
 
 ## O que depende do cadastro real
 
