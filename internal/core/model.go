@@ -117,6 +117,9 @@ type Product struct {
 	// DatabaseProfiles is the authorized catalog; values remain in the vault. A
 	// profile does not select an execution environment by itself.
 	DatabaseProfiles []DatabaseProfile `json:"database_profiles,omitempty"`
+	// Privacy is what the stages may reach beyond the registered environment (decision 109;
+	// privacy.go); nil: nothing beyond it, as before. A save without it keeps the saved one.
+	Privacy *Privacy `json:"privacy,omitempty"`
 	// NotifyWebhookID is the vault ID of the product's webhook for notices (the URL holds the
 	// key of the space and is never returned); empty: the installation default, if any.
 	NotifyWebhookID string `json:"notify_webhook_id,omitempty"`

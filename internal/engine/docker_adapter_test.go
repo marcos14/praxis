@@ -102,3 +102,28 @@ func TestDockerImageWithoutOptRunsTheAdapterOfTheController(t *testing.T) {
 	adapterDemand(t, adapterImage(t,
 		`RUN mv /opt/praxis/fake-cli.mjs /usr/local/lib/fake-cli.mjs && ln -sf /usr/local/lib/fake-cli.mjs /usr/local/bin/claude && ln -sf /usr/local/lib/fake-cli.mjs /usr/local/bin/codex && rm -rf /opt`))
 }
+
+// The web search option of the privacy section (decision 109) reaches the adapter in a real
+// container: the harness of the test image refuses a run whose tools do not follow the request (the
+// other Docker tests run with the option off, and it refuses the web tools there).
+func TestDockerWebSearchOptionReachesTheAdapter(t *testing.T) {
+	if os.Getenv("PRAXIS_DOCKER_TEST") != "1" {
+		t.Skip("explicit Docker integration test; build test/runner.Dockerfile first")
+	}
+	e, d, a, _, _ := fixture(t)
+	e.Runner = &runner.Docker{Root: e.Root, Instance: "test" + core.ID()[:8]}
+	var p core.Product
+	if err := e.Store.Get("product", d.ProductID, &p); err != nil {
+		t.Fatal(err)
+	}
+	p.Privacy = &core.Privacy{WebSearch: true}
+	if err := e.Store.Put("product", p.ID, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Step(context.Background(), d, stageAgent(a, d.Stage)); err != nil {
+		t.Fatal(err)
+	}
+	if run := lastRun(t, e, d); run.Stage != core.Analysis || run.Status != "passed" || d.Stage != core.Development {
+		t.Fatalf("%s %s %s", run.Stage, run.Status, d.Stage)
+	}
+}

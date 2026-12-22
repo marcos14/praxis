@@ -66,7 +66,7 @@ if (resume) {
 // mode it ended in, why it fell back, the short id of the conversation, the context of its first
 // call and the compactions seen. Never the conversation.
 const sessionInfo = {mode: mode === 'new' ? 'new' : 'resumed'};
-let skillTool = '';
+let skillTool = '', webTools = '';
 if (req.harness === 'claude') {
   // PRAXIS_CLAUDE_CONFIG_DIR exists only for the adapter tests.
   env.CLAUDE_CONFIG_DIR = process.env.PRAXIS_CLAUDE_CONFIG_DIR || (session ? path.join(session, 'claude') : win ? 'C:\\w\\claude' : '/home/agent/.claude');
@@ -78,6 +78,9 @@ if (req.harness === 'claude') {
   Object.assign(env, {CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', CLAUDE_CODE_FORK_SUBAGENT: '0',
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1', CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1'});
   skillTool = fs.existsSync(path.join(dir.input, 'skills-claude')) ? ',Skill' : '';
+  // The web tools, only when the privacy section of the product gives them (decision 109); without
+  // it the command line is the one of before. dontAsk refuses any tool not in the list.
+  if (req.web_search === '1') webTools = ',WebSearch,WebFetch';
 } else if (req.harness === 'codex') {
   // Codex keeps its conversations (sessions/) in CODEX_HOME, beside the credential file. With a
   // session folder the home is there and the credential only visits it: copied in for this
@@ -113,7 +116,7 @@ function argsFor(again) {
       ...(again ? ['--resume', sessionId] : session ? ['--session-id', sessionId] : ['--no-session-persistence']),
       '--permission-mode', 'dontAsk',
       // On Windows the shell tool of Claude Code is PowerShell; Bash exists only through Git Bash.
-      '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep' + (win ? ',PowerShell' : '') + ',Agent' + skillTool,
+      '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep' + (win ? ',PowerShell' : '') + ',Agent' + skillTool + webTools,
       '--setting-sources', 'user', '--strict-mcp-config', '--mcp-config', path.join(dir.input, 'mcp.json')];
   } else {
     // The id of a new conversation comes in its first event (fromCodex); "exec resume" takes the

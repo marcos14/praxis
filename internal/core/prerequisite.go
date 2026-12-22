@@ -109,6 +109,9 @@ const (
 	CauseSelection   = "selection"
 	CauseChanged     = "changed"
 	CauseMultiple    = "multiple"
+	// CauseOutside: the analysis could not consult a database outside the catalog that the
+	// product lets it consult (decision 109); a person says where it is, or dismisses the item.
+	CauseOutside = "outside"
 )
 
 // DismissedPrerequisite records a person's dismissal. It neither verifies a database nor
@@ -223,6 +226,7 @@ var causeBriefs = map[string]string{
 	CauseSelection:   "diferente da base já selecionada",
 	CauseChanged:     "cadastro mudou durante a execução",
 	CauseMultiple:    "mais de uma base pedida",
+	CauseOutside:     "fora do cadastro, a análise não a encontrou",
 }
 
 // briefReference is how much of a reference the board shows: a stage may write a whole

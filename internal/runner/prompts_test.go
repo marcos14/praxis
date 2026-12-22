@@ -547,7 +547,7 @@ func TestDiffGoesOnlyToTheStagesThatReceiveIt(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(in, "change.patch")); err != nil {
 		t.Fatal(err)
 	}
-	if s := PrerequisiteSection(d, nil); !strings.Contains(s, "nunca é pré-requisito de arquivo") || strings.Contains(s, "confira o diff recebido quando necessário") {
+	if s := PrerequisiteSection(d, nil, false); !strings.Contains(s, "nunca é pré-requisito de arquivo") || strings.Contains(s, "confira o diff recebido quando necessário") {
 		t.Fatal(s)
 	}
 }

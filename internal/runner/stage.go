@@ -40,6 +40,12 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 		}
 		request["environment_check"], request["environment_check_seconds"] = r.EnvironmentCheck, strconv.Itoa(seconds)
 	}
+	if r.WebSearch && core.IsStage(r.Run.Stage) && !r.Probe && !r.CodeQuestion {
+		// The web tools of the harness, by the privacy section of the product (decision 109); a
+		// reopening keeps them, as its conversation had them. Without the option the request is the
+		// one of before.
+		request["web_search"] = "1"
+	}
 	files := map[string][]byte{
 		filepath.Join(in, "prompt.txt"):   []byte(r.Prompt),
 		filepath.Join(in, "schema.json"):  []byte(r.schema()),

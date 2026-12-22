@@ -63,6 +63,9 @@ type Request struct {
 	// be used (environment.go), with its time in seconds; empty for none. Only a stage runs it.
 	EnvironmentCheck        string
 	EnvironmentCheckSeconds int
+	// WebSearch gives a stage of Claude Code the web tools, by the privacy section of the product
+	// (decision 109); the adapter adds them to the tools it allows.
+	WebSearch bool
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv           TestEnv
 	workspaceReturned *bool // VM host observation, never a guest declaration

@@ -35,6 +35,9 @@ const sessionId=resuming?argId:req.harness==='claude'?argId:crypto.randomUUID();
 if(req.harness==='claude'){
   for(const flag of ['stream-json','--verbose','--json-schema'])if(!args.includes(flag))throw new Error('adapter did not pass '+flag);
   if(!args[args.indexOf('--allowedTools')+1].split(',').includes('Agent'))throw new Error('adapter did not allow the Agent tool');
+  // The web tools go only with the privacy option of the product (decision 109).
+  const web=args[args.indexOf('--allowedTools')+1].split(',').filter(t=>t==='WebSearch'||t==='WebFetch');
+  if(web.length!==(req.web_search==='1'?2:0))throw new Error('adapter did not follow the web search option: '+web.join(','));
   emit({type:'system',subtype:'init',cwd:'/workspace',session_id:sessionId,tools:['Bash','Read','Edit','Write'],model:'fixture'});
   // The context of the first call: what the conversation already had, as the real CLI reports it.
   emit({type:'assistant',message:{role:'assistant',content:[{type:'text',text:'Contexto carregado.'}],usage:{input_tokens:10,cache_read_input_tokens:1000*turns.length,cache_creation_input_tokens:0,output_tokens:1}},parent_tool_use_id:null,session_id:sessionId});

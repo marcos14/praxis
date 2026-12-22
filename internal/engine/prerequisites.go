@@ -75,12 +75,22 @@ func (e *Engine) captureDemandEnvironment(ctx context.Context, p core.Product, d
 	if profile != nil {
 		binding.ProfileID, binding.ProfileRevision = profile.ID, profile.Revision
 	}
-	return context.WithValue(ctx, reservedEnvironmentKey{}, reservedEnvironment{env: env, err: err, revision: p.TestEnvironmentRevision, binding: binding, profiles: core.PublicDatabaseProfiles(p.DatabaseProfiles), check: p.EnvironmentCheck, checkSeconds: p.EnvironmentCheckSeconds})
+	reserved := reservedEnvironment{env: env, err: err, revision: p.TestEnvironmentRevision, binding: binding, profiles: core.PublicDatabaseProfiles(p.DatabaseProfiles), check: p.EnvironmentCheck, checkSeconds: p.EnvironmentCheckSeconds}
+	if p.Privacy != nil {
+		reserved.privacy = *p.Privacy
+	}
+	return context.WithValue(ctx, reservedEnvironmentKey{}, reserved)
 }
 
 func (e *Engine) prerequisiteFacts(d core.Demand) string {
 	p := e.currentProduct(d)
-	return core.CaseDigest([]any{core.PublicDatabaseProfiles(p.DatabaseProfiles), p.TestEnvironmentRevision, d.DatabaseSelection, core.PrerequisiteMaterialDigest(d)})
+	facts := []any{core.PublicDatabaseProfiles(p.DatabaseProfiles), p.TestEnvironmentRevision, d.DatabaseSelection, core.PrerequisiteMaterialDigest(d)}
+	if p.OutsideDatabases() {
+		// Turning the option on is a new fact for a hold opened without it (decision 109); off, the
+		// digest is the one of before, so no hold recorded before reads as changed.
+		facts = append(facts, "outside-databases")
+	}
+	return core.CaseDigest(facts)
 }
 
 func prerequisiteItem(kind, reference, reason, detail, profile string) core.PrerequisiteItem {
@@ -129,6 +139,19 @@ func (e *Engine) prerequisiteContext(d core.Demand) PrerequisiteContext {
 			if it.Kind == "file" {
 				if !e.supplementReady(d, it.ID) {
 					out.Problems = append(out.Problems, "Envie o material solicitado: "+it.Reference+".")
+				}
+				continue
+			}
+			if outsideDatabase(p, it.Reference, it.ProfileID) {
+				// Decision 109: nothing to register. Only the analysis consults it; an item another
+				// stage opened goes away with the new check, which does not use it.
+				if d.Prerequisites.Stage == core.Analysis {
+					switch it.Cause {
+					case core.CauseOutside:
+						out.Problems = append(out.Problems, it.Reference+": a análise não conseguiu consultar a base, citada no pedido e fora do cadastro. Informe numa orientação onde a base fica (servidor e caminho; nunca a senha) e peça uma nova conferência, ou dispense o item.")
+					case core.CauseUnproven:
+						out.Problems = append(out.Problems, it.Reference+": a análise não registrou o comando e o resultado da consulta à base fora do cadastro. Peça uma nova conferência com uma orientação para registrar a consulta no próprio item da base, ou dispense o item.")
+					}
 				}
 				continue
 			}
@@ -285,7 +308,7 @@ func (e *Engine) RecheckPrerequisites(id string, revision int64, text, by string
 		if !view.Ready {
 			break
 		}
-		if it.Kind == "database" {
+		if it.Kind == "database" && !outsideDatabase(p, it.Reference, it.ProfileID) {
 			profile, ok := p.DatabaseProfileForAlias(it.Reference)
 			if !ok {
 				return d, ErrPrerequisiteNotReady
@@ -572,11 +595,44 @@ func (e *Engine) evaluatePrerequisites(ctx context.Context, d core.Demand, r *co
 	provenRefs, provenProfiles := map[string]bool{}, map[string]bool{}
 	var needed []core.DatabaseNeed
 	uncataloged := false
+	// A database outside the catalog of a product that allows it (decision 109): consulted by the
+	// analysis or the review, unavailable to the analysis, or declared by development or testing.
+	var consulted, ignoredOutside []string
+	// The references this run consulted, and the ones it could not, matched to the open items by the
+	// name of the database in them (core.SameOutsideDatabase), not by the string.
+	var provenOutside, unavailableOutside []string
+	var outsideMissing []core.PrerequisiteItem
 	for _, need := range declared.Databases {
 		need = restorePublicDatabaseNeed(d, p, *r, need, runner.TestEnvFrom(ctx))
 		ref, state := need.Reference, need.State()
 		if state == core.DatabaseNotNeeded {
 			// A round that does not use the database never holds nor selects.
+			continue
+		}
+		if outsideDatabase(p, ref, need.ProfileID) {
+			// Decision 109: never a selection, never one of "multiple databases".
+			switch {
+			case !core.OutsideDatabaseStage(d.Stage):
+				// Development and testing stay on the controlled databases: no hold.
+				ignoredOutside = append(ignoredOutside, ref)
+			case need.Proven():
+				provenOutside = append(provenOutside, ref)
+				consulted = append(consulted, ref)
+			case state == core.DatabaseUnavailable && d.Stage == core.Analysis:
+				// The analysis is the moment to ask where the database is; the review goes on with
+				// what it has.
+				said := need.CheckResult
+				if strings.TrimSpace(said) == "" {
+					said = need.Reason
+				}
+				// The item goes to the panel and to the notices: the public name, not an address. An open
+				// item of the same database, written another way, gives way to this one.
+				unavailableOutside = append(unavailableOutside, ref)
+				if name := core.OutsideDatabaseName(ref); name != "" {
+					ref = name
+				}
+				outsideMissing = append(outsideMissing, databaseItem(ref, need.Reason, "a análise não conseguiu consultar a base, citada no pedido e fora do cadastro: "+clip(said, 300)+"; informe numa orientação onde a base fica e peça uma nova conferência, ou dispense o item", "", core.CauseOutside))
+			}
 			continue
 		}
 		needed = append(needed, need)
@@ -634,8 +690,15 @@ func (e *Engine) evaluatePrerequisites(ctx context.Context, d core.Demand, r *co
 		}
 		selection = nil
 	}
+	missing = append(missing, outsideMissing...)
 	if uncataloged {
 		e.uncatalogedNotice(d)
+	}
+	for _, ref := range consulted {
+		e.outsideConsultedNotice(d, ref)
+	}
+	if len(ignoredOutside) > 0 {
+		e.outsideIgnoredNotice(d, ignoredOutside[0])
 	}
 	for _, need := range declared.Files {
 		if hash, err := e.fileInput(ctx, d, need); err != nil {
@@ -661,6 +724,16 @@ func (e *Engine) evaluatePrerequisites(ctx context.Context, d core.Demand, r *co
 				}
 			} else {
 				found = !catalog || provenRefs[it.Reference] || it.ProfileID != "" && provenProfiles[it.ProfileID] || d.DatabaseSelection != nil && provenProfiles[d.DatabaseSelection.ProfileID]
+				if outsideDatabase(p, it.Reference, it.ProfileID) {
+					// Decision 109: only the analysis waits for a database outside the catalog (an
+					// item opened before the option was turned on, or by an earlier analysis); it
+					// closes with the consultation of that database recorded in the item, never by
+					// omission nor by the check of the database of the demand.
+					found = d.Stage != core.Analysis || anySameOutside(provenOutside, it.Reference) || anySameOutside(unavailableOutside, it.Reference)
+					if !found && !known[it.ID] {
+						it = databaseItem(it.Reference, it.Reason, "a nova conferência não registrou, no próprio item, o comando e o resultado da consulta à base fora do cadastro; o item continua aberto", "", core.CauseUnproven)
+					}
+				}
 			}
 			if !found && !known[it.ID] {
 				if it.Kind != "file" {
@@ -708,6 +781,98 @@ func (e *Engine) uncatalogedNotice(d core.Demand) {
 		return
 	}
 	e.Store.Event(d.ID, "prerequisites_uncataloged", "O produto não tem bases autorizadas cadastradas: a etapa declarou uma base e seguiu com o ambiente comum do produto, sem seleção nem conferência pelo cadastro. Cadastre as bases do produto para que a demanda use um perfil próprio.")
+}
+
+// outsideDatabase says a database a stage declared, or an open item names, is outside the catalog
+// of a product whose privacy section lets the analysis and the review consult one (decision 109):
+// no name or alias of the catalog and no profile of it named. Without a catalog (decision 77) or
+// with the option off, nothing is outside: the rules of before hold.
+func outsideDatabase(p core.Product, reference, profileID string) bool {
+	if !p.OutsideDatabases() || len(p.DatabaseProfiles) == 0 || core.ValidateDatabaseProfiles(p.DatabaseProfiles) != nil {
+		return false
+	}
+	if _, ok := p.DatabaseProfileForAlias(reference); ok {
+		return false
+	}
+	// A sentence or a path that names a catalog database is that database, not one outside.
+	for _, key := range core.OutsideDatabaseKeys(reference) {
+		if _, ok := p.DatabaseProfileForAlias(key); ok {
+			return false
+		}
+	}
+	for _, profile := range p.DatabaseProfiles {
+		if profileID != "" && profile.ID == profileID {
+			return false
+		}
+	}
+	return true
+}
+
+// anySameOutside says one of refs names the same database outside the catalog as reference.
+func anySameOutside(refs []string, reference string) bool {
+	for _, r := range refs {
+		if core.SameOutsideDatabase(r, reference) {
+			return true
+		}
+	}
+	return false
+}
+
+// outsideConsultedNotice records, once per database per demand, that a stage consulted a database
+// outside the catalog. Only its public name: never the address, path, user or password. The same
+// database written another way (with or without .FDB, a path, a sentence) is the same database.
+func (e *Engine) outsideConsultedNotice(d core.Demand, reference string) {
+	name := core.OutsideDatabaseName(reference)
+	events, err := e.Store.EventsBefore(d.ID, 0, "prerequisite_outside_consulted", 500)
+	if err != nil {
+		return
+	}
+	for _, ev := range events {
+		if recorded, ok := outsideConsultedName(ev.Message); ok && (recorded == "" && name == "" || recorded != "" && core.SameOutsideDatabase(recorded, reference)) {
+			return
+		}
+	}
+	e.Store.Event(d.ID, "prerequisite_outside_consulted", outsideConsultedMessage(d.Stage, name))
+}
+
+// The message of prerequisite_outside_consulted and its reading back, side by side: the events keep
+// no other field, so the database an event names (for the one notice per database) is read from the
+// text. Change both together (TestOutsideConsultedMessageReadsBack).
+const (
+	outsideConsultedNamed   = " consultou a base "
+	outsideConsultedNameEnd = ", citada no pedido e fora do cadastro,"
+)
+
+// outsideConsultedMessage is the text of the event; name is the public name, "" for none.
+func outsideConsultedMessage(stage core.Stage, name string) string {
+	what := " consultou uma base citada no pedido e fora do cadastro"
+	if name != "" {
+		what = outsideConsultedNamed + name + outsideConsultedNameEnd
+	}
+	return "A etapa de " + stageLabels[stage] + what + " só para leitura, pela opção de privacidade do produto. Ela não é a base da demanda: desenvolvimento e testes continuam nas bases cadastradas."
+}
+
+// outsideConsultedName reads back the public name an event of outsideConsultedMessage names ("" for
+// one without a name); ok is false for a message it did not write.
+func outsideConsultedName(message string) (string, bool) {
+	if _, rest, found := strings.Cut(message, outsideConsultedNamed); found {
+		name, _, closed := strings.Cut(rest, outsideConsultedNameEnd)
+		return name, closed && name != ""
+	}
+	return "", strings.Contains(message, " consultou uma base citada no pedido e fora do cadastro")
+}
+
+// outsideIgnoredNotice records once per demand that development or testing declared a database
+// outside the catalog, which they do not use: the stage goes on with the database of the demand.
+func (e *Engine) outsideIgnoredNotice(d core.Demand, reference string) {
+	if _, found, err := e.Store.LastEventBefore(d.ID, "prerequisite_outside_ignored", math.MaxInt64); err != nil || found {
+		return
+	}
+	what := "uma base fora do cadastro"
+	if name := core.OutsideDatabaseName(reference); name != "" {
+		what = "a base " + name + ", fora do cadastro"
+	}
+	e.Store.Event(d.ID, "prerequisite_outside_ignored", "A etapa de "+stageLabels[d.Stage]+" declarou "+what+". Pela opção de privacidade do produto, só a análise e a homologação consultam bases fora do cadastro: a declaração não abre pendência e a etapa segue com a base da demanda.")
 }
 
 // Masking never exposes a value again. Only public catalog identifiers already

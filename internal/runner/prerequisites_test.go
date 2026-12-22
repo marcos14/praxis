@@ -118,11 +118,11 @@ func TestPrerequisiteSchemaAsksTheStateAndTheCheckInTheItem(t *testing.T) {
 
 func TestPrerequisiteSectionSaysWhereTheCheckGoesAndListsDismissed(t *testing.T) {
 	d := core.Demand{DismissedPrerequisites: []core.DismissedPrerequisite{{Item: core.PrerequisiteItem{Kind: "file", Reference: "diff integral"}, By: "Ana", Text: "Entrega da plataforma."}}}
-	with := PrerequisiteSection(d, []core.DatabaseProfile{{ID: "cenario", Name: "CENARIO50"}})
+	with := PrerequisiteSection(d, []core.DatabaseProfile{{ID: "cenario", Name: "CENARIO50"}}, false)
 	if !strings.Contains(with, "check_command") || !strings.Contains(with, "not_needed") || strings.Contains(with, "available=") || strings.Contains(with, "available só") || !strings.Contains(with, "ITENS DISPENSADOS") || !strings.Contains(with, "diff integral") {
 		t.Fatal(with)
 	}
-	without := PrerequisiteSection(core.Demand{}, nil)
+	without := PrerequisiteSection(core.Demand{}, nil, false)
 	if !strings.Contains(without, "não tem bases autorizadas cadastradas") || strings.Contains(without, "BASES AUTORIZADAS (") || strings.Contains(without, "ITENS DISPENSADOS") {
 		t.Fatal(without)
 	}
@@ -132,12 +132,12 @@ func TestPrerequisiteSectionSaysWhenTheControllerSelectedTheDatabase(t *testing.
 	profiles := []core.DatabaseProfile{{ID: "cenario", Name: "CENARIO50"}}
 	for origin, want := range map[string]string{core.SelectionFromRequest: "porque o pedido a cita", core.SelectionFromDefault: "base padrão do produto"} {
 		d := core.Demand{DatabaseSelection: &core.DatabaseSelection{ProfileID: "cenario", Reference: "CENARIO50", Origin: origin}}
-		got := PrerequisiteSection(d, profiles)
+		got := PrerequisiteSection(d, profiles, false)
 		if !strings.Contains(got, "selecionada automaticamente") || !strings.Contains(got, want) || !strings.Contains(got, "declare essa outra base e use blocked") || !strings.Contains(got, "check_command") {
 			t.Fatal(origin, got)
 		}
 	}
-	declared := PrerequisiteSection(core.Demand{DatabaseSelection: &core.DatabaseSelection{ProfileID: "cenario", Reference: "CENARIO50"}}, profiles)
+	declared := PrerequisiteSection(core.Demand{DatabaseSelection: &core.DatabaseSelection{ProfileID: "cenario", Reference: "CENARIO50"}}, profiles, false)
 	if strings.Contains(declared, "selecionada automaticamente") || !strings.Contains(declared, "Base selecionada para esta execução") {
 		t.Fatal(declared)
 	}

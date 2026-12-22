@@ -77,6 +77,10 @@ type reservedEnvironment struct {
 	// stage started (environment.go), with its time in seconds; empty for none.
 	check        string
 	checkSeconds int
+	// privacy is the privacy section of the product as registered when the stage started (decision
+	// 109): the prompt and the tools of the harness follow it; the evaluation of the report reads the
+	// registration again, as it does the catalog.
+	privacy core.Privacy
 }
 
 // Called under the scheduler lock shared with registration and vault updates.

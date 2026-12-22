@@ -475,6 +475,12 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		}
 		// A client that does not know the environment of the demands keeps it.
 		keepDemandEnv(&p, old, in.DemandEnvironmentRemove)
+		// The privacy section (decision 109): omitted, the saved one is kept; both options off is no
+		// section, as a registration from before it existed.
+		if p.Privacy == nil {
+			p.Privacy = old.Privacy
+		}
+		core.CleanPrivacy(&p)
 		if err := s.validateProduct(&p, products); err != nil {
 			failureStatus = 400
 			return err
@@ -550,7 +556,11 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("triagem: cards não recalculados", "produto", p.Name, "erro", err)
 		}
 	}
-	s.Store.Event("", "product_saved", who(r).Name+" · "+p.Name)
+	saved := who(r).Name + " · " + p.Name
+	if changes := core.PrivacyChanges(old, p); len(changes) > 0 {
+		saved += " · privacidade: " + strings.Join(changes, ", ")
+	}
+	s.Store.Event("", "product_saved", saved)
 	// A limit raised or a shared resource changed by hand: the proposals it does are applied, the
 	// recurring causes it answers resolved, and the stops it affects answered by rule
 	// (engine/registry.go).

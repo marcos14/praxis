@@ -2377,7 +2377,12 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	sections := []runner.Section{{Name: runner.BaseSection, Text: runner.Prompt(*d, d.Stage, analysis)}, {Name: "preexisting", Text: runner.PreexistingSection(*d, d.Stage)}, {Name: "decisions", Text: runner.PreexistingDecisionsSection(*d, decisions)}, {Name: "unverifiable", Text: runner.UnverifiableSection(*d, d.Stage)}, {Name: "history", Text: runner.HistorySection(*d, d.Stage, history)}, {Name: "progress", Text: progressText}, {Name: "guidance", Text: runner.GuidanceSection(*d, d.Stage, guidance, env.Names())}, {Name: "sources", Text: runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))}}
 	if captured, ok := ctx.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
-		sections = append(sections, runner.Section{Name: "prerequisites", Text: runner.PrerequisiteSection(*d, captured.profiles)})
+		sections = append(sections, runner.Section{Name: "prerequisites", Text: runner.PrerequisiteSection(*d, captured.profiles, captured.privacy.OutsideDatabases)})
+		// The web tools of the harness, by the privacy section of the product (decision 109): only
+		// Claude Code receives them (deploy/adapter.mjs), so only its prompt has the rule.
+		if captured.privacy.WebSearch && a.Harness == "claude" {
+			sections = append(sections, runner.Section{Name: "web", Text: runner.WebSearchSection})
+		}
 	}
 	if text := runner.CommitChecksSection(*d, d.Stage, checksIn); text != "" {
 		sections = append(sections, runner.Section{Name: "commitchecks", Text: text})
@@ -2431,6 +2436,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	// The check of the environment of the product, as registered now (environment.go).
 	if reserved, ok := parent.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {
 		req.EnvironmentCheck, req.EnvironmentCheckSeconds = reserved.check, reserved.checkSeconds
+		req.WebSearch = reserved.privacy.WebSearch
 	}
 	req.Supplements = map[string]string{}
 	for _, s := range d.Supplements {
