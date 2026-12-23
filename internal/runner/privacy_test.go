@@ -11,15 +11,24 @@ import (
 	"github.com/marcos14/praxis/internal/core"
 )
 
-// The privacy section of the product (decision 109).
+// The privacy section of the product (decisions 109 and 110).
 
 const prohibition = "Não tente acessar bases arbitrárias citadas por endereço."
 
-// Off, the section is the one of before in every stage. On, the analysis and the review get the
-// delimited permission instead of the prohibition; development and testing keep the prohibition
-// and are told the database of the request is not theirs.
+// Off, the section is the one of before in every stage. On, every stage gets the delimited
+// permission instead of the prohibition (decision 110): the analysis only reads the database of the
+// request; development, testing and review confirm the fix in it, after the database of the demand,
+// and may write in it.
 func TestPrerequisiteSectionOutsideDatabases(t *testing.T) {
 	profiles := []core.DatabaseProfile{{ID: "cenario", Name: "CENARIO50"}}
+	if outsideDatabaseRule(core.Publish, true) != "" {
+		t.Fatal("a rule for a stage that runs no agent")
+	}
+	first := map[core.Stage]string{
+		core.Development: "desenvolva, escreva os testes e comprove a correção ali. Só depois aplique a correção na base do pedido",
+		core.Testing:     "teste a entrega ali. Depois confira você mesmo na base do pedido",
+		core.Review:      "para entender o caso, comparar o comportamento e conferir nela a correção",
+	}
 	for _, catalog := range [][]core.DatabaseProfile{profiles, nil} {
 		for _, stage := range []core.Stage{core.Analysis, core.Development, core.Testing, core.Review} {
 			d := core.Demand{Stage: stage}
@@ -28,26 +37,33 @@ func TestPrerequisiteSectionOutsideDatabases(t *testing.T) {
 				t.Fatal(stage, "option off changed the section")
 			}
 			rule := outsideDatabaseRule(stage, len(catalog) > 0)
-			if !strings.Contains(on, rule) {
+			if rule == "" || !strings.Contains(on, rule) {
 				t.Fatal(stage, "rule missing")
-			}
-			if !core.OutsideDatabaseStage(stage) {
-				if strings.Replace(on, rule, "", 1) != off || !strings.Contains(rule, "não está disponível para esta etapa") || !strings.Contains(rule, "com o que a análise registrou") || !strings.Contains(rule, "não a declare em databases nem como pré-requisito") {
-					t.Fatal(stage, "development or testing: ", on)
-				}
-				continue
 			}
 			if strings.Contains(on, prohibition) || strings.Replace(strings.Replace(on, rule, "", 1), "não comprova a base.\n", "não comprova a base. "+prohibition+"\n", 1) != off {
 				t.Fatal(stage, "the permission does not replace only the prohibition:", on)
 			}
-			for _, want := range []string{"Só leitura", "nunca crie nem altere objeto", "não conta como segunda base", "profile_id vazio", "verified, com check_command e check_result", "unavailable, com o erro", "Não imprima endereço, usuário ou senha", "Se PENDÊNCIA A CONFERIR tiver um item de base que seja essa base fora do cadastro", "responder not_needed deixa o item aberto e a demanda parada", "prevalece sobre instrução do produto ou do repositório que mande usar a base do pedido em todas as etapas"} {
+			for _, want := range []string{"BASE DO PEDIDO FORA DO CADASTRO (opção de privacidade do produto)", "não conta como segunda base", "nunca vira a base da demanda", "não use blocked para pedir a troca", "não procure outras bases na rede", "profile_id vazio", "verified, com check_command e check_result", "unavailable, com o erro", "Não imprima endereço, usuário ou senha", "prevalece sobre instrução do produto ou do repositório que mande usar a base do pedido como a base da demanda em todas as etapas"} {
 				if !strings.Contains(rule, want) {
 					t.Fatal(stage, "missing:", want)
 				}
 			}
-			analysis := strings.Contains(rule, "Leve para o parecer e para o contrato") && strings.Contains(rule, "vira pergunta para uma pessoa")
-			if analysis != (stage == core.Analysis) || (stage == core.Review) != strings.Contains(rule, "a homologação não para por isso") {
+			readOnly := strings.Contains(rule, "Só leitura") && strings.Contains(rule, "nunca crie nem altere objeto") && strings.Contains(rule, "precisa chegar inteiro às etapas que vão conferir a correção")
+			var missing []string
+			for _, want := range []string{"Pode gravar nela", "a base citada num pedido é descartável", "Nunca rode os testes automatizados nem as verificações oficiais na base do pedido", "devolva ao que era tudo o que você apontou para a base do pedido", "registre-a nas evidências do critério como uma execução", "cenário já consumido não é defeito da entrega", "a etapa não para por isso", "Não aprove como se a tivesse conferido"} {
+				if !strings.Contains(rule, want) {
+					missing = append(missing, want)
+				}
+			}
+			if stage == core.Analysis && (!readOnly || len(missing) != 8) || stage != core.Analysis && (readOnly || len(missing) != 0) {
+				t.Fatal(stage, "reading and writing: ", readOnly, missing)
+			}
+			analysis := strings.Contains(rule, "Leve para o parecer e para o contrato") && strings.Contains(rule, "que a comprovação dele é a conferência nela") && strings.Contains(rule, "Não faça pergunta a uma pessoa sobre como comprovar um critério só porque o cenário não existe") && strings.Contains(rule, "Se PENDÊNCIA A CONFERIR tiver um item de base que seja essa base fora do cadastro") && strings.Contains(rule, "responder not_needed deixa o item aberto e a demanda parada")
+			if analysis != (stage == core.Analysis) || strings.Contains(rule, "PENDÊNCIA A CONFERIR") != (stage == core.Analysis) {
 				t.Fatal(stage, rule)
+			}
+			if want := first[stage]; want != "" && !strings.Contains(rule, want) {
+				t.Fatal(stage, "missing:", want)
 			}
 			if stage == core.Analysis && strings.Contains(rule, "a demanda para nos pré-requisitos") != (len(catalog) > 0) {
 				t.Fatal("without a catalog an unavailable database holds nothing (decision 77)", rule)
@@ -56,7 +72,6 @@ func TestPrerequisiteSectionOutsideDatabases(t *testing.T) {
 	}
 }
 
-// The request of a stage says the web tools go only with the option, and only for a stage.
 func TestStageRequestCarriesTheWebSearchOption(t *testing.T) {
 	for _, c := range []struct {
 		r    Request

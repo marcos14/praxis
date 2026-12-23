@@ -74,7 +74,7 @@ func TestProductPrivacySectionIsKeptAndTurnsNoRevision(t *testing.T) {
 			said = append(said, ev.Message[strings.Index(ev.Message, "privacidade"):])
 		}
 	}
-	want := []string{"privacidade: consulta a bases fora das cadastradas ligada, busca na internet ligada", "privacidade: consulta a bases fora das cadastradas desligada", "privacidade: busca na internet desligada"}
+	want := []string{"privacidade: acesso a bases fora das cadastradas ligada, busca na internet ligada", "privacidade: acesso a bases fora das cadastradas desligada", "privacidade: busca na internet desligada"}
 	if strings.Join(said, "|") != strings.Join(want, "|") {
 		t.Fatalf("saves recorded: %q", said)
 	}

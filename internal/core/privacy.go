@@ -11,26 +11,36 @@ import (
 // the catalog of databases; they are not part of any identity of the environment, so turning one
 // on or off rotates no revision and drops no proof.
 type Privacy struct {
-	// OutsideDatabases: the analysis and the review may consult, read only, a database the request
-	// or a person's notes name and that is not in the catalog; it never becomes the database of the
-	// demand. Development and testing stay on the registered databases. Read only is a rule given to
-	// the agent: the controller does not block a write in that database.
+	// OutsideDatabases: the stages may reach a database the request or a person's notes name and
+	// that is not in the catalog; it never becomes the database of the demand. The analysis only
+	// reads it, to understand the case. Development, testing and review use it to confirm the fix
+	// there, after it is proven on the registered database, and may write in it (decision 110: by
+	// the owner's premise, a database named in a request is disposable). Automated tests and
+	// official checks stay on the registered databases. All of it is a rule given to the agent: the
+	// controller blocks no access nor write in that database.
 	OutsideDatabases bool `json:"outside_databases"`
 	// WebSearch: the stages receive the web search and page fetch tools of the harness (Claude
 	// Code only). Off does not block the network of the machine of the stage.
 	WebSearch bool `json:"web_search"`
 }
 
-// OutsideDatabases says the product lets the analysis and the review consult a database outside
-// its catalog.
+// OutsideDatabases says the product lets its stages reach a database outside its catalog.
 func (p Product) OutsideDatabases() bool { return p.Privacy != nil && p.Privacy.OutsideDatabases }
 
 // WebSearch says the product gives its stages the web tools of the harness.
 func (p Product) WebSearch() bool { return p.Privacy != nil && p.Privacy.WebSearch }
 
-// OutsideDatabaseStage is a stage that may consult a database outside the catalog when the
-// product allows it: the analysis (to understand) and the review (to understand or compare).
-func OutsideDatabaseStage(s Stage) bool { return s == Analysis || s == Review }
+// OutsideDatabaseStage is a stage that may reach a database outside the catalog when the product
+// allows it: every stage an agent runs (decision 110; before it, only the analysis and the
+// review).
+func OutsideDatabaseStage(s Stage) bool {
+	return s == Analysis || s == Development || s == Testing || s == Review
+}
+
+// OutsideDatabaseWrites says the stage may write in that database: the ones that work with the
+// delivery (development, testing and review), to confirm the fix there. The analysis only reads,
+// so the scenario someone prepared reaches the development whole.
+func OutsideDatabaseWrites(s Stage) bool { return s == Development || s == Testing || s == Review }
 
 // CleanPrivacy drops a section with both options off: the registration stays as it was before
 // the section existed.
@@ -46,7 +56,7 @@ func PrivacyChanges(old, p Product) []string {
 	for _, o := range []struct {
 		before, after bool
 		name          string
-	}{{old.OutsideDatabases(), p.OutsideDatabases(), "consulta a bases fora das cadastradas"}, {old.WebSearch(), p.WebSearch(), "busca na internet"}} {
+	}{{old.OutsideDatabases(), p.OutsideDatabases(), "acesso a bases fora das cadastradas"}, {old.WebSearch(), p.WebSearch(), "busca na internet"}} {
 		if o.before != o.after {
 			out = append(out, o.name+map[bool]string{true: " ligada", false: " desligada"}[o.after])
 		}

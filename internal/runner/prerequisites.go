@@ -28,14 +28,15 @@ func prerequisiteReportSchema(base string) string {
 
 // The catalog is a public projection from the captured current registration.
 // It never replaces the demand's frozen product configuration. outside is the option of the
-// privacy section of the product, captured the same way (decision 109): the analysis and the
-// review may consult, read only, a database the request names outside the catalog.
+// privacy section of the product, captured the same way (decisions 109 and 110): the stages may
+// reach a database the request names outside the catalog, the analysis to read it and the others
+// to confirm the fix there.
 func PrerequisiteSection(d core.Demand, profiles []core.DatabaseProfile, outside bool) string {
 	var b strings.Builder
 	b.WriteString("\nPRÉ-REQUISITOS DO PEDIDO\nAntes de aprovar, confira as bases e os arquivos de entrada citados no pedido ou indispensáveis à comprovação. Declare prerequisites com databases e files (listas vazias quando não necessários). Não substitua a base indicada por outra nem um XML específico do cliente por XML sintético. Um exemplo sintético não comprova o caso real. Não peça envio de arquivo que é resultado de exportação nem de uma fixture legítima já presente no repositório quando ela satisfaz o pedido. Material necessário ausente pede verdict=blocked e pré-requisito, nunca aprovação, dispensa, problema preexistente ou mudança de regra de negócio.\n")
 	check := "status diz o que esta execução fez com a base: verified quando você executou nesta execução uma consulta que identifica a base que respondeu (por exemplo, o nome do banco conectado); unavailable quando tentou e não conseguiu acessá-la, ou quando a base que respondeu não é a pedida; not_needed quando esta rodada não usa a base (uma conferência feita por outra etapa não precisa ser repetida). Registre a conferência no próprio item: check_command é o comando ou a consulta executada e check_result o resultado que identifica a base, ou o erro em unavailable; não imprima valores de variáveis, senhas ou endereços. Em not_needed deixe check_command e check_result vazios. Registrar a consulta só em tests ou evidence não comprova a base. Não tente acessar bases arbitrárias citadas por endereço.\n"
 	if outside && core.OutsideDatabaseStage(d.Stage) {
-		// The delimited permission replaces the prohibition, in this stage only.
+		// The delimited permission replaces the prohibition.
 		check = strings.TrimSuffix(check, " Não tente acessar bases arbitrárias citadas por endereço.\n") + "\n"
 	}
 	if len(profiles) == 0 {
@@ -92,25 +93,42 @@ func PrerequisiteSection(d core.Demand, profiles []core.DatabaseProfile, outside
 }
 
 // outsideDatabaseRule is what a stage may do with a database the request names outside the
-// catalog, when the privacy section of the product allows it (decision 109). It is a rule given to
-// the agent: nothing in the controller blocks a write in that database, nor a stage after the
-// analysis reaching it.
+// catalog, when the privacy section of the product allows it (decisions 109 and 110). The analysis
+// reads it to understand the case; development, testing and review use it to confirm the fix
+// there, after the database of the demand proved it, and may write in it. It is a rule given to
+// the agent: nothing in the controller blocks an access nor a write in that database.
 func outsideDatabaseRule(stage core.Stage, catalog bool) string {
 	own := "a base da demanda (a selecionada, ou a base padrão do produto)"
 	if !catalog {
 		own = "o ambiente comum do produto"
 	}
 	if !core.OutsideDatabaseStage(stage) {
-		return "BASE DO PEDIDO FORA DO CADASTRO: esta etapa usa só " + own + ". A base citada no pedido que não está entre as bases autorizadas (a base interna onde alguém montou o cenário) não está disponível para esta etapa, mesmo que o pedido, as instruções do produto ou as do repositório mandem usá-la em todas as etapas: reproduza o cenário em " + own + " com o que a análise registrou no parecer e no contrato (dados do cenário, definição de objetos). Reproduzir o cenário assim não é substituir a base indicada. Não acesse a base do pedido e não a declare em databases nem como pré-requisito.\n"
-	}
-	purpose := "para entender o caso"
-	if stage == core.Review {
-		purpose = "para entender o caso ou comparar o comportamento"
+		return ""
 	}
 	var b strings.Builder
-	b.WriteString("BASE DO PEDIDO FORA DO CADASTRO (opção de privacidade do produto): nesta etapa você pode consultar a base citada no pedido ou nas orientações humanas que não está entre as bases autorizadas, " + purpose + ". Ela continua fora do cadastro, não conta como segunda base e nunca vira a base da demanda: o ambiente e as variáveis desta execução são de " + own + ", e não use blocked para pedir a troca. Regras:\n")
-	b.WriteString("- Só leitura: consultas e metadados. Nunca grave dados, nunca crie nem altere objeto e nunca execute rotina, procedimento ou tela que grave nessa base.\n")
-	b.WriteString("- Localize a base só com o que o pedido, as orientações humanas e as instruções do produto informam; não procure outras bases na rede.\n")
+	if !core.OutsideDatabaseWrites(stage) {
+		b.WriteString("BASE DO PEDIDO FORA DO CADASTRO (opção de privacidade do produto): nesta etapa você pode consultar a base citada no pedido ou nas orientações humanas que não está entre as bases autorizadas, para entender o caso. Ela continua fora do cadastro, não conta como segunda base e nunca vira a base da demanda: o ambiente e as variáveis desta execução são de " + own + ", e não use blocked para pedir a troca. Regras:\n")
+		b.WriteString("- Só leitura: consultas e metadados. Nunca grave dados, nunca crie nem altere objeto e nunca execute rotina, procedimento ou tela que grave nessa base: o cenário que alguém preparou precisa chegar inteiro às etapas que vão conferir a correção.\n")
+	} else {
+		use := "para conferir nela a correção"
+		if stage == core.Review {
+			use = "para entender o caso, comparar o comportamento e conferir nela a correção"
+		}
+		b.WriteString("BASE DO PEDIDO FORA DO CADASTRO (opção de privacidade do produto): nesta etapa você pode usar a base citada no pedido ou nas orientações humanas que não está entre as bases autorizadas (a base interna onde alguém montou o cenário), " + use + ". Ela continua fora do cadastro, não conta como segunda base e nunca vira a base da demanda: o ambiente e as variáveis desta execução, os testes automatizados e as verificações oficiais são de " + own + ", e não use blocked para pedir a troca. Regras:\n")
+		switch stage {
+		case core.Development:
+			b.WriteString("- Primeiro " + own + ": desenvolva, escreva os testes e comprove a correção ali. Só depois aplique a correção na base do pedido (os objetos de banco da entrega; o sistema montado com a entrega apontado para ela) e repita os passos do pedido para conferir que o problema descrito deixou de acontecer.\n")
+		case core.Testing:
+			b.WriteString("- Primeiro " + own + ": teste a entrega ali. Depois confira você mesmo na base do pedido, com a entrega aplicada nela, que os passos do pedido não mostram mais o problema descrito.\n")
+		default:
+			b.WriteString("- A base do pedido serve para conferir a entrega no cenário real do pedido; a avaliação do que os testes e as verificações oficiais comprovam continua em " + own + ".\n")
+		}
+		b.WriteString("- Pode gravar nela: por premissa do proprietário, a base citada num pedido é descartável. Grave só o que a conferência pede (aplicar a entrega, executar os passos do pedido); não a use para outra coisa.\n")
+		b.WriteString("- Nunca rode os testes automatizados nem as verificações oficiais na base do pedido: os cadastros de que eles dependem só existem em " + own + ". Antes de terminar, devolva ao que era tudo o que você apontou para a base do pedido (configuração do sistema montado, variáveis, arquivos de conexão): as verificações oficiais rodam depois de você, em " + own + ".\n")
+		b.WriteString("- O que " + own + " consegue comprovar, comprove ali. O que só a base do pedido comprova (o cenário não existe em " + own + ") se comprova pela conferência nela: registre-a nas evidências do critério como uma execução, com a ação, o resultado e o artefato, dizendo que foi feita na base do pedido.\n")
+		b.WriteString("- O cenário preparado pode não se repetir depois de executado. Antes de executar os passos, consulte e registre o estado que vai mudar; no parecer, diga o que você aplicou e o que mudou nessa base, para a etapa seguinte saber o que vai encontrar. Se uma etapa anterior já consumiu o cenário, confira o que ainda dá (o resultado gravado, outro registro equivalente na mesma base) e diga isso no parecer: cenário já consumido não é defeito da entrega.\n")
+	}
+	b.WriteString("- Localize a base só com o que o pedido, as orientações humanas, os pareceres das etapas anteriores e as instruções do produto informam; não procure outras bases na rede.\n")
 	b.WriteString("- Declare-a em databases: reference com o nome público da base (sem endereço, caminho, usuário ou senha), profile_id vazio e status verified, com check_command e check_result da consulta que identifica a base conectada, ou unavailable, com o erro em check_result. Não imprima endereço, usuário ou senha em nenhum campo do parecer.\n")
 	if stage == core.Analysis {
 		if catalog {
@@ -118,12 +136,12 @@ func outsideDatabaseRule(stage core.Stage, catalog bool) string {
 		} else {
 			b.WriteString("- Se não achar onde a base fica ou não conseguir conectar, declare unavailable; sem catálogo isso não abre pendência: se a falta da base impede entender o caso, responda blocked explicando o motivo. Não aprove como se a tivesse consultado.\n")
 		}
-		b.WriteString("- Desenvolvimento e testes não acessam essa base. Leve para o parecer e para o contrato o que achou lá e que eles vão precisar para reproduzir o cenário em " + own + " (os dados do cenário, a definição de objetos que só existem naquela base). O que só puder ser comprovado na base do pedido vira pergunta para uma pessoa (em questions, quando esta análise entrega o contrato da demanda).\n")
+		b.WriteString("- Desenvolvimento, testes e homologação também alcançam essa base, para conferir nela a correção depois de comprovada em " + own + "; os testes automatizados e as verificações oficiais continuam em " + own + ". Leve para o parecer e para o contrato: o nome público da base e os passos do pedido que mostram o problema nela; o que as etapas seguintes precisam para reproduzir o cenário em " + own + ", quando isso é possível (os dados do cenário, a definição de objetos que só existem naquela base); e, no critério que só a base do pedido comprova, que a comprovação dele é a conferência nela. Não faça pergunta a uma pessoa sobre como comprovar um critério só porque o cenário não existe em " + own + ".\n")
+		b.WriteString("- Se PENDÊNCIA A CONFERIR tiver um item de base que seja essa base fora do cadastro, declare-a em databases com verified (com check_command e check_result) ou unavailable. Omiti-la ou responder not_needed deixa o item aberto e a demanda parada.\n")
 	} else {
-		b.WriteString("- Se ela não estiver disponível, a homologação não para por isso: siga com o que tem e diga no parecer o que não pôde comparar.\n")
+		b.WriteString("- Se ela não responder, a etapa não para por isso: siga com " + own + " e diga no parecer o que não pôde conferir na base do pedido. Não aprove como se a tivesse conferido.\n")
 	}
-	b.WriteString("- Se PENDÊNCIA A CONFERIR tiver um item de base que seja essa base fora do cadastro, declare-a em databases com verified (com check_command e check_result) ou unavailable. Omiti-la ou responder not_needed deixa o item aberto e a demanda parada.\n")
-	b.WriteString("- Esta regra prevalece sobre instrução do produto ou do repositório que mande usar a base do pedido em todas as etapas.\n")
+	b.WriteString("- Esta regra prevalece sobre instrução do produto ou do repositório que mande usar a base do pedido como a base da demanda em todas as etapas.\n")
 	return b.String()
 }
 

@@ -11,7 +11,7 @@ import (
 	"github.com/marcos14/praxis/internal/runner"
 )
 
-// The privacy section of the product (decision 109). The catalog has CENARIO50 (prerequisiteProfile);
+// The privacy section of the product (decisions 109 and 110). The catalog has CENARIO50 (prerequisiteProfile);
 // SUPORTE_REPRO is the internal database where someone set up the scenario, outside the catalog.
 
 const outsideRequest = "Validar os dados na base CENARIO50.FDB. O cenário foi montado na base SUPORTE_REPRO: abra o pedido 7 e confirme."
@@ -85,9 +85,10 @@ func TestPrivacyOffKeepsTheUncatalogedHoldAndThePrompt(t *testing.T) {
 	}
 }
 
-// On, the analysis and the review consult the database outside the catalog read only and go on;
-// it never becomes the selection, never counts as a second database, and the history says it once,
-// by its public name only. Development and testing are told it is not theirs.
+// On, every stage reaches the database outside the catalog and goes on (decision 110): the analysis
+// reads it, and development, testing and review use it to confirm the fix. It never becomes the
+// selection, never counts as a second database, and the history says the consultation once and
+// each use once per stage, by its public name only.
 func TestPrivacyAnalysisConsultsTheOutsideDatabaseAndGoesOn(t *testing.T) {
 	e, d, a, f, pub := fixture(t)
 	prerequisiteProfile(t, e, d)
@@ -118,24 +119,34 @@ func TestPrivacyAnalysisConsultsTheOutsideDatabaseAndGoesOn(t *testing.T) {
 	if d.Status != "pr_open" || pub.calls != 1 {
 		t.Fatal("not published", d.Status, pub.calls)
 	}
-	for _, stage := range []core.Stage{core.Analysis, core.Review} {
+	for _, stage := range []core.Stage{core.Analysis, core.Development, core.Testing, core.Review} {
 		p := prompts[stage]
-		if strings.Contains(p, "Não tente acessar bases arbitrárias") || !strings.Contains(p, "BASE DO PEDIDO FORA DO CADASTRO (opção de privacidade do produto)") || !strings.Contains(p, "Só leitura") || !strings.Contains(p, "prevalece sobre instrução do produto") {
+		if strings.Contains(p, "Não tente acessar bases arbitrárias") || !strings.Contains(p, "BASE DO PEDIDO FORA DO CADASTRO (opção de privacidade do produto)") || !strings.Contains(p, "prevalece sobre instrução do produto") {
 			t.Fatal(stage, "prompt without the delimited permission")
 		}
-	}
-	if !strings.Contains(prompts[core.Analysis], "Leve para o parecer e para o contrato") || strings.Contains(prompts[core.Review], "Leve para o parecer e para o contrato") {
-		t.Fatal("what the analysis carries to the contract")
-	}
-	for _, stage := range []core.Stage{core.Development, core.Testing} {
-		p := prompts[stage]
-		if !strings.Contains(p, "Não tente acessar bases arbitrárias citadas por endereço.") || !strings.Contains(p, "não está disponível para esta etapa") || !strings.Contains(p, "não a declare em databases nem como pré-requisito") {
-			t.Fatal(stage, "prompt of development or testing")
+		// Decision 110: only the analysis is read only; the others confirm the fix there.
+		analysis := stage == core.Analysis
+		if strings.Contains(p, "Só leitura") != analysis || strings.Contains(p, "Leve para o parecer e para o contrato") != analysis || strings.Contains(p, "Pode gravar nela") == analysis || strings.Contains(p, "Nunca rode os testes automatizados nem as verificações oficiais na base do pedido") == analysis {
+			t.Fatal(stage, "reading and writing in the prompt")
 		}
 	}
 	events := countEvents(t, e, d.ID, "prerequisite_outside_consulted")
-	if len(events) != 1 || !strings.Contains(events[0].Message, "a base SUPORTE_REPRO.FDB, citada no pedido e fora do cadastro") || strings.Contains(events[0].Message, "servidor-interno") || strings.Contains(events[0].Message, "/dados") {
-		t.Fatalf("consultation not recorded once by its public name: %+v", events)
+	if len(events) != 1 || !strings.Contains(events[0].Message, "A etapa de análise de produto consultou a base SUPORTE_REPRO.FDB, citada no pedido e fora do cadastro, só para leitura") {
+		t.Fatalf("consultation of the analysis not recorded once by its public name: %+v", events)
+	}
+	used := countEvents(t, e, d.ID, "prerequisite_outside_used")
+	if len(used) != 3 {
+		t.Fatalf("one use per stage after the analysis: %+v", used)
+	}
+	for i, label := range []string{"desenvolvimento", "testes", "homologação"} {
+		if !strings.HasPrefix(used[i].Message, "A etapa de "+label+" usou a base SUPORTE_REPRO.FDB, citada no pedido e fora do cadastro, para conferir a correção") || !strings.Contains(used[i].Message, "pode gravar") {
+			t.Fatalf("use of %s: %q", label, used[i].Message)
+		}
+	}
+	for _, ev := range append(events, used...) {
+		if strings.Contains(ev.Message, "servidor-interno") || strings.Contains(ev.Message, "/dados") || !strings.Contains(ev.Message, "os testes automatizados e as verificações oficiais continuam nas bases cadastradas") {
+			t.Fatalf("address in the history, or the database of the demand not said: %q", ev.Message)
+		}
 	}
 	for _, ev := range countEvents(t, e, d.ID, "database_selected") {
 		if strings.Contains(ev.Message, "SUPORTE_REPRO") {
@@ -220,8 +231,8 @@ func TestPrivacyAnalysisUnavailableOutsideDatabaseAsksWhereItIs(t *testing.T) {
 	}
 }
 
-// Development and testing do not open a hold for the database outside the catalog (the notice goes
-// once per demand); the review goes on with what it has when it is unavailable.
+// After the analysis no stage holds for the database outside the catalog: the one that cannot reach
+// it goes on with the database of the demand (the notice goes once per stage).
 func TestPrivacyOtherStagesDoNotHoldForTheOutsideDatabase(t *testing.T) {
 	e, d, a, f, pub := fixture(t)
 	prerequisiteProfile(t, e, d)
@@ -251,12 +262,23 @@ func TestPrivacyOtherStagesDoNotHoldForTheOutsideDatabase(t *testing.T) {
 	if d.Status != "pr_open" || pub.calls != 1 {
 		t.Fatal("not published", d.Status, pub.calls)
 	}
-	ignored := countEvents(t, e, d.ID, "prerequisite_outside_ignored")
-	if len(ignored) != 1 || !strings.Contains(ignored[0].Message, "desenvolvimento") || strings.Contains(ignored[0].Message, "servidor-interno") {
-		t.Fatalf("notice of development and testing: %+v", ignored)
+	// Decision 110: the stage that could not reach it goes on and the history says so, once per
+	// stage; the one that reached it is recorded as a use.
+	unreached := countEvents(t, e, d.ID, "prerequisite_outside_unreached")
+	if len(unreached) != 2 || !strings.HasPrefix(unreached[0].Message, "A etapa de desenvolvimento não conseguiu acessar a base SUPORTE_REPRO.FDB, citada no pedido e fora do cadastro") || !strings.HasPrefix(unreached[1].Message, "A etapa de homologação não conseguiu acessar") {
+		t.Fatalf("notice of the stages that could not reach it: %+v", unreached)
 	}
-	if n := len(countEvents(t, e, d.ID, "prerequisite_outside_consulted")); n != 0 {
-		t.Fatal("an unavailable database recorded as consulted", n)
+	for _, ev := range unreached {
+		if strings.Contains(ev.Message, "servidor-interno") || !strings.Contains(ev.Message, "não para por isso") {
+			t.Fatalf("notice: %q", ev.Message)
+		}
+	}
+	used := countEvents(t, e, d.ID, "prerequisite_outside_used")
+	if len(used) != 1 || !strings.HasPrefix(used[0].Message, "A etapa de testes usou a base SUPORTE_REPRO.FDB") {
+		t.Fatalf("use of the testing: %+v", used)
+	}
+	if n := len(countEvents(t, e, d.ID, "prerequisite_outside_consulted")) + len(countEvents(t, e, d.ID, "prerequisite_outside_ignored")); n != 0 {
+		t.Fatal("an unavailable database recorded as consulted, or the notice of before decision 110", n)
 	}
 }
 
@@ -397,13 +419,31 @@ func TestPrivacyWebSearchReachesTheRequestAndThePrompt(t *testing.T) {
 // The message of the consultation and its reading back, which the one notice per database depends on.
 func TestOutsideConsultedMessageReadsBack(t *testing.T) {
 	for _, name := range []string{"SUPORTE_REPRO.FDB", "SUPORTE_REPRO", ""} {
-		got, ok := outsideConsultedName(outsideConsultedMessage(core.Analysis, name))
-		if !ok || got != name {
+		consulted, used := outsideConsultedMessage(core.Analysis, name), outsideUsedMessage(core.Testing, name)
+		if got, ok := outsideConsultedName(consulted); !ok || got != name {
 			t.Fatalf("%q read back as %q (%v)", name, got, ok)
+		}
+		if got, ok := outsideUsedName(used); !ok || got != name {
+			t.Fatalf("use of %q read back as %q (%v)", name, got, ok)
+		}
+		// One kind is never read as the other, and each says the stage that wrote it.
+		if _, ok := outsideConsultedName(used); ok {
+			t.Fatal("a use read as a consultation")
+		}
+		if _, ok := outsideUsedName(consulted); ok {
+			t.Fatal("a consultation read as a use")
+		}
+		if !strings.HasPrefix(consulted, outsideStagePrefix(core.Analysis)) || !strings.HasPrefix(used, outsideStagePrefix(core.Testing)) || strings.HasPrefix(used, outsideStagePrefix(core.Development)) {
+			t.Fatal("stage of the message: ", consulted, used)
 		}
 	}
 	if _, ok := outsideConsultedName("A etapa consultou o código."); ok {
 		t.Fatal("a message of another kind read as a consultation")
+	}
+	// The events recorded before decision 110 ended another way; their name still reads back.
+	before := "A etapa de análise de produto consultou a base SUPORTE_REPRO.FDB, citada no pedido e fora do cadastro, só para leitura, pela opção de privacidade do produto. Ela não é a base da demanda: desenvolvimento e testes continuam nas bases cadastradas."
+	if got, ok := outsideConsultedName(before); !ok || got != "SUPORTE_REPRO.FDB" {
+		t.Fatalf("event of before read back as %q (%v)", got, ok)
 	}
 }
 
@@ -478,5 +518,28 @@ func TestPrivacyConsultedNoticeOncePerDatabaseWrittenAnyWay(t *testing.T) {
 	events := countEvents(t, e, d.ID, "prerequisite_outside_consulted")
 	if len(events) != 2 || !strings.Contains(events[0].Message, "a base SUPORTE_REPRO,") || !strings.Contains(events[1].Message, "a base CLIENTE_TESTE.FDB,") {
 		t.Fatalf("%+v", events)
+	}
+	// Decision 110: a stage after the analysis records the use once per database, however many
+	// cycles it runs and however the database is written; another stage records its own.
+	refs := []string{"SUPORTE_REPRO.FDB", "base SUPORTE_REPRO do chamado", "servidor-interno:/dados/SUPORTE_REPRO.FDB", "CLIENTE_TESTE.FDB"}
+	for n, stage := range []core.Stage{core.Development, core.Testing, core.Development} {
+		d.Stage = stage
+		for i, ref := range refs {
+			need := outsideNeed(core.DatabaseVerified)
+			need.Reference = ref
+			report := core.Report{Verdict: "passed", Prerequisites: &core.PrerequisiteReport{Databases: []core.DatabaseNeed{need}}}
+			if missing, selection := e.evaluatePrerequisites(context.Background(), *d, &core.Run{ID: fmt.Sprint("u", n, i)}, report); len(missing) != 0 || selection != nil {
+				t.Fatal(stage, ref, missing, selection)
+			}
+		}
+	}
+	used := countEvents(t, e, d.ID, "prerequisite_outside_used")
+	if len(used) != 4 || len(countEvents(t, e, d.ID, "prerequisite_outside_consulted")) != 2 {
+		t.Fatalf("uses: %+v", used)
+	}
+	for i, want := range []string{"desenvolvimento usou a base SUPORTE_REPRO.FDB,", "desenvolvimento usou a base CLIENTE_TESTE.FDB,", "testes usou a base SUPORTE_REPRO.FDB,", "testes usou a base CLIENTE_TESTE.FDB,"} {
+		if !strings.Contains(used[i].Message, want) {
+			t.Fatalf("use %d: %q", i, used[i].Message)
+		}
 	}
 }

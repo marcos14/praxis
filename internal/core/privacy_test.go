@@ -23,7 +23,7 @@ func TestPrivacyOfARegistrationFromBefore(t *testing.T) {
 	}
 	on := p
 	on.Privacy = &Privacy{OutsideDatabases: true}
-	if got := PrivacyChanges(p, on); len(got) != 1 || got[0] != "consulta a bases fora das cadastradas ligada" {
+	if got := PrivacyChanges(p, on); len(got) != 1 || got[0] != "acesso a bases fora das cadastradas ligada" {
 		t.Fatal(got)
 	}
 	if got := PrivacyChanges(on, Product{Privacy: &Privacy{WebSearch: true}}); len(got) != 2 || got[1] != "busca na internet ligada" {
@@ -54,8 +54,14 @@ func TestOutsideDatabaseNameNeverKeepsAnAddress(t *testing.T) {
 			t.Errorf("%q: got %q, want %q", in, got, want)
 		}
 	}
-	if !OutsideDatabaseStage(Analysis) || !OutsideDatabaseStage(Review) || OutsideDatabaseStage(Development) || OutsideDatabaseStage(Testing) {
-		t.Fatal("stages that consult")
+	// Decision 110: every stage an agent runs reaches it; only the analysis is read only.
+	for _, stage := range []Stage{Analysis, Development, Testing, Review} {
+		if !OutsideDatabaseStage(stage) || OutsideDatabaseWrites(stage) == (stage == Analysis) {
+			t.Fatal("stage that reaches or writes: ", stage)
+		}
+	}
+	if OutsideDatabaseStage(Publish) || OutsideDatabaseWrites(Publish) {
+		t.Fatal("the publication runs no agent")
 	}
 }
 

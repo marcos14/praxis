@@ -25,7 +25,7 @@ func TestProductFormPrivacySection(t *testing.T) {
 			t.Fatal("the product form does not use", use)
 		}
 	}
-	for _, kind := range []string{"prerequisite_outside_consulted", "prerequisite_outside_ignored"} {
+	for _, kind := range []string{"prerequisite_outside_consulted", "prerequisite_outside_used", "prerequisite_outside_unreached", "prerequisite_outside_ignored"} {
 		if strings.Count(js, kind+":'") != 2 || !strings.Contains(js, "'"+kind+"'") {
 			t.Fatal("event without title, icon or place in the history:", kind)
 		}
@@ -36,7 +36,7 @@ const off=privacyFields({}),on=privacyFields({privacy:{outside_databases:true,we
 assert.ok(off.includes('<h3>Privacidade</h3>')&&!off.includes('checked'));
 assert.equal((on.match(/checked/g)||[]).length,2);
 assert.equal((privacyFields({privacy:{web_search:true}}).match(/checked/g)||[]).length,1);
-for(const s of ['Acessa bases fora das cadastradas','só para a análise','homologação','Desenvolvimento e testes continuam só nas bases cadastradas','só de leitura por regra dada ao agente: o Praxis não bloqueia uma gravação nessa base','Acessa a internet para buscas','WebSearch e WebFetch','a rede da máquina da etapa não é bloqueada'])assert.ok(off.includes(s),s);
+for(const s of ['Acessa bases fora das cadastradas','A análise só consulta','Desenvolvimento, testes e homologação usam essa base para conferir a correção','nela podem gravar','Os testes automatizados e as verificações oficiais continuam só nas bases cadastradas','segue sem parar e registra isso','regra dada ao agente: o Praxis não bloqueia acesso nem gravação nessa base','Acessa a internet para buscas','WebSearch e WebFetch','a rede da máquina da etapa não é bloqueada'])assert.ok(off.includes(s),s);
 const fd=names=>({has:n=>names.includes(n)});
 assert.deepEqual(privacyData(fd([])),{privacy:{outside_databases:false,web_search:false}});
 assert.deepEqual(privacyData(fd(['privacy_outside_databases'])),{privacy:{outside_databases:true,web_search:false}});
