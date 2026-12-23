@@ -239,6 +239,12 @@ func TestArbitrationFailureLeavesTheDemandAsWithoutIt(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			old := arbitrationTimeout
 			arbitrationTimeout = 300 * time.Millisecond
+			if mode == "invalid" {
+				// This arbiter answers at once and the failure is its answer, never the time: on a
+				// loaded machine the writes around it took the 300 ms and the failure was read as
+				// the limit.
+				arbitrationTimeout = time.Minute
+			}
 			defer func() { arbitrationTimeout = old }()
 			e, d, a, r := arbFixture(t, mode)
 			toStage(t, e, d, a, core.Testing)
