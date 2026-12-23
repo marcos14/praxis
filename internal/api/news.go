@@ -90,7 +90,8 @@ func (s *Server) newsItems(r *http.Request) ([]newsItem, string) {
 	// reevaluate.go), for who manages the coordinator (a proposal, also for who edits products).
 	// wait_deadline: a demand of the person will be ended at the deadline of its wait (waitdeadline.go).
 	// praxis_failure: the automatic re-entries of a stage ran out (decision 100), for who administers.
-	events, _ := s.Store.EventsOf([]string{"pr_open", core.Closed, "owner_gone", "coordinated", core.NoticeCoordinatorLate, "coordinator_model_down", "coordinator_model_ceiling",
+	// pr_merged and pr_abandoned: the PR/MR of a demand of the person ended in the provider (decision 111).
+	events, _ := s.Store.EventsOf([]string{"pr_open", "pr_merged", "pr_abandoned", core.Closed, "owner_gone", "coordinated", core.NoticeCoordinatorLate, "coordinator_model_down", "coordinator_model_ceiling",
 		"recurring_cause", "registry_proposal", "reevaluation", "wait_deadline", core.NoticePraxisFailure}, since, 300)
 	for _, e := range events {
 		item := newsItem{ID: "e" + strconv.FormatInt(e.ID, 10), At: e.CreatedAt, Kind: e.Kind, DemandID: e.DemandID}
@@ -145,6 +146,10 @@ func (s *Server) newsItems(r *http.Request) ([]newsItem, string) {
 			switch e.Kind {
 			case core.Closed:
 				item.What = "Concluída sem PR"
+			case "pr_merged":
+				item.What = "PR concluído no provedor"
+			case "pr_abandoned":
+				item.Tone, item.What = "human", "PR abandonado no provedor, sem merge"
 			case "coordinated":
 				item.Tone, item.What = "auto", "O coordenador resolveu uma parada com autorização"
 			}

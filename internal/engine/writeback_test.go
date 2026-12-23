@@ -31,6 +31,13 @@ type fakeCards struct {
 	tagErr error
 	// refined is the block written in each field of each card, as plain text.
 	refined map[int]map[string]string
+	// moves are the moves of the cards, in order ("card coluna"), and places where each card is
+	// (cardmove_test.go); moveErr refuses only the moves.
+	moves   []string
+	places  map[int]string
+	moveErr error
+	// onMove runs while the provider answers a move.
+	onMove func()
 }
 
 func newFakeCards(board *fakeBoard) *fakeCards {
@@ -145,6 +152,30 @@ func (f *fakeCards) RefineCard(_ context.Context, _ core.Product, token string, 
 	c.Rev++
 	revs.Wrote = c.Rev
 	return revs, nil
+}
+
+// MoveCard puts the card in the column of the board; a card already there is not written.
+func (f *fakeCards) MoveCard(_ context.Context, _ core.Product, token string, id int, board, column string) (forge.CardRevs, forge.CardMoved, error) {
+	f.calls = append(f.calls, fmt.Sprintf("move %d %s", id, column))
+	if err := f.refuse(token); err != nil {
+		return forge.CardRevs{}, forge.CardMoved{}, err
+	}
+	if f.moveErr != nil {
+		return forge.CardRevs{}, forge.CardMoved{}, fmt.Errorf("%w (token %s)", f.moveErr, token)
+	}
+	if f.places == nil {
+		f.places = map[int]string{}
+	}
+	if f.onMove != nil {
+		f.onMove()
+	}
+	place := board + " " + column
+	moved := forge.CardMoved{State: "Estado de " + column, Wrote: f.places[id] != place}
+	if moved.Wrote {
+		f.moves = append(f.moves, fmt.Sprintf("%d %s", id, column))
+	}
+	f.places[id] = place
+	return forge.CardRevs{}, moved, nil
 }
 
 func (f *fakeCards) LinkPullRequest(_ context.Context, _ core.Product, token string, card int, prURL string) error {

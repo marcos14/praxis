@@ -9,7 +9,7 @@ const stageNames = {analysis:'Análise',development:'Desenvolvimento',testing:'T
 const roleNames = {...stageNames,coordination:'Coordenação',chat:'Conversa'};
 // The models an account uses in a role when they differ from its own (Agentes, Equipe): " · Coordenação: modelo".
 const roleModelsText=a=>Object.entries(a.role_models||{}).map(([s,m])=>' · '+esc(roleNames[s]||s)+': '+esc(m)).join('');
-const statusNames = {prerequisites_pending:'Aguardando pré-requisitos',queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: regra de negócio',link_pending:'Aguardando decisão: demanda ligada',preexisting_pending:'Aguardando decisão: problema preexistente',unverifiable_pending:'Aguardando decisão: critério não verificável',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR aberto',closed:'Concluída sem PR',given_up:'Encerrada sem conclusão',passed:'Aprovado',changes_requested:'Reprovado',blocked:'Bloqueado',interrupted:'Interrompida'};
+const statusNames = {prerequisites_pending:'Aguardando pré-requisitos',queued:'Na fila',running:'Em execução',waiting_agent:'Aguardando agente',awaiting_approval:'Aguardando aprovação',rule_blocked:'Bloqueada: regra de negócio',link_pending:'Aguardando decisão: demanda ligada',preexisting_pending:'Aguardando decisão: problema preexistente',unverifiable_pending:'Aguardando decisão: critério não verificável',paused:'Pausada',cancelled:'Cancelada',failed:'Precisa de atenção',pr_open:'PR aberto',merged:'PR concluído',pr_abandoned:'PR abandonado',closed:'Concluída sem PR',given_up:'Encerrada sem conclusão',passed:'Aprovado',changes_requested:'Reprovado',blocked:'Bloqueado',interrupted:'Interrompida'};
 const icons = {
  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
  layers:'<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
@@ -67,7 +67,7 @@ function testOutcome(d){
 // demand comes from its card in GET /board (api/board.go, family), which every refresh loads: the
 // panel never derives it. "Em espera" says which wait it is; the other families name themselves.
 const familyNames={you:['user','Sua vez'],run:['bot','Em execução'],fail:['alert','Parada'],done:['branch','PR aberto']};
-const idleIcons={paused:'pause',cancelled:'close',closed:'check',given_up:'alert'};
+const idleIcons={paused:'pause',cancelled:'close',closed:'check',given_up:'alert',merged:'check',pr_abandoned:'close'};
 // Result of a run, in the same families: [family, icon, label].
 const runResults={running:['run','bot','Em execução'],passed:['done','check','Aprovado'],changes_requested:['fail','back','Reprovado'],blocked:['fail','alert','Bloqueado'],failed:['fail','alert','Falhou'],interrupted:['idle','pause','Interrompida']};
 // Card of a demand in the board loaded last; null while the board has not loaded (or failed).
@@ -422,7 +422,7 @@ function bindPerson(nav){
 // they follow or answer for (GET /me/news), grouped by day, the unread ones marked; opening it marks
 // everything read (PUT /me/news/read). It is not a second queue: when demands wait for the person,
 // the first line leads to "Sua vez" and nothing else in it asks for an action.
-const newsIcons={pr_open:'branch',coordinator_late:'alert',closed:'check',owner_gone:'alert',question_answered:'user',question_expired:'check'};
+const newsIcons={pr_open:'branch',pr_merged:'check',pr_abandoned:'close',coordinator_late:'alert',closed:'check',owner_gone:'alert',question_answered:'user',question_expired:'check'};
 function newsDay(iso){
   const t=new Date(iso),d=new Date(t.getFullYear(),t.getMonth(),t.getDate()),n=new Date(),today=new Date(n.getFullYear(),n.getMonth(),n.getDate()),days=Math.round((today-d)/864e5);
   return days===0?'Hoje':days===1?'Ontem':t.toLocaleDateString('pt-BR',{day:'numeric',month:'short'}).replace('.','');
@@ -1592,7 +1592,7 @@ const waitSpan=iso=>{const t=Date.parse(iso);return isNaN(t)?'':`<span data-wait
 // The actions a demand allows by its own state, for when its card is missing: what the page
 // offered before the card existed, and the decision of each stop. The server checks each again.
 function pageActs(d){
-  const st=d.status,limit=st==='failed'&&!!(d.cycle_limit||d.impasse||/^Limite de ciclos atingido/.test(d.error||'')),open=!['cancelled','pr_open','closed'].includes(st),out=[];
+  const st=d.status,limit=st==='failed'&&!!(d.cycle_limit||d.impasse||/^Limite de ciclos atingido/.test(d.error||'')),open=!['cancelled','pr_open','closed','merged','pr_abandoned'].includes(st),out=[];
   if(contractWaits(d))out.push('answer_contract');
   else if(st==='awaiting_approval'&&d.proposal)out.push('approve_proposal','return_proposal');
   if(st==='rule_blocked'&&d.rule_block)out.push('accept_rule','convert_rule');
@@ -1652,6 +1652,20 @@ function stopFact(d,c){
   }
   return '';
 }
+// The PR/MR of a demand after it opens (decision 111): the engine asks the provider for its state
+// every 10 minutes and the demand follows it (merged, abandoned). A person who operates demands
+// may ask for the check now; a check that fails is said in the step and changes nothing else.
+const prCheckable=d=>!!d.pr_url&&['pr_open','pr_abandoned'].includes(d.status);
+const prCheckAct=d=>prCheckable(d)&&can('demands.operate')?[{act:'check_pr',label:'Conferir o PR agora'}]:[];
+const prClosed=(d,lead)=>{const p=d.pull_request||{};return lead+(p.closed_by?' por '+p.closed_by:'')+(p.closed_at?' em '+date(p.closed_at):'');};
+const prCheckProblem=d=>{const p=d.pull_request;return p?.error?` A consulta ao PR no provedor está falhando${p.error_at?' desde '+esc(date(p.error_at)):''}: ${esc(sentence(p.error))}${d.status==='pr_open'?' O Praxis repete a consulta a cada 10 minutos.':''}`:'';};
+const prCheckToasts={merged:'PR concluído no provedor: a demanda saiu da espera pelo merge.',pr_abandoned:'PR abandonado no provedor, sem merge.',pr_open:'O PR continua aberto no provedor.'};
+async function checkPullRequest(id,b){
+  if(b)b.disabled=true;
+  try{const r=await send('/demands/'+encodeURIComponent(id)+'/pull-request/check',{});toast(prCheckToasts[r.status]||'PR conferido.');await refresh()}
+  catch(err){toast(err.message)}
+  finally{if(b)b.disabled=false}
+}
 function stepOf(d,c){
   const st=c?.status||d.status,sit=situation(c,d.status),acts=demandActs(d,c),offered=c?c.actions:pageActs(d),k=c?.attention?.kind,h=c?.holder;
   const s=stageOf(d,c),the=stageThe[s]||stageLabel(s),it=c?.iteration??d.iteration,max=c?.max_iterations??d.product.max_iterations;
@@ -1664,7 +1678,7 @@ function stepOf(d,c){
     return {sit,title,text,hasError,noPerm,used:mine,actions:[...mine.map((a,i)=>({act:a,label:a==='decide_preexisting'||a==='decide_unverifiable'?'Decidir agora':actLabel(a,d,c),primary:i===0})),...extra].slice(0,2)};
   };
   if(!c){
-    const pr=st==='pr_open'&&d.pr_url?[{label:'Analisar pull request',href:safeURL(d.pr_url),external:true,primary:true}]:[];
+    const pr=d.pr_url&&['pr_open','merged','pr_abandoned'].includes(st)?[{label:st==='pr_open'?'Analisar pull request':'Ver pull request',href:safeURL(d.pr_url),external:true,primary:st==='pr_open'},...prCheckAct(d)]:[];
     return step(statusNames[st]||st,'O quadro não carregou agora, e é dele que vem a situação detalhada. As ações seguem o status da demanda.',['approve_proposal','return_proposal','accept_rule','convert_rule','create_link','skip_link','decide_preexisting','decide_unverifiable','recheck_prerequisites','cycles','retry','guide'],pr);
   }
   const n=preUndecided(d).length;
@@ -1702,9 +1716,13 @@ function stepOf(d,c){
     case 'queued':return step('Nada depende de você agora',(c.waiting_link?`Esperando o PR da demanda ligada${c.link?.title?` “${esc(c.link.title)}”`:''}${c.link?.product?` (${esc(c.link.product)})`:''}: só então o desenvolvimento começa.`:`Na fila para ${the}: começa quando houver vaga e uma conta livre.`)+since('Na fila'));
     case 'waiting_agent':return step('Nada depende de você agora',`Aguardando uma conta livre para ${the}.`+since('Na fila'));
     case 'paused':return step('Liberar a demanda',(d.error?esc(d.error)+' ':'')+`Nenhum agente começa ${the} até alguém liberar.`+since('Em espera'),['retry'],[],true);
-    case 'pr_open':{const url=c.pr_url||d.pr_url;
-      if(d.human_check)return step('Conferir e testar antes do merge',`${esc(humanCheckMark)}: ${count(unvAccepted(d).length,'critério não pôde ser verificado','critérios não puderam ser verificados')} pela plataforma (lista no pull request e logo abaixo). Quem tem o que falta confere; a revisão e o merge são no provedor.`,[],url?[{label:'Analisar pull request',href:safeURL(url),external:true,primary:true}]:[]);
-      return step('Falta o seu merge',`Testes e homologação aprovaram ${d.candidate_sha?`o commit <span class="px-mono">${esc(d.candidate_sha.slice(0,12))}</span>`:'a entrega'}. A revisão e o merge são no provedor.`,[],url?[{label:'Analisar pull request',href:safeURL(url),external:true,primary:true}]:[]);}
+    case 'pr_open':{const url=c.pr_url||d.pr_url,pr=[...(url?[{label:'Analisar pull request',href:safeURL(url),external:true,primary:true}]:[]),...prCheckAct(d)];
+      if(d.human_check)return step('Conferir e testar antes do merge',`${esc(humanCheckMark)}: ${count(unvAccepted(d).length,'critério não pôde ser verificado','critérios não puderam ser verificados')} pela plataforma (lista no pull request e logo abaixo). Quem tem o que falta confere; a revisão e o merge são no provedor.`+prCheckProblem(d),[],pr);
+      return step('Falta o seu merge',`Testes e homologação aprovaram ${d.candidate_sha?`o commit <span class="px-mono">${esc(d.candidate_sha.slice(0,12))}</span>`:'a entrega'}. A revisão e o merge são no provedor; quando o PR for concluído lá, a demanda sai daqui sozinha.`+prCheckProblem(d),[],pr);}
+    case 'merged':{const url=c.pr_url||d.pr_url;
+      return step('Pull request concluído',`${esc(prClosed(d,'O pull request foi concluído no provedor'))}. A entrega está na branch <span class="px-mono">${esc(d.product.target_branch)}</span> e nada mais roda para esta demanda.`,[],url?[{label:'Ver pull request',href:safeURL(url),external:true}]:[]);}
+    case 'pr_abandoned':{const url=c.pr_url||d.pr_url;
+      return step('Pull request abandonado',`${esc(prClosed(d,'O pull request foi abandonado no provedor'))}, sem merge. A demanda saiu da espera pelo merge; a branch e os artefatos ficam preservados. Se o PR for reativado no provedor, confira de novo para ela voltar a aguardar o merge.`+prCheckProblem(d),[],[...(url?[{label:'Ver pull request',href:safeURL(url),external:true}]:[]),...prCheckAct(d)]);}
     case 'closed':{const m=(d.moves||[]).at(-1);
       if(d.kind==='test')return step(m?'Teste encerrado':'Teste concluído',testOutcome(d));
       return step('Concluída sem pull request',(m?`${esc(m.by)} moveu o card para Concluída em ${esc(date(m.at))}. `:'')+`A demanda terminou sem PR${d.branch?`; o que foi feito fica na branch <span class="px-mono">${esc(d.branch)}</span>`:''}.`);}
@@ -1731,6 +1749,7 @@ function runNext(b,d,runs,ctx={}){
   if(act==='live')return openActivity(b.dataset.run,ctx.back);
   if(act==='stand_in')return standInFor(d,cardOf(d.id));
   if(act==='product'){const p=state.products.find(x=>x.id===d.product_id);return p?productForm(p):undefined;}
+  if(act==='check_pr')return checkPullRequest(d.id,b);
   const v=state.detail?.demand.id===d.id?state.detail.coordination:null;
   if(act==='apply_advice')return v&&applyAdvice(v,d,b);
   if(act==='see_advice'){const el=$('#advice');if(el){goTab(d.id,'agora');scrollUnder(el);el.focus({preventScroll:true});}return;}
@@ -1751,7 +1770,7 @@ function stageDone(s,runs,c,ahead){
 }
 function trackHTML(d,c,runs){
   // A demand of kind test has one stage; the push of its tests is still its testing.
-  const only=d.kind==='test',stages=only?['testing']:Object.keys(stageNames),st=c?.status||d.status,cur=only?0:stages.indexOf(stageOf(d,c)),fam=situation(c,d.status).family,ended=['pr_open','closed'].includes(st),k=c?.attention?.kind,h=c?.holder;
+  const only=d.kind==='test',stages=only?['testing']:Object.keys(stageNames),st=c?.status||d.status,cur=only?0:stages.indexOf(stageOf(d,c)),fam=situation(c,d.status).family,ended=['pr_open','closed','merged','pr_abandoned'].includes(st),k=c?.attention?.kind,h=c?.holder;
   const it=c?.iteration??d.iteration,max=c?.max_iterations??d.product.max_iterations;
   const atNow=()=>{
     if(st==='running')return !h?'Em execução':h.state==='publishing'?(only?'Controlador publicando os testes na branch do card':'Controlador abrindo o PR'):h?.state==='preparing'?'Preparando o ambiente':`${esc(h?.agent||'Agente')}${h?.started_at?' · há '+waitSpan(h.started_at):''}`;
@@ -1763,7 +1782,7 @@ function trackHTML(d,c,runs){
   // [class, who (HTML), current]
   const items=stages.map((s,i)=>{
     const done=esc(stageDone(s,runs,c,i>cur&&!ended));
-    if(ended&&s==='publish')return st==='pr_open'?['is-done',d.human_check?'PR aberto · conferência humana antes do merge':'PR aberto · o merge é seu']:['','Encerrada sem PR'];
+    if(ended&&s==='publish')return st==='pr_open'?['is-done',d.human_check?'PR aberto · conferência humana antes do merge':'PR aberto · o merge é seu']:st==='merged'?['is-done','PR concluído no provedor']:st==='pr_abandoned'?['','PR abandonado, sem merge']:['','Encerrada sem PR'];
     if(i<cur||ended)return done?['is-done',done]:['','Não executada'];
     if(i===cur)return [{run:'is-now',you:'is-you',them:'is-you',fail:'is-fail'}[fam]||'',atNow(),true];
     // A stage ahead that ran in an earlier cycle says how it went.
@@ -2370,8 +2389,8 @@ function bindRunsTab(d,runs){
 // its results; an error that repeats the error of a run, by the run. It opens on the decisions and
 // failures, and "Tudo" shows the rest: nothing is cut. A notice that did not go out is a failure of
 // the delivery, not a step of the demand, and it repeats on every attempt: it stays in "Tudo".
-const historyHuman=['coordination_outcome','question_answered','owner','guided','moved','control','priority','edited','cycles','limits','sources','source_included','proposal_approved','proposal_returned','rule_accepted','converted','link_created','link_skipped','preexisting_decided','unverifiable_decided','card_link_retry','card_refine_retry','reopened','person_answered','route_changed'];
-const historyFail=['error','agent_invalid','cycle_limit','impasse','vm_retry','card_link_failed','card_refine_failed','link_cancelled','target_conflict'];
+const historyHuman=['coordination_outcome','question_answered','owner','guided','moved','control','priority','edited','cycles','limits','sources','source_included','proposal_approved','proposal_returned','rule_accepted','converted','link_created','link_skipped','preexisting_decided','unverifiable_decided','card_link_retry','card_refine_retry','card_move_retry','pr_checked','reopened','person_answered','route_changed'];
+const historyFail=['error','agent_invalid','cycle_limit','impasse','vm_retry','card_link_failed','card_refine_failed','card_move_failed','pr_check_failed','link_cancelled','target_conflict'];
 // The lines of the coordinator carry the mark of Praxis (is-auto); a failure of it is neutral.
 const historyAuto=['coordination','coordination_failed','coordination_retry','coordinated','autonomy_skipped','coordination_loop','proof'];
 // The environment of the demand (decision 102): a repair of the controller is a decision taken without
@@ -2380,7 +2399,7 @@ const historyAuto=['coordination','coordination_failed','coordination_retry','co
 // or was interrupted, is a failure. Creation, start and stop stay in "Tudo".
 const historyEnv=['environment_repair','environment_restored','environment_restarted','environment_removed'];
 const historyEnvFail=e=>historyEnv.includes(e.kind)&&/não resolveu|não pôde ser refeita|^O pedido de .*(falhou|não foi feito|foi interrompido)/s.test(e.message||'');
-const historyKey=['prerequisites_pending','prerequisite_supplement','prerequisites_recheck','prerequisites_checked','prerequisite_dismissed','prerequisites_uncataloged','prerequisite_outside_consulted','prerequisite_outside_used','prerequisite_outside_unreached','prerequisite_outside_ignored','coordination','coordinated','coordination_loop','proof','question_sent','question_expired','created','pr_open','closed','awaiting_approval','rule_blocked','link_pending','preexisting_pending','unverifiable_pending','unverifiable_declared','human_check','given_up','person_asked',...historyHuman,...historyFail,...historyEnv];
+const historyKey=['prerequisites_pending','prerequisite_supplement','prerequisites_recheck','prerequisites_checked','prerequisite_dismissed','prerequisites_uncataloged','prerequisite_outside_consulted','prerequisite_outside_used','prerequisite_outside_unreached','prerequisite_outside_ignored','coordination','coordinated','coordination_loop','proof','question_sent','question_expired','created','pr_open','pr_merged','pr_abandoned','pr_reopened','closed','awaiting_approval','rule_blocked','link_pending','preexisting_pending','unverifiable_pending','unverifiable_declared','human_check','given_up','person_asked',...historyHuman,...historyFail,...historyEnv];
 // How a line of the history is marked (historyEntry): its class and whether it opens in the main filter.
 // failed is a failure the text of the event showed (a check that failed).
 function historyEventMarks(e,failed){
@@ -3852,7 +3871,7 @@ function bindRef(){
 // Kind and visual proposal in the request blocks of the detail page and of the card.
 function requestKind(d){
   // A demand imported from a card says where it came from; the request is the text copied then.
-  const x=d.external,origin=x?`<div class="detail-label">Origem</div><p class="small">${/^https?:\/\//.test(x.url||'')?`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Card ${esc(x.id)} do Azure DevOps</a>`:`Card ${esc(x.id)} do Azure DevOps`}${x.type?' · '+esc(x.type):''} · ${d.linked_from?'card da demanda de origem; o PR desta demanda também é vinculado a ele':'importado; o pedido é o texto copiado na importação'}</p>${cardLinkState(d)}`:'';
+  const x=d.external,origin=x?`<div class="detail-label">Origem</div><p class="small">${/^https?:\/\//.test(x.url||'')?`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Card ${esc(x.id)} do Azure DevOps</a>`:`Card ${esc(x.id)} do Azure DevOps`}${x.type?' · '+esc(x.type):''} · ${d.linked_from?'card da demanda de origem; o PR desta demanda também é vinculado a ele':'importado; o pedido é o texto copiado na importação'}</p>${cardLinkState(d)}${cardMoveState(d)}`:'';
   return `<div class="detail-label">Tipo da demanda</div><p class="small">${esc(d.kind==='test'?testKindLabel:demandKinds[d.kind]||'Não informado (demanda anterior ao campo)')}${d.kind==='improvement'?` · Proposta visual: ${d.visual_proposal?'pedida':'não pedida'}`:''}${d.test?` · Branch do card: <span class="mono">${esc(d.test.branch)}</span>`:''}</p>`+origin;
 }
 // The link of the PR of a demand to the card it came from, written after the PR opens: shown when
@@ -3864,6 +3883,23 @@ function cardLinkState(d){
   if(!l.error)return `<p class="small muted">Vínculo do PR com o card pendente: sai em alguns segundos.</p>`;
   return `<div class="banner error">O PR está aberto, mas não foi vinculado ao card ${esc(l.card)}: ${esc(sentence(l.error))}${l.next_at?` Nova tentativa automática a partir de ${date(l.next_at)}.`:''}${can('demands.operate')?` <button type="button" class="btn small" data-card-link="${esc(d.id)}">Tentar de novo</button>`:''}</div>`;
 }
+// The move of the card of a demand in the boards of Azure DevOps (decision 112): where the card went
+// at the latest moment the demand reached, or why it did not go, with a new attempt for whoever
+// operates demands. The demand never waits for its card.
+const cardMoments={analysis:'Análise',development:'Desenvolvimento',testing:'Testes',review:'Homologação',pr_open:'PR aberto',merged:'PR concluído'};
+function cardMoveState(d){
+  const m=d.card_move;
+  if(!m)return '';
+  const where=`a coluna ${m.column} (${cardMoments[m.moment]||m.moment})`;
+  if(m.moved_at)return `<p class="small">Card movido para ${esc(where)} em ${date(m.moved_at)}${m.state?`; estado do card: ${esc(m.state)}`:''}.</p>`;
+  if(!m.error)return `<p class="small muted">Movimentação do card para ${esc(where)} pendente: sai em alguns segundos.</p>`;
+  return `<div class="banner error">O card ${esc(m.card)} não foi movido para ${esc(where)}: ${esc(sentence(m.error))} A demanda segue normalmente.${m.next_at?` Nova tentativa automática a partir de ${date(m.next_at)}.`:''}${can('demands.operate')?` <button type="button" class="btn small" data-card-move="${esc(d.id)}">Tentar de novo</button>`:''}</div>`;
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest?.('[data-card-move]');if(!b)return;
+  b.disabled=true;
+  try{await send('/demands/'+encodeURIComponent(b.dataset.cardMove)+'/card-move',{});toast('Nova tentativa pedida: o card é movido em alguns segundos.')}catch(err){toast(err.message);b.disabled=false}
+});
 document.addEventListener('click',async e=>{
   const b=e.target.closest?.('[data-card-link]');if(!b)return;
   b.disabled=true;
@@ -4528,6 +4564,51 @@ const privacyFields=p=>'<div class="form-section"><h3>Privacidade</h3></div><div
   `<label class="checkbox-label"><input type="checkbox" name="privacy_web_search" ${p.privacy?.web_search?'checked':''}>Acessa a internet para buscas</label>`+
   '<div class="form-hint">Dá ao agente as ferramentas de busca na internet e de leitura de páginas (WebSearch e WebFetch do Claude Code; o Codex fica como está), com a regra de buscar só documentação pública e nunca pôr numa busca código do produto, texto do pedido, nome de cliente, dado de base ou segredo. Desligada, o agente não recebe essas ferramentas, mas a rede da máquina da etapa não é bloqueada.</div>';
 const privacyData=fd=>({privacy:{outside_databases:fd.has('privacy_outside_databases'),web_search:fd.has('privacy_web_search')}});
+// The place of the card at each moment of the demand (decision 112): a board of Azure DevOps and one
+// of its columns per moment. The column is what turns a moment on: without it the card is not moved
+// there; a moment with a column and no board uses the board of the moment above. The form always
+// sends the section; a client without it keeps the saved one.
+const cardFlowMoments=[['analysis','Análise','quando a análise começa'],['development','Desenvolvimento','quando o desenvolvimento começa'],['testing','Testes','quando os testes começam'],['review','Homologação','quando a homologação começa'],['pr_open','PR aberto','quando o pull request é aberto'],['merged','PR concluído','quando o pull request é concluído no provedor']];
+const cardFlowFields=p=>'<div class="form-section"><h3>Movimentação do card no Azure DevOps</h3></div><div class="form-hint">Só para produtos do Azure DevOps. O card de onde a demanda veio (importado ou aprovado na triagem) é levado para o quadro e a coluna abaixo em cada momento da demanda; demandas criadas à mão não têm card para mover. Informe o endereço do quadro do time (o mesmo formato do quadro da triagem) e o nome da coluna como aparece nele. Momento sem coluna não move o card; com coluna e sem quadro, vale o quadro do momento de cima. O Praxis escreve no card a coluna, o estado que o quadro dá a ela e, se o card for de outro time, a área do time do quadro. Uma etapa que roda de novo não move o card outra vez: se alguém o arrastar, ele fica onde a pessoa pôs até a demanda chegar ao próximo momento. O token do produto precisa da permissão Work Items (leitura e escrita). Um card que não pôde ser movido não para a demanda: o erro aparece nela e a escrita é repetida. Vale a partir do próximo momento de cada demanda, também das que já estão em curso.</div>'+
+  cardFlowMoments.map(([k,name,when],i)=>{const st=p.card_flow?.steps?.[k]||{};return `<div class="form-grid card-flow-row">${field(`${name}: quadro (${when})`,'flow_board_'+k,st.board||'',i?'Vazio: o quadro do momento de cima':'https://dev.azure.com/organizacao/Projeto/_boards/board/t/Time/Backlog%20items')}<label class="field"><span>Coluna</span><input type="text" name="flow_column_${k}" value="${esc(st.column||'')}" placeholder="Vazio: não move o card" list="flow-columns-${k}"><datalist id="flow-columns-${k}"></datalist></label></div>`}).join('')+
+  (p.id?'<div class="actions"><button type="button" class="btn small" id="flow-columns-load">Conferir quadros e colunas</button></div><div class="form-hint" id="flow-columns-result" role="status">A conferência lê os quadros no Azure DevOps com a credencial já salva do produto, lista as colunas de cada um e avisa de coluna que não existe. Nada é escrito.</div>':'<div class="form-hint">Depois de salvar o produto com a credencial, a conferência dos quadros e das colunas fica disponível aqui.</div>');
+// cardFlowSteps reads the moments of the form: only the ones with a column, each with its board or
+// the one of the moment above.
+function cardFlowSteps(get){
+  const steps={};let last='';
+  for(const [k] of cardFlowMoments){
+    const board=String(get('flow_board_'+k)||'').trim(),column=String(get('flow_column_'+k)||'').trim();
+    if(board)last=board;
+    if(column)steps[k]={board:board||last,column};
+  }
+  return steps;
+}
+const cardFlowData=fd=>({card_flow:{steps:cardFlowSteps(n=>fd.get(n))}});
+// cardFlowReport says, for the boards read, the columns of each one and the moments whose column is
+// not in its board. boards: address → {board, columns} or {error}.
+function cardFlowReport(steps,boards){
+  const lines=[];
+  for(const [address,b] of Object.entries(boards)){
+    const of=cardFlowMoments.filter(([k])=>steps[k]?.board===address);
+    if(b.error){lines.push(`${of.map(m=>m[1]).join(', ')}: ${sentence(b.error)}`);continue;}
+    const names=b.columns.map(c=>c.name);
+    lines.push(`${b.board}: ${names.join(', ')}.`);
+    for(const [k,name] of of)if(!names.some(n=>n.toLowerCase()===steps[k].column.toLowerCase()))lines.push(`${name}: a coluna “${steps[k].column}” não existe nesse quadro.`);
+  }
+  return lines;
+}
+async function cardFlowCheck(p,form){
+  const out=$('#flow-columns-result',form),steps=cardFlowSteps(n=>$(`[name=${n}]`,form)?.value),addresses=[...new Set(Object.values(steps).map(st=>st.board).filter(Boolean))];
+  if(!addresses.length){out.textContent='Informe ao menos um quadro e uma coluna para conferir.';return;}
+  out.textContent='Lendo os quadros no Azure DevOps…';
+  const boards={};
+  for(const address of addresses){
+    try{boards[address]=await request('/products/'+encodeURIComponent(p.id)+'/board-columns?board='+encodeURIComponent(address));}
+    catch(err){boards[address]={error:err.message};}
+  }
+  for(const [k] of cardFlowMoments){const b=boards[steps[k]?.board],list=$('#flow-columns-'+k,form);if(list)list.innerHTML=b?.columns?b.columns.map(c=>`<option value="${esc(c.name)}"></option>`).join(''):'';}
+  out.innerHTML=cardFlowReport(steps,boards).map(esc).join('<br>');
+}
 // The environment of data of each demand (decision 101): the registration as JSON, without the values of
 // the service, which go write-only in their own rows, as the ones of the test environment.
 function demandEnvFields(p){
@@ -4588,6 +4669,7 @@ function productForm(p={}){
     `<div id="database-profiles">${(p.database_profiles||[]).map(databaseProfileRow).join('')}</div><button type="button" id="add-database-profile" class="btn small">${icon('plus')}Adicionar base autorizada</button>`+
     privacyFields(p)+
     triageFields(p)+
+    cardFlowFields(p)+
     '<div class="form-section"><h3>Quem responde</h3></div><div id="answerers-fields"><p class="form-hint">Carregando as pessoas…</p></div>'+
     field('Prazo de espera por uma pessoa (dias úteis; 0 desliga)','wait_deadline_days',p.wait_deadline_days||0,'0','number')+
     '<div class="form-hint">Desligado por padrão. Com um prazo, uma demanda parada esperando a decisão de uma pessoa é encerrada sem conclusão depois desses dias úteis (segunda a sexta, no fuso da instalação), contados da parada. Quem responde pelo produto é avisado na metade e um dia útil antes do fim; uma pessoa que age na demanda ou responde a pergunta dela recomeça a contagem. Nunca encerra uma demanda com PR aberto, e a demanda encerrada pode ser reaberta. Ligar o prazo não conta a espera de antes.</div>'+
@@ -4631,6 +4713,7 @@ function productForm(p={}){
     for(const row of $$('#env-rows .env-row',form)){const name=$('[name=env_name]',row).value.trim(),value=$('[name=env_value]',row).value;if(!name)continue;data.test_env.push(name);if(value)data.test_env_values[name]=value;}
     Object.assign(data,databaseProfilesData(form));
     Object.assign(data,privacyData(fd));delete data.privacy_outside_databases;delete data.privacy_web_search;
+    Object.assign(data,cardFlowData(fd));for(const k of Object.keys(data))if(k.startsWith('flow_'))delete data[k];
     Object.assign(data,demandEnvData(fd,form,p));delete data.denv_json;
     // Webhook: write-only, empty keeps the current one. All states checked go as none (= all).
     const states=fd.getAll('notify_state');delete data.notify_state;
@@ -4660,6 +4743,8 @@ function productForm(p={}){
   $('#add-criterion').onclick=()=>{$('#criteria').insertAdjacentHTML('beforeend',criterionRow());bindCriteria()};bindCriteria();
   answerersFields(p);
   if(p.id)$('[name=repo_url]',modal).readOnly=true;
+  const flow=$('#flow-columns-load');
+  if(flow)flow.onclick=async()=>{flow.disabled=true;try{await cardFlowCheck(p,$('#modal-form'))}finally{flow.disabled=false}};
   const test=$('#notify-test');
   if(test)test.onclick=async()=>{const out=$('#notify-test-result');test.disabled=true;out.textContent='Enviando…';
     try{const r=await send('/products/'+encodeURIComponent(p.id)+'/notify/test',{});out.textContent=`Aviso de teste enviado pelo webhook ${r.destination==='produto'?'do produto':'da instalação'}.`}catch(err){out.textContent=err.message}finally{test.disabled=false}};
@@ -4927,6 +5012,8 @@ function cardNow(c,inLane=false){
     case 'queued':return c.wait?waitNow(c):c.waiting_link?['clock','Esperando a demanda ligada','Começa quando a ligada tiver PR aberto']:['clock','Na fila','Começa quando houver vaga e uma conta livre'];
     case 'waiting_agent':return c.wait?waitNow(c):['clock','Aguardando agente','Começa quando uma conta ficar livre'];
     case 'pr_open':return c.human_check?['branch','PR aberto · conferência humana',esc(c.human_check)]:['branch','PR aberto','O merge é seu, no provedor'];
+    case 'merged':return ['check','PR concluído',c.note?esc(c.note):'Concluído no provedor'];
+    case 'pr_abandoned':return ['close','PR abandonado',c.note?esc(c.note):'Abandonado no provedor, sem merge'];
     case 'closed':if(c.human_check)return ['check',c.kind==='test'?'Teste concluído · conferência humana':'Concluída sem PR · conferência humana',esc(c.human_check)];
       return c.kind==='test'?['check','Teste concluído',c.note||'O teste do card terminou']:['check','Concluída sem PR','Um humano moveu o card para Concluída'];
     case 'cancelled':return ['close','Cancelada',`Saiu do fluxo ${stageIn[c.stage]||''}`];
@@ -4990,7 +5077,7 @@ function cardRow(c){
   // The phrase of another person is already in the pill: the line says what the stop asks.
   const now=c.family==='them'?text:(title===esc(s.label)?'':`<strong>${title}</strong>`)+text;
   return `<tr class="list-row" data-card="${esc(c.id)}"><th scope="row"><a class="px-table__title" id="${esc(t)}" href="${esc(demandHref(c.id))}" data-card-open>${esc(c.title)}</a><span class="px-table__sub">${sub}</span></th>`+
-    `<td>${esc(cardGroup(c)!=='closed'?stageNames[c.lane]||stageLabel(c.stage):c.status==='closed'?'Concluída':c.status==='given_up'?'Encerrada sem conclusão':('Cancelada '+(stageIn[c.stage]||'')).trim())}</td><td>${statusPill(s)}${now?`<span class="px-table__sub list-now">${now}</span>`:''}${recLine(c)}${c.deadline?`<span class="px-table__sub list-deadline">${esc(c.deadline)}.</span>`:''}</td><td class="list-wait">${c.stale?`<span class="px-tag px-tag--strong" title="${esc(staleTitle)}">${waitSpan(c.waiting_since)}</span>`:waitSpan(c.waiting_since)}</td>`+
+    `<td>${esc(cardGroup(c)!=='closed'?stageNames[c.lane]||stageLabel(c.stage):c.status==='closed'?'Concluída':c.status==='merged'?'PR concluído':c.status==='pr_abandoned'?'PR abandonado':c.status==='given_up'?'Encerrada sem conclusão':('Cancelada '+(stageIn[c.stage]||'')).trim())}</td><td>${statusPill(s)}${now?`<span class="px-table__sub list-now">${now}</span>`:''}${recLine(c)}${c.deadline?`<span class="px-table__sub list-deadline">${esc(c.deadline)}.</span>`:''}</td><td class="list-wait">${c.stale?`<span class="px-tag px-tag--strong" title="${esc(staleTitle)}">${waitSpan(c.waiting_since)}</span>`:waitSpan(c.waiting_since)}</td>`+
     `<td>${a?cardButton(a):`<a class="px-btn px-btn--sm" href="${esc(demandHref(c.id))}" aria-describedby="${esc(t)}">Abrir</a>`}</td></tr>`;
 }
 // The table of rows; the widths of the columns are in app.css (list-table), so it takes the width of
@@ -5120,7 +5207,7 @@ function drawBoard(){
   }
   const closedSec=$('[data-section="closed"]',root),ended=boardSort(inGroup(cards,'closed'),state.boardSort);
   closedSec.hidden=!state.boardClosed;
-  put(closedSec,state.boardClosed?(ended.length?group('Encerradas sem conclusão',ended.filter(c=>c.status==='given_up'))+group('Concluídas sem PR',ended.filter(c=>c.status==='closed'))+group('Canceladas',ended.filter(c=>c.status!=='closed'&&c.status!=='given_up')):'<p class="px-muted board-empty">Nenhuma demanda encerrada.</p>'):'',ended.length);
+  put(closedSec,state.boardClosed?(ended.length?group('Encerradas sem conclusão',ended.filter(c=>c.status==='given_up'))+group('PRs concluídos',ended.filter(c=>c.status==='merged'))+group('PRs abandonados',ended.filter(c=>c.status==='pr_abandoned'))+group('Concluídas sem PR',ended.filter(c=>c.status==='closed'))+group('Canceladas',ended.filter(c=>!['closed','given_up','merged','pr_abandoned'].includes(c.status))):'<p class="px-muted board-empty">Nenhuma demanda encerrada.</p>'):'',ended.length);
   fitBand();
   restore();
   tick();
@@ -5137,8 +5224,8 @@ function fitBand(){
 }
 let fitFrame=0;
 window.addEventListener('resize',()=>{cancelAnimationFrame(fitFrame);fitFrame=requestAnimationFrame(fitBand);});
-const eventTitles={prerequisites_pending:'Pré-requisitos pendentes',prerequisite_dismissed:'Pré-requisito dispensado',prerequisites_uncataloged:'Produto sem bases cadastradas',prerequisite_outside_consulted:'Base fora do cadastro consultada',prerequisite_outside_used:'Base do pedido usada para conferir a correção',prerequisite_outside_unreached:'Base do pedido indisponível para a conferência',prerequisite_outside_ignored:'Base fora do cadastro declarada fora da análise',prerequisite_supplement:'Material complementar enviado',prerequisites_recheck:'Nova conferência solicitada',prerequisites_checked:'Pré-requisitos conferidos',route_changed:'Rota trocada',route_started:'Etapa na rota de escalonamento',test_branch:'Branch do card',coordination_retry:'Análise do coordenador: nova tentativa',coordinator_reconciled:'Análises do coordenador abertas',coordinator_late:'Coordenador sem analisar paradas',coordination_to_agent:'Análise do coordenador com uma conta de agente',coordinator_model_down:'Modelo do coordenador indisponível',coordinator_model_back:'Modelo do coordenador de volta',coordinator_model_ceiling:'Teto de gasto do modelo atingido',coordinated:'O coordenador agiu com autorização',autonomy_skipped:'O coordenador não agiu sozinho',coordination_loop:'O coordenador parou de agir sozinho nesta demanda',proof_requested:'Prova no commit de destino pedida',proof:'Prova no commit de destino',policy_saved:'Autorização gravada',policy_revoked:'Autorização revogada',question_sent:'Pergunta enviada',question_answered:'Pergunta respondida',question_expired:'Pergunta encerrada',owner:'Responsável da demanda',coordination:'Diagnóstico do coordenador',coordination_failed:'Coordenador sem diagnóstico',coordination_outcome:'Decisão sobre a recomendação do coordenador',account_limit:'Conta sem cota',agent_invalid:'Credencial da conta recusada',infra_retry:'Falha de infraestrutura: nova tentativa',waiting_resource:'Aguardando base compartilhada',agent_quarantined:'Conta fora do sorteio',agent_reactivated:'Conta reativada',awaiting_approval:'Proposta aguardando aprovação',preexisting_pending:'Aguardando decisão sobre problema preexistente',preexisting_decided:'Problemas preexistentes decididos',unverifiable_declared:'Critério não verificável declarado',unverifiable_pending:'Aguardando decisão: critério não verificável',unverifiable_decided:'Critérios não verificáveis decididos',human_check:'Conferência humana',card_check_not_found:'Card não encontrado para escrever a marca',card_check_skipped:'Marca sem card',given_up:'Encerrada sem conclusão',reopened:'Reaberta com orientação',person_asked:'Pergunta do coordenador a uma pessoa',person_answered:'Resposta à pergunta do coordenador',preexisting:'Parecer com problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',link_pending:'Aguardando decisão sobre demanda ligada',link_created:'Demanda ligada criada',link_skipped:'Seguiu sem a demanda ligada',link_followed:'Fonte no commit da demanda ligada',card_linked:'PR vinculado ao card',card_link_failed:'PR não vinculado ao card',card_link_retry:'Nova tentativa de vínculo com o card',card_refined:'Refinamento escrito no card',card_refine_failed:'Refinamento não escrito no card',card_refine_retry:'Nova tentativa de escrever o refinamento',triage_returned:'Card de volta à triagem',link_cancelled:'Demanda ligada cancelada',link_ignored:'Declaração de demanda ligada ignorada',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta',ref:'ID do card preenchido',guided:'Orientação humana e retomada',moved:'Card movido por um humano',closed:'Concluída sem PR',target_conflict:'Conflito com a branch de destino',self_decision:'Decidido sem uma pessoa',follow_up_opened:'Card de acompanhamento aberto',follow_up_cited:'Card de acompanhamento citado',arbitration:'Arbitragem de achado',contract:'Contrato da análise entregue',contract_partial:'Contrato da análise: respostas parciais',contract_answered:'Contrato da análise respondido',auto_retry:'Falha do Praxis: nova tentativa automática',auto_retry_resolved:'Nova tentativa automática passou',auto_retry_resumed:'Falha do Praxis: a causa passou',auto_retry_unclassified:'Erro sem classe conhecida',praxis_failure:'Falha do Praxis',environment_created:'Ambiente da demanda criado',environment_recreated:'Ambiente da demanda recriado da referência',environment_started:'Ambiente da demanda iniciado de novo',environment_stopped:'Ambiente da demanda parado',environment_removed:'Ambiente da demanda removido',environment_disk_wait:'Aguardando disco para o ambiente da demanda',environment_base:'Ambiente temporário para a base',environment_restarted:'Ambiente da demanda reiniciado',environment_restored:'Ambiente da demanda restaurado da referência',environment_repair:'Reparo do ambiente da demanda',environment_reference_changed:'Referência do ambiente mudou'};
-const eventIcons={prerequisites_pending:'clip',prerequisite_dismissed:'check',prerequisites_uncataloged:'alert',prerequisite_outside_consulted:'info',prerequisite_outside_used:'info',prerequisite_outside_unreached:'alert',prerequisite_outside_ignored:'info',prerequisite_supplement:'clip',prerequisites_recheck:'arrow',prerequisites_checked:'check',route_changed:'arrow',route_started:'arrow',test_branch:'branch',coordination_retry:'arrow',coordinator_reconciled:'compass',coordinator_late:'alert',coordination_to_agent:'arrow',coordinator_model_down:'alert',coordinator_model_back:'check',coordinator_model_ceiling:'gauge',coordinated:'arrow',autonomy_skipped:'arrow',coordination_loop:'alert',proof_requested:'shield',proof:'shield',policy_saved:'check',policy_revoked:'close',question_sent:'bell',question_answered:'user',question_expired:'check',owner:'user',coordination:'arrow',coordination_failed:'arrow',coordination_outcome:'user',account_limit:'clock',agent_invalid:'alert',infra_retry:'info',waiting_resource:'gauge',agent_quarantined:'alert',agent_reactivated:'check',preexisting_pending:'shield',preexisting_decided:'check',unverifiable_declared:'shield',unverifiable_pending:'shield',unverifiable_decided:'check',human_check:'alert',card_check_not_found:'info',card_check_skipped:'info',preexisting:'info',link_pending:'layers',link_created:'layers',link_skipped:'layers',link_followed:'layers',card_linked:'branch',card_link_failed:'info',card_link_retry:'branch',card_refined:'edit',card_refine_failed:'info',card_refine_retry:'edit',triage_returned:'back',link_cancelled:'alert',link_ignored:'info',guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message',ref:'branch',guided:'message',moved:'team',closed:'check',target_conflict:'branch',self_decision:'compass',follow_up_opened:'plus',follow_up_cited:'layers',auto_retry:'arrow',auto_retry_resolved:'check',auto_retry_resumed:'check',auto_retry_unclassified:'alert',praxis_failure:'alert',environment_created:'layers',environment_recreated:'layers',environment_started:'arrow',environment_stopped:'clock',environment_removed:'close',environment_disk_wait:'gauge',environment_base:'layers',environment_restarted:'arrow',environment_restored:'back',environment_repair:'shield',environment_reference_changed:'info'};
+const eventTitles={prerequisites_pending:'Pré-requisitos pendentes',prerequisite_dismissed:'Pré-requisito dispensado',prerequisites_uncataloged:'Produto sem bases cadastradas',prerequisite_outside_consulted:'Base fora do cadastro consultada',prerequisite_outside_used:'Base do pedido usada para conferir a correção',prerequisite_outside_unreached:'Base do pedido indisponível para a conferência',prerequisite_outside_ignored:'Base fora do cadastro declarada fora da análise',prerequisite_supplement:'Material complementar enviado',prerequisites_recheck:'Nova conferência solicitada',prerequisites_checked:'Pré-requisitos conferidos',route_changed:'Rota trocada',route_started:'Etapa na rota de escalonamento',test_branch:'Branch do card',coordination_retry:'Análise do coordenador: nova tentativa',coordinator_reconciled:'Análises do coordenador abertas',coordinator_late:'Coordenador sem analisar paradas',coordination_to_agent:'Análise do coordenador com uma conta de agente',coordinator_model_down:'Modelo do coordenador indisponível',coordinator_model_back:'Modelo do coordenador de volta',coordinator_model_ceiling:'Teto de gasto do modelo atingido',coordinated:'O coordenador agiu com autorização',autonomy_skipped:'O coordenador não agiu sozinho',coordination_loop:'O coordenador parou de agir sozinho nesta demanda',proof_requested:'Prova no commit de destino pedida',proof:'Prova no commit de destino',policy_saved:'Autorização gravada',policy_revoked:'Autorização revogada',question_sent:'Pergunta enviada',question_answered:'Pergunta respondida',question_expired:'Pergunta encerrada',owner:'Responsável da demanda',coordination:'Diagnóstico do coordenador',coordination_failed:'Coordenador sem diagnóstico',coordination_outcome:'Decisão sobre a recomendação do coordenador',account_limit:'Conta sem cota',agent_invalid:'Credencial da conta recusada',infra_retry:'Falha de infraestrutura: nova tentativa',waiting_resource:'Aguardando base compartilhada',agent_quarantined:'Conta fora do sorteio',agent_reactivated:'Conta reativada',awaiting_approval:'Proposta aguardando aprovação',preexisting_pending:'Aguardando decisão sobre problema preexistente',preexisting_decided:'Problemas preexistentes decididos',unverifiable_declared:'Critério não verificável declarado',unverifiable_pending:'Aguardando decisão: critério não verificável',unverifiable_decided:'Critérios não verificáveis decididos',human_check:'Conferência humana',card_check_not_found:'Card não encontrado para escrever a marca',card_check_skipped:'Marca sem card',given_up:'Encerrada sem conclusão',reopened:'Reaberta com orientação',person_asked:'Pergunta do coordenador a uma pessoa',person_answered:'Resposta à pergunta do coordenador',preexisting:'Parecer com problema preexistente',rule_blocked:'Bloqueada: muda regra de negócio',rule_accepted:'Mudança de regra aceita',converted:'Convertida em melhoria',rule_flag:'Bandeira de regra no desenvolvimento',link_pending:'Aguardando decisão sobre demanda ligada',link_created:'Demanda ligada criada',link_skipped:'Seguiu sem a demanda ligada',link_followed:'Fonte no commit da demanda ligada',card_linked:'PR vinculado ao card',card_link_failed:'PR não vinculado ao card',card_link_retry:'Nova tentativa de vínculo com o card',card_moved:'Card movido no Azure DevOps',card_move_failed:'Card não movido no Azure DevOps',card_move_retry:'Nova tentativa de mover o card',pr_merged:'PR/MR concluído',pr_abandoned:'PR/MR abandonado',pr_reopened:'PR/MR reativado',pr_check_failed:'Consulta ao PR/MR falhou',pr_checked:'PR/MR conferido',card_refined:'Refinamento escrito no card',card_refine_failed:'Refinamento não escrito no card',card_refine_retry:'Nova tentativa de escrever o refinamento',triage_returned:'Card de volta à triagem',link_cancelled:'Demanda ligada cancelada',link_ignored:'Declaração de demanda ligada ignorada',proposal_approved:'Proposta aprovada',proposal_returned:'Proposta devolvida',created:'Criação',rework:'Devolvida para desenvolvimento',control:'Ação humana',priority:'Prioridade',edited:'Pedido editado',cycles:'Mais ciclos permitidos',limits:'Limites de tempo atualizados',cycle_limit:'Limite de ciclos atingido',impasse:'Impasse entre etapas',error:'Erro',waiting:'Aguardando conta',waiting_resources:'Aguardando recursos do servidor',recovery:'Recuperação',pr_open:'PR/MR aberto',check:'Verificação automática',vm_retry:'VM travada: nova tentativa',notice_sent:'Aviso enviado',notice_failed:'Aviso não enviado',guidance:'Orientação do repositório',sources:'Fontes de consulta atualizadas',source_included:'Fonte de consulta incluída',sources_frozen:'Fontes de consulta congeladas',sources_used:'Fontes de consulta',ref:'ID do card preenchido',guided:'Orientação humana e retomada',moved:'Card movido por um humano',closed:'Concluída sem PR',target_conflict:'Conflito com a branch de destino',self_decision:'Decidido sem uma pessoa',follow_up_opened:'Card de acompanhamento aberto',follow_up_cited:'Card de acompanhamento citado',arbitration:'Arbitragem de achado',contract:'Contrato da análise entregue',contract_partial:'Contrato da análise: respostas parciais',contract_answered:'Contrato da análise respondido',auto_retry:'Falha do Praxis: nova tentativa automática',auto_retry_resolved:'Nova tentativa automática passou',auto_retry_resumed:'Falha do Praxis: a causa passou',auto_retry_unclassified:'Erro sem classe conhecida',praxis_failure:'Falha do Praxis',environment_created:'Ambiente da demanda criado',environment_recreated:'Ambiente da demanda recriado da referência',environment_started:'Ambiente da demanda iniciado de novo',environment_stopped:'Ambiente da demanda parado',environment_removed:'Ambiente da demanda removido',environment_disk_wait:'Aguardando disco para o ambiente da demanda',environment_base:'Ambiente temporário para a base',environment_restarted:'Ambiente da demanda reiniciado',environment_restored:'Ambiente da demanda restaurado da referência',environment_repair:'Reparo do ambiente da demanda',environment_reference_changed:'Referência do ambiente mudou'};
+const eventIcons={prerequisites_pending:'clip',prerequisite_dismissed:'check',prerequisites_uncataloged:'alert',prerequisite_outside_consulted:'info',prerequisite_outside_used:'info',prerequisite_outside_unreached:'alert',prerequisite_outside_ignored:'info',prerequisite_supplement:'clip',prerequisites_recheck:'arrow',prerequisites_checked:'check',route_changed:'arrow',route_started:'arrow',test_branch:'branch',coordination_retry:'arrow',coordinator_reconciled:'compass',coordinator_late:'alert',coordination_to_agent:'arrow',coordinator_model_down:'alert',coordinator_model_back:'check',coordinator_model_ceiling:'gauge',coordinated:'arrow',autonomy_skipped:'arrow',coordination_loop:'alert',proof_requested:'shield',proof:'shield',policy_saved:'check',policy_revoked:'close',question_sent:'bell',question_answered:'user',question_expired:'check',owner:'user',coordination:'arrow',coordination_failed:'arrow',coordination_outcome:'user',account_limit:'clock',agent_invalid:'alert',infra_retry:'info',waiting_resource:'gauge',agent_quarantined:'alert',agent_reactivated:'check',preexisting_pending:'shield',preexisting_decided:'check',unverifiable_declared:'shield',unverifiable_pending:'shield',unverifiable_decided:'check',human_check:'alert',card_check_not_found:'info',card_check_skipped:'info',preexisting:'info',link_pending:'layers',link_created:'layers',link_skipped:'layers',link_followed:'layers',card_linked:'branch',card_link_failed:'info',card_link_retry:'branch',card_moved:'arrow',card_move_failed:'info',card_move_retry:'arrow',pr_merged:'check',pr_abandoned:'close',pr_reopened:'branch',pr_check_failed:'info',pr_checked:'branch',card_refined:'edit',card_refine_failed:'info',card_refine_retry:'edit',triage_returned:'back',link_cancelled:'alert',link_ignored:'info',guidance:'book',sources:'layers',source_included:'layers',sources_frozen:'layers',sources_used:'layers',awaiting_approval:'clock',rule_blocked:'shield',rule_accepted:'check',converted:'back',rule_flag:'flag',proposal_approved:'check',proposal_returned:'back',created:'plus',rework:'code',control:'team',priority:'flag',edited:'edit',cycles:'plus',limits:'clock',cycle_limit:'alert',impasse:'alert',error:'alert',waiting:'clock',waiting_resources:'gauge',recovery:'info',pr_open:'branch',check:'shield',vm_retry:'alert',notice_sent:'message',notice_failed:'message',ref:'branch',guided:'message',moved:'team',closed:'check',target_conflict:'branch',self_decision:'compass',follow_up_opened:'plus',follow_up_cited:'layers',auto_retry:'arrow',auto_retry_resolved:'check',auto_retry_resumed:'check',auto_retry_unclassified:'alert',praxis_failure:'alert',environment_created:'layers',environment_recreated:'layers',environment_started:'arrow',environment_stopped:'clock',environment_removed:'close',environment_disk_wait:'gauge',environment_base:'layers',environment_restarted:'arrow',environment_restored:'back',environment_repair:'shield',environment_reference_changed:'info'};
 const stageIcons={analysis:'search',development:'code',testing:'shield',review:'eye',publish:'branch'};
 // The report of a run in Execuções: its summary and findings (findingsHTML), then the checks, each
 // with how it went; the output of a failed one is folded under the list (all, with the command).
@@ -5589,7 +5676,7 @@ function bindAttachment(root,d,done){
 // the ones a human included later. Refreshing (POST /demands/{id}/sources) and including
 // (POST /demands/{id}/sources/include) are human actions that invalidate testing and review; the
 // server checks permission and state.
-const sourcesChangeable=d=>!!(d.workspace&&!['running','pr_open','cancelled','closed'].includes(d.status));
+const sourcesChangeable=d=>!!(d.workspace&&!['running','pr_open','merged','pr_abandoned','cancelled','closed'].includes(d.status));
 // Slug and name of a product by ID: the summary list (without products.manage) brings them in the
 // sources of each product too, so a disabled source is still named.
 function sourceInfo(id){

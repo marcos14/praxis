@@ -169,7 +169,7 @@ func CycleCeiling(d Demand) int {
 // spent, instead of the old limit of cycles of its product. It is only a view: nothing is saved. A
 // demand out of the ceiling, already measured, or ended, comes as it is.
 func CostPreview(d Demand, on bool) Demand {
-	if !on || d.Cost != nil || !CostApplies(d) || Contains([]string{"pr_open", Closed, "cancelled", GivenUp}, d.Status) {
+	if !on || d.Cost != nil || !CostApplies(d) || Contains([]string{"pr_open", Merged, PRAbandoned, Closed, "cancelled", GivenUp}, d.Status) {
 		return d
 	}
 	cycles, hours := d.Product.CostCeiling()

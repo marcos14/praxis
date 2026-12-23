@@ -243,6 +243,10 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			m := d.Moves[n-1]
 			c.Note = "Concluída sem PR. " + m.By + " moveu o card para " + core.MoveNames[m.To] + ": " + m.Text
 		}
+		// A PR/MR merged or abandoned in the provider (decision 111): the note says by whom and when.
+		if d.Status == core.Merged || d.Status == core.PRAbandoned {
+			c.Note = core.PRNote(d)
+		}
 		if outcome := core.TestOutcome(d); outcome != "" {
 			// A test ends closed by itself: the note says whether tests went to the branch.
 			c.Note = outcome
@@ -422,7 +426,9 @@ var (
 	attentionFamily = map[string]string{core.PrerequisitesPending: "you", core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you", core.UnverifiablePending: "you", "impasse": "you",
 		"cycle_limit": "fail", "publish_failed": "fail", "failed": "fail", "no_agent": "fail", "product_disabled": "fail"}
 	statusFamily = map[string]string{core.PrerequisitesPending: "you", core.AwaitingApproval: "you", core.RuleBlocked: "you", core.LinkPending: "you", core.PreexistingPending: "you", core.UnverifiablePending: "you",
-		"running": "run", "queued": "idle", "waiting_agent": "idle", "paused": "idle", "cancelled": "idle", core.Closed: "idle", core.GivenUp: "idle", "failed": "fail", "pr_open": "done"}
+		"running": "run", "queued": "idle", "waiting_agent": "idle", "paused": "idle", "cancelled": "idle", core.Closed: "idle", core.GivenUp: "idle", "failed": "fail", "pr_open": "done",
+		// A PR/MR merged or abandoned in the provider waits for nobody (decision 111).
+		core.Merged: "idle", core.PRAbandoned: "idle"}
 )
 
 // family is decided by the attention first (a waiting demand with no eligible account or an

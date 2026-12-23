@@ -250,7 +250,7 @@ func (e *Engine) linkQueue(ctx context.Context, d core.Demand) bool {
 		return false
 	}
 	var linked core.Demand
-	if e.Store.Get("demand", d.Link.Decision.DemandID, &linked) != nil || linked.Status != "pr_open" || e.following[d.ID] {
+	if e.Store.Get("demand", d.Link.Decision.DemandID, &linked) != nil || (linked.Status != "pr_open" && linked.Status != core.Merged) || e.following[d.ID] {
 		return true
 	}
 	e.following[d.ID] = true
@@ -303,7 +303,8 @@ func (e *Engine) followable(id string) (core.Demand, core.Demand, error) {
 	if err := e.Store.Get("demand", d.Link.Decision.DemandID, &linked); err != nil {
 		return d, linked, errors.New("a demanda ligada não foi encontrada")
 	}
-	if linked.Status != "pr_open" || linked.CandidateSHA == "" {
+	// A PR/MR already merged in the provider (decision 111) is still the delivery to follow.
+	if (linked.Status != "pr_open" && linked.Status != core.Merged) || linked.CandidateSHA == "" {
 		return d, linked, errors.New("a demanda ligada ainda não tem PR aberto")
 	}
 	return d, linked, nil

@@ -10,9 +10,10 @@ import (
 // done, or moved to testing or review and approved there. Nothing runs for it again.
 const Closed = "closed"
 
-// Finished reports a demand that left the flow for good: PR/MR open, cancelled or closed.
+// Finished reports a demand that left the flow for good: PR/MR open, merged or abandoned
+// (decision 111), cancelled or closed.
 func Finished(d Demand) bool {
-	return d.Status == "pr_open" || d.Status == "cancelled" || d.Status == Closed
+	return Published(d) || d.Status == "cancelled" || d.Status == Closed
 }
 
 // Targets of a human move of a card (engine.Move), with their names in the panel.

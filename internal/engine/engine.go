@@ -105,6 +105,12 @@ type Engine struct {
 	writeChecked time.Time
 	orderFields  map[string]string // field of the order of the backlog found, by product and filter
 
+	// The state of the PRs/MRs of the demands that wait for their merge (decision 111, prwatch.go).
+	PRs        PullRequestReader    // reads the state of a pull request; nil: nothing is asked
+	prWatching bool                 // a pass of checks runs
+	prLooked   time.Time            // latest look at the demands that wait for a merge
+	prChecked  map[string]time.Time // latest check of each demand, in this run of the controller
+
 	// Notices of demands that wait for a human (notify.go).
 	PublicURL     string       // PRAXIS_PUBLIC_URL, for the link to the demand; empty: the notice carries the ID
 	NotifyDefault string       // PRAXIS_NOTIFY_WEBHOOK: the webhook of products without their own
@@ -706,6 +712,9 @@ func keepHuman(d *core.Demand, current core.Demand) {
 	// And the refinement of the card, recorded by a human approval and written afterwards: a stage
 	// never changes it (refine.go).
 	d.CardRefinement = current.CardRefinement
+	// The move of the card is recorded when the stage starts and written while it runs (decision 112,
+	// cardmove.go): the saved one is the one that knows what was written.
+	d.CardMove = current.CardMove
 	// The human check written to the card after the delivery (unverifiable.go) is the write loop's.
 	if current.CardCheck != nil && d.CardCheck != nil {
 		d.CardCheck = current.CardCheck
@@ -907,6 +916,10 @@ func (e *Engine) Tick(ctx context.Context) {
 		}
 		// The stage runs on its rung now: from the next run on, its account may be preferred again.
 		d.RouteFresh = dropStage(d.RouteFresh, d.Stage)
+		// The card of the demand goes to the place of the stage that starts (decision 112, cardmove.go).
+		if d.Stage != core.Publish {
+			e.wantCardMove(&d, string(d.Stage))
+		}
 		if err = e.Store.Put("demand", d.ID, d); err != nil {
 			cancel()
 			delete(e.active, d.ID)
@@ -953,6 +966,8 @@ func (e *Engine) Tick(ctx context.Context) {
 			if d.PRURL != "" {
 				d.Status = "pr_open"
 				d.Error = ""
+				// The card goes to the place of the open PR/MR (decision 112, cardmove.go).
+				e.wantCardMove(&d, core.CardAtPROpen)
 			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked && d.Status != core.LinkPending && d.Status != core.PreexistingPending && d.Status != core.UnverifiablePending && d.Status != core.PrerequisitesPending)) {
 				// A proposal, a business rule block, a linked demand, a preexisting problem or a criterion the platform cannot verify that reached a human keeps
 				// waiting for one: that already holds the demand, and pausing it would only repeat the stage.
@@ -1050,6 +1065,11 @@ func (e *Engine) Tick(ctx context.Context) {
 	e.chatTick(ctx, agents)
 	// The notices of the triage, grouped by product (triagenotice.go).
 	e.triageNoticeTick()
+	// The state of the PRs/MRs of the demands that wait for their merge (decision 111, prwatch.go).
+	// The checks run in the background: the card of a PR/MR found merged moves in a round after it.
+	if !draining {
+		e.prTick(ctx, ds)
+	}
 	// What is still to be written in the cards of the boards (writeback.go).
 	if !draining {
 		e.writeTick(ctx)
@@ -1150,6 +1170,12 @@ func (e *Engine) Control(id, action, by string) error {
 	}
 	if d.Status == "pr_open" {
 		return errors.New("PR já criado; gerencie o aceite no provedor")
+	}
+	if d.Status == core.Merged {
+		return errors.New("PR já concluído no provedor: a demanda está encerrada")
+	}
+	if d.Status == core.PRAbandoned {
+		return errors.New("PR abandonado no provedor: reative-o lá e use “Conferir o PR agora”")
 	}
 	if d.Status == core.Closed {
 		return errors.New("demanda concluída sem PR")

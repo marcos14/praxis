@@ -179,6 +179,8 @@ func run() error {
 	e.Cards = provider
 	// And the same client writes back to them: decisions, order and links of PRs (writeback.go).
 	e.Writer = provider
+	// And it reads the state of the PRs/MRs of the demands that wait for their merge (prwatch.go).
+	e.PRs = provider
 	if modelOn {
 		if e.LLM, err = llm.New(model); err != nil {
 			return fmt.Errorf("modelo do coordenador: %w", err)

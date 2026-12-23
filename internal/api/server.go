@@ -123,6 +123,9 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/intakes/{id}/write", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retryCardWrite)))
 	m.Handle("POST /api/v1/demands/{id}/card-link", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retryCardLink)))
 	m.Handle("POST /api/v1/demands/{id}/card-refinement", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retryCardRefinement)))
+	m.Handle("GET /api/v1/products/{id}/board-columns", s.auth(core.PermProducts, http.HandlerFunc(s.boardColumns)))
+	m.Handle("POST /api/v1/demands/{id}/card-move", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retryCardMove)))
+	m.Handle("POST /api/v1/demands/{id}/pull-request/check", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.checkPullRequest)))
 	m.Handle("GET /api/v1/agents", s.auth(core.PermAgents, http.HandlerFunc(s.agents)))
 	m.Handle("POST /api/v1/agents", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
 	m.Handle("PUT /api/v1/agents/{id}", s.auth(core.PermAgents, http.HandlerFunc(s.saveAgent)))
@@ -481,6 +484,12 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 			p.Privacy = old.Privacy
 		}
 		core.CleanPrivacy(&p)
+		// The move of the card in the boards (decision 112): omitted, the saved one is kept; a section
+		// without a place is no section. Checked below with the rest (validateProduct). A product
+		// that leaves Azure DevOps has no boards: the section it did not send goes away with them.
+		if p.CardFlow == nil && p.Provider == "azure" {
+			p.CardFlow = old.CardFlow
+		}
 		if err := s.validateProduct(&p, products); err != nil {
 			failureStatus = 400
 			return err
@@ -560,6 +569,9 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	if changes := core.PrivacyChanges(old, p); len(changes) > 0 {
 		saved += " · privacidade: " + strings.Join(changes, ", ")
 	}
+	if changes := core.CardFlowChanges(old, p); len(changes) > 0 {
+		saved += " · movimentação do card: " + strings.Join(changes, ", ")
+	}
 	s.Store.Event("", "product_saved", saved)
 	// A limit raised or a shared resource changed by hand: the proposals it does are applied, the
 	// recurring causes it answers resolved, and the stops it affects answered by rule
@@ -582,7 +594,12 @@ func (s *Server) validateProduct(p *core.Product, products []core.Product) error
 			return err
 		}
 	}
-	return nil
+	// The places of the card in the boards (decision 112): the section normalized, then each board
+	// checked against the organization of the product.
+	if err := core.CleanCardFlow(p); err != nil {
+		return err
+	}
+	return cardFlow(*p)
 }
 
 // sourceBranches checks the branch names typed in the sources of a product.

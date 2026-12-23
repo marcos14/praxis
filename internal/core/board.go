@@ -88,7 +88,7 @@ func Column(d Demand) string {
 	switch {
 	case d.Status == "cancelled":
 		return "cancelled"
-	case d.Status == "pr_open" || d.Status == Closed:
+	case Published(d) || d.Status == Closed:
 		return "done"
 	case d.Status == GivenUp:
 		// Ended without conclusion (giveup.go): with the ended ones, marked, until a person reopens it.
@@ -169,7 +169,8 @@ var BoardLanes = []BoardLane{
 // column is "awaiting development"; publication in progress and an open PR/MR are in Pull request.
 // A demand waiting for the decision on a linked demand is in Análise, as in Column: the analysis
 // declared it, and for a plain bug the stage has already moved on to development by then.
-// Closed and cancelled demands are outside the flow: no lane, no group.
+// Closed and cancelled demands, and the ones whose PR/MR was merged or abandoned in the provider
+// (decision 111), are outside the flow: no lane, no group.
 //
 // The group is "running" while an agent or the controller works on it, "merge" for an open PR/MR
 // waiting for its merge, and "queued" for everything else (waiting for its turn, paused, or
@@ -177,7 +178,8 @@ var BoardLanes = []BoardLane{
 // its family (api/board.go); its lane still places it among the stages.
 func Lane(d Demand) (lane, group string) {
 	switch {
-	case d.Status == "cancelled" || d.Status == Closed || d.Status == GivenUp:
+	case d.Status == "cancelled" || d.Status == Closed || d.Status == GivenUp || d.Status == Merged || d.Status == PRAbandoned:
+		// A PR/MR merged or abandoned in the provider no longer waits for a merge (decision 111).
 		return "", ""
 	case d.Status == "pr_open":
 		return string(Publish), "merge"

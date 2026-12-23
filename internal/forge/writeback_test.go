@@ -38,6 +38,12 @@ type writableAzure struct {
 	deny int
 	// lose writes the next comment and answers an error.
 	lose bool
+	// boards are the boards of the teams, by "project/team/board", and areas the areas of the
+	// teams, by "project/team", as JSON (board_test.go).
+	boards map[string]string
+	areas  map[string]string
+	// afterPatch runs after every update: a rule of the provider changes the card that was written.
+	afterPatch func(*boardItem)
 }
 
 func (f *writableAzure) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +64,22 @@ func (f *writableAzure) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/_apis/work/backlogconfiguration"):
 		w.Write([]byte(`{"backlogFields":{"typeFields":{"Order":"Microsoft.VSTS.Common.BacklogPriority","Effort":"Microsoft.VSTS.Scheduling.Effort"}}}`))
+	case strings.Contains(r.URL.Path, "/_apis/work/boards/"):
+		// .../{project}/{team}/_apis/work/boards/{board}
+		body, ok := f.boards[segs[len(segs)-6]+"/"+segs[len(segs)-5]+"/"+last]
+		if !ok || r.Method != "GET" {
+			w.WriteHeader(404)
+			w.Write([]byte(`{"message":"The board does not exist.","typeName":"BoardDoesNotExistException"}`))
+			return
+		}
+		w.Write([]byte(body))
+	case strings.HasSuffix(r.URL.Path, "/_apis/work/teamsettings/teamfieldvalues"):
+		body, ok := f.areas[segs[len(segs)-6]+"/"+segs[len(segs)-5]]
+		if !ok || r.Method != "GET" {
+			w.WriteHeader(404)
+			return
+		}
+		w.Write([]byte(body))
 	case strings.Contains(r.URL.Path, "/pullrequests/"):
 		w.Write([]byte(`{"pullRequestId":` + last + `,"repository":{"id":"repo-guid","project":{"id":"project-guid"}}}`))
 	case strings.HasSuffix(r.URL.Path, "/comments"):
@@ -120,6 +142,9 @@ func (f *writableAzure) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			item.rev++
+			if f.afterPatch != nil {
+				f.afterPatch(item)
+			}
 		}
 		out := map[string]any{"id": id, "rev": item.rev, "fields": item.fields}
 		if r.URL.Query().Get("$expand") == "relations" {

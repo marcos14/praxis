@@ -251,18 +251,11 @@ func (c *Client) OrderCard(ctx context.Context, p core.Product, token string, id
 // pullRequestID is the number of an Azure DevOps pull request, from its address
 // (.../_git/repositório/pullrequest/N).
 func pullRequestID(address string) (int, error) {
-	u, err := url.Parse(address)
-	if err == nil {
-		segs := pathSegments(u)
-		for i := len(segs) - 2; i >= 0; i-- {
-			if strings.EqualFold(segs[i], "pullrequest") {
-				if id, err := strconv.Atoi(segs[i+1]); err == nil && id > 0 {
-					return id, nil
-				}
-			}
-		}
+	id, err := pullRequestNumber(address, "pullrequest")
+	if err != nil {
+		return 0, fmt.Errorf("endereço de PR do Azure DevOps não reconhecido: %s", address)
 	}
-	return 0, fmt.Errorf("endereço de PR do Azure DevOps não reconhecido: %s", address)
+	return id, nil
 }
 
 // LinkPullRequest links the PR of a demand to the card it came from (a relation ArtifactLink of

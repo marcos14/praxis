@@ -31,6 +31,7 @@ type CardWriter interface {
 	OrderCard(ctx context.Context, p core.Product, token string, id int, field string, value float64, expect *float64) (forge.CardRevs, *float64, bool, error)
 	LinkPullRequest(ctx context.Context, p core.Product, token string, card int, prURL string) error
 	RefineCard(ctx context.Context, p core.Product, token string, id int, field string, block forge.Refinement, sent []string) (forge.CardRevs, error)
+	MoveCard(ctx context.Context, p core.Product, token string, id int, board, column string) (forge.CardRevs, forge.CardMoved, error)
 }
 
 const (
@@ -109,6 +110,12 @@ func (e *Engine) writeBack(parent context.Context) {
 		}
 		if l := d.CardLink; l != nil && !l.Linked() && l.Due(now) {
 			e.linkCard(ctx, d.ID)
+		}
+		// The move of the card to the place of the moment the demand reached (decision 112,
+		// cardmove.go): like the link, it does not depend on the write back of the triage. A
+		// cancelled demand no longer moves its card: the card may be back in the triage.
+		if m := d.CardMove; m.Pending() && m.Due(now) && d.Status != "cancelled" {
+			e.moveCard(ctx, d.ID)
 		}
 		// The refinement is written while the write back of the product is on (refine.go), and never
 		// for a cancelled demand: its card may be back in the triage (reopen.go).

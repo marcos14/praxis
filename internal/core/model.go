@@ -120,6 +120,10 @@ type Product struct {
 	// Privacy is what the stages may reach beyond the registered environment (decision 109;
 	// privacy.go); nil: nothing beyond it, as before. A save without it keeps the saved one.
 	Privacy *Privacy `json:"privacy,omitempty"`
+	// CardFlow is where the card of a demand goes in the boards of Azure DevOps at each moment of
+	// the demand (decision 112; cardflow.go); nil: the card is never moved, as before. A save
+	// without it keeps the saved one.
+	CardFlow *CardFlow `json:"card_flow,omitempty"`
 	// NotifyWebhookID is the vault ID of the product's webhook for notices (the URL holds the
 	// key of the space and is never returned); empty: the installation default, if any.
 	NotifyWebhookID string `json:"notify_webhook_id,omitempty"`
@@ -367,6 +371,12 @@ type Demand struct {
 	// CardLink is the link of the PR of the demand to the card External (writeback.go), written
 	// after the PR opens; nil: there is no card, or the provider has no such link.
 	CardLink *CardLink `json:"card_link,omitempty"`
+	// PR is what the provider says about the PR/MR of the demand since it opened (decision 111;
+	// pullrequest.go); nil: never asked.
+	PR *PullRequest `json:"pull_request,omitempty"`
+	// CardMove is the move of the card External to the place of the moment the demand reached
+	// (decision 112; cardflow.go), written after the demand gets there; nil: nothing was asked.
+	CardMove *CardMove `json:"card_move,omitempty"`
 	// CardRefinement is the refinement written to the card External when a human approves the
 	// proposal (writeback.go, decision 38); nil: nothing to write.
 	CardRefinement *CardRefinement `json:"card_refinement,omitempty"`
