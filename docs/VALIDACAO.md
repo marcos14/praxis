@@ -3607,6 +3607,13 @@ outra versão de estrutura; uma etapa encontrando o cenário já consumido pela 
 controlador garante a regra: ele não bloqueia acesso nem gravação nessa base, não restaura o
 cenário e não confere se a etapa devolveu o ambiente antes das verificações oficiais.
 
+Publicada em 23/12/2026 às 12:21 UTC, com o aceite do dono e backup do banco antes, sem nenhuma
+etapa rodando (uma leitura do quadro antes de parar o controlador). Depois do reinício: controlador
+saudável, 4 produtos, 12 contas (9 ativas), 253 cards, quadro em 0,3 s na segunda leitura (1,4 s na
+primeira, logo depois de subir); a opção de bases fora do cadastro continua ligada nos dois
+produtos em que já estava e desligada nos outros dois; o painel servido traz a ajuda nova e os
+dois eventos novos; nenhum erro no log da subida. A análise ficou só leitura na base do pedido.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
