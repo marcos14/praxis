@@ -3781,7 +3781,15 @@ do mesmo modo que o do produto B (só a seção mudou): os cards do tipo `Bug` n
 no quadro de outro time (idem, com os nomes de coluna desse quadro). Os dois quadros e as colunas
 foram lidos antes no Azure DevOps de verdade.
 
-Não validado: a escolha por tipo com um card real; a escrita no card continua como na decisão 112.
+Primeiro momento real, em 23/12/2026 às 16:35 UTC: uma demanda do produto A nascida de um card
+do tipo `Bug` começou de novo a etapa de testes. O motor escolheu a movimentação do tipo (o
+quadro do time dos Bugs, não o geral), leu no Azure DevOps de verdade o quadro, as áreas do time
+e o card, e registrou na demanda que o card já estava na coluna pedida, com o estado que a coluna
+dá ao tipo; nada foi escrito, porque não havia o que mudar. Ficam vistos com um card real a
+escolha por tipo e toda a leitura que antecede a escrita. O aviso saiu com "já estava em a
+coluna"; o texto foi corrigido para "na coluna", com teste, e vai na próxima publicação.
+
+Não validado: a escrita no card (um card real fora da coluna pedida), como na decisão 112.
 
 ## O que depende do cadastro real
 
