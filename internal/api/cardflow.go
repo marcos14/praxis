@@ -23,13 +23,25 @@ func cardFlow(p core.Product) error {
 	if p.CardFlow == nil {
 		return nil
 	}
-	for _, moment := range core.CardMoments {
-		place, ok := p.CardFlow.Steps[moment]
-		if !ok {
-			continue
+	check := func(steps map[string]core.CardPlace, types []string) error {
+		for _, moment := range core.CardMoments {
+			place, ok := steps[moment]
+			if !ok {
+				continue
+			}
+			if err := forge.CheckBoard(p, place.Board); err != nil {
+				return errors.New(core.CardFlowLabel(types) + " em " + core.CardMomentNames[moment] + ": " + err.Error())
+			}
 		}
-		if err := forge.CheckBoard(p, place.Board); err != nil {
-			return errors.New("movimentação do card em " + core.CardMomentNames[moment] + ": " + err.Error())
+		return nil
+	}
+	if err := check(p.CardFlow.Steps, nil); err != nil {
+		return err
+	}
+	// The flows of the cards of some types (decision 113).
+	for _, flow := range p.CardFlow.Types {
+		if err := check(flow.Steps, flow.Types); err != nil {
+			return err
 		}
 	}
 	return nil

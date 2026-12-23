@@ -489,6 +489,10 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		// that leaves Azure DevOps has no boards: the section it did not send goes away with them.
 		if p.CardFlow == nil && p.Provider == "azure" {
 			p.CardFlow = old.CardFlow
+		} else if p.CardFlow != nil && p.CardFlow.Types == nil && old.CardFlow != nil && p.Provider == "azure" {
+			// A client from before the flows by type of card (decision 113) sends only the general
+			// flow: the saved ones by type are kept. An empty list takes them away.
+			p.CardFlow.Types = old.CardFlow.Types
 		}
 		if err := s.validateProduct(&p, products); err != nil {
 			failureStatus = 400

@@ -4569,36 +4569,55 @@ const privacyData=fd=>({privacy:{outside_databases:fd.has('privacy_outside_datab
 // there; a moment with a column and no board uses the board of the moment above. The form always
 // sends the section; a client without it keeps the saved one.
 const cardFlowMoments=[['analysis','Análise','quando a análise começa'],['development','Desenvolvimento','quando o desenvolvimento começa'],['testing','Testes','quando os testes começam'],['review','Homologação','quando a homologação começa'],['pr_open','PR aberto','quando o pull request é aberto'],['merged','PR concluído','quando o pull request é concluído no provedor']];
+// cardFlowRows are the six moments of one flow of the form: the general one (pre empty) or the one
+// of some types of card (pre "t0_", "t1_"...: decision 113).
+const cardFlowRows=(steps,pre='')=>cardFlowMoments.map(([k,name,when],i)=>{const st=steps?.[k]||{};return `<div class="form-grid card-flow-row">${field(`${name}: quadro (${when})`,'flow_'+pre+'board_'+k,st.board||'',i?'Vazio: o quadro do momento de cima':'https://dev.azure.com/organizacao/Projeto/_boards/board/t/Time/Backlog%20items')}<label class="field"><span>Coluna</span><input type="text" name="flow_${pre}column_${k}" value="${esc(st.column||'')}" placeholder="Vazio: não move o card" list="flow-columns-${pre}${k}"><datalist id="flow-columns-${pre}${k}"></datalist></label></div>`}).join('');
+// The flows by type of card of the form: the saved ones and one more, empty, to add another.
+const cardFlowTypeBlocks=p=>[...(p.card_flow?.types||[]),{}].map((f,i)=>`<div class="form-grid">${field(i<(p.card_flow?.types||[]).length?'Tipos de card desta movimentação':'Outro tipo de card (opcional)','flow_t'+i+'_types',(f.types||[]).join(', '),'Como o Azure DevOps chama o tipo, por exemplo: Bug')}</div>`+cardFlowRows(f.steps,'t'+i+'_')).join('');
 const cardFlowFields=p=>'<div class="form-section"><h3>Movimentação do card no Azure DevOps</h3></div><div class="form-hint">Só para produtos do Azure DevOps. O card de onde a demanda veio (importado ou aprovado na triagem) é levado para o quadro e a coluna abaixo em cada momento da demanda; demandas criadas à mão não têm card para mover. Informe o endereço do quadro do time (o mesmo formato do quadro da triagem) e o nome da coluna como aparece nele. Momento sem coluna não move o card; com coluna e sem quadro, vale o quadro do momento de cima. O Praxis escreve no card a coluna, o estado que o quadro dá a ela e, se o card for de outro time, a área do time do quadro. Uma etapa que roda de novo não move o card outra vez: se alguém o arrastar, ele fica onde a pessoa pôs até a demanda chegar ao próximo momento. O token do produto precisa da permissão Work Items (leitura e escrita). Um card que não pôde ser movido não para a demanda: o erro aparece nela e a escrita é repetida. Vale a partir do próximo momento de cada demanda, também das que já estão em curso.</div>'+
-  cardFlowMoments.map(([k,name,when],i)=>{const st=p.card_flow?.steps?.[k]||{};return `<div class="form-grid card-flow-row">${field(`${name}: quadro (${when})`,'flow_board_'+k,st.board||'',i?'Vazio: o quadro do momento de cima':'https://dev.azure.com/organizacao/Projeto/_boards/board/t/Time/Backlog%20items')}<label class="field"><span>Coluna</span><input type="text" name="flow_column_${k}" value="${esc(st.column||'')}" placeholder="Vazio: não move o card" list="flow-columns-${k}"><datalist id="flow-columns-${k}"></datalist></label></div>`}).join('')+
+  cardFlowRows(p.card_flow?.steps)+
+  '<div class="form-hint"><strong>Por tipo de card.</strong> Quando um tipo de card fica em outro quadro ou usa outras colunas (por exemplo, os Bugs num quadro e as melhorias em outro), informe abaixo o tipo, como o Azure DevOps o chama, e os lugares dele; vários tipos na mesma movimentação vão separados por vírgula. O card de um tipo informado segue só a movimentação do tipo: momento sem coluna ali não move o card. Os cards dos outros tipos seguem a movimentação acima. Tipo sem nenhuma coluna é descartado ao salvar.</div>'+
+  cardFlowTypeBlocks(p)+
   (p.id?'<div class="actions"><button type="button" class="btn small" id="flow-columns-load">Conferir quadros e colunas</button></div><div class="form-hint" id="flow-columns-result" role="status">A conferência lê os quadros no Azure DevOps com a credencial já salva do produto, lista as colunas de cada um e avisa de coluna que não existe. Nada é escrito.</div>':'<div class="form-hint">Depois de salvar o produto com a credencial, a conferência dos quadros e das colunas fica disponível aqui.</div>');
-// cardFlowSteps reads the moments of the form: only the ones with a column, each with its board or
-// the one of the moment above.
-function cardFlowSteps(get){
+// cardFlowSteps reads the moments of one flow of the form: only the ones with a column, each with
+// its board or the one of the moment above.
+function cardFlowSteps(get,pre=''){
   const steps={};let last='';
   for(const [k] of cardFlowMoments){
-    const board=String(get('flow_board_'+k)||'').trim(),column=String(get('flow_column_'+k)||'').trim();
+    const board=String(get('flow_'+pre+'board_'+k)||'').trim(),column=String(get('flow_'+pre+'column_'+k)||'').trim();
     if(board)last=board;
     if(column)steps[k]={board:board||last,column};
   }
   return steps;
 }
-const cardFlowData=fd=>({card_flow:{steps:cardFlowSteps(n=>fd.get(n))}});
+// cardFlowTypes reads the flows by type of card of the form, with their place in it (pre); one
+// with neither a type nor a column is not sent. The server says what is missing in the others.
+function cardFlowTypes(get){
+  const out=[];
+  for(let i=0;get('flow_t'+i+'_types')!=null;i++){
+    const types=String(get('flow_t'+i+'_types')).split(',').map(t=>t.trim()).filter(Boolean),steps=cardFlowSteps(get,'t'+i+'_');
+    if(types.length||Object.keys(steps).length)out.push({types,steps,pre:'t'+i+'_'});
+  }
+  return out;
+}
+const cardFlowData=fd=>({card_flow:{steps:cardFlowSteps(n=>fd.get(n)),types:cardFlowTypes(n=>fd.get(n)).map(({types,steps})=>({types,steps}))}});
+// cardFlowGroups are the flows of the form for the check: the general one and the ones by type.
+const cardFlowGroups=get=>[{label:'',pre:'',steps:cardFlowSteps(get)},...cardFlowTypes(get).map(f=>({label:f.types.join(', ')||'Tipo não informado',pre:f.pre,steps:f.steps}))];
 // cardFlowReport says, for the boards read, the columns of each one and the moments whose column is
-// not in its board. boards: address → {board, columns} or {error}.
-function cardFlowReport(steps,boards){
+// not in its board. groups: the flows (cardFlowGroups); boards: address → {board, columns} or {error}.
+function cardFlowReport(groups,boards){
   const lines=[];
   for(const [address,b] of Object.entries(boards)){
-    const of=cardFlowMoments.filter(([k])=>steps[k]?.board===address);
-    if(b.error){lines.push(`${of.map(m=>m[1]).join(', ')}: ${sentence(b.error)}`);continue;}
+    const of=groups.flatMap(g=>cardFlowMoments.filter(([k])=>g.steps[k]?.board===address).map(([k,name])=>({name:(g.label?g.label+' · ':'')+name,column:g.steps[k].column})));
+    if(b.error){lines.push(`${of.map(m=>m.name).join(', ')}: ${sentence(b.error)}`);continue;}
     const names=b.columns.map(c=>c.name);
     lines.push(`${b.board}: ${names.join(', ')}.`);
-    for(const [k,name] of of)if(!names.some(n=>n.toLowerCase()===steps[k].column.toLowerCase()))lines.push(`${name}: a coluna “${steps[k].column}” não existe nesse quadro.`);
+    for(const m of of)if(!names.some(n=>n.toLowerCase()===m.column.toLowerCase()))lines.push(`${m.name}: a coluna “${m.column}” não existe nesse quadro.`);
   }
   return lines;
 }
 async function cardFlowCheck(p,form){
-  const out=$('#flow-columns-result',form),steps=cardFlowSteps(n=>$(`[name=${n}]`,form)?.value),addresses=[...new Set(Object.values(steps).map(st=>st.board).filter(Boolean))];
+  const out=$('#flow-columns-result',form),groups=cardFlowGroups(n=>$(`[name=${n}]`,form)?.value),addresses=[...new Set(groups.flatMap(g=>Object.values(g.steps).map(st=>st.board)).filter(Boolean))];
   if(!addresses.length){out.textContent='Informe ao menos um quadro e uma coluna para conferir.';return;}
   out.textContent='Lendo os quadros no Azure DevOps…';
   const boards={};
@@ -4606,8 +4625,8 @@ async function cardFlowCheck(p,form){
     try{boards[address]=await request('/products/'+encodeURIComponent(p.id)+'/board-columns?board='+encodeURIComponent(address));}
     catch(err){boards[address]={error:err.message};}
   }
-  for(const [k] of cardFlowMoments){const b=boards[steps[k]?.board],list=$('#flow-columns-'+k,form);if(list)list.innerHTML=b?.columns?b.columns.map(c=>`<option value="${esc(c.name)}"></option>`).join(''):'';}
-  out.innerHTML=cardFlowReport(steps,boards).map(esc).join('<br>');
+  for(const g of groups)for(const [k] of cardFlowMoments){const b=boards[g.steps[k]?.board],list=$('#flow-columns-'+g.pre+k,form);if(list)list.innerHTML=b?.columns?b.columns.map(c=>`<option value="${esc(c.name)}"></option>`).join(''):'';}
+  out.innerHTML=cardFlowReport(groups,boards).map(esc).join('<br>');
 }
 // The environment of data of each demand (decision 101): the registration as JSON, without the values of
 // the service, which go write-only in their own rows, as the ones of the test environment.

@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -11,7 +12,8 @@ import (
 // registration of the product says, for each moment of a demand, the board and the column its card
 // goes to; when the demand reaches the moment, the engine moves the card (engine/cardmove.go). A
 // moment without a place moves nothing, and a product without the section works as before. Only a
-// demand that came from a card of Azure DevOps has a card to move.
+// demand that came from a card of Azure DevOps has a card to move. The cards of some types may have
+// a flow of their own (decision 113).
 
 // Moments of a demand a card may be moved at: the start of each stage an agent runs, the opening
 // of the PR/MR and its merge (decision 111).
@@ -41,78 +43,201 @@ type CardPlace struct {
 }
 
 // CardFlow is the section of the registration of a product with the place of the card at each
-// moment; a moment that is not in Steps moves nothing.
+// moment; a moment that is not in Steps moves nothing. Types are the flows of the cards of some
+// types (decision 113): a team that keeps its bugs in one board and the rest in another.
 type CardFlow struct {
 	Steps map[string]CardPlace `json:"steps,omitempty"`
+	Types []CardTypeFlow       `json:"types,omitempty"`
 }
 
-// CardPlaceAt is the place the card of a demand of p goes to at the moment, when p has one.
-func (p Product) CardPlaceAt(moment string) (CardPlace, bool) {
-	if p.CardFlow == nil {
-		return CardPlace{}, false
+// CardTypeFlow is the flow of the cards of some types, named as the provider names the type of a
+// work item ("Bug", "Product Backlog Item"). A card of one of the types follows only this flow: a
+// moment that is not in its Steps moves nothing. The cards of the other types follow CardFlow.Steps.
+type CardTypeFlow struct {
+	Types []string             `json:"types"`
+	Steps map[string]CardPlace `json:"steps"`
+}
+
+// sameCardType compares two names of a type of card as the provider does: without case.
+func sameCardType(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
+// stepsOf are the places of the cards of a type: the flow of the type, when the registration has
+// one, or the general one. A card whose type is not known follows the general one.
+func (f *CardFlow) stepsOf(cardType string) map[string]CardPlace {
+	if f == nil {
+		return nil
 	}
-	place, ok := p.CardFlow.Steps[moment]
+	if strings.TrimSpace(cardType) != "" {
+		for _, flow := range f.Types {
+			for _, name := range flow.Types {
+				if sameCardType(name, cardType) {
+					return flow.Steps
+				}
+			}
+		}
+	}
+	return f.Steps
+}
+
+// CardPlaceAt is the place the card of a demand of p goes to at the moment, when p has one for
+// the type of the card.
+func (p Product) CardPlaceAt(moment, cardType string) (CardPlace, bool) {
+	place, ok := p.CardFlow.stepsOf(cardType)[moment]
 	return place, ok && place.Board != "" && place.Column != ""
 }
 
 const (
 	maxCardBoard  = 1000
 	maxCardColumn = 255
+	// maxCardType is the longest name of a type of card; maxCardTypeFlows, how many flows by type a
+	// product may have.
+	maxCardType      = 128
+	maxCardTypeFlows = 20
 )
 
-// CleanCardFlow normalizes the section of p and checks what does not depend on the provider: known
-// moments, a board and a column in each, sizes. A moment with neither is dropped, and a section
-// without moments is no section, as a registration from before it existed. The address of each
-// board is checked against the organization of the product by the caller (forge.CheckBoard).
-func CleanCardFlow(p *Product) error {
-	if p.CardFlow == nil {
-		return nil
-	}
+// cleanCardSteps normalizes the places of one flow: known moments, a board and a column in each,
+// sizes; a moment with neither is dropped. where names the flow in an error.
+func cleanCardSteps(in map[string]CardPlace, where string) (map[string]CardPlace, error) {
 	steps := map[string]CardPlace{}
-	for moment, place := range p.CardFlow.Steps {
+	control := func(r rune) bool { return r < ' ' || r == 0x7f }
+	for moment, place := range in {
 		name, known := CardMomentNames[moment]
 		if !known {
-			return fmt.Errorf("movimentação do card: momento desconhecido: %s", moment)
+			return nil, fmt.Errorf("%s: momento desconhecido: %s", where, moment)
 		}
 		place.Board, place.Column = strings.TrimSpace(place.Board), strings.TrimSpace(place.Column)
 		if place.Board == "" && place.Column == "" {
 			continue
 		}
 		if place.Board == "" || place.Column == "" {
-			return fmt.Errorf("movimentação do card em %s: informe o quadro e a coluna, ou deixe os dois vazios", name)
+			return nil, fmt.Errorf("%s em %s: informe o quadro e a coluna, ou deixe os dois vazios", where, name)
 		}
-		control := func(r rune) bool { return r < ' ' || r == 0x7f }
 		if len(place.Board) > maxCardBoard || len(place.Column) > maxCardColumn || strings.ContainsFunc(place.Board, control) || strings.ContainsFunc(place.Column, control) {
-			return fmt.Errorf("movimentação do card em %s: quadro ou coluna inválidos", name)
+			return nil, fmt.Errorf("%s em %s: quadro ou coluna inválidos", where, name)
 		}
 		steps[moment] = place
 	}
-	if len(steps) == 0 {
+	return steps, nil
+}
+
+// CardFlowLabel names a flow in a message: the general one, or the one of some types.
+func CardFlowLabel(types []string) string {
+	if len(types) == 0 {
+		return "movimentação do card"
+	}
+	return "movimentação do card (" + strings.Join(types, ", ") + ")"
+}
+
+// CleanCardFlow normalizes the section of p and checks what does not depend on the provider: known
+// moments, a board and a column in each, sizes, and each type of card in one flow only. A moment
+// with neither board nor column is dropped; so is a flow by type without a place (its cards follow
+// the general flow), and a section without a place is no section, as a registration from before it
+// existed. The address of each board is checked against the organization of the product by the
+// caller (forge.CheckBoard).
+func CleanCardFlow(p *Product) error {
+	if p.CardFlow == nil {
+		return nil
+	}
+	steps, err := cleanCardSteps(p.CardFlow.Steps, CardFlowLabel(nil))
+	if err != nil {
+		return err
+	}
+	if len(p.CardFlow.Types) > maxCardTypeFlows {
+		return fmt.Errorf("movimentação do card: no máximo %d movimentações por tipo de card", maxCardTypeFlows)
+	}
+	var flows []CardTypeFlow
+	var taken []string
+	control := func(r rune) bool { return r < ' ' || r == 0x7f }
+	for _, flow := range p.CardFlow.Types {
+		var types []string
+		for _, name := range flow.Types {
+			name = strings.TrimSpace(name)
+			if name == "" || slices.ContainsFunc(types, func(other string) bool { return sameCardType(other, name) }) {
+				continue
+			}
+			if len(name) > maxCardType || strings.ContainsFunc(name, control) || strings.Contains(name, ",") {
+				return errors.New("movimentação do card por tipo: tipo de card inválido")
+			}
+			if slices.ContainsFunc(taken, func(other string) bool { return sameCardType(other, name) }) {
+				return fmt.Errorf("movimentação do card por tipo: o tipo %s está em mais de uma movimentação", name)
+			}
+			types = append(types, name)
+		}
+		label := CardFlowLabel(types)
+		if len(types) == 0 {
+			label = "movimentação do card por tipo"
+		}
+		own, err := cleanCardSteps(flow.Steps, label)
+		if err != nil {
+			return err
+		}
+		if len(own) == 0 {
+			continue
+		}
+		if len(types) == 0 {
+			return errors.New("movimentação do card por tipo: informe o tipo de card (como o Azure DevOps o chama, por exemplo Bug) da movimentação que tem quadro e coluna")
+		}
+		taken = append(taken, types...)
+		flows = append(flows, CardTypeFlow{Types: types, Steps: own})
+	}
+	if len(steps) == 0 && len(flows) == 0 {
 		p.CardFlow = nil
 		return nil
 	}
 	if p.Provider != "azure" {
 		return errors.New("a movimentação do card só existe para produtos do Azure DevOps")
 	}
-	p.CardFlow = &CardFlow{Steps: steps}
+	if len(steps) == 0 {
+		steps = nil
+	}
+	p.CardFlow = &CardFlow{Steps: steps, Types: flows}
 	return nil
 }
 
-// CardFlowChanges are the moments whose place a save changed, for the record of the save.
+// cardFlowTypes are the types of card with a flow of their own in f, in the order of the registration.
+func (f *CardFlow) cardFlowTypes() []string {
+	if f == nil {
+		return nil
+	}
+	var out []string
+	for _, flow := range f.Types {
+		out = append(out, flow.Types...)
+	}
+	return out
+}
+
+// CardFlowChanges are the moments whose place a save changed, for the record of the save: the ones
+// of the general flow by the name of the moment, the ones of a type of card after the type.
 func CardFlowChanges(old, p Product) []string {
 	var out []string
-	for _, moment := range CardMoments {
-		before, _ := old.CardPlaceAt(moment)
-		after, has := p.CardPlaceAt(moment)
-		switch {
-		case before == after:
-		case !has:
-			out = append(out, CardMomentNames[moment]+" sem movimentação")
-		default:
-			out = append(out, CardMomentNames[moment]+" → "+after.Column)
+	compare := func(cardType, prefix string) {
+		for _, moment := range CardMoments {
+			before, _ := old.CardPlaceAt(moment, cardType)
+			after, has := p.CardPlaceAt(moment, cardType)
+			switch {
+			case before == after:
+			case !has:
+				out = append(out, prefix+CardMomentNames[moment]+" sem movimentação")
+			default:
+				out = append(out, prefix+CardMomentNames[moment]+" → "+after.Column)
+			}
 		}
 	}
-	sort.Strings(out)
+	compare("", "")
+	var types []string
+	for _, name := range append(old.CardFlow.cardFlowTypes(), p.CardFlow.cardFlowTypes()...) {
+		if !slices.ContainsFunc(types, func(other string) bool { return sameCardType(other, name) }) {
+			types = append(types, name)
+		}
+	}
+	general := len(out)
+	for _, name := range types {
+		compare(name, name+": ")
+	}
+	sort.Strings(out[:general])
+	sort.Strings(out[general:])
 	return out
 }
 

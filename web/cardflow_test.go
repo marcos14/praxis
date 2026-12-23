@@ -89,15 +89,37 @@ for(const s of ['Análise: quadro (quando a análise começa)','Desenvolvimento:
 assert.ok(saved.includes('value="'+board+'"')&&saved.includes('value="Em análise"')&&saved.includes('value="Concluído &quot;final&quot;"')&&saved.includes('id="flow-columns-load"')&&saved.includes('Nada é escrito'));
 // What the form sends: only the moments with a column, each with its board or the one above.
 const fd=v=>({get:n=>v[n]});
-assert.deepEqual(cardFlowData(fd({})),{card_flow:{steps:{}}});
+assert.deepEqual(cardFlowData(fd({})),{card_flow:{steps:{},types:[]}});
 assert.deepEqual(cardFlowData(fd({flow_board_analysis:' '+board+' ',flow_column_analysis:' Em análise ',flow_column_development:'Fazendo',flow_board_testing:other,flow_column_review:'Homologando',flow_board_pr_open:board,flow_column_pr_open:'Aguardando merge'})),
-  {card_flow:{steps:{analysis:{board,column:'Em análise'},development:{board,column:'Fazendo'},review:{board:other,column:'Homologando'},pr_open:{board,column:'Aguardando merge'}}}});
+  {card_flow:{steps:{analysis:{board,column:'Em análise'},development:{board,column:'Fazendo'},review:{board:other,column:'Homologando'},pr_open:{board,column:'Aguardando merge'}},types:[]}});
 // A column with no board anywhere above goes as it is: the server says what is missing.
-assert.deepEqual(cardFlowData(fd({flow_column_testing:'Testando'})),{card_flow:{steps:{testing:{board:'',column:'Testando'}}}});
+assert.deepEqual(cardFlowData(fd({flow_column_testing:'Testando'})),{card_flow:{steps:{testing:{board:'',column:'Testando'}},types:[]}});
 // The check of the boards: the columns of each, the column that does not exist, the board that failed.
-const steps=cardFlowSteps(n=>({flow_board_analysis:board,flow_column_analysis:'em análise',flow_column_development:'Fazendo',flow_board_merged:other,flow_column_merged:'Concluído'})[n]);
-assert.deepEqual(cardFlowReport(steps,{[board]:{board:'Fabrica / Backlog items',columns:[{name:'Novo'},{name:'Em análise'},{name:'Concluído'}]},[other]:{error:'o projeto Loja não tem o quadro'}}),
+const groups=cardFlowGroups(n=>({flow_board_analysis:board,flow_column_analysis:'em análise',flow_column_development:'Fazendo',flow_board_merged:other,flow_column_merged:'Concluído'})[n]);
+assert.deepEqual(groups,[{label:'',pre:'',steps:{analysis:{board,column:'em análise'},development:{board,column:'Fazendo'},merged:{board:other,column:'Concluído'}}}]);
+assert.deepEqual(cardFlowReport(groups,{[board]:{board:'Fabrica / Backlog items',columns:[{name:'Novo'},{name:'Em análise'},{name:'Concluído'}]},[other]:{error:'o projeto Loja não tem o quadro'}}),
   ['Fabrica / Backlog items: Novo, Em análise, Concluído.','Desenvolvimento: a coluna “Fazendo” não existe nesse quadro.','PR concluído: o projeto Loja não tem o quadro.']);
+// The flows by type of card (decision 113): the saved ones and one more, empty, each with its six
+// moments; the form sends the ones with a type or a column, each with its own board above.
+const typed=cardFlowFields({id:'p1',card_flow:{steps:{analysis:{board,column:'Desenv'}},types:[{types:['Bug','Impediment'],steps:{analysis:{board:other,column:'Desenvolvimento'},pr_open:{board:other,column:'Ag. "QA"'}}}]}});
+assert.ok(empty.includes('<strong>Por tipo de card.</strong>')&&empty.includes('O card de um tipo informado segue só a movimentação do tipo')&&empty.includes('Os cards dos outros tipos seguem a movimentação acima'));
+assert.equal((empty.match(/name="flow_t0_(board|column)_/g)||[]).length,12);
+assert.ok(empty.includes('Outro tipo de card (opcional)')&&empty.includes('name="flow_t0_types" value=""')&&!empty.includes('flow_t1_'));
+assert.ok(typed.includes('Tipos de card desta movimentação')&&typed.includes('name="flow_t0_types" value="Bug, Impediment"')&&typed.includes('name="flow_t0_column_analysis" value="Desenvolvimento"')&&typed.includes('name="flow_t0_column_pr_open" value="Ag. &quot;QA&quot;"')&&typed.includes('list="flow-columns-t0_analysis"')&&typed.includes('<datalist id="flow-columns-t0_analysis">'));
+assert.ok(typed.includes('name="flow_t1_types" value=""')&&typed.includes('name="flow_t1_board_merged"')&&!typed.includes('flow_t2_'));
+assert.ok(typed.includes('name="flow_column_analysis" value="Desenv"'));
+const sent={flow_board_analysis:board,flow_column_analysis:'Desenv',flow_t0_types:' Bug , Impediment,, ',flow_t0_board_analysis:other,flow_t0_column_analysis:' Desenvolvimento ',flow_t0_column_pr_open:'Ag. QA',flow_t1_types:'',flow_t1_column_testing:'Testando',flow_t2_types:'Task',flow_t3_types:' '};
+const blank=n=>n in sent?sent[n]:null;
+assert.deepEqual(cardFlowData({get:blank}),{card_flow:{steps:{analysis:{board,column:'Desenv'}},types:[
+  {types:['Bug','Impediment'],steps:{analysis:{board:other,column:'Desenvolvimento'},pr_open:{board:other,column:'Ag. QA'}}},
+  {types:[],steps:{testing:{board:'',column:'Testando'}}},
+  {types:['Task'],steps:{}}]}});
+// The check reads the boards of every flow and names the type in what it says.
+const typedGroups=cardFlowGroups(blank);
+assert.deepEqual(typedGroups.map(g=>[g.label,g.pre]),[['',''],['Bug, Impediment','t0_'],['Tipo não informado','t1_'],['Task','t2_']]);
+assert.deepEqual(cardFlowReport(typedGroups.slice(0,2),{[board]:{board:'Fabrica / Backlog items',columns:[{name:'Desenv'}]},[other]:{board:'Suporte / Backlog items',columns:[{name:'Triagem'},{name:'desenvolvimento'}]}}),
+  ['Fabrica / Backlog items: Desenv.','Suporte / Backlog items: Triagem, desenvolvimento.','Bug, Impediment · PR aberto: a coluna “Ag. QA” não existe nesse quadro.']);
+assert.deepEqual(cardFlowReport(typedGroups.slice(0,2),{[other]:{error:'o time não existe'}}),['Bug, Impediment · Análise, Bug, Impediment · PR aberto: o time não existe.']);
 // The PR of a demand: who may ask for the check, how it ended, the failure of the check.
 const waiting={id:'d1',status:'pr_open',pr_url:'https://dev.azure.com/acme/Loja/_git/api/pullrequest/7'};
 assert.deepEqual(prCheckAct(waiting),[{act:'check_pr',label:'Conferir o PR agora'}]);

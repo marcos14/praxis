@@ -131,6 +131,59 @@ func TestCardMoveFailureIsVisibleAndTriedAgain(t *testing.T) {
 	}
 }
 
+// The card of a type with a flow of its own goes to the place of its type, and the others to the
+// general one (decision 113): bugs in one board, the rest in another.
+func TestCardFollowsTheFlowOfItsType(t *testing.T) {
+	e, p, cards, id := cardFlowFixture(t)
+	bugs := "https://dev.azure.com/acme/Loja/_boards/board/t/Suporte/Backlog%20items"
+	p.CardFlow.Types = []core.CardTypeFlow{{Types: []string{"Bug"}, Steps: map[string]core.CardPlace{
+		core.CardAtAnalysis: {Board: bugs, Column: "Desenvolvimento"},
+		core.CardAtPROpen:   {Board: bugs, Column: "Ag. QA"},
+	}}}
+	if err := core.CleanCardFlow(&p); err != nil {
+		t.Fatal(err)
+	}
+	e.Store.Put("product", p.ID, p)
+	base := load(t, e, id)
+	want := func(kind, moment string) *core.CardMove {
+		d := base
+		x := *base.External
+		x.Type = kind
+		d.External = &x
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.wantCardMove(&d, moment)
+		return d.CardMove
+	}
+	if m := want("Bug", core.CardAtAnalysis); m == nil || m.Board != bugs || m.Column != "Desenvolvimento" {
+		t.Fatalf("%+v", m)
+	}
+	if m := want("bug", core.CardAtPROpen); m == nil || m.Board != bugs || m.Column != "Ag. QA" {
+		t.Fatalf("%+v", m)
+	}
+	// A moment the flow of the type does not have: the card of the type stays where it is.
+	if m := want("Bug", core.CardAtDevelopment); m != nil {
+		t.Fatalf("%+v", m)
+	}
+	for _, kind := range []string{"Product Backlog Item", ""} {
+		if m := want(kind, core.CardAtDevelopment); m == nil || m.Board != flowBoard || m.Column != "Fazendo" {
+			t.Fatalf("%q: %+v", kind, m)
+		}
+	}
+	// Written like any other move: the bug of the demand goes to the column of its board.
+	d := load(t, e, id)
+	d.Status = "paused"
+	d.External.Type = "Bug"
+	e.mu.Lock()
+	e.wantCardMove(&d, core.CardAtAnalysis)
+	e.mu.Unlock()
+	e.Store.Put("demand", id, d)
+	e.writeBack(context.Background())
+	if m := load(t, e, id).CardMove; m.Pending() || m.Board != bugs || strings.Join(cards.moves, "|") != "1696 Desenvolvimento" || cards.places[1696] != bugs+" Desenvolvimento" {
+		t.Fatalf("%+v %v %v", m, cards.moves, cards.places)
+	}
+}
+
 // A move still pending when the product goes to another organization is never written there: the
 // same number in another organization is another card.
 func TestCardMoveNeverWritesInAnotherOrganization(t *testing.T) {

@@ -88,6 +88,62 @@ func TestProductCardFlowSection(t *testing.T) {
 	if code, out, got := put(map[string]any{"card_flow": map[string]any{"steps": map[string]any{}}}); code != 200 || got.CardFlow != nil || strings.Contains(out, "card_flow") {
 		t.Fatal(code, out)
 	}
+	// The cards of some types with a flow of their own (decision 113): saved normalized, each board
+	// checked against the organization, each type in one flow only.
+	bugBoard := "https://dev.azure.com/acme/Loja/_boards/board/t/Suporte/Backlog%20items"
+	general := map[string]any{"analysis": map[string]string{"board": apiBoard, "column": "Desenv"}}
+	byType := func(types []string, steps map[string]any) map[string]any {
+		return map[string]any{"card_flow": map[string]any{"steps": general, "types": []any{map[string]any{"types": types, "steps": steps}}}}
+	}
+	code, out, got := put(byType([]string{" Bug ", "bug"}, map[string]any{"analysis": map[string]string{"board": bugBoard, "column": " Desenvolvimento "}, "pr_open": map[string]string{"board": bugBoard, "column": "Ag. QA"}}))
+	if code != 200 || got.CardFlow == nil || len(got.CardFlow.Types) != 1 || strings.Join(got.CardFlow.Types[0].Types, "|") != "Bug" || got.CardFlow.Types[0].Steps["analysis"] != (core.CardPlace{Board: bugBoard, Column: "Desenvolvimento"}) {
+		t.Fatal(code, out)
+	}
+	if place, ok := got.CardPlaceAt("pr_open", "Bug"); !ok || place.Column != "Ag. QA" {
+		t.Fatal(place, ok)
+	}
+	if _, ok := got.CardPlaceAt("pr_open", "Product Backlog Item"); ok {
+		t.Fatal("the general flow has no place at the open PR")
+	}
+	events, _ = s.Events("", 0)
+	if last := events[len(events)-1]; !strings.Contains(last.Message, "movimentação do card: Análise → Desenv, Bug: Análise → Desenvolvimento, Bug: PR aberto → Ag. QA") {
+		t.Fatal(last)
+	}
+	// A client from before the flows by type sends only the general flow: the ones by type are kept.
+	if code, out, got := put(map[string]any{"card_flow": map[string]any{"steps": general}}); code != 200 || len(got.CardFlow.Types) != 1 || got.CardFlow.Types[0].Steps["pr_open"].Column != "Ag. QA" {
+		t.Fatal(code, out)
+	}
+	for want, body := range map[string]map[string]any{
+		"movimentação do card (Bug) em Análise: ": byType([]string{"Bug"}, map[string]any{"analysis": map[string]string{"board": "https://dev.azure.com/outra/Loja/_boards/board/t/Suporte/Backlog%20items", "column": "X"}}),
+		"informe o tipo de card":                  byType(nil, map[string]any{"analysis": map[string]string{"board": bugBoard, "column": "X"}}),
+		"(Bug) em Testes: informe o quadro":       byType([]string{"Bug"}, map[string]any{"testing": map[string]string{"board": bugBoard, "column": ""}}),
+		"o tipo Bug está em mais de uma":          {"card_flow": map[string]any{"types": []any{map[string]any{"types": []string{"Task"}, "steps": general}, map[string]any{"types": []string{"Bug"}, "steps": general}, map[string]any{"types": []string{"Bug"}, "steps": general}}}},
+	} {
+		if code, out, _ := put(body); code != 400 || !strings.Contains(out, want) {
+			t.Fatal(want, code, out)
+		}
+	}
+	if err := s.Get("product", p.ID, &saved); err != nil || len(saved.CardFlow.Types) != 1 {
+		t.Fatal("a refused save changed the registration", err, saved.CardFlow)
+	}
+	// A flow by type without a place goes away, and its cards follow the general flow again.
+	if code, out, got := put(byType([]string{"Bug"}, map[string]any{})); code != 200 || got.CardFlow == nil || len(got.CardFlow.Types) != 0 || len(got.CardFlow.Steps) != 1 {
+		t.Fatal(code, out)
+	}
+	events, _ = s.Events("", 0)
+	if last := events[len(events)-1]; !strings.Contains(last.Message, "movimentação do card: Bug: Análise → Desenv, Bug: PR aberto sem movimentação") {
+		t.Fatal(last)
+	}
+	// An empty list takes the flows by type away; with no general flow either, the section goes.
+	if code, out, got := put(byType([]string{"Bug"}, map[string]any{"review": map[string]string{"board": bugBoard, "column": "QA"}})); code != 200 || len(got.CardFlow.Types) != 1 {
+		t.Fatal(code, out)
+	}
+	if code, out, got := put(map[string]any{"card_flow": map[string]any{"steps": map[string]any{}}}); code != 200 || got.CardFlow == nil || got.CardFlow.Steps != nil || len(got.CardFlow.Types) != 1 {
+		t.Fatal(code, out)
+	}
+	if code, out, got := put(map[string]any{"card_flow": map[string]any{"types": []any{}}}); code != 200 || got.CardFlow != nil {
+		t.Fatal(code, out)
+	}
 	// A product that leaves Azure DevOps without sending the section loses it, instead of being refused.
 	if code, out, got := put(map[string]any{"card_flow": flow}); code != 200 || got.CardFlow == nil {
 		t.Fatal(code, out)

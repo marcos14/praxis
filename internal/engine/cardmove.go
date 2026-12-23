@@ -36,7 +36,8 @@ func (e *Engine) wantCardMove(d *core.Demand, moment string) {
 		return
 	}
 	p := e.currentProduct(*d)
-	place, ok := p.CardPlaceAt(moment)
+	// The place is the one of the type of the card, when the registration has one (decision 113).
+	place, ok := p.CardPlaceAt(moment, x.Type)
 	if !ok || p.Provider != "azure" || !sameOrg(x.Base, p.ForgeURL) || d.CardMove.Same(moment, place) {
 		return
 	}
