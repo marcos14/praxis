@@ -569,10 +569,14 @@ func TestDemandEnvDiskCeilingWaitsWithoutAnAgentAndFreesRoom(t *testing.T) {
 	e.envMu.Unlock()
 	d.Status, d.Stage = "queued", core.Analysis
 	e.Store.Put("demand", d.ID, d)
-	// The first round sweeps by the time and holds the demand; the next one, still holding it, frees
-	// room for it.
+	// The first round holds the demand while another sweep runs, so its request for room is not
+	// heard; the next one, still holding it, frees room for it. The sweep of the first round is
+	// held here: left to the clock, the sweep by the time sometimes ended before the hold asked for
+	// room, the room was free one round earlier and the demand started in the second one.
+	e.envSweeping.Store(true)
 	e.Tick(ctx)
 	e.wg.Wait()
+	e.envSweeping.Store(false)
 	e.Tick(ctx)
 	e.wg.Wait()
 	e.mu.Lock()
