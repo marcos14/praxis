@@ -3681,6 +3681,11 @@ na escrita, o texto da falha numa demanda de PR abandonado, a consulta descartad
 evento, o erro devolvido a quem pede a consulta, o produto que deixa o Azure DevOps com a seção
 salva, e um comentário errado.
 
+Verificação completa em 23/12/2026, numa cópia idêntica ao commit `ab270d0` (o do código; os
+commits seguintes só mudam documentos): a suíte inteira (`gofmt`, `node --check web/app.js`,
+`go build ./...`, `go vet ./...`, `go test -count=1 ./...`) passou nos 16 pacotes com testes, e os
+40 `TestDocker` do motor e do executor passaram, com containers de verdade.
+
 Não validado: nenhuma chamada foi feita a um Azure DevOps de verdade. A forma das respostas
 (estado do PR, colunas e campos do quadro, áreas do time) vem da documentação da API 7.1. A
 leitura do estado dos PRs se confirma sozinha na primeira passada depois de publicar, sem
