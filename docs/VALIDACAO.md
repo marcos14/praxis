@@ -3573,6 +3573,35 @@ paradas na análise por base não cadastrada.
 Não validado ainda: o desenvolvimento e os testes dessas demandas recriando o cenário na base
 cadastrada; a homologação com a opção ligada; a busca na internet com conta real.
 
+## Base do chamado em todas as etapas — 23/12/2026
+
+Decisão 110, pedida pelo dono depois da primeira rodada real da decisão 109: a base citada no
+chamado e fora do cadastro passa a valer também no desenvolvimento, nos testes e na homologação,
+para conferir a correção nela, com gravação. Tudo com harness falso; bases e produtos dos testes
+são fictícios.
+
+| O que foi conferido | Resultado |
+|---|---|
+| Opção ligada, as quatro etapas declaram a base de fora `verified`: a demanda chega ao PR sem parar, a seleção continua a base cadastrada | Passou |
+| Prompt por etapa: nenhuma mantém a proibição de base citada por endereço; a análise tem "Só leitura" e o que leva ao contrato; as outras três têm "Pode gravar nela", a ordem (primeiro a base da demanda), a proibição de rodar testes automatizados e verificações oficiais na base do pedido e a devolução do ambiente | Passou |
+| Histórico: `prerequisite_outside_consulted` uma vez (análise) e `prerequisite_outside_used` uma vez por etapa (desenvolvimento, testes, homologação), só com o nome público da base | Passou |
+| Uso repetido em mais ciclos e com a base escrita de quatro jeitos: um evento por base por etapa | Passou |
+| Base de fora `unavailable` no desenvolvimento e na homologação: nenhuma parada; `prerequisite_outside_unreached` uma vez por etapa; nada gravado como consulta | Passou |
+| Base de fora `unavailable` na análise: continua parando com a causa `outside` | Passou (teste de antes, sem alteração) |
+| Mensagem do evento lida de volta: consulta e uso não se confundem; a mensagem gravada antes desta decisão continua lida | Passou |
+| Opção desligada: seção do prompt igual à de antes em todas as etapas | Passou |
+| Painel: ajuda da opção com a regra nova; título, ícone e lugar no histórico dos dois eventos novos | Passou |
+
+Comandos, numa cópia da árvore: `go build ./...`, `go vet` dos pacotes alterados,
+`go test -count=1 ./internal/core/ ./internal/runner/ ./internal/api/ ./web/` e
+`go test -count=1 -run "Privacy|Outside|Prerequisite" ./internal/engine/`: todos passaram.
+
+Não validado: um agente real aplicando a entrega na base do chamado, conferindo e devolvendo o
+ambiente à base da demanda, em container e em VM Windows; o sistema montado abrindo uma base em
+outra versão de estrutura; uma etapa encontrando o cenário já consumido pela anterior. Nada no
+controlador garante a regra: ele não bloqueia acesso nem gravação nessa base, não restaura o
+cenário e não confere se a etapa devolveu o ambiente antes das verificações oficiais.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

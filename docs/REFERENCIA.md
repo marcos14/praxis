@@ -2857,7 +2857,7 @@ Cada base declarada pela etapa traz um estado e a própria conferência (decisã
 | `not_needed` | Esta rodada não usa a base. | Não segura nem seleciona. Omitir a base já selecionada tem o mesmo efeito. |
 
 Só seguram a demanda: base indisponível, base fora do cadastro (em produto que tem
-catálogo; com a opção de privacidade da decisão 109, só a que a análise não conseguiu
+catálogo; com a opção de privacidade das decisões 109 e 110, só a que a análise não conseguiu
 consultar), perfil incompleto no cofre, cadastro alterado durante a execução, base
 diferente da já selecionada, mais de uma base, e parecer `passed` sem a conferência
 registrada no item. Nos demais casos o veredito da etapa segue o caminho normal: um
@@ -2872,30 +2872,37 @@ execução nova sem `status` tem o parecer recusado.
 produto, o controlador não seleciona nem confere perfil, e a demanda recebe uma única vez
 o evento `prerequisites_uncataloged`. Arquivos continuam sendo conferidos.
 
-**Privacidade do produto** (decisão 109). O cadastro do produto tem uma seção Privacidade com
+**Privacidade do produto** (decisões 109 e 110). O cadastro do produto tem uma seção Privacidade com
 duas opções, desligadas por padrão; desligadas, tudo funciona como antes. As duas são lidas do
 cadastro atual quando a etapa começa (prompt e ferramentas) e quando o parecer é avaliado, como
 o catálogo, valem também para as demandas em curso e não fazem parte da identidade do ambiente:
 ligar ou desligar não muda revisão, não invalida provas nem reabre observações de saúde.
 
-- **Acessa bases fora das cadastradas** (`outside_databases`). Em produto com catálogo, a
-  análise e a homologação podem consultar, só para leitura, a base citada no pedido ou nas
-  orientações que não está no catálogo (a base interna em que o suporte montou o cenário). A
-  etapa a declara em `databases` com `profile_id` vazio e `status` (`verified` com comando e
-  resultado, ou `unavailable` com o erro). Essa base nunca vira a seleção da demanda, não conta
-  como segunda base e não segura a demanda; o histórico recebe uma vez por base o evento
-  `prerequisite_outside_consulted`, só com o nome público da base. Na análise, `unavailable`
+- **Acessa bases fora das cadastradas** (`outside_databases`). Em produto com catálogo, as
+  etapas podem alcançar a base citada no pedido ou nas orientações que não está no catálogo (a
+  base interna em que o suporte montou o cenário). A análise só consulta, para entender o caso:
+  não grava, para o cenário chegar inteiro às etapas seguintes. Desenvolvimento, testes e
+  homologação usam essa base para conferir a correção: primeiro desenvolvem, testam e comprovam
+  na base da demanda; depois aplicam a entrega na base do pedido, repetem os passos do pedido e
+  conferem que o problema sumiu. Nela podem gravar: base citada num pedido é tratada como
+  descartável. Os testes automatizados e as verificações oficiais nunca rodam nela, e a etapa
+  devolve ao que era tudo o que apontou para ela antes de terminar. O que só a base do pedido
+  comprova entra nas evidências do critério como execução feita nela; a análise já diz isso no
+  contrato, em vez de perguntar a uma pessoa como comprovar.
+  A etapa declara a base em `databases` com `profile_id` vazio e `status` (`verified` com comando
+  e resultado, ou `unavailable` com o erro). Essa base nunca vira a seleção da demanda, não conta
+  como segunda base e, declarada `verified`, não segura a demanda. O histórico recebe, só com o
+  nome público da base, `prerequisite_outside_consulted` (análise, uma vez por base) e
+  `prerequisite_outside_used` (cada etapa seguinte, uma vez por base). Na análise, `unavailable`
   para a demanda nos pré-requisitos (causa `outside`): uma pessoa diz numa orientação onde a
-  base fica e pede nova conferência, ou dispensa o item. Na homologação, `unavailable` não
-  segura. Desenvolvimento e testes continuam só nas bases cadastradas: o prompt diz que a base
-  do pedido não é delas, e uma declaração dela não abre pendência (evento
-  `prerequisite_outside_ignored`, uma vez por demanda). Um item `uncataloged` aberto antes da
-  opção, na análise, passa a ser pronto para **Conferir novamente** depois de ligá-la; ele só
-  fecha com a consulta dessa base registrada no item (a conferência da base da demanda não o
-  fecha). "Só leitura" é regra do prompt: o Praxis não bloqueia uma gravação na base, nem o
-  acesso de uma etapa posterior a ela. Produto sem catálogo continua sem parar por base; com a
-  opção, só o prompt muda (a análise e a homologação podem consultar a base do pedido, e o
-  desenvolvimento e os testes reproduzem o cenário no ambiente comum).
+  base fica e pede nova conferência, ou dispensa o item. Depois da análise, `unavailable` não
+  segura: a etapa segue com a base da demanda, o parecer diz o que não pôde conferir e o
+  histórico recebe `prerequisite_outside_unreached`, uma vez por etapa. Um item `uncataloged`
+  aberto antes da opção, na análise, passa a ser pronto para **Conferir novamente** depois de
+  ligá-la; ele só fecha com a consulta dessa base registrada no item (a conferência da base da
+  demanda não o fecha). Tudo isso é regra do prompt: o Praxis não bloqueia acesso nem gravação
+  nessa base, não restaura o cenário e não confere se a etapa devolveu o ambiente à base da
+  demanda. Produto sem catálogo continua sem parar por base; com a opção, só o prompt muda.
 - **Acessa a internet para buscas** (`web_search`). As etapas do Claude Code recebem `WebSearch`
   e `WebFetch` em --allowedTools e uma regra curta no prompt (só documentação pública; nunca
   código do produto, texto do pedido, nome de cliente, dado de base ou segredo numa busca;

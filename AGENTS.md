@@ -4794,3 +4794,53 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não validado: um agente real consultando uma base fora do cadastro e levando o cenário para o
       contrato; busca na internet com conta real, em container e em VM Windows; Codex.
     Validação em docs/VALIDACAO.md.
+110. 2026-12-23: a base do chamado passa a valer em todas as etapas, pedida pelo proprietário (troca
+     parte da decisão 109). Na primeira rodada real da 109, uma de duas análises concluiu que o defeito
+     só aparece na base do chamado, por um objeto que só existe nela, e transformou "como comprovar o
+     critério" em pergunta para uma pessoa; a outra achou um cenário equivalente na base cadastrada. O
+     proprietário recusou a cópia da base por demanda (há bases de 100 GB) e definiu a premissa: base
+     citada num chamado é descartável, pode ser gravada e estragada, e não tem outro usuário. Os
+     testes automatizados e as verificações oficiais continuam nas bases cadastradas, porque dependem
+     dos cadastros delas; a base do chamado serve para as etapas saberem que ela existe, analisarem,
+     aplicarem a correção depois de testada na base cadastrada e conferirem se o problema foi corrigido.
+    - `core.OutsideDatabaseStage` passa a ser toda etapa com agente (análise, desenvolvimento, testes,
+      homologação); `core.OutsideDatabaseWrites` são as que trabalham com a entrega (desenvolvimento,
+      testes, homologação). A análise continua só leitura, agora pelo motivo de o cenário preparado
+      chegar inteiro às etapas que vão conferir a correção.
+    - Prompt (`runner.outsideDatabaseRule`, regra de prompt, nada no controlador garante). Depois da
+      análise: primeiro a base da demanda (desenvolver, testar e comprovar ali), depois aplicar a
+      entrega na base do chamado e repetir os passos do pedido; pode gravar nela, só o que a conferência
+      pede; nunca rodar testes automatizados nem verificações oficiais nela, e devolver ao que era tudo
+      o que apontou para ela antes de terminar (as verificações oficiais rodam depois do agente, na
+      base da demanda); o que a base da demanda comprova se comprova ali, e o que só a base do chamado
+      comprova se registra nas evidências do critério como execução, dizendo que foi nela; registrar o
+      estado antes de executar os passos e dizer no parecer o que aplicou e mudou, porque o cenário
+      pode não se repetir, e cenário já consumido por etapa anterior não é defeito da entrega. A
+      análise leva para o contrato o nome público da base, os passos que mostram o problema nela, o que
+      dá para reproduzir na base da demanda e, no critério que só a base do chamado comprova, que a
+      comprovação é a conferência nela; não faz mais pergunta a uma pessoa sobre como comprovar um
+      critério só porque o cenário não existe na base da demanda. A proibição de bases citadas por
+      endereço sai do prompt de todas as etapas quando a opção está ligada.
+    - Controlador (`evaluatePrerequisites`). A base de fora declarada `verified` com comando e
+      resultado nunca segura, em nenhuma etapa. Na análise o evento continua
+      `prerequisite_outside_consulted`, uma vez por base por demanda; depois da análise o evento é
+      `prerequisite_outside_used`, uma vez por base por etapa da demanda (no máximo três por base, por
+      mais ciclos que a demanda rode), dizendo que a etapa pode gravar nela. `unavailable` só segura na
+      análise (causa `outside`, como antes); depois dela a etapa segue com a base da demanda e grava
+      `prerequisite_outside_unreached`, uma vez por etapa da demanda. O evento
+      `prerequisite_outside_ignored` deixa de ser gravado (o painel continua sabendo mostrá-lo). A
+      etapa e a base de cada evento são lidas do texto da mensagem, por funções vizinhas às que a
+      montam, com teste de ida e volta que inclui a mensagem gravada antes desta decisão.
+    - Não muda: a base de fora nunca vira `DatabaseSelection` nem conta para "múltiplas bases"; o item
+      aberto só espera na análise; a opção continua fora da identidade do ambiente; produto sem
+      catálogo continua sem parar por base (só o prompt muda). Painel: a ajuda da opção descreve a
+      regra nova e o histórico ganha os dois eventos.
+    - Não faz: cópia da base do chamado; ambiente por demanda com essa base; bloqueio de gravação ou
+      de rede; restauração do cenário; garantia de que o agente devolveu o ambiente à base da demanda
+      antes das verificações oficiais (se não devolver, a verificação oficial roda apontada para a
+      base errada e reprova); nada nos repositórios dos produtos, cujas instruções dizem como apontar
+      o sistema montado para outra base.
+    - Não validado: um agente real aplicando a entrega na base do chamado, conferindo e devolvendo o
+      ambiente, em container e em VM Windows; o sistema montado abrindo uma base em outra versão de
+      estrutura; uma segunda etapa encontrando o cenário já consumido.
+    Validação em docs/VALIDACAO.md.
