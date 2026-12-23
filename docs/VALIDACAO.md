@@ -3555,6 +3555,24 @@ primeira, logo depois de subir); os quatro produtos seguem sem a seção gravada
 opções desligadas; o painel servido traz a seção e a imagem do executor traz o adaptador novo; nenhum
 erro no log da subida. Nenhuma opção foi ligada na publicação.
 
+Primeira rodada real, em 23/12/2026, com o aceite do dono: a opção de bases fora do cadastro foi
+ligada em dois produtos pela API (o cadastro lido antes e depois só difere no campo `privacy`; as
+revisões das bases cadastradas ficaram iguais) e a nova conferência foi pedida nas duas demandas
+paradas na análise por base não cadastrada.
+
+| O que se viu nas duas análises, em VM Windows | Resultado |
+|---|---|
+| Parada por pré-requisito | Nenhuma: as duas terminaram a análise, em 15 e 34 minutos |
+| Base do pedido | Cada análise encontrou e consultou a sua, com o comando e o resultado registrados no parecer |
+| Evento `prerequisite_outside_consulted` | Um por demanda, com o nome público da base e o aviso de que ela não é a base da demanda |
+| Contrato da análise | Entregue nas duas (2 e 4 perguntas); as demandas esperam as respostas |
+| Leitura | Nos últimos 28 passos da atividade de uma das análises só havia consultas; o valor de um gerador foi lido com incremento zero |
+| Item aberto, parecer `passed` | Bloco `resolved`, evento `prerequisites_checked` |
+| Item aberto, parecer `blocked` por pergunta de regra de negócio | O bloco ficou em `checking`, com o item listado. É a regra de antes da decisão 109 (um parecer bloqueado não fecha o bloco): a demanda não parou por isso e a etapa seguinte não espera esse item, mas o bloco segue gravado como em conferência até lá |
+
+Não validado ainda: o desenvolvimento e os testes dessas demandas recriando o cenário na base
+cadastrada; a homologação com a opção ligada; a busca na internet com conta real.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
