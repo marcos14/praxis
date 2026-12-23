@@ -3726,6 +3726,36 @@ aceita estado e coluna na mesma escrita no processo usado, o que ele faz com a c
 card entra no quadro de outro time, e como responde a uma regra de transição do processo. Em
 todos esses casos o pior resultado esperado é um erro visível na demanda, que segue andando.
 
+## Movimentação do card por tipo de card — 23/12/2026
+
+Decisão 113. Pedida pelo dono ao preencher os cadastros logo depois da publicação da decisão 112:
+num dos produtos reais os Bugs ficam no quadro de um time e as melhorias no de outro, com colunas
+de nomes diferentes; no outro produto há um quadro só. Os tipos de card das demandas reais são
+dois (`Bug` e `Product Backlog Item`), e todas as demandas nascidas de card têm o tipo gravado.
+
+| Verificação | Resultado |
+|---|---|
+| Núcleo (`TestCardFlowByType`): o card de um tipo informado segue a movimentação do tipo, sem diferença de maiúsculas; momento que ela não tem não move o card; os outros tipos e o card sem tipo seguem a geral; produto só com movimentações por tipo; movimentação por tipo sem lugar descartada | Passou |
+| Validação: lugar sem tipo, tipo em duas movimentações, tipo inválido, momento só com quadro (com o tipo na mensagem), momento desconhecido, mais de 20 movimentações, produto que não é do Azure DevOps | Passou |
+| Registro do salvamento: mudança da geral pelo momento, mudança de um tipo com o tipo na frente; tipo que ganha ou perde movimentação própria é comparado com a geral | Passou |
+| Motor (`TestCardFollowsTheFlowOfItsType`): Bug vai para o quadro e a coluna do tipo, os outros tipos para os da geral; a escrita sai como qualquer movimentação | Passou |
+| API (`TestProductCardFlowSection`): seção salva normalizada; quadro de outra organização recusado com o tipo na mensagem; salvamento recusado não muda o cadastro; cliente que envia só a geral mantém as movimentações por tipo; `types: []` as remove | Passou |
+| Painel (`TestCardFlowAndPullRequestStateInThePanel`, com node): bloco por tipo no formulário (os salvos e um em branco), o que o formulário envia, a conferência lendo os quadros de todas as movimentações e dizendo o tipo | Passou |
+
+Formulário visto num Chromium, por um proxy que só deixa passar leituras, sobre a instalação: a
+seção com o texto "Por tipo de card" e o bloco em branco; com a movimentação geral num quadro, a
+de `Bug` em outro e uma coluna escrita errada de propósito, "Conferir quadros e colunas" leu os
+dois quadros reais, listou as colunas de cada um e apontou "Bug · PR aberto: a coluna … não
+existe nesse quadro". Nada foi gravado nessa conferência.
+
+Cadastro feito a pedido do dono em 23/12/2026, pela API, reenviando o cadastro como estava e
+mudando só a seção (conferido depois: nenhum outro campo mudou). Produto real B (web), um quadro
+só: as quatro etapas levam o card para a coluna de desenvolvimento e o PR aberto para a de espera
+da homologação. O dono descreveu "quando iniciar ... fica lá até o PR": as quatro etapas têm o
+mesmo lugar para valer também nas demandas que já passaram da análise.
+
+Não validado: a escolha por tipo com um card real; a escrita no card continua como na decisão 112.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

@@ -3595,6 +3595,21 @@ quadros no Azure DevOps, lista as colunas de cada um, preenche as sugestões dos
 de coluna que não existe; não escreve nada. Salvar o produto não consulta o Azure DevOps: um
 nome de coluna errado só aparece nessa conferência ou na primeira movimentação.
 
+**Por tipo de card** (decisão 113). Quando um tipo de card fica em outro quadro ou usa outras
+colunas (por exemplo, os Bugs no quadro de um time e as melhorias no de outro), a mesma seção
+tem, abaixo dos seis momentos, as movimentações por tipo: o tipo, como o Azure DevOps o chama
+(`Bug`, `Product Backlog Item`; vários separados por vírgula), e os seis momentos dele. O
+formulário mostra as movimentações salvas e uma em branco para acrescentar outra.
+
+- O card de um tipo informado segue só a movimentação do tipo. Momento sem coluna ali não move
+  o card: a movimentação geral não é usada no lugar.
+- Os cards dos outros tipos seguem a movimentação geral (os seis momentos de cima). Sem
+  movimentação geral, eles não se movem.
+- Cada tipo fica numa movimentação só. Movimentação por tipo sem nenhuma coluna é descartada ao
+  salvar; com coluna e sem tipo, o salvamento é recusado.
+- O tipo é o do card quando a demanda foi importada. O nome não é conferido no Azure DevOps: um
+  tipo escrito errado é uma movimentação que nenhum card segue.
+
 Regras:
 
 - Só a demanda que nasceu de um card (importada ou aprovada na triagem) move card. Demanda
@@ -4691,6 +4706,14 @@ e sem coluna, remove a seção. Momento só com quadro ou só com coluna,
 momento desconhecido, quadro fora da organização do produto ou com filtros, e seção preenchida
 num produto que não é do Azure DevOps respondem 400. A mudança aparece no evento
 `product_saved` ("movimentação do card: Análise → Em análise, ...").
+
+Movimentação por tipo de card (decisão 113): `card_flow.types` é uma lista de `{"types": ["Bug"],
+"steps": {...}}`, com os tipos como o Azure DevOps os chama e os mesmos momentos de `steps`. Um
+card de um tipo listado segue só os `steps` do tipo; os demais seguem `card_flow.steps`. Dentro
+de `card_flow`, omitir `types` preserva as movimentações por tipo gravadas e `[]` as remove; um
+item sem nenhum lugar é descartado. Tipo repetido em dois itens, item com lugar e sem tipo, e
+mais de 20 itens respondem 400. No `product_saved`, a mudança de um tipo vem com o tipo na
+frente ("Bug: Análise → Desenvolvimento").
 
 Pré-requisitos: `GET /demands/{id}/prerequisites` retorna pendência, seleção, catálogo
 público atual, suplementos e prontidão das entradas. `ready` não é aprovação da etapa.

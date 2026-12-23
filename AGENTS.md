@@ -4962,3 +4962,32 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       da coluna). Fica por conferir no primeiro card real: se o Azure aceita estado e coluna na
       mesma escrita em todo processo, e como ele trata regras de transição do processo do cliente.
     Validação em docs/VALIDACAO.md.
+113. 2026-12-23: a movimentação do card por tipo de card, pedida pelo proprietário ao preencher os
+     cadastros logo depois da decisão 112 ("Para os Bugs (Board ...) ... Quando for melhoria (Board
+     ...)"): num produto os Bugs ficam no quadro de um time e as melhorias no de outro, com
+     colunas de nomes diferentes. Com um lugar só por momento, o card de um tipo seria levado
+     para o quadro do outro, porque a movimentação troca a área do card pela do time do quadro.
+    - Cadastro: `card_flow.types`, uma lista de movimentações por tipo, cada uma com `types` (os
+      tipos de card como o Azure DevOps os chama: "Bug", "Product Backlog Item") e `steps` (os
+      mesmos seis momentos da decisão 112). `card_flow.steps` passa a ser a movimentação geral.
+    - Regra (`Product.CardPlaceAt`): o card de um tipo informado segue só a movimentação do tipo;
+      momento sem lugar nela não move o card, e a geral não é emprestada. Os cards dos outros
+      tipos seguem a geral, e também o card sem tipo conhecido. O nome do tipo é comparado sem
+      diferença entre maiúsculas e minúsculas. O tipo é o que a demanda guardou do card na
+      importação (`external.type`): o motor não lê o Azure DevOps para escolher a movimentação.
+    - Validação ao salvar: cada tipo numa movimentação só; movimentação com lugar e sem tipo é
+      recusada; movimentação por tipo sem nenhum lugar é descartada, e os cards do tipo voltam a
+      seguir a geral; no máximo 20 movimentações por tipo; os quadros são conferidos contra a
+      organização do produto como os da geral. Um produto pode ter só movimentações por tipo:
+      os cards dos outros tipos não se movem. No PUT, `card_flow` sem a chave `types` mantém as
+      movimentações por tipo gravadas (um painel aberto antes desta decisão não as apaga ao
+      salvar); `types: []` as remove.
+    - Formulário: abaixo dos seis momentos da movimentação geral, "Por tipo de card", com as
+      movimentações salvas e uma em branco para acrescentar outra (tipos separados por vírgula).
+      "Conferir quadros e colunas" lê os quadros de todas e diz o tipo no que aponta. No
+      `product_saved`, a mudança de um tipo sai com o tipo na frente ("Bug: Análise →
+      Desenvolvimento"); o tipo que ganha movimentação própria é comparado com a geral que seguia.
+    - Não faz: escolher a movimentação pela natureza da demanda no Praxis (bug ou melhoria) nem
+      pelo quadro em que o card está; "todos os tipos menos um"; conferir se o tipo existe no
+      processo do Azure DevOps (tipo escrito errado é uma movimentação que nenhum card segue).
+    Validação em docs/VALIDACAO.md.
