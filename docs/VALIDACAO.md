@@ -3614,6 +3614,81 @@ primeira, logo depois de subir); a opção de bases fora do cadastro continua li
 produtos em que já estava e desligada nos outros dois; o painel servido traz a ajuda nova e os
 dois eventos novos; nenhum erro no log da subida. A análise ficou só leitura na base do pedido.
 
+## A demanda acompanha o PR e o card acompanha a demanda — 23/12/2026
+
+Decisões 111 e 112, pedidas pelo dono: demandas com o PR já aprovado continuavam em "PR aberto",
+e o card do Azure DevOps deve ir para um quadro e uma coluna do cadastro do produto quando cada
+etapa começa.
+
+**Diagnóstico, medido na instalação em 23/12/2026** (só leitura: GET /api/v1/demands e
+`git ls-remote` nos repositórios dos produtos). Das 253 demandas, 127 estavam em `pr_open`. O
+controlador nunca perguntava ao provedor o que tinha acontecido com o PR, então esse status era
+definitivo. Pela referência de merge de cada PR (`refs/pull/N/merge`, que o Azure DevOps só
+mantém enquanto o PR está ativo) e pelos commits "Merged PR N" na branch de destino:
+
+| Produto | Em "PR aberto" | Já concluídos no Azure | Sem referência nem commit de merge (abandonados, ao que o Git mostra) | Ainda ativos |
+|---|---|---|---|---|
+| Produto real A (Windows) | 17 | 10 | 2 | 5 |
+| Produto real B (web) | 26 | 10 | 4 | 12 |
+| Produto de teste da bancada | 82 | 0 | 0 | 82 (ninguém conclui esses PRs, de propósito) |
+| Outro produto, sem clone para conferir | 2 | não conferido | não conferido | não conferido |
+
+O estado exato (concluído ou abandonado, por quem e quando) só o provedor diz, pela API, com o
+token do produto: é o que a consulta nova faz.
+
+**O que os testes conferem**, com harness falso e Azure DevOps, GitHub e GitLab simulados
+(produtos, times, quadros e cards fictícios):
+
+| O que foi conferido | Resultado |
+|---|---|
+| Estado do PR lido dos três provedores: concluído, abandonado ou fechado sem merge, ativo; com quem fechou e quando | Passou |
+| Token recusado, redirecionamento para login e PR que o provedor não acha viram erro dito, sem o token | Passou |
+| Rodada da fila: o PR concluído leva a demanda a `merged` (fora da raia, evento com quem concluiu e a data); o abandonado, a `pr_abandoned`; o ainda aberto não grava nada na demanda | Passou |
+| A mesma demanda não é consultada de novo antes de 10 minutos; a encerrada sai da lista das consultas | Passou |
+| Consulta que falha: status intacto, erro na demanda sem o token, um evento por mensagem; a consulta que funciona depois limpa o erro | Passou |
+| "Conferir o PR agora": continua aberto (evento com quem pediu), abandonado, reativado no provedor (volta a `pr_open`), concluído; 409 sem PR para conferir; falha do provedor volta para quem pediu, sem o token, e fica na demanda | Passou |
+| Falha da consulta numa demanda de PR abandonado não diz que ela aguarda o merge; resposta que chega depois de a demanda mudar é descartada, sem evento | Passou |
+| Demanda de PR concluído ou abandonado recusa as ações do fluxo, com o motivo; a demanda ligada segue um PR já concluído | Passou |
+| Produto que deixa de ser do Azure DevOps sem enviar a seção: salvo sem ela, com a mudança no `product_saved` | Passou |
+| Cadastro: seção salva normalizada, mantida quando o cliente não a envia, removida quando vazia; recusas (momento pela metade, quadro de outra organização, endereço com filtros ou que não é de quadro, momento desconhecido, produto de outro provedor); `product_saved` diz o que mudou | Passou |
+| Colunas de um quadro lidas com a credencial do produto, só para quem edita produtos; 400, 409, 502 e 404 nos casos de erro; o token nunca sai na resposta | Passou |
+| Demanda de um card atravessa as cinco etapas pela fila: o card vai para a coluna de cada momento (análise, desenvolvimento, testes, homologação, PR aberto), na ordem, e a demanda chega ao PR | Passou |
+| PR concluído: o card vai para a coluna de "PR concluído"; o abandonado e as demandas sem card não movem nada | Passou |
+| Movimentação que falha: a demanda segue; erro visível sem o token; um evento; nova tentativa só no prazo ou a pedido; depois de funcionar, nada pendente | Passou |
+| Só move quem tem card próprio na organização do produto e lugar para o momento; o mesmo momento de novo não pede nada; vale o cadastro de agora, não o congelado | Passou |
+| A etapa que termina não desfaz o que a escrita registrou enquanto ela rodava; demanda cancelada não move; a resposta de uma movimentação antiga não marca a nova | Passou |
+| Produto que muda de organização com a movimentação pendente: nada é escrito na outra organização, o erro fica visível, e a movimentação sai quando o produto volta | Passou |
+| Escrita no Azure simulado: estado e coluna juntos, com teste de revisão e leitura que confirma; card já no lugar só é lido; coluna dividida recebe na metade "fazendo"; duas colunas do mesmo estado mudam só a coluna | Passou |
+| Card do quadro de outro time: área padrão do time e estado primeiro, coluna na escrita seguinte; quadro que já põe o card na coluna dispensa a segunda escrita; time sem área padrão é erro | Passou |
+| Recusas ditas sem escrever nada: coluna que o quadro não tem (com as que ele tem), tipo de card que o quadro não mostra, quadro que não existe, token sem escrita | Passou |
+| Card alterado entre a leitura e a escrita é relido; card que o provedor não mantém na coluna vira erro depois de 4 escritas, nunca movimentação confirmada | Passou |
+| Painel: os dois status com nome e ícone, grupos em Encerradas, "Conferir o PR agora" só para quem opera, o passo de PR concluído e de PR abandonado, a movimentação do card na página (feita, pendente, falha com "Tentar de novo"), a seção do cadastro (seis momentos, a coluna liga o momento, quadro herdado do momento de cima), a conferência dos quadros, e os eventos novos com título, ícone e lugar no histórico | Passou |
+| Novidades de quem acompanha a demanda: PR concluído e PR abandonado | Passou |
+| Permissões das três rotas novas na matriz de acesso; família dos dois status no quadro | Passou |
+
+Painel aberto num Chromium de verdade, com o `app.js` desta árvore servido por um proxy só de
+leitura sobre a instalação (nenhuma escrita além do login; três demandas com estado simulado só
+na resposta lida): página da demanda com PR concluído, com PR abandonado e com PR aberto cuja
+consulta falha, o botão "Conferir o PR agora", a movimentação do card feita e com falha em
+"Origem", a aba Encerradas da lista, os grupos "PRs concluídos" e "PRs abandonados" do quadro e
+a seção nova do formulário do produto. Nenhum erro de script.
+
+Revisão independente do código, por outro agente que só leu a mudança: conferiu a ordem entre a
+gravação da etapa e o registro da movimentação, as travas da consulta dos PRs, os lugares que
+tratam "PR aberto" e o escape dos dados no painel, sem achar defeito grave. Apontou seis pontos
+menores, todos corrigidos antes da verificação completa: a organização do card conferida de novo
+na escrita, o texto da falha numa demanda de PR abandonado, a consulta descartada que virava
+evento, o erro devolvido a quem pede a consulta, o produto que deixa o Azure DevOps com a seção
+salva, e um comentário errado.
+
+Não validado: nenhuma chamada foi feita a um Azure DevOps de verdade. A forma das respostas
+(estado do PR, colunas e campos do quadro, áreas do time) vem da documentação da API 7.1. A
+leitura do estado dos PRs se confirma sozinha na primeira passada depois de publicar, sem
+escrever nada. A movimentação escreve no card e fica por conferir com um card real: se o Azure
+aceita estado e coluna na mesma escrita no processo usado, o que ele faz com a coluna quando o
+card entra no quadro de outro time, e como responde a uma regra de transição do processo. Em
+todos esses casos o pior resultado esperado é um erro visível na demanda, que segue andando.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

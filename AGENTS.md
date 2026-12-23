@@ -28,7 +28,9 @@ ou pelo terminal que o iniciou.
 
 ## Objetivo
 Receber demandas de negócio pela web/API e conduzir análise, desenvolvimento, testes
-independentes e revisão final até abrir PR/MR. O humano decide o merge. Cada papel
+independentes e revisão final até abrir PR/MR. O humano decide o merge; depois de aberto o PR/MR,
+o Praxis só lê o estado dele no provedor, para a demanda sair de "PR aberto" quando ele é concluído
+ou abandonado (decisão 111). Cada papel
 (desenvolvimento, que inclui a análise; testes; homologação) tem a sua própria conversa e a sua
 conta na demanda, retomadas a cada volta (decisões 89 e 90).
 
@@ -60,7 +62,11 @@ Cada demanda tem worktree própria; cada etapa recebe um snapshot Git sem histó
 - Sorteio ocorre entre harnesses elegíveis e depois entre contas disponíveis.
 - Apenas o controlador cria commits na worktree canônica, faz push e abre PR/MR.
 - Nenhum merge automático. Publicação exige gates e pareceres sobre o mesmo commit. Demanda
-  movida por um humano para outra coluna nunca abre PR/MR (decisão 33).
+  movida por um humano para outra coluna nunca abre PR/MR (decisão 33). O Praxis nunca conclui,
+  abandona nem reativa um PR/MR: só lê o estado dele (decisão 111).
+- O que o Praxis escreve num card do Azure DevOps nunca segura nem reprova a demanda: comentário,
+  tag, ordem, refinamento, vínculo do PR (decisões 37 e 38) e a movimentação do card entre colunas
+  (decisão 112) são pendências repetidas até darem certo, com o erro visível.
 - Segredos são AES-GCM em repouso, nunca retornados pela API, nem enviados no prompt. A URL
   do webhook de avisos é segredo: também nunca vai para log, evento, mensagem ou erro.
 - Falta de agente, credencial, teste ou evidência não equivale a aprovação.
@@ -4843,4 +4849,116 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não validado: um agente real aplicando a entrega na base do chamado, conferindo e devolvendo o
       ambiente, em container e em VM Windows; o sistema montado abrindo uma base em outra versão de
       estrutura; uma segunda etapa encontrando o cenário já consumido.
+    Validação em docs/VALIDACAO.md.
+111. 2026-12-23: a demanda acompanha o PR/MR depois de aberto, pedida pelo proprietário ("alguns
+     cards aguardando PR já tiveram os PRs aprovados e continuam lá"). Causa: nada lia o PR depois de
+     aberto. `pr_open` era o fim do fluxo (`core.Finished`) e nenhum código perguntava ao provedor se
+     o PR tinha sido concluído, então toda demanda ficava em "PR aberto" para sempre, também depois
+     do merge. Medido em 23/12/2026 na instalação: 127 de 253 demandas em `pr_open`; fora as 82 da
+     bancada de teste (PRs que ninguém conclui, de propósito), das 43 dos dois produtos conferidos
+     pelo Git, 20 já estavam concluídas no Azure DevOps (10 em cada), 6 não tinham nem referência de
+     merge nem commit de merge (abandonadas, ao que o Git mostra) e 17 seguiam abertas.
+    - Dois status novos, os dois fora do fluxo (sem raia nem grupo no quadro, na aba Encerradas,
+      família `idle`): `merged` ("PR concluído", `core.Merged`), quando o provedor diz que o PR/MR
+      foi concluído, e `pr_abandoned` ("PR abandonado", `core.PRAbandoned`), quando foi fechado sem
+      merge (abandonado no Azure DevOps, fechado no GitHub e no GitLab). `core.Published` reúne
+      `pr_open`, `merged` e `pr_abandoned`; `core.Finished` e `core.Column` passam a usá-lo, então
+      tudo o que tratava "PR aberto" como demanda entregue trata igual as duas novas (ID interno,
+      importação de card, chat, fontes, teto de custo). A demanda ligada que esperava o PR da outra
+      segue também quando esse PR já foi concluído.
+    - Leitura (`engine/prwatch.go`, `forge.PullRequestState`). A cada volta da fila (no máximo uma
+      vez por minuto, nunca durante a parada do controlador) o motor monta a lista das demandas em
+      `pr_open` cuja última consulta tem mais de 10 minutos, as nunca consultadas primeiro, e as
+      consulta uma a uma numa passada de até 2 minutos, fora da trava do agendamento; o que não
+      couber fica para a passada seguinte. A consulta usa a credencial atual do produto (a congelada
+      na demanda, se o produto sumiu) e o repositório que a demanda congelou. Estados lidos: Azure
+      DevOps `status` (`completed`, `abandoned`, `active`), com `closedDate` e `closedBy`; GitHub
+      `merged`/`state`; GitLab `state` (`merged`, `closed`, `opened`). O que a demanda guarda fica em
+      `pull_request` (state, closed_at, closed_by, seen_at, error, error_at) e só é gravado quando
+      muda: uma consulta que acha o PR ainda aberto não escreve nada.
+    - Concluído: status `merged`, evento `pr_merged` com quem concluiu e quando, e o card vai para o
+      lugar do momento "PR concluído" (decisão 112). Abandonado: status `pr_abandoned`, evento
+      `pr_abandoned`; o motor não consulta mais esse PR. Os dois eventos entram nas novidades de
+      quem acompanha a demanda.
+    - Consulta que falha (token recusado, PR que o provedor não acha, provedor fora do ar) não muda
+      o status: o erro fica em `pull_request.error`, sem segredo, aparece no próximo passo da
+      demanda, e o evento `pr_check_failed` sai uma vez por mensagem diferente. A próxima passada
+      tenta de novo. Consulta cortada pelo fim do tempo ou pela parada do controlador não é falha.
+      O erro devolvido a quem pediu a consulta é o mesmo texto gravado na demanda, já sem segredo.
+      Resposta que chega depois de a demanda ter mudado (outra consulta chegou antes) é descartada,
+      sem evento.
+    - Uma pessoa com `demands.operate` pede a consulta na hora ("Conferir o PR agora",
+      POST /api/v1/demands/{id}/pull-request/check): vale para `pr_open` e para `pr_abandoned`, e é
+      o único caminho de volta de uma demanda abandonada cujo PR foi reativado no provedor (volta a
+      `pr_open`, evento `pr_reopened`). Sem mudança, o evento é `pr_checked`.
+    - Não faz: concluir, abandonar, reativar ou comentar um PR; reabrir a demanda de um PR
+      abandonado para o Praxis trabalhar de novo (segue valendo criar outra demanda); consultar
+      sozinho um PR já abandonado; ler aprovações ou votos de revisores (só o estado final);
+      webhooks do provedor (a leitura é por consulta, para não exigir endereço público); mudar o
+      aviso do Google Chat (o estado `pr_open` continua sendo o aviso da entrega).
+    - Não validado antes da publicação: a consulta contra um Azure DevOps de verdade (os testes
+      usam um Azure simulado; a forma da resposta vem da documentação da API 7.1). A primeira
+      passada depois de publicar é essa validação, só de leitura.
+    Validação em docs/VALIDACAO.md.
+112. 2026-12-23: o card do Azure DevOps acompanha a demanda entre colunas, pedida pelo proprietário
+     ("movimentar o card quando começar a análise, levando para um board e para uma coluna
+     predefinida no cadastro do produto, idem para todas as etapas"). Até aqui o Praxis nunca mudava
+     o estado nem a coluna de um card (decisão 37): comentava, marcava, ordenava e vinculava o PR.
+    - Cadastro (`core.CardFlow`, `card_flow` no produto, seção "Movimentação do card no Azure
+      DevOps" do formulário). Um lugar por momento, cada um com o endereço do quadro de um time (o
+      mesmo formato do quadro da triagem, sem filtros) e o nome de uma coluna dele. Seis momentos:
+      início da análise, do desenvolvimento, dos testes e da homologação, PR aberto e PR concluído
+      (decisão 111). Momento sem lugar não move o card. Só para produto do Azure DevOps; o quadro
+      precisa ser da organização do produto (o token nunca vai a outro endereço) e pode ser de outro
+      projeto ou de outro time. Seção omitida no PUT mantém a salva (num produto que deixa de ser
+      do Azure DevOps, a seção omitida sai junto); seção sem lugar deixa de existir; momento só
+      com quadro ou só com coluna é recusado. No formulário a coluna é o que
+      liga o momento, e momento com coluna e sem quadro usa o quadro do momento de cima. "Conferir
+      quadros e colunas" lê os quadros com a credencial salva
+      (GET /api/v1/products/{id}/board-columns), lista as colunas e avisa de coluna que não existe;
+      o salvamento em si não chama o provedor.
+    - Quem tem card para mover: a demanda que nasceu de um card do Azure DevOps (importada ou
+      aprovada na triagem), na mesma organização do produto. Demanda criada à mão não tem card;
+      demanda ligada não move o card, que é da demanda de origem. Não depende da opção "Escrever no
+      Azure DevOps" da triagem, como o vínculo do PR.
+    - Quando: o motor registra a movimentação na demanda (`card_move`, `engine/cardmove.go`) no
+      instante em que a etapa começa (conta sorteada, antes do agente), quando o PR abre e quando o
+      PR é concluído. Vale o cadastro do produto como está nesse instante, não o congelado na
+      demanda: a seção preenchida hoje já move os cards das demandas em curso no próximo momento
+      delas. O mesmo momento de novo (etapa que roda outra vez depois de falha, pausa ou devolução
+      para a mesma etapa) não pede nada: se alguém arrastou o card, ele fica onde a pessoa pôs até
+      a demanda chegar a outro momento. Demanda devolvida a uma etapa anterior é outro momento, e o
+      card volta para a coluna dela.
+    - Escrita (`forge.MoveCard`), na volta das escritas pendentes, como o vínculo do PR: tentativa
+      com espera de 1 minuto dobrando até 1 hora, erro visível na demanda, "Tentar de novo"
+      (POST /api/v1/demands/{id}/card-move), eventos `card_moved`, `card_move_failed` (uma vez por
+      mensagem) e `card_move_retry`. A demanda nunca espera pelo card nem falha por ele, e demanda
+      cancelada não move mais o card. A organização do card é conferida de novo na hora de
+      escrever: se o produto mudou de organização com a movimentação pendente, nada é escrito (o
+      mesmo número em outra organização é outro card). O que é escrito: a área do time do quadro, quando o card não
+      está numa área dele (a área padrão do time; time sem área padrão é erro); o estado que a
+      coluna tem para o tipo do card (`stateMappings` do quadro); e a coluna, no campo do próprio
+      quadro (`WEF_..._Kanban.Column`, porque `System.BoardColumn` só lê), com a metade "fazendo"
+      numa coluna dividida. Card que vem de outro quadro recebe primeiro a área e o estado e, na
+      escrita seguinte, a coluna, porque o campo da coluna só existe no card depois que ele entra
+      no quadro. Toda escrita testa a revisão lida, e a movimentação só é confirmada por uma
+      leitura que não acha mais nada a escrever; depois de 4 escritas sem o card ficar no lugar é
+      erro (regra do quadro ou do tipo desfazendo). Card já no lugar só é lido.
+    - Erros ditos para quem corrige: coluna que o quadro não tem (com as que ele tem), tipo de
+      card que o quadro não mostra (quadro de outro nível do backlog), quadro que não existe, token
+      sem escrita em Work Items, transição de estado que o processo do Azure DevOps recusa.
+    - Não faz: mover card de demanda criada à mão ou de demanda ligada; mover na parada, na pausa,
+      no cancelamento, no encerramento sem PR ou no PR abandonado (não há momento para eles); criar
+      coluna ou quadro; mudar a raia (swimlane), a ordem ou a iteração do card; mover de volta um
+      card que uma pessoa arrastou no mesmo momento; validar o nome da coluna ao salvar o produto;
+      mover o card para um quadro de outro projeto que não o do card (o Azure DevOps recusa a área
+      de outro projeto, e o erro dele aparece na demanda).
+      A triagem continua sem mudar o estado do card; quem muda é só a movimentação desta decisão.
+    - Atenção ao configurar junto com a triagem: o quadro da triagem costuma filtrar por estado
+      (`System.State=New`). Um card movido muda de estado e sai desse filtro, o que é o esperado
+      (ele já é demanda); card ainda não decidido na triagem nunca é movido, porque não tem demanda.
+    - Não validado antes da publicação: a escrita contra um Azure DevOps de verdade. Os testes
+      usam um Azure simulado, montado pela documentação da API 7.1 (quadro, áreas do time, campo
+      da coluna). Fica por conferir no primeiro card real: se o Azure aceita estado e coluna na
+      mesma escrita em todo processo, e como ele trata regras de transição do processo do cliente.
     Validação em docs/VALIDACAO.md.

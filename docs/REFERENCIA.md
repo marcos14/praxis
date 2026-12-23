@@ -292,6 +292,29 @@ No painel, cada etapa tem um nome só, em todas as telas: analysis é **Análise
    para 4.000 caracteres, o limite do provedor, mantendo o aviso final. Quando o provedor
    recusa a chamada, a falha da demanda traz a mensagem dele.
 
+**Depois do PR aberto** (decisão 111). O Praxis nunca conclui, abandona nem reativa um PR/MR: a
+revisão e o merge são de uma pessoa, no provedor. O que ele faz é ler o estado do PR, para a
+demanda não ficar em "PR aberto" depois de resolvida. A cada 10 minutos, por demanda em "PR
+aberto", o controlador pergunta ao provedor (Azure DevOps, GitHub ou GitLab) com a credencial do
+produto:
+
+| O provedor diz | A demanda fica | O que acontece |
+|---|---|---|
+| aberto (ativo, rascunho) | PR aberto (`pr_open`) | nada muda; nova consulta em 10 minutos |
+| concluído (merge feito) | **PR concluído** (`merged`) | sai da raia Pull request e vai para Encerradas; evento `pr_merged` com quem concluiu e quando; o card do Azure DevOps vai para o lugar de "PR concluído", se o produto tiver um |
+| abandonado ou fechado sem merge | **PR abandonado** (`pr_abandoned`) | sai da raia Pull request e vai para Encerradas; evento `pr_abandoned`; o controlador não consulta mais esse PR |
+
+Na página da demanda, quem tem a permissão demands.operate usa **Conferir o PR agora** para não
+esperar a próxima consulta; é também o caminho de volta de uma demanda com PR abandonado que
+alguém reativou no provedor (ela volta a "PR aberto", evento `pr_reopened`). Uma consulta que
+falha (token recusado ou sem leitura de código, PR que o provedor não acha, provedor fora do ar)
+não muda a demanda: o motivo aparece no próximo passo dela, o evento `pr_check_failed` sai uma
+vez por motivo diferente e a consulta seguinte tenta de novo. "PR concluído" e "PR abandonado"
+valem como demanda entregue em tudo o que "PR aberto" já valia (ID interno ocupado, card que não
+é importado de novo, demanda ligada que esperava esse PR). Não há ação de fluxo sobre elas: um
+PR abandonado que precisa de trabalho novo pede outra demanda. Os PRs que já estavam abertos
+quando esta função chegou são conferidos na primeira passada.
+
 ### Sessão de cada papel e bancada
 
 Com as sessões por papel ligadas (Recursos; decisões 89 e 90), a demanda tem três papéis:
@@ -1298,7 +1321,8 @@ mais antigos aparecem antes de "Ver os N"). Na faixa, da espera mais longa para 
 nas raias, prioridade primeiro e depois o que está mais perto da entrega. A raia e o grupo são
 calculados no servidor a partir da etapa e da situação (`core.Lane`), e a situação de cada
 demanda também (veja `family` em GET /board, na API); não há arrastar e soltar. Concluídas sem
-PR e canceladas saem do fluxo e aparecem em "Encerradas", com "Mostrar encerradas". A busca
+PR, canceladas e as de PR concluído ou abandonado no provedor (veja "Depois do PR aberto") saem
+do fluxo e aparecem em "Encerradas", com "Mostrar encerradas", cada tipo no seu grupo. A busca
 do quadro é pelo título; o filtro, por produto. O quadro se atualiza a cada 5 segundos sem
 perder a rolagem nem o foco. As telas de configuração (Coordenador, Integrações, Recursos e as
 demais) também: os blocos abertos, a rolagem e o foco ficam, e a atualização espera enquanto um
@@ -3547,6 +3571,63 @@ mesma organização do repositório. Falha fica visível em "Origem", na página
 triagem. Produto de outro provedor, ou card de outra organização, não tem vínculo. PRs abertos
 antes desta função não são vinculados.
 
+**Movimentação do card entre colunas** (decisão 112). O card de onde a demanda veio pode
+acompanhá-la no quadro do Azure DevOps. No cadastro do produto, a seção "Movimentação do card no
+Azure DevOps" tem um lugar para cada momento da demanda, e cada lugar é o endereço do quadro de
+um time (como o navegador mostra, sem filtros:
+`https://dev.azure.com/org/Projeto/_boards/board/t/Time/Backlog%20items`) e o nome de uma coluna
+desse quadro:
+
+| Momento | Quando o card é movido |
+|---|---|
+| Análise | a análise começa (uma conta assumiu a etapa) |
+| Desenvolvimento | o desenvolvimento começa |
+| Testes | os testes começam |
+| Homologação | a homologação começa |
+| PR aberto | o pull request é aberto |
+| PR concluído | o pull request é concluído no provedor (veja "Depois do PR aberto") |
+
+No formulário, a coluna é o que liga o momento: sem coluna, o card não é movido ali; com coluna
+e sem quadro, vale o quadro do momento de cima (para não repetir o endereço seis vezes). Os
+quadros podem ser diferentes entre os momentos, de outro time e de outro projeto, desde que na
+organização do produto. **Conferir quadros e colunas** (produto já salvo, com credencial) lê os
+quadros no Azure DevOps, lista as colunas de cada um, preenche as sugestões dos campos e avisa
+de coluna que não existe; não escreve nada. Salvar o produto não consulta o Azure DevOps: um
+nome de coluna errado só aparece nessa conferência ou na primeira movimentação.
+
+Regras:
+
+- Só a demanda que nasceu de um card (importada ou aprovada na triagem) move card. Demanda
+  criada à mão não tem card; demanda ligada não move o card da demanda de origem.
+- Vale o cadastro do produto no instante do momento, não o que a demanda congelou: preencher a
+  seção hoje já move os cards das demandas em curso no próximo momento delas.
+- O mesmo momento de novo não move outra vez (etapa refeita depois de falha, pausa ou nova
+  tentativa). Se alguém arrastar o card, ele fica onde a pessoa pôs até a demanda chegar a outro
+  momento. Demanda devolvida a uma etapa anterior chegou a outro momento: o card volta para a
+  coluna dessa etapa.
+- O que o Praxis escreve no card: a coluna (no campo do próprio quadro); o estado que o quadro
+  dá a essa coluna para o tipo do card; e, se o card não estiver numa área do time do quadro, a
+  área padrão do time, que é o que faz o card aparecer no quadro. Coluna dividida recebe o card
+  na metade "fazendo". A movimentação só é dada como feita depois de uma leitura que acha o
+  card no lugar.
+- Não depende da opção "Escrever no Azure DevOps" da triagem. Usa o token do produto, com Work
+  Items (leitura e escrita).
+- A demanda nunca espera pelo card nem falha por ele. Uma movimentação que falha fica em
+  "Origem", na página da demanda, com o motivo e "Tentar de novo" (demands.operate), e é
+  repetida sozinha (1 minuto, dobrando até 1 hora). Os motivos vêm ditos: coluna que o quadro
+  não tem (com as que ele tem), tipo de card que o quadro não mostra (o quadro é de outro nível
+  do backlog), quadro que não existe, token sem escrita, transição de estado que o processo do
+  Azure DevOps recusa.
+- Não há movimentação na pausa, na parada, no cancelamento, no encerramento sem PR nem no PR
+  abandonado. Demanda cancelada não move mais o card.
+- O quadro precisa ser do projeto do card (que pode não ser o projeto do repositório). O Praxis
+  troca a área do card para a do time do quadro, mas não move card entre projetos: o Azure
+  DevOps recusa, e o erro dele aparece na demanda.
+
+Com a triagem no mesmo produto: o quadro da triagem costuma filtrar por estado (por exemplo
+`System.State=New`). O card movido muda de estado e sai desse filtro; como ele já é demanda,
+nada se perde. Card ainda não decidido na triagem nunca é movido.
+
 **Limites.** Ligar a escrita depois grava a ordem dos cards já pontuados, de uma vez. O Praxis
 não remove a tag de um card rejeitado que alguém reabre, nem a tag `Refinado_Praxis` de um card
 cuja demanda foi cancelada e que voltou para a triagem (rejeitado depois, o card fica com as
@@ -3588,6 +3669,9 @@ POST /api/v1/intakes/{id}/write
 POST /api/v1/products/{id}/triage/capture
 POST /api/v1/demands/{id}/card-link
 POST /api/v1/demands/{id}/card-refinement
+POST /api/v1/demands/{id}/card-move
+POST /api/v1/demands/{id}/pull-request/check
+GET  /api/v1/products/{id}/board-columns?board=ENDEREÇO_DO_QUADRO
 ~~~
 
 O detalhe responde `intake` inteiro, `events` (o histórico), `runs` (as triagens, cujo id
@@ -3602,7 +3686,24 @@ o estado das tentativas; `card_refinement`: card, demand, run_id, approved_by, a
 story, requirements, impacted, acceptance, `description` e `criteria` (written_at e `sent`, os
 textos dos blocos que o Praxis mandou ao campo), `tag` (name, written_at) e o estado das
 tentativas; e `triage`, na demanda aprovada na triagem: intake_id, `result` (o parecer da
-triagem, como no card da triagem), stale, approved_by, approved_at e text. approve responde `intake` e `demand_id`. Respostas de erro: 400
+triagem, como no card da triagem), stale, approved_by, approved_at e text. approve responde `intake` e `demand_id`.
+
+card-move (demands.operate) pede agora a movimentação pendente do card da demanda e responde
+`card_move` (409 sem movimentação pendente, 404 para demanda desconhecida). A demanda traz
+`card_move`: card, moment (`analysis`, `development`, `testing`, `review`, `pr_open` ou
+`merged`), board e column (o lugar como o cadastro tinha no momento), requested_at, moved_at e
+state (o estado do card na coluna, depois de confirmada) e o estado das tentativas.
+pull-request/check (demands.operate) consulta agora o PR/MR da demanda no provedor e responde
+`status` (`pr_open`, `merged` ou `pr_abandoned`) e `pull_request`: 409 para demanda sem PR
+aberto ou abandonado, 502 com o motivo quando o provedor recusa ou falha (o motivo também fica
+na demanda), 503 numa instalação sem cliente dos provedores. A demanda traz `pull_request`:
+state (`open`, `merged` ou `abandoned`), closed_at e closed_by (quando o provedor informa),
+seen_at (quando o Praxis leu esse estado pela primeira vez), error e error_at (a consulta que
+falha). board-columns (products) lê as colunas de um quadro com a credencial do produto e
+responde `board` ("Time / Backlog") e `columns` (name, type `incoming`, `inProgress` ou
+`outgoing`, split e `states`, o estado por tipo de card): 400 para endereço que não é o do
+quadro de um time na organização do produto, 409 para produto sem credencial, 502 quando o
+Azure DevOps recusa. Respostas de erro: 400
 para tipo ausente, justificativa vazia ou nota fora de 1 a 5; 404 para card desconhecido;
 409 para card em triagem, já decidido ou que já é demanda, ID interno em uso no produto e
 captura em produto sem a triagem ligada; 502 quando o Azure DevOps recusa a leitura, com o
@@ -4188,13 +4289,14 @@ ciclo, prioridade, score, dono atual (`holder`), etapas anteriores (`steps`), mo
 - `lane`: a raia (`core.Lane`), que é a etapa em que a demanda está (o Backlog e a fila da
   análise estão em `analysis`, e também a demanda à espera da decisão sobre demanda ligada,
   mesmo quando a etapa já avançou; a publicação e o PR aberto, em `publish`), vazia para
-  demanda concluída sem PR ou cancelada;
+  demanda concluída sem PR, cancelada ou com PR concluído ou abandonado no provedor (status
+  `merged` e `pr_abandoned`, coluna `done`, sem ações; `note` diz como o PR terminou);
 - `group`: dentro da raia, `running` (um agente ou o controlador trabalha nela), `merge` (PR/MR
   aberto) ou `queued` (todo o resto: na fila, em espera ou esperando uma pessoa); vazio junto
   com `lane`;
 - `family`: com quem está a vez. `you` (uma pessoa decide: proposta, regra de negócio, demanda
   ligada, problema preexistente, critério não verificável, impasse), `run` (em execução), `idle` (na fila, aguardando
-  conta, pausada, concluída sem PR ou cancelada), `fail` (parada: limite de ciclos, falha,
+  conta, pausada, concluída sem PR, cancelada, PR concluído ou PR abandonado), `fail` (parada: limite de ciclos, falha,
   publicação que falhou, nenhuma conta elegível, produto inativo) e `done` (PR aberto). A
   atenção decide antes do status: uma demanda aguardando conta sem nenhuma combinação possível
   é `fail`. A fila de Sua vez são as famílias `you` e `fail`.
@@ -4581,6 +4683,14 @@ Privacidade: `privacy` é `{"outside_databases": bool, "web_search": bool}` (dec
 Omitir preserva a seção gravada; as duas opções desligadas removem a seção (o produto fica
 como um cadastro de antes). A mudança aparece no evento `product_saved` ("privacidade: ...
 ligada/desligada"). Mesma permissão de quem edita o produto.
+Movimentação do card (decisão 112): `card_flow` é `{"steps": {"analysis": {"board": "endereço
+do quadro", "column": "nome da coluna"}, ...}}`, com as chaves `analysis`, `development`,
+`testing`, `review`, `pr_open` e `merged`. Omitir preserva a seção gravada (num produto que deixa
+de ser do Azure DevOps, a seção omitida é removida); `steps` vazio, ou só com momentos sem quadro
+e sem coluna, remove a seção. Momento só com quadro ou só com coluna,
+momento desconhecido, quadro fora da organização do produto ou com filtros, e seção preenchida
+num produto que não é do Azure DevOps respondem 400. A mudança aparece no evento
+`product_saved` ("movimentação do card: Análise → Em análise, ...").
 
 Pré-requisitos: `GET /demands/{id}/prerequisites` retorna pendência, seleção, catálogo
 público atual, suplementos e prontidão das entradas. `ready` não é aprovação da etapa.
