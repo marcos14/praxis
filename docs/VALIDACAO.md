@@ -3768,6 +3768,19 @@ publicada, sem a decisão 113. A corrida é do teste, não do motor (espaço liv
 é o melhor caso). O teste passou a segurar a varredura na primeira rodada: 0 falhas em 240
 repetições (80 com 1, 2 e 8 processadores).
 
+Publicada em 23/12/2026 às 15:14 UTC, com o aceite do dono para publicar na hora e backup do
+banco antes; o controlador ficou um minuto parado. Havia uma etapa real de testes em curso: a
+parada interrompeu a rodada na base do robô de navegação, registrada como interrompida e não como
+observação da base (decisão 105), e a etapa recomeçou na subida com a conversa do papel
+retomada. Depois do reinício: controlador saudável, 4 produtos, 12 contas (9 ativas), 253 cards,
+nenhum erro no log; o painel servido traz o bloco por tipo.
+
+Logo depois da publicação, o cadastro do produto real A (Windows) foi gravado a pedido do dono,
+do mesmo modo que o do produto B (só a seção mudou): os cards do tipo `Bug` no quadro de um time
+(as quatro etapas na coluna de desenvolvimento dele, o PR aberto na de espera do QA) e os demais
+no quadro de outro time (idem, com os nomes de coluna desse quadro). Os dois quadros e as colunas
+foram lidos antes no Azure DevOps de verdade.
+
 Não validado: a escolha por tipo com um card real; a escrita no card continua como na decisão 112.
 
 ## O que depende do cadastro real
