@@ -81,6 +81,25 @@ func TestCardFollowsTheDemandThroughTheStages(t *testing.T) {
 	}
 }
 
+// A card that already is in the place of the moment is not written, and the demand says so.
+func TestCardAlreadyInThePlaceIsNotWritten(t *testing.T) {
+	e, _, cards, id := cardFlowFixture(t)
+	cards.places = map[int]string{1696: flowBoard + " Em análise"}
+	e.e2eTick(t)
+	e.writeBack(context.Background())
+	if len(cards.moves) != 0 {
+		t.Fatal(cards.moves)
+	}
+	d := load(t, e, id)
+	if m := d.CardMove; m == nil || m.Pending() || m.Moment != core.CardAtAnalysis || m.State != "Estado de Em análise" {
+		t.Fatalf("%+v\n%s", d.CardMove, events(t, e, id))
+	}
+	moved := eventsOf(t, e, id, "card_moved")
+	if len(moved) != 1 || !strings.Contains(moved[0].Message, "O card 1696 do Azure DevOps já estava na coluna Em análise do quadro Fabrica / Backlog items (Análise); estado do card: Estado de Em análise.") {
+		t.Fatalf("%d %v", len(moved), moved)
+	}
+}
+
 // A move that fails never holds the demand: the error is visible in the demand, without the token,
 // said once in the history, and the write is tried again until it works. A person may ask for it now.
 func TestCardMoveFailureIsVisibleAndTriedAgain(t *testing.T) {

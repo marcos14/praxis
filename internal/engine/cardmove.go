@@ -88,7 +88,8 @@ func (e *Engine) moveCard(ctx context.Context, id string) {
 		d.CardMove.MovedAt, d.CardMove.State = core.Now(), moved.State
 		text := fmt.Sprintf("Card %d do Azure DevOps movido para %s (%s)", m.Card, where, core.CardMomentNames[m.Moment])
 		if !moved.Wrote {
-			text = fmt.Sprintf("O card %d do Azure DevOps já estava em %s (%s)", m.Card, where, core.CardMomentNames[m.Moment])
+			// "where" opens with the article: "na coluna", never "em a coluna".
+			text = fmt.Sprintf("O card %d do Azure DevOps já estava n%s (%s)", m.Card, where, core.CardMomentNames[m.Moment])
 		}
 		if moved.State != "" {
 			text += "; estado do card: " + moved.State
