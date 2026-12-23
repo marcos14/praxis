@@ -4961,6 +4961,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       usam um Azure simulado, montado pela documentação da API 7.1 (quadro, áreas do time, campo
       da coluna). Fica por conferir no primeiro card real: se o Azure aceita estado e coluna na
       mesma escrita em todo processo, e como ele trata regras de transição do processo do cliente.
+      Visto depois, no mesmo dia: a primeira escrita real trocou a coluna de um card dentro do
+      quadro em que ele já estava e a releitura confirmou o lugar; estado junto com a coluna,
+      entrada no quadro de outro time e regra de transição seguem por conferir.
     Validação em docs/VALIDACAO.md.
 113. 2026-12-23: a movimentação do card por tipo de card, pedida pelo proprietário ao preencher os
      cadastros logo depois da decisão 112 ("Para os Bugs (Board ...) ... Quando for melhoria (Board

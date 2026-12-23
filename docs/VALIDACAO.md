@@ -3721,10 +3721,12 @@ quadros reais de dois produtos lidos com as colunas, o tipo de cada uma e o esta
 coluna dá a cada tipo de card; um time que não existe devolve o erro do provedor com "confira o
 endereço do quadro".
 
-Não validado: a movimentação escreve no card e fica por conferir com um card real: se o Azure
-aceita estado e coluna na mesma escrita no processo usado, o que ele faz com a coluna quando o
-card entra no quadro de outro time, e como responde a uma regra de transição do processo. Em
-todos esses casos o pior resultado esperado é um erro visível na demanda, que segue andando.
+Primeira escrita real em 23/12/2026 às 23:18 UTC, descrita na seção da decisão 113: a coluna de
+um card trocada dentro do quadro em que ele já estava, com a releitura confirmando o lugar. Não
+validado: se o Azure aceita estado e coluna na mesma escrita no processo usado (nessa escrita o
+estado não mudou), o que ele faz com a coluna quando o card entra no quadro de outro time, e
+como responde a uma regra de transição do processo. Em todos esses casos o pior resultado
+esperado é um erro visível na demanda, que segue andando.
 
 ## Movimentação do card por tipo de card — 23/12/2026
 
@@ -3789,7 +3791,19 @@ dá ao tipo; nada foi escrito, porque não havia o que mudar. Ficam vistos com u
 escolha por tipo e toda a leitura que antecede a escrita. O aviso saiu com "já estava em a
 coluna"; o texto foi corrigido para "na coluna", com teste, e vai na próxima publicação.
 
-Não validado: a escrita no card (um card real fora da coluna pedida), como na decisão 112.
+Primeira escrita real, em 23/12/2026 às 23:18 UTC: a mesma demanda abriu o PR e o card foi
+levado, no quadro do time dos Bugs, da coluna de desenvolvimento para a de espera do QA, logo
+depois do vínculo do PR no card. O Azure DevOps aceitou a escrita da coluna e a releitura
+confirmou o card no lugar; o estado do card não mudou, porque as duas colunas dão ao tipo o
+mesmo estado. Nos oito começos de etapa entre 16:35 e 23:07 UTC (testes, homologação e voltas ao
+desenvolvimento) o card já estava na coluna pedida e nada foi escrito, que é o "fica lá até o
+PR" pedido pelo dono. Nenhuma falha de movimentação e nenhum erro no log do controlador no
+período.
+
+Não validado: a escrita que troca o estado do card junto com a coluna, a entrada de um card no
+quadro de outro time (troca de área, coluna na escrita seguinte), uma regra de transição do
+processo, e a movimentação geral do produto A (cards que não são `Bug`) e a do produto B com um
+card real.
 
 ## O que depende do cadastro real
 
