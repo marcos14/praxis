@@ -3548,6 +3548,13 @@ nem o acesso de desenvolvimento e testes a ela); a busca na internet com conta r
 em VM Windows de verdade (só o pedido da VM simulada e o adaptador em Linux foram conferidos; o
 adaptador numa VM real não rodou); o Codex com busca. Nenhum cadastro nem demanda real foi alterado.
 
+Publicada em 23/12/2026 às 00:15 UTC, com o aceite do dono e backup do banco antes, sem nenhuma
+etapa rodando (uma leitura do quadro antes de parar o controlador). Depois do reinício: controlador
+saudável, 4 produtos, 12 contas (9 ativas), 252 cards, quadro em 0,3 s na segunda leitura (1,6 s na
+primeira, logo depois de subir); os quatro produtos seguem sem a seção gravada, ou seja, com as duas
+opções desligadas; o painel servido traz a seção e a imagem do executor traz o adaptador novo; nenhum
+erro no log da subida. Nenhuma opção foi ligada na publicação.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
