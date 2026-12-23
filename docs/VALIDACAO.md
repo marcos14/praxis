@@ -3800,6 +3800,15 @@ desenvolvimento) o card já estava na coluna pedida e nada foi escrito, que é o
 PR" pedido pelo dono. Nenhuma falha de movimentação e nenhum erro no log do controlador no
 período.
 
+Verificação completa da correção do texto, em 23/12/2026: a primeira rodada da suíte teve uma
+falha fora da mudança, `TestArbitrationFailureLeavesTheDemandAsWithoutIt/invalid`. O teste dá
+300 ms ao árbitro simulado; com a máquina carregada (suíte, testes com containers e uma demanda
+real ao mesmo tempo), as gravações em volta do árbitro consumiram esse tempo e a resposta fora
+do formato foi lida como estouro do limite. O caso que responde na hora passou a ter um minuto
+(o caso que nunca responde segue com 300 ms); na rodada seguinte, sobre o commit do teste, a
+suíte passou nos 16 pacotes e os 40 testes com containers passaram. Até a publicação, a correção
+do texto e a do teste ficam só na branch de trabalho.
+
 Não validado: a escrita que troca o estado do card junto com a coluna, a entrada de um card no
 quadro de outro time (troca de área, coluna na escrita seguinte), uma regra de transição do
 processo, e a movimentação geral do produto A (cards que não são `Bug`) e a do produto B com um
