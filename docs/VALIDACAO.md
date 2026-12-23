@@ -3686,10 +3686,42 @@ commits seguintes só mudam documentos): a suíte inteira (`gofmt`, `node --chec
 `go build ./...`, `go vet ./...`, `go test -count=1 ./...`) passou nos 16 pacotes com testes, e os
 40 `TestDocker` do motor e do executor passaram, com containers de verdade.
 
-Não validado: nenhuma chamada foi feita a um Azure DevOps de verdade. A forma das respostas
-(estado do PR, colunas e campos do quadro, áreas do time) vem da documentação da API 7.1. A
-leitura do estado dos PRs se confirma sozinha na primeira passada depois de publicar, sem
-escrever nada. A movimentação escreve no card e fica por conferir com um card real: se o Azure
+Publicada em 23/12/2026 às 13:52 UTC, com o aceite do dono e backup do banco antes; o controlador
+ficou um minuto parado. Havia uma etapa real em curso, e o dono aceitou a parada: o agente de
+desenvolvimento já tinha entregue o parecer, e o que a parada interrompeu foi a verificação
+oficial que vinha depois, registrada como interrompida e não como resultado (decisão 105); a
+demanda seguiu para os testes na subida. Depois do reinício: controlador saudável, 4 produtos, 12
+contas (9 ativas), 253 cards, quadro em 0,6 s na segunda leitura (1,5 s na primeira, logo depois
+de subir), nenhum erro no log.
+
+Primeira passada da consulta dos PRs, contra o Azure DevOps de verdade (só leitura): as 127
+demandas em "PR aberto" foram consultadas em dez segundos, sem nenhuma falha. 24 passaram a "PR
+concluído" e 2 a "PR abandonado", com a data e, nos concluídos, quem concluiu; 101 continuam em
+"PR aberto".
+
+| Produto | Em "PR aberto" antes | PR concluído | PR abandonado | Continuam em "PR aberto" |
+|---|---|---|---|---|
+| Produto real A (Windows) | 17 | 10 | 2 | 5 |
+| Produto real B (web) | 26 | 14 | 0 | 12 |
+| Produto de teste da bancada | 82 | 0 | 0 | 82 |
+| Outro produto | 2 | 0 | 0 | 2 |
+
+No produto A o resultado é o previsto pelo Git. No produto B, os 4 PRs que o Git dava como
+prováveis abandonados estavam concluídos no provedor: a previsão procurava o commit "Merged PR N",
+que nem todo modo de conclusão deixa. Vale a resposta do provedor.
+
+Painel publicado visto num Chromium, por um proxy que só deixa passar leituras: quadro com "PRs
+concluídos · 24" e "PRs abandonados · 2", aba Encerradas da lista, página de um PR concluído
+("concluído no provedor por <pessoa> em 21 de dez., 20:17. A entrega está na branch hml e nada
+mais roda para esta demanda"), de um abandonado (com "Conferir o PR agora"), de um aberto e a
+seção de movimentação no cadastro do produto. Nenhum erro de script.
+
+Leitura de quadros contra o Azure DevOps de verdade, pela rota das colunas (só leitura): três
+quadros reais de dois produtos lidos com as colunas, o tipo de cada uma e o estado que cada
+coluna dá a cada tipo de card; um time que não existe devolve o erro do provedor com "confira o
+endereço do quadro".
+
+Não validado: a movimentação escreve no card e fica por conferir com um card real: se o Azure
 aceita estado e coluna na mesma escrita no processo usado, o que ele faz com a coluna quando o
 card entra no quadro de outro time, e como responde a uma regra de transição do processo. Em
 todos esses casos o pior resultado esperado é um erro visível na demanda, que segue andando.
