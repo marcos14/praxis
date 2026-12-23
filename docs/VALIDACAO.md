@@ -3596,6 +3596,11 @@ Comandos, numa cópia da árvore: `go build ./...`, `go vet` dos pacotes alterad
 `go test -count=1 ./internal/core/ ./internal/runner/ ./internal/api/ ./web/` e
 `go test -count=1 -run "Privacy|Outside|Prerequisite" ./internal/engine/`: todos passaram.
 
+Verificação completa em 23/12/2026, numa cópia idêntica ao commit `29a0d87` (antes deste
+registro, que só muda este documento): a suíte inteira (`go build ./...`, `go vet ./...`,
+`go test -count=1 ./...`) passou nos 16 pacotes com testes, e os 40 `TestDocker` do motor e do
+executor passaram, com containers de verdade.
+
 Não validado: um agente real aplicando a entrega na base do chamado, conferindo e devolvendo o
 ambiente à base da demanda, em container e em VM Windows; o sistema montado abrindo uma base em
 outra versão de estrutura; uma etapa encontrando o cenário já consumido pela anterior. Nada no
