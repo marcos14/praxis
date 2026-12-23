@@ -3754,6 +3754,20 @@ só: as quatro etapas levam o card para a coluna de desenvolvimento e o PR abert
 da homologação. O dono descreveu "quando iniciar ... fica lá até o PR": as quatro etapas têm o
 mesmo lugar para valer também nas demandas que já passaram da análise.
 
+Verificação completa em 23/12/2026, numa cópia idêntica ao commit `fbdd641`: a suíte inteira
+(`gofmt`, `node --check web/app.js`, `go build ./...`, `go vet ./...`, `go test -count=1 ./...`)
+passou nos 16 pacotes com testes, e os 40 `TestDocker` do motor e do executor passaram, com
+containers de verdade.
+
+A primeira rodada da suíte, sobre o commit do código (`2ff53da`), teve uma falha fora da mudança:
+`TestDemandEnvDiskCeilingWaitsWithoutAnAgentAndFreesRoom` (ambiente por demanda). O teste contava
+com a varredura por tempo da primeira rodada ainda em curso quando a espera pedia espaço; de vez
+em quando ela já tinha terminado, o espaço ficava livre uma rodada antes e a demanda começava na
+segunda. Repetido isolado: 3 falhas em 40 com um processador nessa árvore e 5 em 60 na árvore já
+publicada, sem a decisão 113. A corrida é do teste, não do motor (espaço livre uma rodada antes
+é o melhor caso). O teste passou a segurar a varredura na primeira rodada: 0 falhas em 240
+repetições (80 com 1, 2 e 8 processadores).
+
 Não validado: a escolha por tipo com um card real; a escrita no card continua como na decisão 112.
 
 ## O que depende do cadastro real
