@@ -4018,6 +4018,28 @@ arquivos de antes. A mesma suíte tinha passado sobre o commit final da decisão
 
 Não validado: oito triagens fundas de verdade ao mesmo tempo.
 
+**Publicação das decisões 115 e 116 — 24/12/2026.** Com o aceite do dono e sem nenhuma execução em
+curso. A primeira tentativa, às 13:08 UTC, falhou: a imagem do controlador não construiu, porque o
+binário embute `deploy/leitor` desde a decisão 115 e `deploy/controller.Dockerfile`, que copia as
+fontes uma a uma, não copiava essa pasta. A suíte não vê isso (`go build` passa fora da imagem), e a
+imagem não tinha sido construída na conferência. O controlador ficou parado das 13:08:59 às 13:13:26
+UTC (4,5 minutos), até o container anterior ser religado com a versão anterior; nada rodava e
+nenhum dado mudou. Correção: o Dockerfile copia a pasta, e `TestControllerImageCopiesWhatIsEmbedded`
+confere cada padrão embutido contra o Dockerfile (visto falhar sem a linha). As imagens do commit
+corrigido (`c58a6b8`) foram construídas numa cópia, com etiqueta à parte, antes da segunda tentativa.
+O roteiro de publicação usado pelo operador passou a construir as imagens antes de parar o
+controlador e a religar o container anterior se a subida falhar.
+
+Publicadas às 13:17 UTC, com backup do banco antes; o controlador ficou 24 segundos parado. Depois
+do reinício: controlador saudável, nenhum erro no log. Conferido na versão publicada, com um card
+real e só leitura: a rota da listagem responde a situação do card ("já está na triagem"), e o
+diálogo "Importar cards", aberto num navegador, lista o card travado, sem caixa para marcar. O
+custo da primeira rodada funda passou a aparecer sem a contagem em dobro. Em seguida, a pedido do
+dono, no produto real de VM Windows: teto de 600 minutos, 8 triagens fundas ao mesmo tempo e 30
+por dia (no cadastro só o campo da triagem mudou); na instalação, o limite de VMs passou de 6 para
+10 (nenhuma outra configuração mudou). Nenhuma importação real foi feita na conferência: os cards
+a importar são escolha do dono.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
