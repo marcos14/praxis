@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -218,11 +219,35 @@ func TestTriageRecordsBeforeTheDeepOne(t *testing.T) {
 }
 
 func TestUsageTotal(t *testing.T) {
-	a, b := 1.5, 0.25
-	if turns, cost := UsageTotal([]RunUsage{{Turns: 10, CostUSD: &a}, {Turns: 2, CostUSD: &b}}); turns != 12 || cost == nil || *cost != 1.75 {
-		t.Fatal(turns, cost)
+	usd := func(v float64) *float64 { return &v }
+	for _, c := range []struct {
+		name  string
+		list  []RunUsage
+		turns int
+		cost  *float64
+	}{
+		// The reopened conversation informs the cost so far: the correction does not count twice.
+		{"reopened, accumulated", []RunUsage{{Phase: "execution", Turns: 41, CostUSD: usd(5.24)}, {Phase: "repair", Turns: 2, CostUSD: usd(5.88)}}, 43, usd(5.88)},
+		{"two corrections, accumulated", []RunUsage{{Turns: 41, CostUSD: usd(5.24)}, {Turns: 2, CostUSD: usd(5.88)}, {Turns: 1, CostUSD: usd(6.1)}}, 44, usd(6.1)},
+		{"the same cost again", []RunUsage{{Turns: 5, CostUSD: usd(1.5)}, {Turns: 1, CostUSD: usd(1.5)}}, 6, usd(1.5)},
+		// The count started again: the opening informs only itself, and is added.
+		{"count started again", []RunUsage{{Turns: 10, CostUSD: usd(1.5)}, {Turns: 2, CostUSD: usd(0.25)}}, 12, usd(1.75)},
+		{"started again, then accumulated", []RunUsage{{Turns: 10, CostUSD: usd(1.5)}, {Turns: 2, CostUSD: usd(0.25)}, {Turns: 1, CostUSD: usd(1.9)}}, 13, usd(1.9)},
+		// The opening cut by the time informs nothing; the partial delivery informs what it knows.
+		{"unknown, then known", []RunUsage{{Phase: "execution"}, {Phase: "partial", Turns: 3, CostUSD: usd(3)}}, 3, usd(3)},
+		{"known, then unknown", []RunUsage{{Turns: 4, CostUSD: usd(2)}, {Turns: 1}}, 5, usd(2)},
+		{"one opening", []RunUsage{{Turns: 7, CostUSD: usd(0)}}, 7, usd(0)},
+		{"nothing informed", []RunUsage{{Turns: 3}}, 3, nil},
+		{"no opening", nil, 0, nil},
+	} {
+		turns, cost := UsageTotal(c.list)
+		if turns != c.turns || (cost == nil) != (c.cost == nil) || (cost != nil && math.Abs(*cost-*c.cost) > 1e-9) {
+			t.Errorf("%s: %d turns and %v, want %d and %v", c.name, turns, cost, c.turns, c.cost)
+		}
 	}
-	if _, cost := UsageTotal([]RunUsage{{Turns: 3}}); cost != nil {
-		t.Fatal("an unknown cost became zero")
+	// The list is not changed: each opening stays as the harness informed it.
+	list := []RunUsage{{Turns: 1, CostUSD: usd(1)}, {Turns: 1, CostUSD: usd(2)}}
+	if _, cost := UsageTotal(list); *cost != 2 || *list[0].CostUSD != 1 || *list[1].CostUSD != 2 {
+		t.Fatal("the openings were changed", *list[0].CostUSD, *list[1].CostUSD)
 	}
 }

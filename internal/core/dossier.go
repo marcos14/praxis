@@ -212,22 +212,32 @@ type Dossier struct {
 
 // RunUsage is what the harness informed at the end of one opening of the agent. Phase is
 // "execution", "repair" or "partial". The cost is the estimate of the harness at the prices of the
-// API, also for a subscription account; nil: it informed none.
+// API, also for a subscription account; nil: it informed none. It is kept as informed: in an
+// opening that reopens the conversation it usually includes the openings before (UsageTotal).
 type RunUsage struct {
 	Phase   string   `json:"phase"`
 	Turns   int      `json:"turns,omitempty"`
 	CostUSD *float64 `json:"cost_usd,omitempty"`
 }
 
-// UsageTotal adds the turns and the estimated cost of the openings of a run; cost is nil when
-// none of them informed it, which is not zero.
+// UsageTotal gives the turns and the estimated cost of a run from its openings; cost is nil when
+// none of them informed it, which is not zero. The turns of the openings add up. The cost does
+// not: the openings of a run are of one conversation, and the harness that reopens it informs
+// the cost of the conversation so far (a correction of 2 turns informs more than the 41 turns
+// before it). So an opening that informs at least what is known until then replaces it; one that
+// informs less started the count again (the conversation went to another machine without its
+// count), and is added.
 func UsageTotal(list []RunUsage) (turns int, cost *float64) {
 	for _, u := range list {
 		turns += u.Turns
-		if u.CostUSD != nil {
-			if cost == nil {
-				cost = new(float64)
-			}
+		switch {
+		case u.CostUSD == nil:
+		case cost == nil:
+			first := *u.CostUSD
+			cost = &first
+		case *u.CostUSD >= *cost:
+			*cost = *u.CostUSD
+		default:
 			*cost += *u.CostUSD
 		}
 	}

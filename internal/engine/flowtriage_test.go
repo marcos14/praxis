@@ -19,9 +19,13 @@ func TestFlowMeasuresTheDeepTriages(t *testing.T) {
 	}
 	partial := run("b", 1, 90, "passed", "", 0)
 	partial.Partial = &core.PartialDelivery{Result: "delivered"}
+	// A round with a correction: the reopened conversation informs its cost so far (3), not 2 + 3.
+	repaired := run("a", 1, 30, "passed", "", 2)
+	more := 3.0
+	repaired.Usage = append(repaired.Usage, core.RunUsage{Phase: "repair", Turns: 2, CostUSD: &more})
 	in := FlowInput{From: from, To: from.AddDate(0, 0, 7), Intakes: []core.Intake{{ID: "a", ProductID: "p"}, {ID: "b", ProductID: "p"}, {ID: "c", ProductID: "q"}}, Runs: []core.Run{
 		run("a", -3, 50, "passed", "", 2), // before the period: only in the life of the card
-		run("a", 1, 30, "passed", "", 3), run("a", 2, 10, "failed", "caiu", 1), run("a", 3, 5, "failed", stoppedText("Ana"), 0), partial,
+		repaired, run("a", 2, 10, "failed", "caiu", 1), run("a", 3, 5, "failed", stoppedText("Ana"), 0), partial,
 		run("c", 1, 20, "passed", "", 9), run("missing", 1, 20, "passed", "", 9),
 		{DemandID: "a", Stage: core.Triage, Status: "passed", StartedAt: from.Format(time.RFC3339Nano), FinishedAt: from.Format(time.RFC3339Nano)}, // decision 36
 	}}

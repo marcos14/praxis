@@ -404,8 +404,9 @@ func TestDeepTriageRoutes(t *testing.T) {
 		t.Fatal(code, out)
 	}
 
-	cost := 1.25
-	run := core.Run{ID: "run1", DemandID: "card1", Stage: core.Triage, TriageMode: core.TriageDeep, Status: "passed", Usage: []core.RunUsage{{Phase: "execution", Turns: 40, CostUSD: &cost}},
+	// The correction reopened the conversation: its cost is the one of the conversation so far.
+	first, cost := 1.25, 1.5
+	run := core.Run{ID: "run1", DemandID: "card1", Stage: core.Triage, TriageMode: core.TriageDeep, Status: "passed", Usage: []core.RunUsage{{Phase: "execution", Turns: 40, CostUSD: &first}, {Phase: "repair", Turns: 2, CostUSD: &cost}},
 		Report: &core.Report{Verdict: "passed", Triage: &core.TriageReport{Dossier: &core.Dossier{Answers: []core.DossierAnswer{{Topic: "request", Text: "Pede um filtro."}}}}}}
 	s.Put("run", run.ID, run)
 	in := core.Intake{ID: "card1", ProductID: p.ID, ProductName: p.Name, Status: core.IntakeTriaged, Card: core.IntakeCard{Provider: "azure", ID: 7, Title: "Filtro"},
@@ -419,7 +420,7 @@ func TestDeepTriageRoutes(t *testing.T) {
 		Runs       []intakeRun   `json:"runs"`
 	}
 	json.Unmarshal([]byte(out), &got)
-	if code != 200 || !got.Deep || got.Dossier == nil || got.Dossier.Answers[0].Text != "Pede um filtro." || !strings.Contains(got.Conclusion, "orçar para o cliente (atendimento legal)") || got.Runs[0].Turns != 40 || *got.Runs[0].CostUSD != cost {
+	if code != 200 || !got.Deep || got.Dossier == nil || got.Dossier.Answers[0].Text != "Pede um filtro." || !strings.Contains(got.Conclusion, "orçar para o cliente (atendimento legal)") || got.Runs[0].Turns != 42 || *got.Runs[0].CostUSD != cost {
 		t.Fatal(code, out)
 	}
 	if _, out = req(t, ts, "GET", "/intakes", "viewer", "", nil); strings.Contains(out, "answers") || !strings.Contains(out, `"gaps":2`) || !strings.Contains(out, `"deep":true`) {
