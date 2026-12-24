@@ -562,6 +562,15 @@ flowchart LR
   bases; prerequisiteContext e RecheckPrerequisites não pedem cadastro para ela, e
   prerequisiteFacts conta a opção ligada como fato novo. Nada disso entra em
   healthConfiguration, InputBinding, TestEnvironmentRevision ou nas revisões dos perfis.
+- **Triagem funda (decisão 114):** `Product.Triage.Deep` (core/dossier.go). Usa a fila da triagem
+  (engine/triage.go, triageTick) e outra execução (engine/deeptriage.go): uma demanda sintética, com o
+  id do card e nunca gravada, vai ao mesmo Executor com `Request.DeepTriage`, e a etapa continua
+  `triage`, com `Run.TriageMode`. O workspace é um gitops.Snapshot do destino, apagado no fim; a
+  VM volta ao pool por Keeper.Release. repairReport e partialDelivery servem também a ela. O
+  dossiê fica só em Run.Report: o card e a demanda guardam o resumo dele (TriageResult), e a
+  análise o recebe por Demand.TriageDossier, lido na hora e nunca gravado. O adaptador recebe em
+  `watch_env` só os nomes das variáveis a procurar nas buscas e devolve só nomes. A medida é
+  engine/flowtriage.go, em FlowReport.Triage.
 - **Ambiente de teste:** cadastrado em Product.TestEnv (nomes) e um segredo JSON no cofre
   (TestEnvID). O motor lê o segredo do cadastro atual (não do snapshot), como a rotação da
   credencial Git, e o passa pelo contexto (runner.WithTestEnv) para Execute e Check, sem

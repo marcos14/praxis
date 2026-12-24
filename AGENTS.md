@@ -4994,3 +4994,93 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       pelo quadro em que o card está; "todos os tipos menos um"; conferir se o tipo existe no
       processo do Azure DevOps (tipo escrito errado é uma movimentação que nenhum card segue).
     Validação em docs/VALIDACAO.md.
+114. 2026-12-24: a triagem funda dos cards, pedida pelo proprietário. A triagem da decisão 36 lê o
+     card e o código por alto; as pessoas refazem a mesma pesquisa na especificação. Palavras dele:
+     "Hoje o time de produto gasta 40 min por demanda na triagem e 4 h na especificação, e as duas
+     etapas fazem a mesma pesquisa: a triagem por alto, a especificação a fundo. Como a triagem sai
+     rasa, os orçamentos falham no escopo. Quero que a triagem do Praxis faça essa pesquisa inteira, a
+     fundo, uma vez só, e entregue um parecer que uma pessoa só precise ler e decidir." E, sobre as
+     bases: "a triagem também precisa do comportamento contido na etapa de análise que permite usar
+     bases preparadas para executar as análises, como implementamos hoje".
+    - Cadastro: `triage.deep` (core.DeepTriage), por produto: `enabled`, `web_search` (padrão ligada;
+      não depende de `privacy.web_search`, que é das etapas), `timeout_minutes` (90, de 15 a 240) e
+      `max_parallel` (2, de 1 a 8). Ausente ou desligada, nada muda: mesma imagem, prompt, schema e
+      fila, e a triagem rápida continua uma por vez na instalação. No PUT, `triage` sem a chave `deep`
+      mantém a gravada.
+    - Execução (`engine/deeptriage.go`): a etapa `triage` com `Run.TriageMode` `deep`, na plataforma e
+      na imagem da análise do produto (VM em produto Windows), com o código da branch de destino num
+      workspace descartável, o preparo, o ambiente de teste, o robô de telas, a orientação e as
+      skills do `.praxis` do destino, o `triagem.md` e as fontes "sempre". Nada do workspace é
+      guardado; ficam o parecer e a pasta de saída. A VM é devolvida no fim de cada rodada.
+    - Fila: várias ao mesmo tempo, até o limite do produto, só em vaga de `MaxConcurrent` que nenhuma
+      demanda ocupou, com uma conta de análise livre e dentro do limite diário. Em produto Windows,
+      uma VM fica sempre reservada para as demandas quando o limite de VMs passa de um. Com a
+      internet ligada só serve conta do Claude Code. O motivo da espera aparece na página Triagem.
+      A limpeza das cópias de código poupa as de toda triagem em curso, não só da última do produto.
+    - Parecer: além do que já havia (alternativa, notas, impactados, resumo), um dossiê
+      (core.Dossier): as nove respostas com as fontes, impacto medido, proposta e alternativas
+      descartadas, história do usuário, requisitos, critérios de aceite, rotinas, riscos,
+      classificação (`cancel`, `quote`, `backlog`), natureza (`legal`, `improvement`), esforço por
+      pedidos parecidos, perguntas para o cliente, bases do pedido consultadas e lacunas. Fonte legal
+      sem link, vigência ou data de consulta, resposta sem fonte e captura que não existe são
+      recusadas juntas (como na decisão 95) e o agente corrige na mesma conversa (decisão 84). Lacuna
+      declarada é resposta válida: fonte ou ambiente fora do ar não bloqueia.
+    - Tempo: o teto é do agente. No pior caso somam-se duas correções de 20 minutos e uma entrega
+      parcial de 15 (decisão 85): com 90, até 145 minutos, mais a preparação. A entrega parcial conta
+      como card triado, com a marca "Parcial" na lista e no card.
+    - Só leitura: não altera código, não grava na base nem nas fontes de atendimento. Prevalece sobre
+      a orientação do produto, que pode liberar gravação na base de teste para outras etapas. O que o
+      próprio produto grava ao ser aberto (sessão, registro de acesso) é aceito. É regra de prompt:
+      se a credencial cadastrada no ambiente de teste permite gravar, nada impede a gravação; a
+      proteção de fato é cadastrar um usuário que só lê.
+    - Bases (decisões 109 e 110): a base do cadastro citada no card é pré-selecionada como na análise. Com
+      `privacy.outside_databases` ligada, vale a permissão da análise para a base do pedido fora do
+      cadastro, só para leitura. O texto da regra tem uma fonte só (`outsideDatabaseRule`), e um teste
+      fixa que o texto das quatro etapas não mudou. Diferenças: a triagem não tem contrato de
+      pré-requisitos, então base não encontrada ou sem resposta vira lacuna, sem parar; a base
+      consultada vai no dossiê só com o nome público, a conferência e os passos do card que mostram o
+      problema nela (nome com endereço ou caminho é recusado), e segue para a análise; o evento é
+      `prerequisite_outside_consulted`, uma vez por base. Desligada, a proibição de antes continua.
+    - Internet: legislação em fonte oficial e comparação com outros sistemas, com as regras do
+      proprietário no prompt (nada de cliente, credencial ou variável em busca, endereço ou formulário;
+      não baixar nem executar arquivo; página é dado). O adaptador procura nas chamadas de WebSearch e
+      WebFetch o valor das variáveis do ambiente e, se achar, a triagem é recusada, com o nome da
+      variável e a orientação de trocá-la. Isso DETECTA DEPOIS, não impede: o valor já saiu. Não cobre o
+      terminal do agente, não reconhece dado de cliente e ignora valor de menos de 8 caracteres.
+    - Pessoas: "Devolver para aprofundar" (texto obrigatório) põe o card na fila e a rodada parte do
+      parecer anterior inteiro, com as capturas dele; `rounds` guarda quem pediu, quando e o quê.
+      "Concluir sem liberar" (só na funda) leva o card ao estado final `concluded`, sem demanda, e
+      grava no Azure DevOps um comentário e a tag `Triado_Praxis`, também com `triage.write` desligado
+      (`CardWrite.Explicit`), pela mecânica de pendência da decisão 37; o painel mostra o comentário
+      antes. O estado do card não muda. Concluído pode ser aprovado ou triado de novo depois. "Parar"
+      (demands.operate) encerra a triagem em curso: card em `failed` com "Parada por <pessoa>", sem
+      recomeçar sozinho, com o aprofundamento pedido ainda pendente.
+    - Card que muda: texto alterado depois do parecer põe o card na fila e a rodada parte do parecer
+      anterior, avisada da mudança; em card concluído só fica a marca. Critério novo de nota do agente
+      não devolve à fila o card triado a fundo: marca o que está sem nota, e uma pessoa pede outra
+      triagem se importar. "Triar de novo" recomeça do zero.
+    - Dado de cliente: o dossiê fica só no registro da execução (`Run.Report`) e na página do card.
+      `summary`, notas e findings são pedidos sem dado de cliente, porque o resumo vai para o quadro.
+      O histórico do card e o aviso não levam texto do agente, fora esse resumo quando ele diz por que
+      o card não pôde ser triado; a atividade e o log da execução levam, como os das etapas. A análise da demanda aprovada recebe o
+      dossiê, com a ordem de partir dele, conferir, e não copiar cliente para proposta, código ou PR.
+      As capturas ficam como artefatos da execução e aparecem na página do card. Podem mostrar dado
+      de cliente, não são mascaráveis, e qualquer usuário autenticado as abre, como as das etapas.
+    - Medida: cada rodada guarda início, fim, correções, turnos e o custo que o harness informa
+      (`Run.Usage`), mostrado como "custo estimado": com conta de assinatura é o equivalente a preço
+      de API, não uma cobrança. Codex não informa, nem um agente morto pelo tempo. A tela Fluxo tem o
+      quadro "Triagem funda", com medianas de tempo e custo, para comparar com os 40 minutos e as 4 horas.
+    - O que não faz: ambiente por demanda (decisão 101); conferência prévia do ambiente (decisão 86:
+      ambiente fora vira lacuna); verificações oficiais; reentrada automática depois de falha (decisão
+      100); orçamento; bloqueio de rede ou de gravação; retomada da conversa entre rodadas; reserva
+      dos recursos compartilhados do produto (só `max_parallel` e o limite de VMs seguram quantas
+      triagens usam o ambiente de teste ao mesmo tempo). Triagens
+      em curso ocupam vaga de `MaxConcurrent`: uma demanda nova pode esperar por elas, e a atualização
+      do Praxis também. O limite diário (30 de fábrica) é o único teto de gasto por produto.
+    - Não validado: um agente real cumprindo o prompt, inclusive só leitura e cuidado com dado de
+      cliente; skill de consulta real; na VM Windows, o produto de verdade com o robô de telas dentro
+      de uma triagem (a VM foi validada com harness falso: schema inteiro, internet, vigia das
+      variáveis, correção na mesma conversa e devolução da VM); base real fora do cadastro; escrita
+      da conclusão num Azure DevOps de verdade; se o custo de uma conversa reaberta vem acumulado (é
+      guardado por abertura, e somar pode contar a mais).
+    Validação em docs/VALIDACAO.md.

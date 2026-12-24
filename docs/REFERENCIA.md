@@ -104,8 +104,8 @@ dois têm um **papel**, e o papel é um conjunto de **permissões**:
 | `products.manage` | Cadastrar e alterar produtos, testar o aviso e ver o cadastro completo |
 | `agents.manage` | Ver, cadastrar e alterar as contas de agente |
 | `demands.create` | Abrir demandas, editar o pedido no Backlog, trocar o anexo no Backlog e removê-lo (também depois do Backlog) |
-| `demands.operate` | Pausar, retomar, cancelar e priorizar demandas, conceder ciclos e aplicar limites; ler o quadro da triagem agora e pedir nova triagem de um card |
-| `demands.decide` | Aprovar ou devolver propostas; aceitar ou converter mudança de regra de negócio; criar a demanda ligada ou seguir sem ela; aprovar ou rejeitar um card da triagem e alterar as notas |
+| `demands.operate` | Pausar, retomar, cancelar e priorizar demandas, conceder ciclos e aplicar limites; ler o quadro da triagem agora, pedir nova triagem de um card e parar uma triagem funda |
+| `demands.decide` | Aprovar ou devolver propostas; aceitar ou converter mudança de regra de negócio; criar a demanda ligada ou seguir sem ela; aprovar ou rejeitar um card da triagem, alterar as notas, devolver para aprofundar e concluir sem liberar (triagem funda) |
 | `screen.view` | Assistir à tela das VMs e do navegador dos testes |
 | `settings.manage` | Alterar os limites de execução (demandas e VMs ao mesmo tempo, reserva do servidor) |
 
@@ -223,7 +223,8 @@ No painel, cada etapa tem um nome só, em todas as telas: analysis é **Análise
    recusado. A correção não tem proposta nem refinamento. Quando a demanda nasceu de um card
    aprovado na triagem, a análise recebe o parecer da triagem (resumo, alternativa já
    existente, notas com os motivos, produtos impactados apontados, achados) e a observação de
-   quem aprovou, como dado a conferir no código, para não recomeçar do zero. A demanda fica
+   quem aprovou, como dado a conferir no código, para não recomeçar do zero; de uma triagem funda
+   recebe também o dossiê inteiro. A demanda fica
    em "Aguardando aprovação", em **Sua vez**, e nenhum agente a pega. Um humano
    **aprova** (segue para o desenvolvimento) ou **devolve** com um texto dizendo o que
    faltou, e prints se ajudarem (veja "Proposta visual"). Devolvida, volta à análise sem
@@ -3412,7 +3413,8 @@ recalculado na hora, sem nova triagem. Um card já decidido não é lido de novo
 devolver até 200 cards por leitura (os alterados mais recentemente); a página avisa quando o
 filtro encontra mais.
 
-**Triagem.** Uma por vez em toda a instalação, e só numa vaga do limite de demandas
+**Triagem.** O que segue é a triagem rápida; o produto com a triagem funda ligada usa a de
+"Triagem funda", abaixo. Uma por vez em toda a instalação, e só numa vaga do limite de demandas
 simultâneas que nenhuma demanda ocupou: a triagem nunca atrasa uma demanda. Quem tria é uma
 conta de agente com a função de análise, com o harness que o produto dá à análise. Ela roda
 sempre num container Linux, também em produto Windows, porque só lê: recebe o código do
@@ -3484,6 +3486,7 @@ escrita)**, além do que já usa. O estado do card nunca muda.
 |---|---|
 | Rejeitado | A tag `Rejeitado_Praxis`, somada às que o card tem, e um comentário com a justificativa, a alternativa já existente que a triagem achou (o que é, onde fica, como usar e o que não atende), o score e quem decidiu |
 | Aprovado | Um comentário curto: quem aprovou, a demanda criada, o score, a nota de cada critério (com o valor do campo, nas notas de campo) e a observação, se houver |
+| Concluído sem liberar (só na triagem funda; também com a escrita desligada) | A tag `Triado_Praxis` e um comentário com o resumo, a sugestão, a natureza, o score, o número de lacunas, quem concluiu e a observação, se houver. O dossiê nunca vai |
 | Pontuado (triagem concluída, nota alterada, campo recalculado) | O valor do campo de ordem do backlog que corresponde ao score |
 | Proposta da demanda aprovada (refinamento) | Um bloco no fim da descrição (história do usuário, requisitos e produtos impactados), um bloco no fim dos critérios de aceite e a tag `Refinado_Praxis`. Veja "Refinamento no card", abaixo |
 
@@ -3521,6 +3524,45 @@ a revisão que a escrita do Praxis cria é guardada como a conhecida, e mesmo qu
 lido de novo só o título, a descrição e os critérios de aceite devolvem o card para a fila, e
 só os campos de critério recalculam o score. Uma escrita do Praxis nunca reabre a triagem nem
 gera outra escrita.
+
+**Triagem funda (decisão 114).** Opcional, por produto, na mesma seção do cadastro. No lugar da
+leitura rápida, um agente faz a pesquisa inteira e entrega um dossiê para uma pessoa ler e decidir.
+Produto sem ela não muda em nada.
+
+| Campo | O que é |
+|---|---|
+| Triagem funda | Liga o modo. Desligada por padrão |
+| Internet na triagem funda | Legislação e comparação com outros sistemas. Ligada por padrão; só contas do Claude Code têm as ferramentas, então só elas triam. Não depende da opção de busca da seção Privacidade |
+| Teto de tempo | Minutos do agente numa rodada: 90 (de 15 a 240). No pior caso somam-se 55: duas correções do parecer de 20 e uma entrega parcial de 15 |
+| Triagens fundas ao mesmo tempo | 2 (de 1 a 8), sempre em vaga que nenhuma demanda ocupou. Em produto Windows, uma VM fica reservada para as demandas |
+
+- **Onde roda.** Na imagem e na plataforma da análise (VM em produto Windows), com o código da
+  branch de destino, o preparo, o ambiente de teste, o robô de telas e as instruções e skills do
+  `.praxis`. O workspace é descartado. É só leitura, por regra do prompt, que prevalece sobre a
+  orientação do produto: para garantir, cadastre no ambiente de teste um usuário que só lê.
+- **O dossiê.** Nove respostas, cada uma com as fontes: o pedido de fato, quem já pediu algo
+  parecido, como é hoje (com capturas), o impacto, a jornada do cliente, onde aplicar, as
+  dependências (norma com link, vigência e data da consulta), como outros sistemas resolvem e o que
+  só o cliente sabe. Mais a proposta com as alternativas descartadas, história do usuário,
+  requisitos, critérios de aceite, rotinas, riscos, a sugestão (cancelar, orçar para o cliente ou
+  backlog), a natureza (atendimento legal ou melhoria), a referência de esforço, as perguntas para o
+  cliente e as lacunas. Fonte fora do ar não para a triagem: vira lacuna.
+- **Bases.** A base do cadastro citada no card é selecionada como na análise. Com "bases fora do
+  cadastro" ligada na seção Privacidade, a triagem também consulta a base citada no card, só para
+  leitura; sem resposta, declara a lacuna.
+- **Depois do parecer.** Além de aprovar, rejeitar e alterar notas: **Devolver para aprofundar**
+  (a rodada nova parte do parecer atual e do que você escreveu) e **Concluir sem liberar** (comentário
+  e tag `Triado_Praxis` no card, sem demanda; o card fica em "Concluídos sem liberar" e ainda pode
+  ser aprovado). "Triar de novo" recomeça do zero. Texto do card alterado gera uma rodada que parte
+  do parecer anterior; critério novo só marca o card. **Parar** encerra uma triagem em curso.
+- **Internet.** O Praxis confere depois se o valor de uma variável do ambiente de teste (8 caracteres
+  ou mais) entrou numa busca ou num endereço e, nesse caso, recusa a triagem e diz qual trocar. Ele
+  não impede a saída, não vê o terminal do agente e não reconhece dado de cliente.
+- **Dado de cliente.** O dossiê e as capturas podem ter. Ficam na página do card, para qualquer
+  usuário autenticado, como a atividade da execução; não vão para o quadro nem para o aviso.
+- **Tempo e custo.** A página do card mostra os de cada rodada e a tela Fluxo, as medianas. O custo é
+  a estimativa do harness a preço de API; o Codex não a informa.
+- **Atualização do Praxis.** O dreno espera as triagens em curso: use Parar se não puder esperar.
 
 **Refinamento no card.** O refinamento que o time de produto fazia à mão é a análise da
 melhoria (veja "Fluxo de entrega"), e a aprovação da proposta é a aprovação do refinamento: não
@@ -3663,7 +3705,7 @@ Qualquer acesso autenticado. Responde `intakes` (sem a descrição e os critéri
 card, que ficam no detalhe) e `products`, os produtos com a triagem ligada, cada um com
 `daily_limit` e `capture` (a última leitura do quadro: `at`, `listed`, `created`, `updated`,
 `truncated`, `error`) e `write` (a escrita no Azure DevOps está ligada). Cada item tem `status`
-(`new`, `running`, `triaged`, `failed`, `approved`, `rejected`), `card` (id, title, type,
+(`new`, `running`, `triaged`, `failed`, `approved`, `rejected`, `concluded`), `card` (id, title, type,
 state, url, rev, fields e `order`, o valor do campo de ordem lido), `triage` (score, summary,
 alternative, grades, impacted, findings, commit, at), `stale` (há um parecer e uma nova
 triagem na fila), `ungraded` (nomes dos critérios do agente sem nota no parecer, quando o card
@@ -3674,12 +3716,21 @@ não enviado: kind e at), `error`, `decision`, `demand_id` e `write`: o que vai 
 written, written_at, moved, moved_at e found) e o estado das tentativas (`attempts`,
 `last_at`, `next_at`, `error`).
 
+Da triagem funda: cada produto traz `deep` (ligada) e `wait` (por que o próximo card dele espera);
+`triage` traz `deep`, `classification` (`cancel`, `quote`, `backlog`), `nature` (`legal`,
+`improvement`), `gaps` (quantas lacunas) e `partial`; e o item traz `deepen` (o que a próxima rodada
+parte: run_id, by, at, text, card_changed), `rounds` (os pedidos de aprofundamento) e, concluído,
+`decision.concluded`.
+
 ~~~http
 GET  /api/v1/intakes/{id}
 POST /api/v1/intakes/{id}/approve   {"kind": "improvement", "visual_proposal": false, "paused": false, "priority": false, "text": "opcional"}
 POST /api/v1/intakes/{id}/reject    {"text": "justificativa"}
 POST /api/v1/intakes/{id}/grades    {"grades": {"impact": 5}, "text": "justificativa"}
 POST /api/v1/intakes/{id}/retriage
+POST /api/v1/intakes/{id}/deepen    {"text": "o que falta"}
+POST /api/v1/intakes/{id}/conclude  {"text": "opcional"}
+POST /api/v1/intakes/{id}/stop
 POST /api/v1/intakes/{id}/write
 POST /api/v1/products/{id}/triage/capture
 POST /api/v1/demands/{id}/card-link
@@ -3690,9 +3741,14 @@ GET  /api/v1/products/{id}/board-columns?board=ENDEREÇO_DO_QUADRO
 ~~~
 
 O detalhe responde `intake` inteiro, `events` (o histórico), `runs` (as triagens, cujo id
-serve em `/runs/{id}/activity`) e `writing` (o produto escreve no Azure DevOps). approve,
-reject e grades exigem demands.decide; retriage, write, capture, card-link e card-refinement,
-demands.operate. write pede agora as escritas pendentes do card (409 com a escrita desligada ou
+serve em `/runs/{id}/activity`) e `writing` (o produto escreve no Azure DevOps, ou há uma conclusão
+pedida por uma pessoa). Da triagem funda, traz também `deep`, `dossier` (o dossiê inteiro; as
+capturas são artefatos da execução `source.run_id`, ou `triage.run_id` quando vazio) e `conclusion`
+(o comentário que a conclusão escreveria), e cada item de `runs` traz `deep`, `partial`, `repairs`,
+`turns` e `cost_usd` (estimado). approve, reject, grades, deepen e conclude exigem demands.decide;
+retriage, stop, write, capture, card-link e card-refinement, demands.operate. deepen, conclude e stop
+respondem 409 fora da triagem funda ou do estado certo; deepen aceita texto vazio só para tentar de
+novo uma rodada pedida que falhou ou foi parada. write pede agora as escritas pendentes do card (409 com a escrita desligada ou
 sem nada pendente); card-link pede agora o vínculo do PR da demanda com o card (409 sem vínculo
 pendente, 404 para demanda desconhecida); card-refinement pede agora o refinamento pendente da
 demanda (409 sem refinamento pendente, com a demanda cancelada ou com a escrita desligada no
@@ -3732,6 +3788,7 @@ No cadastro do produto (POST e PUT /api/v1/products), a triagem vai em `triage`:
  "daily_limit": 30,
  "write": false,
  "order_field": "",
+ "deep": {"enabled": false, "web_search": true, "timeout_minutes": 90, "max_parallel": 2},
  "criteria": [
   {"key": "impact", "name": "Impacto", "weight": 40, "source": "agent", "guide": "1 = …; 3 = …; 5 = …"},
   {"key": "reach", "name": "Alcance", "weight": 30, "source": "field", "field": "Custom.Alcance", "scale": "percent", "bands": [20, 40, 60, 80], "default": "50"},
@@ -3739,7 +3796,8 @@ No cadastro do produto (POST e PUT /api/v1/products), a triagem vai em `triage`:
   {"key": "effort", "name": "Esforço", "weight": 10, "source": "agent", "inverse": true, "guide": "…"}]}
 ~~~
 
-`criteria` vazio recebe os critérios de fábrica. Sem `triage`, ou com ela desligada e sem
+`criteria` vazio recebe os critérios de fábrica. No PUT, `triage` sem a chave `deep` mantém a gravada.
+Sem `triage`, ou com ela desligada e sem
 endereço, o produto fica sem triagem.
 
 ## Verificações do produto
@@ -4170,6 +4228,10 @@ os períodos mudam, não a cada poucos segundos.
   96): comparações, verificações rodadas na base, reaproveitadas, horas na base, as que deixaram
   de devolver a demanda (por casos e inteiras), casos cobertos, as que ainda devolveram e as
   comparações sem base.
+- **Triagem funda (decisão 114):** aparece quando houve alguma no período: rodadas terminadas,
+  falhas, paradas por uma pessoa e parciais; mediana de minutos e do custo estimado de uma rodada
+  com parecer; custo somado e quantas rodadas o informaram; cards com parecer e, por card,
+  as rodadas e o tempo somado. Na API, em `triage`.
 
 A mesma medida está na API:
 

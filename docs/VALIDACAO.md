@@ -3818,6 +3818,59 @@ quadro de outro time (troca de área, coluna na escrita seguinte), uma regra de 
 processo, e a movimentação geral do produto A (cards que não são `Bug`) e a do produto B com um
 card real.
 
+## Triagem funda dos cards — 24/12/2026
+
+Decisão 114, pedida pelo dono. Tudo com harness falso, Azure DevOps simulado e dados inventados.
+
+| Verificação | Resultado |
+|---|---|
+| Núcleo: forma do dossiê, recusas todas juntas e sem repetir o texto do agente, lacuna e sugestão de cancelar aceitas, base só com o nome público (endereço ou caminho recusado), limites do cadastro, registros antigos | Passou |
+| Prompt e pedido: só leitura prevalece, internet ligada e desligada, bases ligada e desligada, rodada de aprofundamento; schema estrito e linha de comando dentro de 8.191 caracteres | Passou |
+| O texto que as quatro etapas recebem é idêntico ao do commit `c26d7f0` (resumos calculados naquela árvore) | Passou |
+| Adaptador: valor de variável do ambiente em busca ou endereço, também codificado, é apontado só pelo nome; o valor não aparece | Passou |
+| Fila: várias ao mesmo tempo até o limite do produto, VM reservada para as demandas, conta do Claude Code com a internet ligada, cópias de código das triagens em curso poupadas | Passou |
+| Parecer corrigido na conversa, recusado, parcial e sem tempo; busca com valor do ambiente recusada sem reabrir a conversa | Passou |
+| Bases: cadastrada selecionada pelo card; de fora consultada uma vez no histórico, só com o nome; de fora sem resposta vira lacuna e o card termina triado | Passou |
+| Pessoas: aprofundar, concluir (com `triage.write` desligado), aprovar depois de concluir, parar; recusas na triagem rápida; rotas e permissões | Passou |
+| Card alterado depois do parecer e depois da conclusão; critério novo só marca | Passou |
+| A análise lê o dossiê da execução; a tela Fluxo mede as rodadas | Passou |
+| Painel, com node: marcas da lista, dossiê com capturas e fontes no formato da API, texto escapado, seção do cadastro e o que ela envia, quadro do Fluxo | Passou |
+| Containers de verdade: triagem inteira, correção na conversa, entrega parcial, internet, aprofundamento com as capturas anteriores, parada, e a triagem rápida sem mudança | Passou |
+
+Painel visto num Chromium sem rede externa, sobre a API de verdade com registros inventados: lista,
+card com o dossiê e as miniaturas, concluir, tentar de novo a rodada, cadastro e Fluxo, sem erro de
+página. Essa visita mostrou três defeitos que o teste com node não via, já corrigidos: os botões do
+card saíam da janela, a rodada não mostrava duração nem turnos, e parte do dossiê saía com outra letra.
+
+Verificação completa em 24/12/2026, sobre a árvore ainda sem commit: a suíte inteira (`gofmt`,
+`node --check`, `go build ./...`, `go vet ./...`, `go test -count=1 ./...`) passou nos 16 pacotes com
+testes, e `go test -run TestDocker` passou no motor e no executor, com containers de verdade e a
+imagem de teste reconstruída. O orquestrador repetiu as duas numa cópia própria da árvore, às 03:07
+UTC: a suíte com `rc=0` e sem `FAIL`, e os 47 `TestDocker` do motor e do executor passando, nenhum
+pulado. Depois disso mudaram só um texto do painel, a regra de exclusão do workspace da triagem
+(a mesma das etapas) e o teste abaixo; os testes de unidade e de container da triagem funda, do
+painel e do núcleo foram repetidos e passaram.
+
+VM Windows de verdade, em 24/12/2026 às 03:32 UTC (`TestWindowsVMDeepTriage`, imagem `win11-leve-v2`,
+canal de sessão, harness falso dentro da VM, nenhuma conta usada), com a execução montada como o
+motor monta: etapa `triage` em modo fundo, sem bancada, com ambiente de teste e internet.
+
+| Verificação | Resultado |
+|---|---|
+| A triagem entrega o parecer com o dossiê inteiro (VM ligada em 2 min 4 s; rodada em 3 min 26 s) | Passou |
+| O schema do dossiê chega inteiro ao harness, com as ferramentas de internet liberadas | Passou |
+| O valor de uma variável do ambiente posto numa busca volta só como o nome da variável, e não aparece no log nem na atividade | Passou |
+| Turnos e custo informados pelo harness voltam com a sessão | Passou |
+| A correção do parecer reabre a mesma conversa na mesma VM (1 min 14 s) | Passou |
+| A VM é devolvida no fim e nenhuma sobra | Passou |
+
+Não validado: um agente real cumprindo o prompt, com a skill de consulta do produto, as telas e a
+internet, inclusive a regra de só ler e a de não levar dado de cliente a uma busca ou ao resumo; na
+VM Windows, o produto de verdade montado e o robô de telas dentro de uma triagem, o preparo do
+produto e a entrega parcial (a VM foi validada com o harness falso e um repositório de teste); uma
+base real fora do cadastro; o comentário e a tag da conclusão num Azure DevOps de verdade; se o custo
+de uma conversa reaberta vem acumulado.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
