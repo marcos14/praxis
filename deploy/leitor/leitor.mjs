@@ -172,24 +172,36 @@ async function visit(browser, address, seconds) {
   await browser.send('Browser.setDownloadBehavior', {behavior: 'deny'}).catch(() => {});
   await call('Page.enable');
   await call('Network.enable');
-  const page = {call, status: 0, type: '', final: address, loaded: false, flying: new Set(), last: Date.now(), frame: ''};
+  const page = {call, status: 0, type: '', final: address, loaded: false, flying: new Set(), last: Date.now(), frame: '', why: ''};
   const off = browser.on(m => {
     if (m.sessionId !== sessionId) return;
     const p = m.params || {};
     if (m.method === 'Network.requestWillBeSent') { page.flying.add(p.requestId); page.last = Date.now(); }
     if (m.method === 'Network.loadingFinished' || m.method === 'Network.loadingFailed') { page.flying.delete(p.requestId); page.last = Date.now(); }
+    // Why the document itself failed, for the message: the navigation only says that it stopped.
+    if (m.method === 'Network.loadingFailed' && p.type === 'Document') page.why = [p.errorText, p.blockedReason, p.canceled ? 'cancelado' : ''].filter(Boolean).join(', ');
     if (m.method === 'Network.responseReceived' && p.type === 'Document' && (!page.frame || p.frameId === page.frame)) {
       page.status = p.response.status; page.type = String(p.response.mimeType || '').toLowerCase(); page.final = p.response.url;
     }
     if (m.method === 'Page.loadEventFired') page.loaded = true;
   });
   page.end = async () => { off(); await browser.send('Target.closeTarget', {targetId}).catch(() => {}); };
-  const nav = await call('Page.navigate', {url: address});
-  page.frame = nav.frameId;
+  let nav, tries = 0;
+  for (;;) {
+    tries++;
+    nav = await call('Page.navigate', {url: address});
+    page.frame = nav.frameId;
+    // A navigation that only stopped (a site that wavers, a redirect that crossed it) is often a
+    // passing thing: it is tried once more before it is a failure.
+    if (nav.errorText !== 'net::ERR_ABORTED' || page.type.includes('pdf') || tries > 1) break;
+    await sleep(3000);
+    page.status = 0; page.type = ''; page.loaded = false;
+  }
   // A PDF asked as a page is refused as a download (the browser would save it): it is not an error.
   if (nav.errorText && !(nav.errorText === 'net::ERR_ABORTED' && page.type.includes('pdf'))) {
     await page.end();
-    fail(`o navegador não abriu o endereço (${nav.errorText})` + onlyHTTP(address, nav.errorText));
+    const detail = [nav.errorText, page.why && page.why !== nav.errorText ? page.why : '', tries > 1 ? 'em duas tentativas' : ''].filter(Boolean).join('; ');
+    fail(`o navegador não abriu o endereço (${detail})` + onlyHTTP(address, nav.errorText));
   }
   const limit = Date.now() + seconds * 1000;
   while (!page.loaded && Date.now() < limit && !page.type.includes('pdf')) await sleep(200);

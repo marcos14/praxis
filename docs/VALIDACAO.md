@@ -4058,10 +4058,15 @@ recebe 200 e o navegador sem tela recusa; por https a conexão é recusada. Com 
 | `leitor pdf` no endereço http do PDF da norma (a página inicial do site sai dele) | 1.084.589 bytes baixados, PDF válido |
 | `leitor pdf` no mesmo endereço por https | Recusa clara (`net::ERR_CONNECTION_REFUSED`) com a dica de pedir por http |
 | `leitor pagina` no portal que exige cookie, de antes | Continua abrindo, resposta 200 |
-| Testes do leitor com site local (`TestReaderScripts`, 9 casos) | Passam: PDF de site cuja página inicial sai do site e de site cuja página inicial não abre; resposta 404 no lugar do documento; a dica do http |
+| Testes do leitor com site local (`TestReaderScripts`, 10 casos) | Passam: PDF de site cuja página inicial sai do site e de site cuja página inicial não abre; resposta 404 no lugar do documento; a dica do http; a navegação que para na primeira visita é lida na segunda, e a que para nas duas diz "em duas tentativas" |
 
-Não validado: o ajuste no Edge da VM Windows (o erro visto lá é o mesmo do Chromium, mas o teste em
-VM real espera um instante sem triagem em curso).
+Numa terceira triagem o leitor falhou nas cinco chamadas, quatro delas com `net::ERR_ABORTED`, em
+sites que tinham aberto em outra VM minutos antes; os mesmos endereços abriram todos quando
+repetidos fora das VMs, com o Chromium. A causa na VM não foi encontrada: por isso a segunda
+tentativa e o motivo no erro.
+
+Não validado: o ajuste no Edge da VM Windows (o erro do http visto lá é o mesmo do Chromium) e a
+causa das navegações paradas na VM; o teste em VM real espera um instante sem triagem em curso.
 
 ## O que depende do cadastro real
 

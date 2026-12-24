@@ -5127,7 +5127,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       página pública e não envia nada. (2) O PDF de um site cuja página inicial não abre, ou manda o
       navegador para outro site, não era baixado; agora o próprio navegador carrega o endereço, com
       os cookies que tem. (3) Quando a conexão segura é recusada, a mensagem sugere pedir o mesmo
-      endereço por http.
+      endereço por http. (4) A navegação que só parou (`net::ERR_ABORTED`, vista várias vezes na VM
+      em sites que abriram minutos antes e depois) é tentada mais uma vez, e o erro diz o motivo que
+      o navegador deu para o documento.
     - Entrega do leitor: na pasta de entrada da etapa (`input/leitor`), só na triagem funda com a
       internet ligada. Nenhuma imagem muda e nenhuma outra etapa o recebe. O prompt o apresenta como
       segundo caminho: primeiro WebFetch.

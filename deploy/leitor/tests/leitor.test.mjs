@@ -32,6 +32,13 @@ const server = http.createServer((req, res) => {
     res.setHeader('content-disposition', 'attachment; filename="NT 2026.001 v1.10.pdf"');
     return res.end(pdf);
   }
+  // A site that wavers: the first visit stops with nothing, the second answers.
+  if (req.url === '/oscila') {
+    if (hits.filter(h => h === '/oscila').length === 1) { res.statusCode = 204; return res.end(); }
+    res.setHeader('content-type', 'text/html');
+    return res.end('<title>Voltou</title><p>Texto da segunda visita</p>');
+  }
+  if (req.url === '/parado') { res.statusCode = 204; return res.end(); }
   if (req.url === '/falta') { res.statusCode = 404; res.setHeader('content-type', 'text/html'); return res.end('<title>Não achei</title><p>Página não encontrada</p>'); }
   res.statusCode = 404;
   res.end('nada');
@@ -122,6 +129,17 @@ test('downloads the PDF of a site whose first page leaves it or does not open', 
     assert.equal(missing.code, 2, missing.text);
     assert.ok(missing.text.includes('não devolveu um PDF (resposta 404'), missing.text);
   }
+});
+
+test('tries once more the address whose navigation only stopped', {skip: !browser && 'no browser in this machine'}, async () => {
+  const r = await run(['pagina', base + '/oscila']);
+  assert.equal(r.code, 0, r.text);
+  assert.ok(r.text.includes('Título: Voltou'), r.text);
+  assert.equal(hits.filter(h => h === '/oscila').length, 2);
+  const stuck = await run(['pagina', base + '/parado']);
+  assert.equal(stuck.code, 2, stuck.text);
+  assert.ok(stuck.text.includes('net::ERR_ABORTED') && stuck.text.includes('em duas tentativas'), stuck.text);
+  assert.equal(hits.filter(h => h === '/parado').length, 2);
 });
 
 test('says to try plain http when the secure connection is refused', {skip: !browser && 'no browser in this machine'}, async () => {
