@@ -162,6 +162,9 @@ function connect(url) {
 const onlyHTTP = (address, error) => String(address).startsWith('https:') && /ERR_(CONNECTION_(REFUSED|CLOSED|RESET|TIMED_OUT)|SSL_|CERT_|TIMED_OUT)/.test(String(error))
   ? '. Se o site só atende por http, peça o mesmo endereço começando com http://' : '';
 
+// passing are the failures of a navigation worth trying again.
+const passing = new Set(['net::ERR_ABORTED', 'net::ERR_CERT_VERIFIER_CHANGED', 'net::ERR_NETWORK_CHANGED']);
+
 // visit opens one address in a new tab and waits for the page to settle: the load event and then
 // a moment without requests, for the page that builds itself with scripts.
 async function visit(browser, address, seconds) {
@@ -172,7 +175,7 @@ async function visit(browser, address, seconds) {
   await browser.send('Browser.setDownloadBehavior', {behavior: 'deny'}).catch(() => {});
   await call('Page.enable');
   await call('Network.enable');
-  const page = {call, status: 0, type: '', final: address, loaded: false, flying: new Set(), last: Date.now(), frame: '', why: ''};
+  const page = {call, status: 0, type: '', final: address, loaded: false, flying: new Set(), last: Date.now(), frame: '', why: '', tries: 0};
   const off = browser.on(m => {
     if (m.sessionId !== sessionId) return;
     const p = m.params || {};
@@ -186,21 +189,23 @@ async function visit(browser, address, seconds) {
     if (m.method === 'Page.loadEventFired') page.loaded = true;
   });
   page.end = async () => { off(); await browser.send('Target.closeTarget', {targetId}).catch(() => {}); };
-  let nav, tries = 0;
+  let nav;
   for (;;) {
-    tries++;
+    page.tries++;
     nav = await call('Page.navigate', {url: address});
     page.frame = nav.frameId;
-    // A navigation that only stopped (a site that wavers, a redirect that crossed it) is often a
-    // passing thing: it is tried once more before it is a failure.
-    if (nav.errorText !== 'net::ERR_ABORTED' || page.type.includes('pdf') || tries > 1) break;
-    await sleep(3000);
-    page.status = 0; page.type = ''; page.loaded = false;
+    // A navigation that only stopped is often a passing thing, and it is tried again before it is
+    // a failure. Seen in the VMs: the browser, just opened, changes its checker of certificates
+    // and drops what was on its way (net::ERR_ABORTED, net::ERR_CERT_VERIFIER_CHANGED), more
+    // often with the machine busy; the same address opens seconds later.
+    if (!passing.has(nav.errorText) || page.type.includes('pdf') || page.tries >= 3) break;
+    await sleep(3000 * page.tries);
+    page.status = 0; page.type = ''; page.loaded = false; page.why = '';
   }
   // A PDF asked as a page is refused as a download (the browser would save it): it is not an error.
   if (nav.errorText && !(nav.errorText === 'net::ERR_ABORTED' && page.type.includes('pdf'))) {
     await page.end();
-    const detail = [nav.errorText, page.why && page.why !== nav.errorText ? page.why : '', tries > 1 ? 'em duas tentativas' : ''].filter(Boolean).join('; ');
+    const detail = [nav.errorText, page.why && page.why !== nav.errorText ? page.why : '', page.tries > 1 ? `em ${page.tries} tentativas` : ''].filter(Boolean).join('; ');
     fail(`o navegador não abriu o endereço (${detail})` + onlyHTTP(address, nav.errorText));
   }
   const limit = Date.now() + seconds * 1000;
@@ -289,7 +294,7 @@ async function readPage(args) {
       fs.writeFileSync(shot, Buffer.from(data, 'base64'));
     }
     await page.end();
-    record({command: 'pagina', url: u.href, final: seen.url, status: page.status, type: page.type, chars: text.length, file});
+    record({command: 'pagina', url: u.href, final: seen.url, status: page.status, type: page.type, chars: text.length, file, ...(page.tries > 1 ? {tries: page.tries} : {})});
     console.log(`Página lida${page.timedOut ? ' (não terminou de carregar no tempo dado: o texto pode estar incompleto)' : ''}.`);
     console.log(`Resposta: ${page.status || 'sem código'}${page.status >= 400 ? ' (o site recusou ou não achou a página: confira o texto antes de citar)' : ''}`);
     console.log(`Endereço final: ${seen.url}`);

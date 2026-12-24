@@ -5127,9 +5127,12 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       página pública e não envia nada. (2) O PDF de um site cuja página inicial não abre, ou manda o
       navegador para outro site, não era baixado; agora o próprio navegador carrega o endereço, com
       os cookies que tem. (3) Quando a conexão segura é recusada, a mensagem sugere pedir o mesmo
-      endereço por http. (4) A navegação que só parou (`net::ERR_ABORTED`, vista várias vezes na VM
-      em sites que abriram minutos antes e depois) é tentada mais uma vez, e o erro diz o motivo que
-      o navegador deu para o documento.
+      endereço por http. (4) A navegação que só parou é tentada de novo, até três vezes, e o erro diz
+      o motivo que o navegador deu para o documento. Nas VMs, 25 de 41 chamadas do leitor pararam
+      assim (`net::ERR_ABORTED` e uma `net::ERR_CERT_VERIFIER_CHANGED`), em sites que abriram
+      minutos antes ou depois e que abrem sempre fora da VM: o navegador recém-aberto troca o
+      verificador de certificados e derruba o que estava a caminho, mais vezes com a máquina
+      ocupada. O download do PDF tem o mesmo remédio pelo carregamento do próprio navegador.
     - Entrega do leitor: na pasta de entrada da etapa (`input/leitor`), só na triagem funda com a
       internet ligada. Nenhuma imagem muda e nenhuma outra etapa o recebe. O prompt o apresenta como
       segundo caminho: primeiro WebFetch.

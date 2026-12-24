@@ -4058,12 +4058,15 @@ recebe 200 e o navegador sem tela recusa; por https a conexão é recusada. Com 
 | `leitor pdf` no endereço http do PDF da norma (a página inicial do site sai dele) | 1.084.589 bytes baixados, PDF válido |
 | `leitor pdf` no mesmo endereço por https | Recusa clara (`net::ERR_CONNECTION_REFUSED`) com a dica de pedir por http |
 | `leitor pagina` no portal que exige cookie, de antes | Continua abrindo, resposta 200 |
-| Testes do leitor com site local (`TestReaderScripts`, 10 casos) | Passam: PDF de site cuja página inicial sai do site e de site cuja página inicial não abre; resposta 404 no lugar do documento; a dica do http; a navegação que para na primeira visita é lida na segunda, e a que para nas duas diz "em duas tentativas" |
+| Testes do leitor com site local (`TestReaderScripts`, 10 casos) | Passam: PDF de site cuja página inicial sai do site e de site cuja página inicial não abre; resposta 404 no lugar do documento; a dica do http; a navegação que para na primeira visita é lida na segunda (e o registro diz que precisou de duas), e a que para sempre diz "em 3 tentativas" |
 
-Numa terceira triagem o leitor falhou nas cinco chamadas, quatro delas com `net::ERR_ABORTED`, em
-sites que tinham aberto em outra VM minutos antes; os mesmos endereços abriram todos quando
-repetidos fora das VMs, com o Chromium. A causa na VM não foi encontrada: por isso a segunda
-tentativa e o motivo no erro.
+Somando onze triagens do primeiro lote, o leitor abriu 11 de 41 chamadas: 3 falharam pelo bloqueio
+do http, 24 com `net::ERR_ABORTED`, 1 com `net::ERR_CERT_VERIFIER_CHANGED` e 2 no download do PDF
+("Failed to fetch"), em sites que tinham aberto em outra VM minutos antes; os mesmos endereços
+abriram todos quando repetidos fora das VMs, com o Chromium. As falhas começam quando oito VMs
+passam a rodar juntas. Leitura minha, não reproduzida: o navegador recém-aberto troca o verificador
+de certificados e derruba a navegação em curso, mais vezes com a máquina ocupada. Por isso as novas
+tentativas e o motivo no erro.
 
 Não validado: o ajuste no Edge da VM Windows (o erro do http visto lá é o mesmo do Chromium) e a
 causa das navegações paradas na VM; o teste em VM real espera um instante sem triagem em curso.

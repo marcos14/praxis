@@ -131,15 +131,17 @@ test('downloads the PDF of a site whose first page leaves it or does not open', 
   }
 });
 
-test('tries once more the address whose navigation only stopped', {skip: !browser && 'no browser in this machine'}, async () => {
+test('tries again the address whose navigation only stopped', {skip: !browser && 'no browser in this machine'}, async () => {
   const r = await run(['pagina', base + '/oscila']);
   assert.equal(r.code, 0, r.text);
   assert.ok(r.text.includes('Título: Voltou'), r.text);
   assert.equal(hits.filter(h => h === '/oscila').length, 2);
   const stuck = await run(['pagina', base + '/parado']);
   assert.equal(stuck.code, 2, stuck.text);
-  assert.ok(stuck.text.includes('net::ERR_ABORTED') && stuck.text.includes('em duas tentativas'), stuck.text);
-  assert.equal(hits.filter(h => h === '/parado').length, 2);
+  assert.ok(stuck.text.includes('net::ERR_ABORTED') && stuck.text.includes('em 3 tentativas'), stuck.text);
+  assert.equal(hits.filter(h => h === '/parado').length, 3);
+  // The visit that needed another try says so in the record.
+  assert.equal(visits().find(v => v.url === base + '/oscila').tries, 2);
 });
 
 test('says to try plain http when the secure connection is refused', {skip: !browser && 'no browser in this machine'}, async () => {
