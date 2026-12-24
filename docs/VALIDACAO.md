@@ -3872,6 +3872,17 @@ produto e a entrega parcial (a VM foi validada com o harness falso e um reposit�
 base real fora do cadastro; o comentário e a tag da conclusão num Azure DevOps de verdade; se o custo
 de uma conversa reaberta vem acumulado.
 
+Publicada em 24/12/2026 às 09:18 UTC, com o aceite do dono e backup do banco antes, num instante sem
+nenhuma execução em curso (nada foi cortado); o controlador ficou um minuto parado. Depois do
+reinício: controlador saudável, nenhum erro no log, as rotas da triagem respondendo e o bloco da
+triagem funda presente no Fluxo, zerado. Em seguida, a pedido do dono, a triagem funda foi ligada
+num produto real de VM Windows, com o filtro num card só, limite de 5 triagens por dia, escrita no
+quadro desligada, internet ligada, teto de 90 minutos e 2 ao mesmo tempo: no cadastro só o campo da
+triagem mudou, o card foi capturado e a primeira rodada funda começou 3 segundos depois, numa VM da
+reserva, com a base padrão do produto selecionada. O roteiro da triagem do produto (`triagem.md`) já
+estava na branch de destino quando a rodada começou. O resultado dessa rodada é registrado quando
+ela terminar.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
