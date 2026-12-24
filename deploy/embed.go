@@ -21,3 +21,10 @@ var Robo embed.FS
 //
 //go:embed navegador
 var Navegador embed.FS
+
+// Leitor is the reader of public pages and PDFs of the deep triage (folder leitor: the leitor
+// command and, for Windows, the script that turns the pages of a PDF into images), delivered in
+// the input of the stage. Node and the browser come from the image (decision 115).
+//
+//go:embed leitor
+var Leitor embed.FS

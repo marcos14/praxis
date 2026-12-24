@@ -114,6 +114,9 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 			return
 		}
 	}
+	if err = stageReader(in, r); err != nil {
+		return
+	}
 	err = stageConfig(in, r)
 	return
 }

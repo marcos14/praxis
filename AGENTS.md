@@ -5027,7 +5027,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       declarada é resposta válida: fonte ou ambiente fora do ar não bloqueia.
     - Tempo: o teto é do agente. No pior caso somam-se duas correções de 20 minutos e uma entrega
       parcial de 15 (decisão 85): com 90, até 145 minutos, mais a preparação. A entrega parcial conta
-      como card triado, com a marca "Parcial" na lista e no card.
+      como card triado, com a marca "Parcial" na lista e no card. O teto de fábrica e o que o agente
+      ouve sobre o tempo mudaram na decisão 115.
     - Só leitura: não altera código, não grava na base nem nas fontes de atendimento. Prevalece sobre
       a orientação do produto, que pode liberar gravação na base de teste para outras etapas. O que o
       próprio produto grava ao ser aberto (sessão, registro de acesso) é aceito. É regra de prompt:
@@ -5047,6 +5048,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       WebFetch o valor das variáveis do ambiente e, se achar, a triagem é recusada, com o nome da
       variável e a orientação de trocá-la. Isso DETECTA DEPOIS, não impede: o valor já saiu. Não cobre o
       terminal do agente, não reconhece dado de cliente e ignora valor de menos de 8 caracteres.
+      O segundo caminho, pelo navegador da máquina, é da decisão 115.
     - Pessoas: "Devolver para aprofundar" (texto obrigatório) põe o card na fila e a rodada parte do
       parecer anterior inteiro, com as capturas dele; `rounds` guarda quem pediu, quando e o quê.
       "Concluir sem liberar" (só na funda) leva o card ao estado final `concluded`, sem demanda, e
@@ -5092,4 +5094,54 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não validado: base real fora do cadastro; escrita da conclusão num Azure DevOps de verdade;
       devolver para aprofundar, parar e a entrega parcial com agente real; a análise da demanda
       aprovada recebendo o dossiê.
+    Validação em docs/VALIDACAO.md.
+115. 2026-12-24: a triagem funda sem pressa, com um segundo caminho para a internet e um parecer
+    que sai do Praxis, pedidos pelo proprietário depois da primeira rodada real (decisão 114). A
+    rodada entregou em 83 minutos, mas abriu 2 das 5 telas "por falta de tempo", não leu a norma
+    oficial (o acesso direto recusou o certificado do portal, e a máquina não lia PDF) e o parecer só
+    existia dentro do painel. Para o proprietário, a triagem bem feita vale horas: ela decide o
+    sucesso do desenvolvimento.
+    - Tempo: o teto deixa de ser meta e vira trava contra execução presa. De fábrica, 360 minutos
+      (de 15 a 720); produto já cadastrado fica com o que tem até alguém mudar. O prompt não manda
+      mais reservar tempo: diz que não há pressa, que profundidade vale mais que rapidez, que todas as
+      telas citadas são abertas e cada norma é lida na fonte, e que falta de tempo só é lacuna quando o
+      teto está de fato acabando. Diz também que comando, busca ou página que falha não encerra a
+      fonte: tenta-se de outro jeito antes de declarar a lacuna. O pior caso continua sendo o teto
+      mais 55 minutos (com 360, 415). Uma triagem de horas segura por todo esse tempo uma conta, uma
+      vaga de `MaxConcurrent` e, em produto Windows, uma VM; a atualização do Praxis espera por ela.
+    - Leitor (`deploy/leitor`, embutido no controlador): o segundo caminho para a internet, só para
+      quando o acesso direto falha numa página pública (certificado, recusa, página que só se monta
+      com script ou chega cortada) e para documento em PDF. Abre o endereço no navegador que a
+      máquina da etapa já tem (Edge na VM Windows, Chromium na imagem Linux), sem dependência nova:
+      dirige o navegador pela porta de depuração com o que o Node já traz. `pagina` grava num arquivo
+      o texto inteiro que a página mostra e os links; `pdf` baixa o documento pela página do próprio
+      site (com os certificados e os cookies do navegador) e converte as páginas pedidas em imagens,
+      para o agente ler uma a uma. Na VM Windows as páginas saem pelo leitor de PDF do próprio
+      Windows e, havendo reconhecedor de texto, sai também o texto aproximado, só para localizar um
+      trecho. Na imagem Linux a conversão depende do poppler, que a imagem do executor não tem: o
+      leitor baixa o arquivo e diz que não há leitor de PDF.
+    - Entrega do leitor: na pasta de entrada da etapa (`input/leitor`), só na triagem funda com a
+      internet ligada. Nenhuma imagem muda e nenhuma outra etapa o recebe. O prompt o apresenta como
+      segundo caminho: primeiro WebFetch.
+    - O que o leitor não faz: não preenche formulário, não clica, não entra em área com login, não
+      guarda perfil (cada chamada usa um perfil temporário, apagado no fim) e não salva arquivo além
+      do PDF pedido. Recusa endereço que não é http ou https, com usuário e senha, ou da rede interna
+      (confere o endereço pedido, não para onde o site manda o navegador depois: mantém a ferramenta
+      na internet pública, não é barreira). Recusa ANTES de abrir o endereço que traz o valor de uma
+      variável do ambiente de teste (os nomes chegam pelo adaptador, em `PRAXIS_LEITOR_VIGIA`): aqui
+      o valor não sai. Site que recusa navegador automático continua lacuna: o leitor não se
+      disfarça. Cada endereço aberto fica em `web/visitas.jsonl`, na saída da etapa.
+    - Regra de download: passou de "não baixe nem execute arquivo" para "não execute nada que veio da
+      internet, nem baixe programa, script ou instalador; PDF, só pelo leitor". Era a regra do
+      proprietário ("nada de baixar e executar"), e a redação anterior impedia ler a norma em PDF.
+    - Exportar PDF: botão no card triado a fundo. Monta o parecer como documento (resumo, sugestão,
+      perguntas, lacunas, as nove respostas com fontes e capturas, proposta, requisitos, riscos,
+      o que o produto já atende e as observações) e chama a impressão do navegador, que salva em
+      PDF. Sem o que é só do Praxis: score, notas, execuções, custo, histórico e botões. Os links
+      saem com o endereço escrito. Nada é gerado no servidor nem guardado: é a página do card com
+      outra folha de estilo. O documento pode trazer dado de cliente (o dossiê traz), e a dica do
+      botão lembra de conferir antes de enviar para fora.
+    - Não validado: o agente real usando o leitor por conta própria e uma triagem de várias horas
+      (limite de uso da conta no meio da rodada, VM ocupada por horas); o leitor contra um site que
+      exige JavaScript pesado ou recusa navegador automático; a conversão de PDF na imagem Linux.
     Validação em docs/VALIDACAO.md.

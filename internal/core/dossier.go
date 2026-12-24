@@ -19,11 +19,12 @@ import (
 // TriageDeep is the Run.TriageMode of a deep triage.
 const TriageDeep = "deep"
 
-// Limits and defaults of DeepTriage.
+// Limits and defaults of DeepTriage. The ceiling of time is a guard against a run that hangs, not a
+// goal: the agent is told to research without hurry (decision 115), so the default is long.
 const (
-	DefaultDeepMinutes  = 90
+	DefaultDeepMinutes  = 360
 	MinDeepMinutes      = 15
-	MaxDeepMinutes      = 240
+	MaxDeepMinutes      = 720
 	DefaultDeepParallel = 2
 	MaxDeepParallel     = 8
 )

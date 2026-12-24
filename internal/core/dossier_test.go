@@ -170,7 +170,7 @@ func TestEvidenceName(t *testing.T) {
 	}
 }
 
-// The deep triage is off until someone turns it on, with the internet on, 90 minutes and two at
+// The deep triage is off until someone turns it on, with the internet on, six hours and two at
 // once; a save that does not know it keeps it.
 func TestDeepTriageRegistration(t *testing.T) {
 	p := triageProduct()
@@ -181,7 +181,7 @@ func TestDeepTriageRegistration(t *testing.T) {
 	old.Triage = &TriageConfig{}
 	*old.Triage = *p.Triage
 	old.Triage.Deep = &DeepTriage{Enabled: true}
-	if err := validateTriage(&old); err != nil || !old.DeepTriaging() || !old.Triage.Deep.Web() || old.Triage.Deep.TimeoutMinutes != 90 || old.Triage.Deep.MaxParallel != 2 {
+	if err := validateTriage(&old); err != nil || !old.DeepTriaging() || !old.Triage.Deep.Web() || old.Triage.Deep.TimeoutMinutes != 360 || old.Triage.Deep.MaxParallel != 2 {
 		t.Fatal(err, old.Triage.Deep)
 	}
 	KeepDeepTriage(&p, old)
@@ -193,7 +193,7 @@ func TestDeepTriageRegistration(t *testing.T) {
 	if err := validateTriage(&p); err != nil || p.Triage.Deep.Web() {
 		t.Fatal(err)
 	}
-	for _, d := range []DeepTriage{{TimeoutMinutes: 14}, {TimeoutMinutes: 241}, {MaxParallel: 9}, {MaxParallel: -1}} {
+	for _, d := range []DeepTriage{{TimeoutMinutes: 14}, {TimeoutMinutes: MaxDeepMinutes + 1}, {MaxParallel: 9}, {MaxParallel: -1}} {
 		p.Triage.Deep = &d
 		if validateTriage(&p) == nil {
 			t.Error("accepted", d)

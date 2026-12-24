@@ -53,6 +53,13 @@ const html=dossierHTML(` + core.JSON(dossier) + `,{run_id:'run2'});
 for(const s of ['Sugere orçar para o cliente','atendimento legal','Hoje &lt;b&gt;não&lt;/b&gt; filtra.','/api/v1/runs/run2/artifacts/telas%2Flista%201.png?inline=1','/api/v1/runs/run1/artifacts/a.png?inline=1','código: README.md','https://a.example/n','vigência 2027-01-01','consultado em 2026-12-24','Não foi possível verificar: O anexo não abriu.','Qual período?','O que muda com a resposta: O padrão.','<strong>Uso</strong>: Sem acesso.','CENARIO','Abrir o pedido 1.'])assert.ok(html.includes(s),s);
 for(const bad of ['undefined','javascript:','<b>não'])assert.ok(!html.includes(bad),bad);
 assert.ok(dossierHTML(null,{run_id:'x'}).includes('não está mais disponível'));
+// The document for who is outside the panel: the summary and the dossier, the captures not lazy,
+// and nothing that is only of the Praxis (score, grades, runs).
+const paper=exportHTML({product_name:'Produto <P>',card:{id:7,title:'Filtro <novo>',type:'Bug',url:'https://dev.example/7'}},{run_id:'run2',deep:true,at:'2026-12-24T10:42:00Z',commit:'0123456789abcdef',summary:'Pede um <filtro>.',partial:true,score:67.5,grades:[{name:'Impacto',grade:4}],alternative:{exists:'partial',what:'Outro filtro',where:'Tela X',how:'Menu Y',gaps:'Sem data'},findings:['Fonte <a> fora do ar.']},` + core.JSON(dossier) + `,'2026-12-24T12:00:00Z');
+for(const s of ['Parecer de triagem','Filtro &lt;novo&gt;','Produto &lt;P&gt; · Card 7 · Bug','2026','código no commit 0123456789ab','https://dev.example/7','Parecer parcial','Pede um &lt;filtro&gt;.','Sugere orçar para o cliente','/api/v1/runs/run2/artifacts/telas%2Flista%201.png?inline=1','Atende em parte','Sem data','Fonte &lt;a&gt; fora do ar.','Documento gerado pelo Praxis'])assert.ok(paper.includes(s),s);
+for(const bad of ['undefined','loading="lazy"','67.5','67,5','de 100','Impacto 4','<filtro>'])assert.ok(!paper.includes(bad),bad);
+assert.ok(dossierHTML(` + core.JSON(dossier) + `,{run_id:'run2'}).includes('loading="lazy"'));
+assert.ok(!exportHTML({product_name:'P',card:{id:1,title:'T'}},{run_id:'r',summary:'S',alternative:{exists:'no'}},{},'2026-12-24T12:00:00Z').includes('undefined'));
 // A table written between bars becomes a table of the panel, with every cell escaped; the text
 // around it stays as written, and what only looks like a table stays text.
 const table=dossierProse('Uso em 90 dias:\n\n| Rotina | Clientes | Fatia |\n|---|---:|:---:|\n| A<i> | 635 | 84% |\n| B | 59 |\n\nNão há cliente.\n- item | com barra');
@@ -68,8 +75,8 @@ assert.equal(deepRunText({}),'');
 const off=deepFields({}),on=deepFields({deep:{enabled:true,web_search:false,timeout_minutes:60,max_parallel:3}});
 assert.equal((off.match(/checked/g)||[]).length,1);
 assert.equal((on.match(/checked/g)||[]).length,1);
-assert.ok(/name="triage_deep" checked/.test(on)&&/name="triage_deep_web" checked/.test(off)&&off.includes('value="90"')&&on.includes('value="60"'));
-for(const s of ['passa do teto em 55 minutos','são até 145','não impede a busca, não vigia o terminal do agente e não reconhece dado de cliente','capturas de tela podem mostrar dado de cliente','usuário que só lê','uma VM fica sempre reservada'])assert.ok(off.includes(s),s);
+assert.ok(/name="triage_deep" checked/.test(on)&&/name="triage_deep_web" checked/.test(off)&&off.includes('value="360"')&&on.includes('value="60"'));
+for(const s of ['não uma meta','passa do teto em 55 minutos','são até 415','um leitor que abre o endereço no navegador da máquina','não impede a busca, não vigia o terminal do agente e não reconhece dado de cliente','capturas de tela podem mostrar dado de cliente','usuário que só lê','uma VM fica sempre reservada'])assert.ok(off.includes(s),s);
 const fd=new Map([['triage_deep','on'],['triage_deep_minutes','60'],['triage_deep_parallel','3']]);
 assert.deepEqual(deepData(fd),{enabled:true,web_search:false,timeout_minutes:60,max_parallel:3});
 `

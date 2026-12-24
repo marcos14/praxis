@@ -77,6 +77,9 @@ function saveSessionInfo() {
 // see what a command of the shell sends. Short values are left out: they match by chance.
 const watched = String(req.watch_env || '').split(',').filter(n => (process.env[n] || '').length >= 8)
   .map(n => ({name: n, value: process.env[n].toLowerCase()}));
+// The reader of pages of the deep triage (deploy/leitor) gets the same names: it refuses the
+// address that carries one of those values, before opening it (decision 115).
+if (req.watch_env) env.PRAXIS_LEITOR_VIGIA = String(req.watch_env);
 function strings(v) {
   if (typeof v === 'string') return [v];
   return v && typeof v === 'object' ? Object.values(v).flatMap(strings) : [];

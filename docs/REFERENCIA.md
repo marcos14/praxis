@@ -3533,7 +3533,7 @@ Produto sem ela não muda em nada.
 |---|---|
 | Triagem funda | Liga o modo. Desligada por padrão |
 | Internet na triagem funda | Legislação e comparação com outros sistemas. Ligada por padrão; só contas do Claude Code têm as ferramentas, então só elas triam. Não depende da opção de busca da seção Privacidade |
-| Teto de tempo | Minutos do agente numa rodada: 90 (de 15 a 240). No pior caso somam-se 55: duas correções do parecer de 20 e uma entrega parcial de 15 |
+| Teto de tempo | Minutos do agente numa rodada: 360 (de 15 a 720). É trava contra execução presa, não meta: o agente é orientado a pesquisar sem pressa (decisão 115). No pior caso somam-se 55: duas correções do parecer de 20 e uma entrega parcial de 15 |
 | Triagens fundas ao mesmo tempo | 2 (de 1 a 8), sempre em vaga que nenhuma demanda ocupou. Em produto Windows, uma VM fica reservada para as demandas |
 
 - **Onde roda.** Na imagem e na plataforma da análise (VM em produto Windows), com o código da
@@ -3558,6 +3558,22 @@ Produto sem ela não muda em nada.
 - **Internet.** O Praxis confere depois se o valor de uma variável do ambiente de teste (8 caracteres
   ou mais) entrou numa busca ou num endereço e, nesse caso, recusa a triagem e diz qual trocar. Ele
   não impede a saída, não vê o terminal do agente e não reconhece dado de cliente.
+- **Leitor: o navegador da máquina (decisão 115).** Com a internet ligada, a triagem recebe um
+  segundo caminho para quando o acesso direto falha numa página pública (certificado, recusa, página
+  que só se monta com script ou chega cortada) e para documento em PDF. O leitor abre o endereço no
+  navegador que a máquina já tem (Edge na VM Windows, Chromium na imagem Linux):
+  `pagina <endereço>` grava num arquivo o texto inteiro da página e os links; `pdf <endereço ou
+  arquivo> --paginas 1-10` baixa o documento e converte as páginas em imagens para o agente ler (na
+  VM Windows; na imagem Linux a conversão pede o poppler, que a imagem do executor não tem). Ele só
+  lê: não preenche formulário, não clica, não entra em área com login e não guarda perfil. Recusa
+  endereço da rede interna e, antes de abrir, o endereço que traz o valor de uma variável do
+  ambiente de teste. Site que recusa navegador automático continua lacuna. O que ele grava fica na
+  pasta `web` da saída da etapa, com `visitas.jsonl` listando cada endereço aberto.
+- **Exportar PDF (decisão 115).** No card triado a fundo, monta o parecer como documento para quem
+  não entra no Praxis (jurídico, contabilidade): resumo, sugestão, perguntas, lacunas, as nove
+  respostas com fontes e capturas, proposta, requisitos e riscos, sem score, notas, custo nem
+  histórico. Abre a impressão do navegador: escolha "Salvar como PDF". Confira antes de enviar: o
+  parecer pode trazer dado de cliente.
 - **Dado de cliente.** O dossiê e as capturas podem ter. Ficam na página do card, para qualquer
   usuário autenticado, como a atividade da execução; não vão para o quadro nem para o aviso.
 - **Tempo e custo.** A página do card mostra os de cada rodada e a tela Fluxo, as medianas. O custo é

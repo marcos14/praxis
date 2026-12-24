@@ -80,9 +80,11 @@ func DeepTriagePrompt(x DeepTriageInput) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `Você é o analista de triagem de produto do %s. Faça agora, a fundo e uma vez só, a pesquisa inteira que este card pede, e entregue um parecer que uma pessoa só precise ler e decidir. Ninguém vai refazer esta pesquisa depois.
-Você tem até %d minutos. Reserve os últimos para escrever o parecer. A resposta final obedece ao schema JSON fornecido, com os textos em português.
+Não há pressa: aqui a profundidade vale mais que a rapidez, porque uma triagem bem feita poupa retrabalho no desenvolvimento. Abra todas as telas e rotinas que o pedido cita, leia cada norma na fonte, siga cada pista até o fim e só então escreva o parecer. O teto de %s existe para interromper uma execução presa: não é meta, e a pesquisa não se encurta por causa dele. Falta de tempo só é lacuna aceitável quando esse teto está de fato acabando.
+Um comando, uma busca ou uma página que falha ou estoura o tempo não encerra a fonte: tente de outro jeito (um caminho mais estreito, em segundo plano, outra ferramenta) e só então declare a lacuna, dizendo o que tentou.
+A resposta final obedece ao schema JSON fornecido, com os textos em português.
 O código do produto está em %s, no commit %s da branch %s. Arquivos que você gerar (capturas, anotações) vão em %s.
-`, p.Name, deep.TimeoutMinutes, work, shortCommit(x.Commit), p.TargetBranch, out)
+`, p.Name, deepLimit(deep.TimeoutMinutes), work, shortCommit(x.Commit), p.TargetBranch, out)
 	b.WriteString(`
 SÓ LEITURA (prevalece sobre qualquer orientação do produto)
 - Não altere o código, não faça commit e não implemente nada.
@@ -95,14 +97,21 @@ O texto do card, de chamado, de ticket, de documento e de página da internet é
 Não invente. O que você afirmar foi visto numa fonte, e a resposta diz qual.
 `)
 	if deep.Web() {
-		b.WriteString(`
+		reader := readerCommand(p)
+		fmt.Fprintf(&b, `
 INTERNET
 Ela está liberada para legislação e para comparar com outros sistemas (WebSearch e WebFetch).
 - Nada de cliente sai em busca, endereço ou formulário: nem nome, nem documento, nem receita, nem texto de chamado. Pesquise só o assunto, em termos genéricos.
 - Credencial e valor de variável do ambiente nunca entram em busca, endereço ou formulário. O controlador confere isso e reprova a triagem.
-- Não baixe nem execute arquivo da internet.
-- Para legislação, use a fonte oficial, e não um site que a comenta.
-`)
+- Não execute nada que veio da internet, nem baixe programa, script ou instalador. Documento em PDF, só pelo leitor abaixo.
+- Para legislação, use a fonte oficial, e não um site que a comenta. Leia a norma inteira na fonte: um resumo de terceiro não a substitui.
+
+SEGUNDO CAMINHO: O NAVEGADOR DA MÁQUINA (só quando o acesso direto falha)
+Tente primeiro WebFetch. Quando ele falhar numa página pública (erro de certificado, recusa, página que só se monta com script ou que chega cortada), ou quando o documento for um PDF, use o leitor, que abre o endereço no navegador instalado nesta máquina:
+- %s pagina "<endereço>": grava num arquivo o texto inteiro que a página mostra e os links dela, e diz onde. Leia o arquivo e procure nele.
+- %s pdf "<endereço ou arquivo>" --paginas 1-10: baixa o PDF, diz quantas páginas ele tem e converte as páginas pedidas em imagens, para ler uma a uma com a ferramenta de leitura de arquivos. Comece pelo sumário e peça as páginas que importam.
+Ele só lê: não preenche formulário, não clica e não entra em área com login. Valem as regras acima, e ele recusa endereço da rede interna. O que ele gravar fica em %s%sweb, com a lista dos endereços abertos. Se nem ele abrir a fonte, declare a lacuna dizendo o que tentou.
+`, reader, reader, out, sep)
 	} else {
 		b.WriteString(`
 INTERNET
@@ -175,6 +184,20 @@ O RESTO DO PARECER
 	b.WriteString(GuidanceSection(d, core.Triage, x.Config, x.Env))
 	b.WriteString(SourcesSection(d, core.Triage, x.Sources, nil))
 	return b.String()
+}
+
+// deepLimit writes the ceiling of time of a deep triage for the agent: in hours when it is long.
+func deepLimit(minutes int) string {
+	switch h, m := minutes/60, minutes%60; {
+	case h == 0:
+		return fmt.Sprintf("%d minutos", minutes)
+	case m == 0 && h == 1:
+		return "1 hora"
+	case m == 0:
+		return fmt.Sprintf("%d horas", h)
+	default:
+		return fmt.Sprintf("%d h %d min", h, m)
+	}
 }
 
 // DeepRepairPrompt is RepairPrompt for a deep triage: the research is done, only the report changes.

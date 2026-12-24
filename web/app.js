@@ -5963,7 +5963,8 @@ function deepTags(i){
   return out;
 }
 // The capture belongs to the run it was taken in: the one of the opinion or of an earlier round.
-const dossierShot=(run,s)=>{const url=shotURL(s.run_id||run,s.file);return `<a class="dossier-shot" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><img src="${esc(url)}" alt="${esc(s.ref||'Captura de tela')}" loading="lazy"><span>${esc(s.ref)}</span></a>`;};
+// In the document for the printer the capture is not lazy: one out of sight would print empty.
+const dossierShot=(run,s,print)=>{const url=shotURL(s.run_id||run,s.file);return `<a class="dossier-shot" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><img src="${esc(url)}" alt="${esc(s.ref||'Captura de tela')}"${print?'':' loading="lazy"'}><span>${esc(s.ref)}</span></a>`;};
 // The texts of the dossier are shown as written. The one exception is a table, which an agent writes
 // as lines between bars with a rule under the first: it becomes a table of the panel, every cell
 // escaped. Nothing else is read as markup.
@@ -5984,13 +5985,13 @@ function dossierProse(x){
   flush();
   return out.join('');
 }
-function dossierHTML(d,t){
+function dossierHTML(d,t,print){
   if(!d)return '<div class="banner">O dossiê desta triagem não está mais disponível.</div>';
   const run=t.run_id,part=(title,body)=>body?`<div class="rule-title">${title}</div>${body}`:'',ul=items=>items?.length?`<ul class="proposal-list">${items.map(x=>`<li>${x}</li>`).join('')}</ul>`:'',prose=dossierProse;
   const source=s=>`<li>${esc(sourceNames[s.kind]||s.kind)}: ${s.url?`<a href="${esc(safeURL(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.ref||s.url)}</a>`:esc(s.ref)}${s.effective_date?' · vigência '+esc(s.effective_date):''}${s.consulted_at?' · consultado em '+esc(s.consulted_at):''}</li>`;
   const answers=dossierTopics.map(([key,title])=>{const a=(d.answers||[]).find(x=>x.topic===key);if(!a)return '';
     const all=a.sources||[],shots=all.filter(s=>s.kind==='screen'&&s.file),rest=all.filter(s=>!(s.kind==='screen'&&s.file));
-    return part(title,prose(a.text)+(a.gap?`<div class="banner">Não foi possível verificar: ${esc(a.gap)}</div>`:'')+(shots.length?`<div class="dossier-shots">${shots.map(s=>dossierShot(run,s)).join('')}</div>`:'')+(rest.length?`<ul class="proposal-list small muted">${rest.map(source).join('')}</ul>`:''))}).join('');
+    return part(title,prose(a.text)+(a.gap?`<div class="banner">Não foi possível verificar: ${esc(a.gap)}</div>`:'')+(shots.length?`<div class="dossier-shots">${shots.map(s=>dossierShot(run,s,print)).join('')}</div>`:'')+(rest.length?`<ul class="proposal-list small muted">${rest.map(source).join('')}</ul>`:''))}).join('');
   const im=d.impact||{},p=d.proposal||{},u=d.user_story||{},numbers=[im.clients,im.share,im.period].filter(Boolean).map(esc).join(' · ');
   return part('Sugestão da triagem',`<p class="prose"><strong>${esc(deepClasses[d.classification?.action]||'')}</strong>: ${esc(d.classification?.reason)}</p><p class="prose"><strong>Natureza: ${esc(natureNames[d.nature?.kind]||'')}</strong>. ${esc(d.nature?.reason)}</p>`)+
     part('O que o time precisa validar com o cliente',ul((d.questions||[]).map(q=>`<strong>${esc(q.question)}</strong><br>Já se sabe: ${esc(q.known)}<br>O que muda com a resposta: ${esc(q.changes)}`)))+
@@ -6002,6 +6003,31 @@ function dossierHTML(d,t){
     part('Referência de esforço',prose(d.effort?.text)+ul((d.effort?.references||[]).map(esc)))+
     part('Bases do pedido consultadas, só para leitura',ul((d.databases||[]).map(b=>`<strong>${esc(b.name)}</strong>: ${esc(b.steps)}<br><span class="small muted">Conferência: <span class="mono">${esc(b.check)}</span> devolveu ${esc(b.result)}</span>`)));
 }
+// The opinion as a document for who has no access to the panel (decision 115): the summary, the
+// suggestion and the whole dossier, without what is only of the Praxis (score, grades, runs,
+// history). The browser prints it, and its "save as PDF" gives the file.
+const exportDate=v=>v?new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+function exportHTML(i,t,d,now){
+  const c=i.card,a=t.alternative,block=(title,body)=>body?`<div class="rule-title">${title}</div>${body}`:'';
+  return `<header class="export-head"><p class="export-kind">Parecer de triagem</p><h1>${esc(c.title)}</h1><p class="export-meta">${esc(i.product_name)} · Card ${esc(c.id)}${c.type?' · '+esc(c.type):''}${t.at?' · triado em '+esc(exportDate(t.at)):''}${t.commit?' · código no commit '+esc(t.commit.slice(0,12)):''}</p>${c.url?`<p class="export-meta"><a href="${esc(safeURL(c.url))}">${esc(c.url)}</a></p>`:''}</header>`+
+    (t.partial?'<div class="banner">Parecer parcial: o tempo da triagem acabou e o agente entregou o que já tinha apurado. Veja as lacunas.</div>':'')+
+    block('Resumo',`<div class="prose">${esc(t.summary)}</div>`)+dossierHTML(d,t,true)+
+    block('O que o produto já atende',a&&a.exists!=='no'?`<ul class="proposal-list"><li><strong>${a.exists==='yes'?'Atende':'Atende em parte'}:</strong> ${esc(a.what)}</li><li><strong>Onde fica:</strong> ${esc(a.where)}</li><li><strong>Como usar:</strong> ${esc(a.how)}</li>${a.gaps?`<li><strong>O que não atende:</strong> ${esc(a.gaps)}</li>`:''}</ul>`:'')+
+    block('Observações da triagem',t.findings?.length?`<ul class="proposal-list">${t.findings.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'')+
+    `<footer class="export-foot">Documento gerado pelo Praxis em ${esc(exportDate(now))}, a partir da triagem feita por um agente de IA. Cada resposta indica as fontes consultadas; o que não pôde ser verificado está dito como lacuna.</footer>`;
+}
+function exportIntake(i,t,d){
+  document.getElementById('print-root')?.remove();
+  const root=document.createElement('div'),title=document.title;
+  root.id='print-root';root.innerHTML=exportHTML(i,t,d,new Date().toISOString());
+  document.body.appendChild(root);document.body.classList.add('printing');
+  // The browser suggests the title of the page as the name of the file.
+  document.title=`Parecer de triagem - Card ${i.card.id}`;
+  const done=()=>{window.removeEventListener('afterprint',done);document.body.classList.remove('printing');root.remove();document.title=title};
+  window.addEventListener('afterprint',done);
+  // The captures have to be loaded before the page is laid out for the printer.
+  Promise.all([...root.querySelectorAll('img')].map(img=>img.complete?null:new Promise(r=>{img.onload=img.onerror=r}))).then(()=>window.print());
+}
 const deepRunText=r=>r.deep?` · ${r.finished_at?Math.round((new Date(r.finished_at)-new Date(r.started_at))/60000)+' min · ':''}${r.turns?r.turns+' turnos · ':''}${r.partial?'entrega parcial · ':''}${r.repairs?r.repairs+(r.repairs===1?' correção · ':' correções · '):''}${esc(usdText(r.cost_usd))}`:'';
 // The section of the registration. The option absent is the triage of before; the internet starts on.
 function deepFields(t){
@@ -6009,9 +6035,9 @@ function deepFields(t){
   return `<label class="checkbox-label"><input type="checkbox" name="triage_deep" ${d.enabled?'checked':''}>Triagem funda: pesquisa completa, só para ler e decidir</label>`+
     '<div class="form-hint">Em vez da leitura rápida do código, um agente faz a pesquisa inteira na mesma máquina da análise, com o ambiente de teste e as skills do repositório: o histórico de atendimento, as telas, o impacto, a legislação e o que outros sistemas fazem. O parecer traz a fonte de cada resposta e diz o que não conseguiu verificar. Depois você aprova, devolve para aprofundar, conclui sem liberar ou rejeita. A triagem é só de leitura: isso é regra dada ao agente, e a proteção de fato é cadastrar no ambiente de teste um usuário que só lê. As capturas de tela podem mostrar dado de cliente, e quem entra no painel as vê.</div>'+
     `<label class="checkbox-label"><input type="checkbox" name="triage_deep_web" ${d.web_search===false?'':'checked'}>Internet na triagem funda (legislação e outros sistemas)</label>`+
-    '<div class="form-hint">Só com contas do Claude Code. O Praxis confere depois se o valor de uma variável do ambiente de teste foi posto numa busca ou num endereço, e nesse caso recusa a triagem. Ele não impede a busca, não vigia o terminal do agente e não reconhece dado de cliente.</div>'+
-    `<div class="form-grid">${field('Teto de tempo da triagem funda (minutos)','triage_deep_minutes',d.timeout_minutes||90,'De 15 a 240','number')}${field('Triagens fundas ao mesmo tempo','triage_deep_parallel',d.max_parallel||2,'De 1 a 8','number')}</div>`+
-    '<div class="form-hint">No pior caso, uma triagem passa do teto em 55 minutos: até duas correções do parecer, de 20 minutos cada, e uma entrega parcial de até 15. Com 90 minutos, são até 145. Cada uma ocupa uma conta de análise e, em produto Windows, uma VM; uma VM fica sempre reservada para as demandas quando há mais de uma. O limite de triagens por dia, acima, também é o teto de gasto. A atualização do Praxis espera as triagens em curso; o card em triagem tem o botão Parar.</div>';
+    '<div class="form-hint">Só com contas do Claude Code. O Praxis confere depois se o valor de uma variável do ambiente de teste foi posto numa busca ou num endereço, e nesse caso recusa a triagem. Ele não impede a busca, não vigia o terminal do agente e não reconhece dado de cliente. Quando o acesso direto a uma página pública falha, ou o documento é um PDF, o agente tem um leitor que abre o endereço no navegador da máquina, só para ler: sem formulário, sem login e sem endereço da rede interna.</div>'+
+    `<div class="form-grid">${field('Teto de tempo da triagem funda (minutos)','triage_deep_minutes',d.timeout_minutes||360,'De 15 a 720','number')}${field('Triagens fundas ao mesmo tempo','triage_deep_parallel',d.max_parallel||2,'De 1 a 8','number')}</div>`+
+    '<div class="form-hint">O teto é uma trava contra execução presa, não uma meta: o agente é orientado a pesquisar sem pressa, e a triagem termina quando o parecer fica pronto. No pior caso, uma triagem passa do teto em 55 minutos: até duas correções do parecer, de 20 minutos cada, e uma entrega parcial de até 15. Com 360 minutos, são até 415. Cada uma ocupa uma conta de análise e, em produto Windows, uma VM; uma VM fica sempre reservada para as demandas quando há mais de uma. O limite de triagens por dia, acima, também é o teto de gasto. A atualização do Praxis espera as triagens em curso; o card em triagem tem o botão Parar.</div>';
 }
 const deepData=fd=>({enabled:fd.has('triage_deep'),web_search:fd.has('triage_deep_web'),timeout_minutes:Number(fd.get('triage_deep_minutes'))||0,max_parallel:Number(fd.get('triage_deep_parallel'))||0});
 // End of the deep triage.
@@ -6053,6 +6079,7 @@ async function openIntake(id){
     can('demands.decide')&&deepReady?'<button class="btn" type="button" data-intake-act="conclude">Concluir sem liberar</button>':'',
     can('demands.operate')&&i.status==='running'&&(data.deep||runs.some(r=>r.deep&&r.status==='running'))?'<button class="btn danger" type="button" data-intake-act="stop">Parar</button>':'',
     can('demands.decide')&&i.status==='triaged'?'<button class="btn" type="button" data-intake-act="grades">Alterar notas</button>':'',
+    t?.deep&&data.dossier?'<button class="btn" type="button" data-intake-export title="Abre a impressão do navegador com o parecer formatado como documento: escolha Salvar como PDF. Confira antes de enviar para fora do Praxis: o parecer pode trazer dado de cliente.">Exportar PDF</button>':'',
     can('demands.operate')&&['triaged','failed','rejected','concluded'].includes(i.status)?`<button class="btn" type="button" data-intake-act="retriage">${['rejected','concluded'].includes(i.status)?'Reabrir e triar de novo':'Triar de novo'}</button>`:'',
     can('demands.operate')&&writing&&i.write?.error?'<button class="btn" type="button" data-intake-act="write">Tentar escrever no card de novo</button>':''].join('');
   modal.className='';modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Card ${c.id}: ${esc(c.title)}</h2><p>${esc(i.product_name)}${c.type?' · '+esc(c.type):''}${c.state?' · '+esc(c.state):''} · ${intakeBadge(i)}${c.url?` · <a href="${esc(safeURL(c.url))}" target="_blank" rel="noopener noreferrer">abrir no Azure DevOps</a>`:''}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body intake-body">`+
@@ -6079,6 +6106,7 @@ async function openIntake(id){
   $$('[data-dismiss]',modal).forEach(b=>b.onclick=()=>modal.close());
   $$('[data-intake-run]',modal).forEach(b=>b.onclick=()=>openActivity(b.dataset.intakeRun,()=>openIntake(id)));
   $$('[data-intake-act]',modal).forEach(b=>b.onclick=()=>intakeAction(i,b.dataset.intakeAct,writing,data.conclusion));
+  $$('[data-intake-export]',modal).forEach(b=>b.onclick=()=>exportIntake(i,t,data.dossier));
   if(!modal.open)modal.showModal();
 }
 // An error of the provider as a sentence, before the next one.

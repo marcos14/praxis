@@ -387,7 +387,7 @@ func TestDeepTriageRoutes(t *testing.T) {
 	code, out := req(t, ts, "POST", "/products", "admin", productWith(t, map[string]any{"name": "Loja", "provider": "azure", "forge_url": "https://dev.azure.com/acme", "repository": "Loja/api", "credential": "pat-segredo-do-produto",
 		"triage": map[string]any{"enabled": true, "filter": "https://dev.azure.com/acme/Loja", "deep": map[string]any{"enabled": true}}}), nil)
 	var p core.Product
-	if json.Unmarshal([]byte(out), &p); code != 200 || !p.DeepTriaging() || !p.Triage.Deep.Web() || p.Triage.Deep.TimeoutMinutes != 90 {
+	if json.Unmarshal([]byte(out), &p); code != 200 || !p.DeepTriaging() || !p.Triage.Deep.Web() || p.Triage.Deep.TimeoutMinutes != core.DefaultDeepMinutes {
 		t.Fatal(code, out)
 	}
 	put := func(deep any) (int, string) {
@@ -400,7 +400,7 @@ func TestDeepTriageRoutes(t *testing.T) {
 	if code, out = put(nil); code != 200 || !strings.Contains(out, `"deep":{"enabled":true`) {
 		t.Fatal("a save without the section lost it:", code, out)
 	}
-	if code, out = put(map[string]any{"enabled": true, "timeout_minutes": 500}); code != 400 || !strings.Contains(out, "teto de tempo") {
+	if code, out = put(map[string]any{"enabled": true, "timeout_minutes": 900}); code != 400 || !strings.Contains(out, "teto de tempo") {
 		t.Fatal(code, out)
 	}
 

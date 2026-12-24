@@ -11,11 +11,13 @@
 // PRAXIS_FAKE_RESUME_EXIT: a resumption (--resume, exec resume) fails with this code before any event
 // PRAXIS_FAKE_NEW_EXIT:    a new conversation fails with this code before any work (an account
 //                          refused: an init event, then nothing)
+// PRAXIS_FAKE_RUN:     script the "agent" runs before it answers, as a call of its shell tool would
 import fs from 'node:fs';
+import {spawnSync} from 'node:child_process';
 const args = process.argv.slice(2);
 if (process.env.PRAXIS_FAKE_ARGS) fs.writeFileSync(process.env.PRAXIS_FAKE_ARGS, JSON.stringify(args));
 const resuming = args.includes('--resume') || args[1] === 'resume';
-if (process.env.PRAXIS_FAKE_ENV) fs.writeFileSync(process.env.PRAXIS_FAKE_ENV, JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => /^CLAUDE_CODE_.*(SUBAGENT|BACKGROUND_TASKS|EFFORT)/.test(k)).sort())));
+if (process.env.PRAXIS_FAKE_ENV) fs.writeFileSync(process.env.PRAXIS_FAKE_ENV, JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => /^CLAUDE_CODE_.*(SUBAGENT|BACKGROUND_TASKS|EFFORT)|^PRAXIS_LEITOR_VIGIA$/.test(k)).sort())));
 if (process.env.PRAXIS_FAKE_AUTH) {
   const file = process.env.CODEX_HOME + '/auth.json';
   fs.copyFileSync(file, new URL('../seen-auth.json', import.meta.url));
@@ -25,6 +27,9 @@ let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
 if (!prompt) throw new Error('prompt not received on stdin');
 if (process.env.PRAXIS_FAKE_CALLS) fs.appendFileSync(process.env.PRAXIS_FAKE_CALLS, JSON.stringify({args, prompt}) + '\n');
+if (process.env.PRAXIS_FAKE_RUN && !resuming) {
+  process.platform === 'win32' ? spawnSync('cmd', ['/d', '/c', process.env.PRAXIS_FAKE_RUN], {stdio: 'ignore'}) : spawnSync('sh', [process.env.PRAXIS_FAKE_RUN], {stdio: 'ignore'});
+}
 if (resuming && process.env.PRAXIS_FAKE_RESUME_EXIT) {
   process.stderr.write('No conversation found to resume\n');
   process.exit(Number(process.env.PRAXIS_FAKE_RESUME_EXIT));

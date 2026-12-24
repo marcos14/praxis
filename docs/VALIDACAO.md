@@ -3936,6 +3936,63 @@ Não validado ainda: base real fora do cadastro (o card não citava nenhuma); o 
 conclusão num Azure DevOps de verdade; devolver para aprofundar, parar e a entrega parcial com agente
 real; a análise de uma demanda aprovada recebendo o dossiê.
 
+## Triagem funda sem pressa, leitor de páginas e parecer exportável — 24/12/2026
+
+Decisão 115, pedida pelo dono depois da primeira rodada real. Harness falso, site local e dados
+inventados nos testes do repositório; a internet de verdade só entrou numa conferência avulsa, sem
+conta, sem ambiente de teste e sem dado de cliente.
+
+**Tempo.** O teto de fábrica passa a 360 minutos e o limite a 720 (`TestDeepTriageRegistration`, e a
+API recusa 900). O prompt diz que não há pressa e que o teto é trava contra execução presa, e não
+manda mais reservar tempo (`TestDeepTriagePrompt`, `TestDeepLimit`: o teto sai em horas). O
+formulário do produto explica o teto do mesmo jeito (teste do painel).
+
+**Leitor, com o navegador da imagem e um site local** (`TestReaderScripts`, 6 casos, Chromium):
+
+| Caso | Resultado |
+|---|---|
+| Página cujo texto só aparece depois de um script | Texto, título, resposta 200 e links no arquivo; captura em PNG; endereço em `visitas.jsonl` |
+| Página que responde 404 | Lida, com o aviso de que o site recusou ou não achou |
+| PDF atrás de redirecionamento com cookie, como nos portais | Baixado byte a byte pelo navegador; sem leitor de PDF na imagem, diz isso e guarda o arquivo |
+| PDF pedido como página, e página pedida como PDF | Recusados, cada um apontando o comando certo |
+| `file://`, usuário e senha no endereço, `localhost`, `127.0.0.1`, `10.x`, `192.168.x`, `::1`, nome sem domínio | Recusados antes de abrir o navegador; o site local não recebe nenhuma visita |
+| Endereço com o valor de uma variável vigiada (escrito, com `+`, com `%20`) | Recusado nos dois comandos, com o nome da variável e sem repetir o valor; valor curto não é vigiado |
+
+A entrega: o leitor vai para `input/leitor` só na triagem funda com internet, sem os próprios testes
+(`TestStageReader`, `TestDeepTriageRequest`), e o adaptador passa ao agente só os nomes das
+variáveis vigiadas (`TestAdapterWatchesTheWeb`).
+
+**Numa VM Windows de verdade** (`win11-leve-v2`, `TestWindowsVMDeepTriage`, 4 min 23 s, harness
+falso): o leitor chegou pela pasta de entrada, converteu em imagem a página de um PDF do repositório
+com o leitor de PDF do Windows, recusou o endereço com o valor do ambiente de teste sem repeti-lo, e
+os nomes das variáveis chegaram ao agente. O resto do teste da decisão 114 continua passando.
+
+**Conferência avulsa na mesma imagem, contra a internet** (não é teste do repositório):
+
+| O que | Resultado |
+|---|---|
+| A imagem | Edge 158, Node 26, Python 3.12 sem biblioteca de PDF, sem poppler; reconhecedor de texto do Windows em pt-BR |
+| Acesso direto do Node ao portal oficial de documentos fiscais | `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`, também com os certificados do sistema: a mesma falha da rodada real |
+| `leitor pagina` no mesmo portal | Resposta 200, texto e 74 links; 41 s na primeira abertura do navegador, 19 s na seguinte |
+| `leitor pdf` numa nota técnica do portal (14 páginas, 810 KB) | Baixado pelo navegador, com os cookies do portal; páginas 1 a 3 em PNG de 1300 pontos de largura, legíveis, com o texto aproximado; 29 s |
+| `leitor pagina` numa lei complementar inteira no portal da legislação federal | 940.607 caracteres e 585 links num arquivo, em 17 s |
+| Endereço da rede interna | Recusado na hora |
+| Depois de tudo | Nenhum navegador aberto na VM |
+
+**Exportar PDF.** O documento é montado por `exportHTML` (teste do painel: traz resumo, sugestão,
+capturas sem carregamento adiado e o aviso de parecer parcial; não traz score nem nota). Conferido
+com o card real da primeira rodada, servindo o painel novo só para o navegador da conferência: 13
+páginas A4, as 5 capturas, a tabela do impacto, os endereços das fontes escritos, sem score, notas,
+custo, histórico nem botões; depois da impressão o painel volta ao que era.
+
+Visto na conferência e não corrigido: o relógio da VM da imagem está 3 horas adiante do UTC, então a
+hora gravada pelo leitor (e qualquer data que o agente tire do relógio da VM) pode cair no dia
+seguinte entre 21h e 24h UTC.
+
+Não validado: o agente real usando o leitor por conta própria; uma triagem de várias horas (limite
+de uso da conta no meio da rodada, VM ocupada por horas); site que recusa navegador automático; a
+conversão de PDF na imagem Linux, que não tem poppler.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
