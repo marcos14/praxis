@@ -187,10 +187,15 @@ async function visit(browser, address, seconds) {
   return page;
 }
 
-const evaluate = async (page, expression) => {
-  const r = await page.call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
-  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'erro na página');
-  return r.result.value;
+// evaluate runs an expression in the page; a page that never answers does not hold the reader.
+const evaluate = async (page, expression, seconds = 60) => {
+  let timer;
+  const late = new Promise((_, bad) => { timer = setTimeout(() => bad(new Error(`a página não respondeu em ${seconds} segundos`)), seconds * 1000); });
+  try {
+    const r = await Promise.race([page.call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true}), late]);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'erro na página');
+    return r.result.value;
+  } finally { clearTimeout(timer); }
 };
 
 // ---- where the files go -----------------------------------------------------------------------
@@ -272,6 +277,13 @@ async function readPage(args) {
 }
 
 // ---- pdf --------------------------------------------------------------------------------------
+const maxPDF = 64 << 20;
+// The name the site gives the file (Content-Disposition), when it gives one.
+export function givenName(disposition) {
+  const star = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(disposition || ''), plain = /filename\s*=\s*("([^"]*)"|[^;]+)/i.exec(disposition || '');
+  const raw = star ? decodeSafe(star[1]) : plain ? (plain[2] ?? plain[1]) : '';
+  return raw.trim().replace(/\.pdf$/i, '');
+}
 // The file comes through a page of the same site, so it travels as the browser would fetch it:
 // with the certificates the system trusts and the cookies the site sets on the way.
 async function download(u, seconds) {
@@ -284,12 +296,16 @@ async function download(u, seconds) {
     }
     const got = await evaluate(page, `(async () => {
       const r = await fetch(${JSON.stringify(u.href)}, {credentials: 'include'});
+      const head = {status: r.status, type: r.headers.get('content-type') || '', url: r.url, name: r.headers.get('content-disposition') || ''};
+      if (Number(r.headers.get('content-length') || 0) > ${maxPDF}) return {...head, big: true, data: ''};
       const bytes = new Uint8Array(await r.arrayBuffer());
+      if (bytes.length > ${maxPDF}) return {...head, big: true, data: ''};
       let s = '';
       for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
-      return {status: r.status, type: r.headers.get('content-type') || '', url: r.url, data: btoa(s)};
-    })()`).catch(e => fail('o navegador não conseguiu baixar o documento: ' + String(e.message).split('\n')[0]));
+      return {...head, data: btoa(s)};
+    })()`, Math.max(seconds, 120)).catch(e => fail('o navegador não conseguiu baixar o documento: ' + String(e.message).split('\n')[0]));
     await page.end();
+    if (got.big) fail(`o documento passa de ${maxPDF >> 20} MB: não é baixado`);
     return {...got, bytes: Buffer.from(got.data, 'base64')};
   } finally { await browser.close(); }
 }
@@ -351,7 +367,7 @@ async function readPDF(args) {
       record({command: 'pdf', url: u.href, final: got.url, status: got.status, type: got.type, bytes: got.bytes.length});
       fail(`o endereço não devolveu um PDF (resposta ${got.status}, tipo ${got.type || 'não informado'}): se for uma página, use o comando pagina`);
     }
-    const name = slug(u.hostname + '-' + (decodeSafe(u.pathname.split('/').pop() || '').replace(/\.pdf$/i, '') || 'documento'));
+    const name = slug(u.hostname + '-' + (givenName(got.name) || decodeSafe(u.pathname.split('/').pop() || '').replace(/\.pdf$/i, '') || 'documento'));
     file = fresh(dir, name, '.pdf');
     fs.writeFileSync(file, got.bytes);
     from = u.href;

@@ -3947,13 +3947,13 @@ API recusa 900). O prompt diz que não há pressa e que o teto é trava contra e
 manda mais reservar tempo (`TestDeepTriagePrompt`, `TestDeepLimit`: o teto sai em horas). O
 formulário do produto explica o teto do mesmo jeito (teste do painel).
 
-**Leitor, com o navegador da imagem e um site local** (`TestReaderScripts`, 6 casos, Chromium):
+**Leitor, com o navegador da imagem e um site local** (`TestReaderScripts`, 7 casos, Chromium):
 
 | Caso | Resultado |
 |---|---|
 | Página cujo texto só aparece depois de um script | Texto, título, resposta 200 e links no arquivo; captura em PNG; endereço em `visitas.jsonl` |
 | Página que responde 404 | Lida, com o aviso de que o site recusou ou não achou |
-| PDF atrás de redirecionamento com cookie, como nos portais | Baixado byte a byte pelo navegador; sem leitor de PDF na imagem, diz isso e guarda o arquivo |
+| PDF atrás de redirecionamento com cookie, como nos portais | Baixado byte a byte pelo navegador, com o nome que o site deu ao arquivo; sem leitor de PDF na imagem, diz isso e guarda o arquivo |
 | PDF pedido como página, e página pedida como PDF | Recusados, cada um apontando o comando certo |
 | `file://`, usuário e senha no endereço, `localhost`, `127.0.0.1`, `10.x`, `192.168.x`, `::1`, nome sem domínio | Recusados antes de abrir o navegador; o site local não recebe nenhuma visita |
 | Endereço com o valor de uma variável vigiada (escrito, com `+`, com `%20`) | Recusado nos dois comandos, com o nome da variável e sem repetir o valor; valor curto não é vigiado |

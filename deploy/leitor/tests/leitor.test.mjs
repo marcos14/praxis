@@ -9,7 +9,7 @@ import path from 'node:path';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {allowed, findBrowser} from '../leitor.mjs';
+import {allowed, findBrowser, givenName} from '../leitor.mjs';
 
 const tool = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'leitor.mjs');
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n');
@@ -29,6 +29,7 @@ const server = http.createServer((req, res) => {
       return res.end();
     }
     res.setHeader('content-type', 'application/pdf');
+    res.setHeader('content-disposition', 'attachment; filename="NT 2026.001 v1.10.pdf"');
     return res.end(pdf);
   }
   if (req.url === '/falta') { res.statusCode = 404; res.setHeader('content-type', 'text/html'); return res.end('<title>Não achei</title><p>Página não encontrada</p>'); }
@@ -77,6 +78,8 @@ test('downloads the PDF as the browser would, cookies included', {skip: !browser
   const file = /PDF baixado: (\d+) bytes em (.+)/.exec(r.text);
   assert.ok(file, r.text);
   assert.equal(Number(file[1]), pdf.length);
+  // The file takes the name the site gave it.
+  assert.ok(file[2].trim().endsWith('127-0-0-1-nt-2026-001-v1-10.pdf'), file[2]);
   assert.deepEqual(fs.readFileSync(file[2].trim()), pdf);
   // The pages need the PDF reader of the machine: without one it says so and keeps the file.
   assert.ok(r.code === 0 || (r.code === 3 && r.text.includes('Não foi possível abrir as páginas')), r.text);
@@ -120,6 +123,11 @@ test('refuses an address with a value of the test environment, without repeating
   Object.assign(process.env, env);
   await assert.rejects(allowed('https://exemplo.com.br/?q=valor+secreto+123'), /variável CHAVE_FIXTURE/);
   for (const name of Object.keys(env)) delete process.env[name];
+});
+
+test('takes the name of the file from what the site says', () => {
+  for (const [given, want] of [['attachment; filename="NT 2026.001 v1.10.pdf"', 'NT 2026.001 v1.10'], ["inline; filename*=UTF-8''Nota%20T%C3%A9cnica.pdf", 'Nota Técnica'],
+    ['attachment; filename=manual.PDF', 'manual'], ['attachment', ''], ['', '']]) assert.equal(givenName(given), want, given);
 });
 
 test('explains itself', async () => {

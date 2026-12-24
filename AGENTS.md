@@ -5115,8 +5115,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       máquina da etapa já tem (Edge na VM Windows, Chromium na imagem Linux), sem dependência nova:
       dirige o navegador pela porta de depuração com o que o Node já traz. `pagina` grava num arquivo
       o texto inteiro que a página mostra e os links; `pdf` baixa o documento pela página do próprio
-      site (com os certificados e os cookies do navegador) e converte as páginas pedidas em imagens,
-      para o agente ler uma a uma. Na VM Windows as páginas saem pelo leitor de PDF do próprio
+      site (com os certificados e os cookies do navegador, até 64 MB) e converte as páginas pedidas em
+      imagens, até 40 por chamada, para o agente ler uma a uma. Na VM Windows as páginas saem pelo leitor de PDF do próprio
       Windows e, havendo reconhecedor de texto, sai também o texto aproximado, só para localizar um
       trecho. Na imagem Linux a conversão depende do poppler, que a imagem do executor não tem: o
       leitor baixa o arquivo e diz que não há leitor de PDF.
