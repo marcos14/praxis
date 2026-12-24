@@ -4087,8 +4087,13 @@ Leitura: a troca do navegador no meio do trabalho é o que derruba a navegação
 novas tentativas do leitor não curam essa janela (cada tentativa leva um minuto e a seguinte não
 vai melhor): por isso param no tempo dado à página, e o remédio é a VM não atualizar o navegador.
 
-Suíte completa sobre o commit da correção (`49c5ae4`), em 24/12/2026 às 18:30 UTC: 17 pacotes,
+Suíte completa sobre o commit da correção (`49c5ae4`), em 24/12/2026 às 18:15 UTC: 17 pacotes,
 nenhuma falha (motor 1232 s, API 289 s, executor 271 s); formatação sem nome novo.
+
+Publicado em 24/12/2026 às 18:27 UTC, com o aceite do dono, sem nada em curso e com backup do banco
+antes; as imagens foram construídas antes da parada e o controlador ficou 6 segundos parado. Depois
+do reinício: controlador saudável, nenhum erro no log, e o binário no ar traz o script novo da VM e
+o leitor novo. Não visto ainda: uma triagem real depois da publicação.
 
 Não validado: que foi essa a causa de cada falha do lote (as VMs dele não existem mais, e o minuto
 em que as falhas começaram, igual em todas, não fecha por inteiro com o agendamento visto na VM de
