@@ -6047,7 +6047,7 @@ function triageView(){
   const of=(...s)=>list.filter(i=>s.includes(i.status));
   const waiting=of('triaged'),queue=of('running','new'),failed=of('failed'),decided=of('approved','rejected'),concluded=of('concluded'),deep=t.products.some(p=>p.deep);
   const boards=t.products.map(p=>{const c=p.capture;
-    return `<div class="triage-board"><div><strong>${esc(p.name)}</strong><span class="small muted">${c?(c.error?`<span class="triage-error">A última leitura do quadro falhou: ${esc(c.error)}</span>`:`Quadro lido <span data-ago="${esc(c.at)}"></span> · ${c.listed} card(s) no filtro${c.truncated?' (o filtro devolve mais cards do que o limite de uma leitura)':''}`):'Quadro ainda não lido nesta execução do controlador'} · até ${p.daily_limit} triagens por dia${p.deep?' · triagem funda'+(p.wait?`; a próxima ${esc(p.wait)}`:''):''} · ${p.write?'escreve as decisões e a ordem no Azure DevOps':'modo sombra: nada é escrito no Azure DevOps'}</span></div>${can('demands.operate')?`<button class="btn small" data-capture="${esc(p.id)}">Ler quadro agora</button>`:''}</div>`}).join('');
+    return `<div class="triage-board"><div><strong>${esc(p.name)}</strong><span class="small muted">${c?(c.error?`<span class="triage-error">A última leitura do quadro falhou: ${esc(c.error)}</span>`:`Quadro lido <span data-ago="${esc(c.at)}"></span> · ${c.listed} card(s) no filtro${c.truncated?' (o filtro devolve mais cards do que o limite de uma leitura)':''}`):'Quadro ainda não lido nesta execução do controlador'} · até ${p.daily_limit} triagens por dia${p.deep?' · triagem funda'+(p.wait?`; a próxima ${esc(p.wait)}`:''):''} · ${p.write?'escreve as decisões e a ordem no Azure DevOps':'modo sombra: nada é escrito no Azure DevOps'}</span></div>${can('demands.operate')?`<div class="triage-board-actions"><button class="btn small" data-triage-import="${esc(p.id)}">Importar cards</button><button class="btn small" data-capture="${esc(p.id)}">Ler quadro agora</button></div>`:''}</div>`}).join('');
   const waitingRows=waiting.map(i=>`<tr><td class="nowrap"><strong class="score">${scoreText(i.triage.score)}</strong>${q[i.id]?`<div class="demand-meta">${q[i.id]}º quartil</div>`:''}</td>${intakeCardCell(i)}<td>${esc(i.product_name)}</td><td>${altTag(i.triage)}</td><td><div class="chips triage-grades">${i.triage.grades.map(g=>`<span class="chip" title="${esc(g.name)}: peso ${g.weight}%${g.inverse?', invertido':''}${g.defaulted?', valor padrão (campo vazio no card)':''}">${esc(g.name)} ${g.grade}${g.defaulted?'*':''}</span>`).join('')}</div></td><td class="muted small nowrap">${date(i.triage.at)}</td></tr>`).join('');
   const section=(title,note,body,count)=>`<section class="panel"><div class="panel-head"><div><h2>${title}</h2><p class="small muted">${note}</p></div><span class="chip">${count}</span></div>${body}</section>`;
   const plain=(rows,cols)=>`<div class="table-wrap"><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -6061,10 +6061,60 @@ function triageView(){
   if($('#triage-product'))$('#triage-product').onchange=e=>{state.triageProduct=e.target.value;triageView()};
   if($('#triage-decided'))$('#triage-decided').onclick=()=>{state.triageDecided=!state.triageDecided;triageView()};
   $$('[data-intake]').forEach(a=>a.onclick=e=>{e.preventDefault();openIntake(a.dataset.intake)});
+  $$('[data-triage-import]').forEach(b=>b.onclick=()=>triageImportForm(b.dataset.triageImport));
   $$('[data-capture]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Lendo…';
     try{const r=await send('/products/'+encodeURIComponent(b.dataset.capture)+'/triage/capture',{});toast(`Quadro lido: ${r.listed} card(s), ${r.created} novo(s), ${r.updated} atualizado(s).`)}catch(err){toast(err.message)}
     await refresh()});
   tick();
+}
+// Import of chosen cards to the triage of a product (decision 116): the cards a person names, by
+// number or by the address of a board, a query or a card, enter the queue whatever the filter of
+// the registration selects. The server reads each card again from the provider at the import.
+const triageImportNote=c=>c.situation==='demand'?`Já é a demanda ${esc(c.demand?.id||'')}${c.demand?.status?' ('+esc(statusNames[c.demand.status]||c.demand.status)+')':''}`:
+  c.situation==='other'?`Na triagem do produto ${esc(c.product||'')}`:
+  c.situation==='triage'?`Já está na triagem: ${esc(intakeStatus[c.intake_status]||c.intake_status||'')}`:'Pode entrar na triagem';
+function triageImportRows(cards){
+  if(!cards.length)return '<div class="form-hint">Nenhum card encontrado.</div>';
+  const link=c=>/^https?:\/\//.test(c.url||'')?`<a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.id)}</a>`:esc(c.id);
+  return '<div class="card-tools"><label class="checkbox-label"><input type="checkbox" id="triage-import-all">Selecionar todos os que podem entrar</label></div>'+
+    `<div class="table-wrap card-table"><table><thead><tr><th></th><th>Card</th><th>Título</th><th>Situação no Azure</th><th>Na triagem</th></tr></thead><tbody>${cards.map(c=>`<tr data-card="${esc(c.id)}"><td><input type="checkbox" data-pick aria-label="Enviar o card ${esc(c.id)} à triagem" ${c.situation==='new'?'':'disabled'}></td><td class="mono">${link(c)}<div class="demand-meta">${esc(c.type||'')}</div></td><td>${esc(c.title)}</td><td>${esc(c.state||'')}</td><td class="small">${triageImportNote(c)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+// What the import answered, in one sentence; bad: the cards that did not enter, with the reason.
+function triageImportSummary(results){
+  const count=s=>results.filter(r=>r.status===s).length,made=count('created'),had=count('exists'),demand=count('demand');
+  return {made,bad:results.filter(r=>r.status==='error'),
+    text:`${made} card(s) na fila da triagem`+(had?`, ${had} já estava(m) na triagem`:'')+(demand?`, ${demand} já é(são) demanda`:'')};
+}
+function triageImportForm(productID){
+  const p=(state.triage?.products||[]).find(x=>x.id===productID);
+  if(!p){toast('Produto sem a triagem ligada.');return}
+  const path='/products/'+encodeURIComponent(productID)+'/triage/';
+  const picked=()=>$$('#triage-import-result tr[data-card]',modal).filter(tr=>$('[data-pick]',tr).checked);
+  const list=async()=>{
+    const box=$('#triage-import-result',modal),b=$('#triage-import-list',modal);b.disabled=true;$('#form-error').textContent='';box.innerHTML='<div class="form-hint">Consultando o Azure DevOps…</div>';
+    try{
+      const data=await request(path+'cards?filter='+encodeURIComponent($('[name=filter]',modal).value));
+      const free=data.cards.filter(c=>c.situation==='new').length;
+      box.innerHTML=`<p class="small muted">${data.cards.length} card(s), ${free} pode(m) entrar na triagem.${data.truncated?` O filtro encontra mais de ${data.limit}: só os ${data.limit} alterados mais recentemente aparecem; restrinja o filtro para ver os outros.`:''}</p>`+triageImportRows(data.cards);
+      const all=$('#triage-import-all',box);
+      if(all)all.onchange=()=>$$('[data-pick]:not(:disabled)',box).forEach(x=>x.checked=all.checked);
+    }catch(err){box.innerHTML='';$('#form-error').textContent=err.message}finally{b.disabled=false}
+  };
+  formDialog('Importar cards para a triagem',`Produto ${esc(p.name)}. Os cards escolhidos entram na fila da triagem, mesmo fora do filtro do cadastro.`,
+    '<label class="field"><span>Cards</span><textarea name="filter" class="card-filter" placeholder="1758&#10;2040&#10;https://dev.azure.com/organizacao/projeto/_workitems/edit/2041"></textarea><small>Os números dos cards, ou o endereço de um card, de uma consulta salva, de um quadro ou do backlog de um time; um por linha.</small></label>'+
+    '<button type="button" class="btn" id="triage-import-list">Listar cards</button><div id="triage-import-result"></div>'+
+    `<div class="form-hint">Cada card importado é triado na sua vez: conta no limite de ${esc(p.daily_limit)} triagens por dia do produto e espera vaga, conta de análise e, em produto Windows, VM. O texto do card é lido do Azure DevOps com o token do produto, e o card continua sendo acompanhado: se mudar no quadro, a triagem fica sabendo. A importação não escreve nada no Azure DevOps. Um card que já é demanda, ou que já está na triagem, não entra de novo.</div>`,
+    async()=>{
+      const cards=picked().map(tr=>Number(tr.dataset.card));
+      if(!cards.length)throw new Error('Liste os cards e selecione ao menos um.');
+      const results=[];
+      // The server takes up to 50 cards per request.
+      for(let i=0;i<cards.length;i+=50)results.push(...(await send(path+'import',{cards:cards.slice(i,i+50)})).results);
+      const r=triageImportSummary(results);
+      if(r.bad.length){await list();await refresh();throw new Error(r.text+'. Não importados: '+r.bad.map(x=>`card ${x.id}: ${x.error}`).join('; '));}
+      toast(r.text+'.');
+    },'Enviar à triagem');
+  $('#triage-import-list',modal).onclick=list;
 }
 // One card in triage, whole: the opinion of the agent, the grades, the text captured and the history.
 async function openIntake(id){
@@ -6084,6 +6134,7 @@ async function openIntake(id){
     can('demands.operate')&&writing&&i.write?.error?'<button class="btn" type="button" data-intake-act="write">Tentar escrever no card de novo</button>':''].join('');
   modal.className='';modal.innerHTML=`<div class="modal-head"><div><h2 id="modal-title">Card ${c.id}: ${esc(c.title)}</h2><p>${esc(i.product_name)}${c.type?' · '+esc(c.type):''}${c.state?' · '+esc(c.state):''} · ${intakeBadge(i)}${c.url?` · <a href="${esc(safeURL(c.url))}" target="_blank" rel="noopener noreferrer">abrir no Azure DevOps</a>`:''}</p></div><button type="button" class="icon-btn" data-dismiss aria-label="Fechar">${icon('close')}</button></div><div class="modal-body intake-body">`+
     (i.error?`<div class="banner error">${esc(i.error)}</div>`:'')+
+    (i.imported?`<p class="small muted">Importado para a triagem por ${esc(i.imported.by)} em ${date(i.imported.at)}, fora do filtro do produto.</p>`:'')+
     (t?.deep&&i.ungraded?.length&&!i.stale?`<div class="banner">Os critérios da triagem mudaram no cadastro do produto e o parecer abaixo não tem nota para ${esc(i.ungraded.join(', '))}. O score é o dos critérios anteriores. A triagem funda não é refeita sozinha: se a nota importa, peça “Triar de novo”.</div>`:'')+
     (t?.partial?'<div class="banner">Parecer parcial: o tempo da triagem acabou e o agente entregou o que já tinha apurado. Veja as lacunas abaixo.</div>':'')+
     (i.stale?`<div class="banner">${i.status==='concluded'?'O texto do card mudou no quadro depois da conclusão. Aprovar usa o texto de agora; “Reabrir e triar de novo” refaz a triagem.':i.ungraded?.length?`Os critérios da triagem mudaram no cadastro do produto e o parecer abaixo não tem nota para ${esc(i.ungraded.join(', '))}. O score abaixo é o dos critérios anteriores; uma nova triagem está na fila.`:t?'O card mudou no quadro, ou alguém pediu outra triagem, depois do parecer abaixo. Uma nova triagem está na fila.':'Uma nova triagem está na fila.'}</div>`:'')+

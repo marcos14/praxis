@@ -151,9 +151,11 @@ func (e *Engine) writeBack(parent context.Context) {
 
 // orderWanted is the value of the order of the backlog the card of in should hold, and whether
 // it must be written: a card with a score whose order the Praxis did not write yet, or wrote for
-// another score, and that no person moved.
+// another score, and that no person moved. A card a person imported (decision 116) is never
+// ordered: the order is of the board the filter of the product selects, and the imported card may
+// be of another board, where the score of this product would move it among cards it never met.
 func orderWanted(in core.Intake) (float64, bool) {
-	if in.Triage == nil {
+	if in.Triage == nil || in.Imported != nil {
 		return 0, false
 	}
 	value := core.OrderValue(in.Triage.Score)

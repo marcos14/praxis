@@ -114,6 +114,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("GET /api/v1/products/{id}/cards", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.listCards)))
 	m.Handle("POST /api/v1/products/{id}/cards/import", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.importCards)))
 	m.Handle("POST /api/v1/products/{id}/triage/capture", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.captureCards)))
+	m.Handle("GET /api/v1/products/{id}/triage/cards", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.triageCards)))
+	m.Handle("POST /api/v1/products/{id}/triage/import", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.importTriageCards)))
 	m.Handle("GET /api/v1/intakes", s.auth("", http.HandlerFunc(s.intakes)))
 	m.Handle("GET /api/v1/intakes/{id}", s.auth("", http.HandlerFunc(s.intake)))
 	m.Handle("POST /api/v1/intakes/{id}/approve", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.approveIntake)))

@@ -50,6 +50,11 @@ func (f *fakeCards) card(id int) *forge.Card {
 			return &f.board.cards[i]
 		}
 	}
+	for i := range f.board.outside {
+		if f.board.outside[i].ID == id {
+			return &f.board.outside[i]
+		}
+	}
 	return nil
 }
 

@@ -154,8 +154,9 @@ func (e *Engine) capture(ctx context.Context, productID string, state *CaptureSt
 	if err != nil {
 		return secrets, err
 	}
-	want := []int{}
+	want, listed := []int{}, map[int]bool{}
 	for _, c := range list.Cards {
+		listed[c.ID] = true
 		key := core.CardKey("azure", p.ForgeURL, c.ID)
 		if taken[key] {
 			continue
@@ -165,19 +166,18 @@ func (e *Engine) capture(ctx context.Context, productID string, state *CaptureSt
 		}
 		want = append(want, c.ID)
 	}
+	// A card a person imported (triageimport.go) may never be in the filter: it is read again while it
+	// is open, so a change of it on the board reaches the triage as the change of any other does.
+	outside := []int{}
+	for key, in := range known {
+		if in.Imported != nil && in.ProductID == p.ID && !listed[in.Card.ID] && !taken[key] && key == core.CardKey("azure", p.ForgeURL, in.Card.ID) && (!in.Decided() || in.Status == core.IntakeConcluded) {
+			outside = append(outside, in.Card.ID)
+		}
+	}
+	sort.Ints(outside)
+	want = append(want, outside...)
 	details := map[int]forge.Card{}
-	fields := core.TriageFields(p)
-	// With the write back on, the value of the order of the backlog comes too: it says whether a
-	// person moved a card the Praxis ordered (writeback.go).
-	e.mu.Lock()
-	orderField := ""
-	if p.Writing() {
-		orderField = e.knownOrderField(p)
-	}
-	e.mu.Unlock()
-	if orderField != "" && !core.Contains(fields, orderField) {
-		fields = append(fields, orderField)
-	}
+	fields, orderField := e.cardFields(p)
 	for start := 0; start < len(want); start += forge.CardImportLimit {
 		chunk, err := e.Cards.CardDetails(ctx, p, token, want[start:min(start+forge.CardImportLimit, len(want))], fields...)
 		if err != nil {
@@ -200,22 +200,21 @@ func (e *Engine) capture(ctx context.Context, productID string, state *CaptureSt
 	if e.Store.Get("product", p.ID, &current) == nil && current.Triage != nil {
 		criteria = current.Triage.Criteria
 	}
-	const mark = "\n[…] (texto cortado na captura; o card tem o restante)"
 	for _, id := range want {
 		c, found := details[id]
 		if !found || strings.TrimSpace(c.Title) == "" {
 			continue
 		}
-		card := core.IntakeCard{Provider: "azure", Base: strings.TrimRight(p.ForgeURL, "/"), Project: c.Project, ID: c.ID, Type: c.Type, State: c.State, URL: c.URL, Rev: c.Rev,
-			Title: c.Title, Description: core.CutText(c.Description, core.MaxCardText, mark), Acceptance: core.CutText(c.Acceptance, core.MaxCardText, mark), Fields: c.Fields}
-		if orderField != "" {
-			card.Order, card.Fields = splitOrder(c.Fields, orderField, core.TriageFields(p))
-		}
+		card := intakeCard(p, c, orderField)
 		if taken[card.Key()] {
 			continue
 		}
 		now := core.Now()
 		in, exists := known[card.Key()]
+		if exists && !listed[id] && card.Rev != 0 && card.Rev == in.Card.Rev {
+			// An imported card read again that did not change.
+			continue
+		}
 		if !exists {
 			in = core.Intake{ID: core.ID(), ProductID: p.ID, ProductName: p.Name, Card: card, Status: core.IntakeNew, QueuedAt: now, CreatedAt: now, UpdatedAt: now}
 			if err = e.Store.Put("intake", in.ID, in); err != nil {
@@ -278,6 +277,33 @@ func (e *Engine) capture(ctx context.Context, productID string, state *CaptureSt
 		state.Updated++
 	}
 	return secrets, nil
+}
+
+// cardFields are the fields the triage of p reads of a card and, with the write back on, the field
+// of the order of the backlog, which comes too: it says whether a person moved a card the Praxis
+// ordered (writeback.go). The caller does not hold mu.
+func (e *Engine) cardFields(p core.Product) (fields []string, orderField string) {
+	fields = core.TriageFields(p)
+	e.mu.Lock()
+	if p.Writing() {
+		orderField = e.knownOrderField(p)
+	}
+	e.mu.Unlock()
+	if orderField != "" && !core.Contains(fields, orderField) {
+		fields = append(fields, orderField)
+	}
+	return fields, orderField
+}
+
+// intakeCard is a card read in full as the triage keeps it.
+func intakeCard(p core.Product, c forge.Card, orderField string) core.IntakeCard {
+	const mark = "\n[…] (texto cortado na captura; o card tem o restante)"
+	card := core.IntakeCard{Provider: "azure", Base: strings.TrimRight(p.ForgeURL, "/"), Project: c.Project, ID: c.ID, Type: c.Type, State: c.State, URL: c.URL, Rev: c.Rev,
+		Title: c.Title, Description: core.CutText(c.Description, core.MaxCardText, mark), Acceptance: core.CutText(c.Acceptance, core.MaxCardText, mark), Fields: c.Fields}
+	if orderField != "" {
+		card.Order, card.Fields = splitOrder(c.Fields, orderField, core.TriageFields(p))
+	}
+	return card
 }
 
 // splitOrder takes the value of the order of the backlog out of the fields read of a card: it is

@@ -646,10 +646,20 @@ type Intake struct {
 	Rounds []IntakeDeepen `json:"rounds,omitempty"`
 	// Notice is the notice of the end of the latest triage still to send, grouped by product.
 	Notice *IntakeNotice `json:"notice,omitempty"`
+	// Imported is who brought the card to the triage by hand, whatever the filter of the product
+	// selects (decision 116); nil: the capture of the board brought it. The capture keeps reading such
+	// a card while it is open, since the filter may never list it.
+	Imported *IntakeImport `json:"imported,omitempty"`
 	// QueuedAt is when the card last entered the queue of the triage.
 	QueuedAt  string `json:"queued_at"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+}
+
+// IntakeImport is the import of a card to the triage by a person.
+type IntakeImport struct {
+	By string `json:"by"`
+	At string `json:"at"`
 }
 
 // IntakeReturn is an approval undone: the demand it made was cancelled and no other demand carries

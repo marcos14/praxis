@@ -15,7 +15,9 @@ import (
 
 // fakeBoard is the board of a product: the cards the filter selects, as the provider holds them now.
 type fakeBoard struct {
-	cards   []forge.Card
+	cards []forge.Card
+	// outside are cards the provider has and the filter does not select.
+	outside []forge.Card
 	details int // cards read in full
 	fields  []string
 	err     error
@@ -35,7 +37,7 @@ func (b *fakeBoard) Cards(_ context.Context, _ core.Product, token, filter strin
 func (b *fakeBoard) CardDetails(_ context.Context, _ core.Product, _ string, ids []int, fields ...string) (map[int]forge.Card, error) {
 	b.fields = fields
 	out := map[int]forge.Card{}
-	for _, c := range b.cards {
+	for _, c := range append(append([]forge.Card{}, b.cards...), b.outside...) {
 		for _, id := range ids {
 			if c.ID == id {
 				out[id] = c

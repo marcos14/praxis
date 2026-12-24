@@ -5145,3 +5145,48 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       (limite de uso da conta no meio da rodada, VM ocupada por horas); o leitor contra um site que
       exige JavaScript pesado ou recusa navegador automático; a conversão de PDF na imagem Linux.
     Validação em docs/VALIDACAO.md.
+116. 2026-12-24: a importação de cards escolhidos para a triagem, pedida pelo proprietário para
+    experimentar a triagem funda em cards de situações diferentes (outro quadro, outro tipo, outro
+    estado) sem mexer no filtro do produto, e os limites para rodar oito triagens fundas ao mesmo
+    tempo.
+    - O que é: na página Triagem, em cada produto com a triagem ligada, o botão "Importar cards". A
+      pessoa informa os números dos cards, ou o endereço de um card, de uma consulta salva, de um
+      quadro ou do backlog de um time (as mesmas formas do filtro da importação de demandas, decisão
+      32); o painel lista os cards e diz onde cada um está: pode entrar, já está na triagem deste
+      produto, está na triagem de outro produto, ou já é demanda. Os escolhidos entram na fila da
+      triagem, mesmo fora do filtro do cadastro, que não muda.
+    - Diferença para a importação de demandas (decisão 32): aquela cria a demanda no Backlog; esta
+      põe o card na fila da triagem, e a demanda só nasce se uma pessoa aprovar o parecer.
+    - Regras: cada card é lido do provedor com o token do produto na hora da importação (o texto
+      nunca vem do navegador). Não entra o card que já é demanda não cancelada, o que já está na
+      triagem (a resposta aponta o registro que existe), o que está na triagem de outro produto, o
+      que o provedor não devolve e o que não tem título; cada um diz o motivo, e os outros entram.
+      De 1 a 50 cards por pedido. A importação não escreve nada no provedor. O registro guarda quem
+      importou e quando (`Intake.Imported`), e o histórico do card ganha o evento `intake_imported`.
+    - Escrita no provedor (decisão 37), quando ligada no produto: a decisão sobre um card importado
+      é escrita nele como a de qualquer outro, porque uma pessoa decidiu aquele card; a ordem do
+      backlog não é. A ordem é a do quadro que o filtro seleciona, e o card importado pode ser de
+      outro quadro, onde o score deste produto o moveria entre cards que a triagem nunca viu. Vale
+      também para o importado que está no quadro do filtro: limite aceito.
+    - Depois de importado é um card da triagem como os outros: espera a vez na fila, conta no limite
+      diário do produto, ocupa vaga, conta de análise e, em produto Windows, VM; as decisões são as
+      mesmas.
+    - Acompanhamento: o filtro pode nunca listar o card importado, então a captura do quadro relê, a
+      cada leitura, os importados ainda abertos (sem decisão, ou concluídos sem liberar) que o
+      filtro não listou, e só grava quando a revisão mudou. Mudança de texto devolve o card à fila e
+      mudança de campo recalcula o score, como em qualquer card. Custa uma leitura em lote a mais por
+      captura enquanto houver importado aberto. O card importado que o filtro passa a listar segue
+      o caminho de sempre.
+    - API: `GET /api/v1/products/{id}/triage/cards?filter=` (lista com a situação de cada card) e
+      `POST /api/v1/products/{id}/triage/import` com `{"cards":[números]}`. Permissão
+      `demands.operate`, a mesma de ler o quadro e de decidir a triagem. A importação e a captura não
+      rodam ao mesmo tempo no controlador: as duas criam os mesmos registros.
+    - Oito triagens fundas ao mesmo tempo: o código já permitia (`max_parallel` de 1 a 8) e não
+      mudou; o que faltava era cadastro. Cada triagem funda ocupa uma conta de análise (com a
+      internet ligada, só Claude Code), uma vaga de `MaxConcurrent` e, em produto Windows, uma VM, e
+      uma VM fica reservada para as demandas: oito pedem `MaxVMs` de 9 ou mais, oito contas de
+      análise livres e limite diário à altura. Com todas as contas de análise em triagem, as
+      demandas esperam conta.
+    - Não validado: oito triagens fundas de verdade ao mesmo tempo (oito VMs ligando juntas, limite
+      de uso das contas no meio da rodada, que devolve o card à fila e recomeça a triagem do zero).
+    Validação em docs/VALIDACAO.md.

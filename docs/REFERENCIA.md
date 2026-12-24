@@ -3413,6 +3413,17 @@ recalculado na hora, sem nova triagem. Um card já decidido não é lido de novo
 devolver até 200 cards por leitura (os alterados mais recentemente); a página avisa quando o
 filtro encontra mais.
 
+**Importar cards para a triagem (decisão 116).** O botão "Importar cards", ao lado de "Ler
+quadro agora" (permissão demands.operate), traz para a fila cards escolhidos, mesmo fora do
+filtro do cadastro. Informe os números dos cards, ou o endereço de um card, de uma consulta
+salva, de um quadro ou do backlog de um time, um por linha, e clique em "Listar cards": a lista
+diz o que pode entrar e o que já está na triagem ou já é demanda. "Enviar à triagem" põe os
+escolhidos na fila. Cada card é lido do Azure DevOps com o token do produto; nada é escrito lá.
+Daí em diante é um card como os outros: conta no limite diário, espera vaga e conta, e continua
+acompanhado (a captura relê os importados ainda abertos, mesmo que o filtro nunca os liste). A
+página do card diz quem importou. Para criar a demanda direto, sem triagem, use "Importar cards"
+em Demandas (veja "Importar cards do Azure DevOps").
+
 **Triagem.** O que segue é a triagem rápida; o produto com a triagem funda ligada usa a de
 "Triagem funda", abaixo. Uma por vez em toda a instalação, e só numa vaga do limite de demandas
 simultâneas que nenhuma demanda ocupou: a triagem nunca atrasa uma demanda. Quem tria é uma
@@ -3749,6 +3760,8 @@ POST /api/v1/intakes/{id}/conclude  {"text": "opcional"}
 POST /api/v1/intakes/{id}/stop
 POST /api/v1/intakes/{id}/write
 POST /api/v1/products/{id}/triage/capture
+GET  /api/v1/products/{id}/triage/cards?filter=NÚMEROS_OU_ENDEREÇO
+POST /api/v1/products/{id}/triage/import  {"cards": [101, 102]}
 POST /api/v1/demands/{id}/card-link
 POST /api/v1/demands/{id}/card-refinement
 POST /api/v1/demands/{id}/card-move
@@ -4713,6 +4726,8 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | POST | /api/v1/products/{id}/notify/test | Enviar aviso de teste ao webhook do produto ou da instalação (products.manage): 200 com `destination` (produto ou instalação), 409 sem webhook, 502 com o erro do destino |
 | GET | /api/v1/products/{id}/cards | Listar os cards do Azure DevOps do produto, com o filtro em `filter` (demands.create); veja "Importar cards do Azure DevOps" |
 | POST | /api/v1/products/{id}/cards/import | Importar os cards escolhidos como demandas, cada card uma vez (demands.create) |
+| GET | /api/v1/products/{id}/triage/cards | Listar os cards que o filtro em `filter` seleciona e dizer onde cada um está para a triagem: `new`, `triage`, `other` ou `demand` (demands.operate) |
+| POST | /api/v1/products/{id}/triage/import | Pôr os cards escolhidos (`cards`, de 1 a 50 números) na fila da triagem do produto, mesmo fora do filtro do cadastro (demands.operate) |
 | GET / POST | /api/v1/agents | Listar / cadastrar conta (agents.manage) |
 | PUT | /api/v1/agents/{id} | Atualizar conta ou rotacionar credencial |
 | GET / POST | /api/v1/demands | Listar / abrir demanda (JSON, ou multipart com anexo; kind obrigatório) |

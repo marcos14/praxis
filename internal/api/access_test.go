@@ -288,6 +288,8 @@ var accessProbes = []accessProbe{
 	{core.PermDemandsCreate, "GET", "/products/nao-existe/cards", ""},
 	{core.PermDemandsCreate, "POST", "/products/nao-existe/cards/import", `{"cards":[{"id":1,"kind":"bug"}]}`},
 	{core.PermDemandsOperate, "POST", "/products/nao-existe/triage/capture", ""},
+	{core.PermDemandsOperate, "GET", "/products/nao-existe/triage/cards", ""},
+	{core.PermDemandsOperate, "POST", "/products/nao-existe/triage/import", `{"cards":[1]}`},
 	{core.PermDemandsOperate, "POST", "/intakes/nao-existe/retriage", ""},
 	{core.PermDemandsOperate, "POST", "/intakes/nao-existe/write", ""},
 	{core.PermDemandsOperate, "POST", "/demands/nao-existe/card-link", ""},

@@ -3993,6 +3993,25 @@ Não validado: o agente real usando o leitor por conta própria; uma triagem de 
 de uso da conta no meio da rodada, VM ocupada por horas); site que recusa navegador automático; a
 conversão de PDF na imagem Linux, que não tem poppler.
 
+## Importação de cards para a triagem — 24/12/2026
+
+Decisão 116. Testes automáticos, com o provedor simulado:
+
+| O que | Resultado |
+|---|---|
+| Motor (`TestCardsAreImportedToTheTriage`) | Card fora do filtro entra na fila com quem importou e o evento `intake_imported`, e é triado na sua vez; o que já está na triagem responde o registro que existe; card que é demanda, de outro produto, sem título ou que o provedor não devolve não entra e diz o motivo; pedido de novo, é o mesmo registro |
+| Acompanhamento pela captura | O importado que o filtro não lista é relido a cada captura e só é gravado quando a revisão muda; texto alterado devolve o card à fila com o parecer anterior marcado; depois de rejeitado não é mais lido |
+| Triagem desligada, produto inexistente | Recusados por inteiro |
+| API (`TestTriageImport`, tabela de permissões) | As duas rotas pedem `demands.operate`; de 1 a 50 cards, sem repetido nem número inválido; a lista distingue `new`, `triage` e `demand`; o token do produto não sai em resposta nenhuma; com a triagem desligada, 409 |
+| Painel (`TestTriageImportInThePanel`) | O botão só aparece para quem conduz demandas; só o card que pode entrar tem caixa para marcar; todo texto do card é escapado; a resposta vira uma frase que nomeia o que não entrou |
+
+Conferido num navegador, com o painel novo servido só para a conferência e as duas rotas
+respondidas com cards inventados (nada chegou ao controlador nem ao provedor): os dois botões lado
+a lado no cabeçalho do produto, a lista com as quatro situações, "selecionar todos" marcando só os
+que podem entrar, e o erro de um card recusado mostrado no diálogo, que continua aberto.
+
+Não validado: oito triagens fundas de verdade ao mesmo tempo.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
