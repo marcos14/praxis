@@ -4002,6 +4002,7 @@ Decisão 116. Testes automáticos, com o provedor simulado:
 | Motor (`TestCardsAreImportedToTheTriage`) | Card fora do filtro entra na fila com quem importou e o evento `intake_imported`, e é triado na sua vez; o que já está na triagem responde o registro que existe; card que é demanda, de outro produto, sem título ou que o provedor não devolve não entra e diz o motivo; pedido de novo, é o mesmo registro |
 | Acompanhamento pela captura | O importado que o filtro não lista é relido a cada captura e só é gravado quando a revisão muda; texto alterado devolve o card à fila com o parecer anterior marcado; depois de rejeitado não é mais lido |
 | Triagem desligada, produto inexistente | Recusados por inteiro |
+| Escrita no provedor ligada (`TestImportedCardIsDecidedButNotOrdered`) | A rejeição de um card importado é comentada no card; a ordem do backlog é gravada no card do quadro e nunca no importado |
 | API (`TestTriageImport`, tabela de permissões) | As duas rotas pedem `demands.operate`; de 1 a 50 cards, sem repetido nem número inválido; a lista distingue `new`, `triage` e `demand`; o token do produto não sai em resposta nenhuma; com a triagem desligada, 409 |
 | Painel (`TestTriageImportInThePanel`) | O botão só aparece para quem conduz demandas; só o card que pode entrar tem caixa para marcar; todo texto do card é escapado; a resposta vira uma frase que nomeia o que não entrou |
 
@@ -4009,6 +4010,11 @@ Conferido num navegador, com o painel novo servido só para a conferência e as 
 respondidas com cards inventados (nada chegou ao controlador nem ao provedor): os dois botões lado
 a lado no cabeçalho do produto, a lista com as quatro situações, "selecionar todos" marcando só os
 que podem entrar, e o erro de um card recusado mostrado no diálogo, que continua aberto.
+
+Suíte completa numa cópia idêntica ao commit do código (`a4ffbdc`, `v3suite.sh custo-116`): rc=0,
+16 pacotes `ok`, nenhum `FAIL` (motor 1239 s, API 290 s, executor 244 s); `gofmt -l` com só os dois
+arquivos de antes. A mesma suíte tinha passado sobre o commit final da decisão 115 (`dff7dc4`,
+`v3suite.sh custo-115`): rc=0, 16 pacotes, nenhum `FAIL`.
 
 Não validado: oito triagens fundas de verdade ao mesmo tempo.
 
