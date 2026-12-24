@@ -3920,6 +3920,13 @@ de campo do card, e o card não os tem: a nota usou o padrão dos dois.
 A correção do custo foi conferida com a suíte inteira sobre o commit `a463e5c`: `rc=0`, sem `FAIL`,
 os 16 pacotes passando; os testes do núcleo, da API e do Fluxo ganharam o caso da conversa reaberta.
 
+O card dessa rodada foi aberto no painel publicado, num navegador de verdade: o parecer aparece
+inteiro, com as quatro capturas em miniatura, as lacunas em destaque, as fontes e os botões de
+decisão, sem erro de página. Um defeito de exibição: a tabela que o agente escreveu no texto do
+impacto (linhas entre barras) aparecia como texto. Corrigido: só essa forma vira tabela do painel,
+com cada célula escapada, e o resto do texto fica como foi escrito (teste no pacote do painel).
+Conferido com o card real, servindo o painel novo só para o navegador da conferência, sem publicar.
+
 Visto na mesma rodada, anterior a esta decisão e não corrigido: a VM da reserva que a rodada ia usar
 foi descartada 2 segundos depois de ficar pronta, e a rodada esperou outra ligar (cerca de 2 min
 30 s). A leitura do código aponta para a VM que leva mais de 2 minutos para ligar e é escolhida

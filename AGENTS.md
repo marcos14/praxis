@@ -5077,6 +5077,9 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       triagens usam o ambiente de teste ao mesmo tempo). Triagens
       em curso ocupam vaga de `MaxConcurrent`: uma demanda nova pode esperar por elas, e a atualização
       do Praxis também. O limite diário (30 de fábrica) é o único teto de gasto por produto.
+    - Texto do dossiê no painel: mostrado como foi escrito, sem ler marcação. A única exceção é a
+      tabela escrita como linhas entre barras com a régua embaixo da primeira, que vira tabela do
+      painel com cada célula escapada (`dossierProse`).
     - Custo da rodada: cada abertura do agente fica guardada como o harness informou, e o total
       não é a soma. A conversa reaberta (correção, entrega parcial) informa o custo da conversa até
       ali: na primeira rodada real, a correção de 2 turnos informou mais que os 41 turnos de antes.
