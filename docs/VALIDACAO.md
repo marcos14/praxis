@@ -3865,12 +3865,13 @@ motor monta: etapa `triage` em modo fundo, sem bancada, com ambiente de teste e 
 | A correção do parecer reabre a mesma conversa na mesma VM (1 min 14 s) | Passou |
 | A VM é devolvida no fim e nenhuma sobra | Passou |
 
-Não validado: um agente real cumprindo o prompt, com a skill de consulta do produto, as telas e a
-internet, inclusive a regra de só ler e a de não levar dado de cliente a uma busca ou ao resumo; na
-VM Windows, o produto de verdade montado e o robô de telas dentro de uma triagem, o preparo do
-produto e a entrega parcial (a VM foi validada com o harness falso e um repositório de teste); uma
-base real fora do cadastro; o comentário e a tag da conclusão num Azure DevOps de verdade; se o custo
-de uma conversa reaberta vem acumulado.
+Não validado até aqui (a primeira rodada com agente real, registrada adiante, cobriu parte): um
+agente real cumprindo o prompt, com a skill de consulta do produto, as telas e a internet, inclusive
+a regra de só ler e a de não levar dado de cliente a uma busca ou ao resumo; na VM Windows, o produto
+de verdade montado e o robô de telas dentro de uma triagem, o preparo do produto e a entrega parcial
+(a VM foi validada com o harness falso e um repositório de teste); uma base real fora do cadastro; o
+comentário e a tag da conclusão num Azure DevOps de verdade; se o custo de uma conversa reaberta vem
+acumulado.
 
 Publicada em 24/12/2026 às 09:18 UTC, com o aceite do dono e backup do banco antes, num instante sem
 nenhuma execução em curso (nada foi cortado); o controlador ficou um minuto parado. Depois do
@@ -3880,8 +3881,50 @@ num produto real de VM Windows, com o filtro num card só, limite de 5 triagens 
 quadro desligada, internet ligada, teto de 90 minutos e 2 ao mesmo tempo: no cadastro só o campo da
 triagem mudou, o card foi capturado e a primeira rodada funda começou 3 segundos depois, numa VM da
 reserva, com a base padrão do produto selecionada. O roteiro da triagem do produto (`triagem.md`) já
-estava na branch de destino quando a rodada começou. O resultado dessa rodada é registrado quando
-ela terminar.
+estava na branch de destino quando a rodada começou.
+
+Primeira rodada com agente real, em 24/12/2026 das 09:19 às 10:42 UTC: um card de adequação legal,
+aberto pela própria empresa do produto, numa conta Claude Code, com internet e teto de 90 minutos.
+O parecer foi aceito e o card ficou em decisão.
+
+| Medida | Valor |
+|---|---|
+| Do começo ao parecer aceito | 82 min 44 s |
+| Preparação: VM, workspace de 3 GB (32.904 arquivos) e preparo do produto | 13 min 40 s |
+| Agente: pesquisa e parecer | 65 min 54 s, 41 turnos |
+| Recusa do controlador e correção na mesma conversa | 3 min 10 s, 2 turnos |
+| Custo estimado da rodada | US$ 5,88 (o painel mostrava 11,12: ver a última linha da tabela abaixo) |
+| Parecer | as 9 respostas com fonte, 3 alternativas descartadas, 8 requisitos, 7 critérios, 6 riscos, 6 perguntas e 12 lacunas declaradas |
+
+| Verificação | Resultado |
+|---|---|
+| O roteiro da triagem do produto chega do commit de destino | Passou |
+| O agente cumpre o prompt: nove respostas com a fonte de cada uma, proposta, classificação, natureza, perguntas prontas e lacunas | Passou |
+| A skill de consulta do produto é chamada de dentro da VM, com as variáveis do ambiente de teste (17 respostas guardadas na saída) | Passou |
+| O produto é montado e o robô abre telas dentro da triagem; as capturas viram artefatos e são citadas como fonte (2 telas, 4 capturas) | Passou |
+| As buscas (56) e as páginas (112), feitas por um subagente, usam só o assunto: nenhum nome de cliente, documento, texto de pedido ou valor de variável (conferido no registro de atividade; a vigia das variáveis não acusou nada) | Passou |
+| Só leitura: nenhum commit, nenhuma gravação na base (só consultas), nada baixado e executado; um caso de robô criado no workspace descartável foi apagado pelo próprio agente | Passou |
+| Fontes legais com norma, endereço, data de vigência e data da consulta; o que veio de fonte secundária está dito como tal | Passou |
+| O parecer recusado (três datas fora do formato) é corrigido na mesma conversa, sem refazer a rodada | Passou |
+| O custo de uma conversa reaberta | Falhou: a correção de 2 turnos informou US$ 5,88, o custo da conversa até ali, e a rodada mostrava a soma com os US$ 5,24 da primeira abertura. Corrigido: a abertura que informa pelo menos o que já se conhece substitui o total (`core.UsageTotal`, com teste); as aberturas ficam guardadas como chegaram, e a rodada já gravada passa a mostrar o valor certo sem migração |
+
+O que a rodada mostrou fora do Praxis, no produto e na imagem da VM: o portal oficial da norma tem
+um certificado que a VM não reconhece e os PDFs chegaram ilegíveis ao agente, de modo que o texto
+oficial não foi lido (declarado como lacuna e risco no parecer); cerca de 20 minutos foram gastos
+em buscas que estouraram o tempo (um compartilhamento de rede, uma consulta longa, o workspace
+inteiro) e numa montagem do produto com compilação; 3 das 5 telas citadas não foram abertas, por
+tempo. As respostas da skill de consulta gravadas na pasta de saída viram artefatos da execução,
+legíveis por qualquer usuário autenticado, como as capturas. Dois critérios de nota do cadastro vêm
+de campo do card, e o card não os tem: a nota usou o padrão dos dois.
+
+Visto na mesma rodada, anterior a esta decisão e não corrigido: a VM da reserva que a rodada ia usar
+foi descartada 2 segundos depois de ficar pronta, e a rodada esperou outra ligar (cerca de 2 min
+30 s). A leitura do código aponta para a VM que leva mais de 2 minutos para ligar e é escolhida
+antes do primeiro sinal de vida do laço, tida então como parada; não foi reproduzido.
+
+Não validado ainda: base real fora do cadastro (o card não citava nenhuma); o comentário e a tag da
+conclusão num Azure DevOps de verdade; devolver para aprofundar, parar e a entrega parcial com agente
+real; a análise de uma demanda aprovada recebendo o dossiê.
 
 ## O que depende do cadastro real
 

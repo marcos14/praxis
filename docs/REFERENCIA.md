@@ -3745,7 +3745,8 @@ serve em `/runs/{id}/activity`) e `writing` (o produto escreve no Azure DevOps, 
 pedida por uma pessoa). Da triagem funda, traz também `deep`, `dossier` (o dossiê inteiro; as
 capturas são artefatos da execução `source.run_id`, ou `triage.run_id` quando vazio) e `conclusion`
 (o comentário que a conclusão escreveria), e cada item de `runs` traz `deep`, `partial`, `repairs`,
-`turns` e `cost_usd` (estimado). approve, reject, grades, deepen e conclude exigem demands.decide;
+`turns` (somados) e `cost_usd` (estimado; o da conversa da rodada, que não é a soma das aberturas:
+a conversa reaberta informa o custo até ali). approve, reject, grades, deepen e conclude exigem demands.decide;
 retriage, stop, write, capture, card-link e card-refinement, demands.operate. deepen, conclude e stop
 respondem 409 fora da triagem funda ou do estado certo; deepen aceita texto vazio só para tentar de
 novo uma rodada pedida que falhou ou foi parada. write pede agora as escritas pendentes do card (409 com a escrita desligada ou

@@ -5077,10 +5077,16 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       triagens usam o ambiente de teste ao mesmo tempo). Triagens
       em curso ocupam vaga de `MaxConcurrent`: uma demanda nova pode esperar por elas, e a atualização
       do Praxis também. O limite diário (30 de fábrica) é o único teto de gasto por produto.
-    - Não validado: um agente real cumprindo o prompt, inclusive só leitura e cuidado com dado de
-      cliente; skill de consulta real; na VM Windows, o produto de verdade com o robô de telas dentro
-      de uma triagem (a VM foi validada com harness falso: schema inteiro, internet, vigia das
-      variáveis, correção na mesma conversa e devolução da VM); base real fora do cadastro; escrita
-      da conclusão num Azure DevOps de verdade; se o custo de uma conversa reaberta vem acumulado (é
-      guardado por abertura, e somar pode contar a mais).
+    - Custo da rodada: cada abertura do agente fica guardada como o harness informou, e o total
+      não é a soma. A conversa reaberta (correção, entrega parcial) informa o custo da conversa até
+      ali: na primeira rodada real, a correção de 2 turnos informou mais que os 41 turnos de antes.
+      Por isso a abertura que informa pelo menos o que já se conhece substitui o total, e a que
+      informa menos (a contagem recomeçou) é somada (`core.UsageTotal`). Os turnos são somados.
+    - Validado com agente real (primeira rodada, num produto de VM Windows): o prompt cumprido, com
+      só leitura e sem dado de cliente nem credencial nas buscas; a skill de consulta do produto
+      chamada de dentro da VM; o produto montado e o robô de telas dentro da triagem; a recusa do
+      parecer corrigida na mesma conversa.
+    - Não validado: base real fora do cadastro; escrita da conclusão num Azure DevOps de verdade;
+      devolver para aprofundar, parar e a entrega parcial com agente real; a análise da demanda
+      aprovada recebendo o dossiê.
     Validação em docs/VALIDACAO.md.
