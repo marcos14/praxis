@@ -53,6 +53,14 @@ const html=dossierHTML(` + core.JSON(dossier) + `,{run_id:'run2'});
 for(const s of ['Sugere orçar para o cliente','atendimento legal','Hoje &lt;b&gt;não&lt;/b&gt; filtra.','/api/v1/runs/run2/artifacts/telas%2Flista%201.png?inline=1','/api/v1/runs/run1/artifacts/a.png?inline=1','código: README.md','https://a.example/n','vigência 2027-01-01','consultado em 2026-12-24','Não foi possível verificar: O anexo não abriu.','Qual período?','O que muda com a resposta: O padrão.','<strong>Uso</strong>: Sem acesso.','CENARIO','Abrir o pedido 1.'])assert.ok(html.includes(s),s);
 for(const bad of ['undefined','javascript:','<b>não'])assert.ok(!html.includes(bad),bad);
 assert.ok(dossierHTML(null,{run_id:'x'}).includes('não está mais disponível'));
+// A table written between bars becomes a table of the panel, with every cell escaped; the text
+// around it stays as written, and what only looks like a table stays text.
+const table=dossierProse('Uso em 90 dias:\n\n| Rotina | Clientes | Fatia |\n|---|---:|:---:|\n| A<i> | 635 | 84% |\n| B | 59 |\n\nNão há cliente.\n- item | com barra');
+assert.equal(table,'<div class="prose">Uso em 90 dias:</div><div class="dossier-table"><table class="px-table"><thead><tr><th>Rotina</th><th>Clientes</th><th>Fatia</th></tr></thead><tbody><tr><td>A&lt;i&gt;</td><td>635</td><td>84%</td></tr><tr><td>B</td><td>59</td><td></td></tr></tbody></table></div><div class="prose">Não há cliente.\n- item | com barra</div>');
+assert.equal(dossierProse('| só uma linha |\nsem régua'),'<div class="prose">| só uma linha |\nsem régua</div>');
+assert.equal(dossierProse('| a | b |\n|---|---|'),'<div class="dossier-table"><table class="px-table"><thead><tr><th>a</th><th>b</th></tr></thead><tbody></tbody></table></div>');
+assert.equal(dossierProse(''),'');
+assert.ok(dossierHTML({answers:[{topic:'impact',text:'| a | b |\n|---|---|\n| 1 | 2 |'}]},{run_id:'x'}).includes('<td>1</td><td>2</td>'));
 assert.ok(!dossierHTML({},{run_id:'x'}).includes('undefined'));
 assert.ok(deepRunText({deep:true,started_at:'2026-12-24T10:00:00Z',finished_at:'2026-12-24T11:05:00Z',turns:140,partial:true,repairs:1,cost_usd:` + core.JSON(cost) + `}).includes('65 min · 140 turnos · entrega parcial · 1 correção · custo estimado US$ 1,50'));
 assert.ok(deepRunText({deep:true}).includes('custo não informado'));

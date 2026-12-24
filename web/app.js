@@ -5964,9 +5964,29 @@ function deepTags(i){
 }
 // The capture belongs to the run it was taken in: the one of the opinion or of an earlier round.
 const dossierShot=(run,s)=>{const url=shotURL(s.run_id||run,s.file);return `<a class="dossier-shot" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><img src="${esc(url)}" alt="${esc(s.ref||'Captura de tela')}" loading="lazy"><span>${esc(s.ref)}</span></a>`;};
+// The texts of the dossier are shown as written. The one exception is a table, which an agent writes
+// as lines between bars with a rule under the first: it becomes a table of the panel, every cell
+// escaped. Nothing else is read as markup.
+function dossierProse(x){
+  if(!x)return '';
+  const lines=String(x).replaceAll('\r','').split('\n'),out=[],blank=l=>!l.trim(),row=l=>/^\s*\|.*\|\s*$/.test(l),rule=l=>/^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$/.test(l),cells=l=>l.trim().slice(1,-1).split('|').map(c=>c.trim());
+  let text=[];
+  const flush=()=>{while(text.length&&blank(text[text.length-1]))text.pop();while(text.length&&blank(text[0]))text.shift();if(text.length)out.push(`<div class="prose">${esc(text.join('\n'))}</div>`);text=[]};
+  for(let i=0;i<lines.length;i++){
+    if(!(row(lines[i])&&i+1<lines.length&&rule(lines[i+1]))){text.push(lines[i]);continue}
+    const head=cells(lines[i]),rows=[];
+    for(i+=2;i<lines.length&&row(lines[i]);i++)rows.push(cells(lines[i]));
+    i--;
+    flush();
+    const width=Math.max(head.length,...rows.map(r=>r.length)),line=(r,tag)=>`<tr>${Array.from({length:width},(_,k)=>`<${tag}>${esc(r[k]??'')}</${tag}>`).join('')}</tr>`;
+    out.push(`<div class="dossier-table"><table class="px-table"><thead>${line(head,'th')}</thead><tbody>${rows.map(r=>line(r,'td')).join('')}</tbody></table></div>`);
+  }
+  flush();
+  return out.join('');
+}
 function dossierHTML(d,t){
   if(!d)return '<div class="banner">O dossiê desta triagem não está mais disponível.</div>';
-  const run=t.run_id,part=(title,body)=>body?`<div class="rule-title">${title}</div>${body}`:'',ul=items=>items?.length?`<ul class="proposal-list">${items.map(x=>`<li>${x}</li>`).join('')}</ul>`:'',prose=x=>x?`<div class="prose">${esc(x)}</div>`:'';
+  const run=t.run_id,part=(title,body)=>body?`<div class="rule-title">${title}</div>${body}`:'',ul=items=>items?.length?`<ul class="proposal-list">${items.map(x=>`<li>${x}</li>`).join('')}</ul>`:'',prose=dossierProse;
   const source=s=>`<li>${esc(sourceNames[s.kind]||s.kind)}: ${s.url?`<a href="${esc(safeURL(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.ref||s.url)}</a>`:esc(s.ref)}${s.effective_date?' · vigência '+esc(s.effective_date):''}${s.consulted_at?' · consultado em '+esc(s.consulted_at):''}</li>`;
   const answers=dossierTopics.map(([key,title])=>{const a=(d.answers||[]).find(x=>x.topic===key);if(!a)return '';
     const all=a.sources||[],shots=all.filter(s=>s.kind==='screen'&&s.file),rest=all.filter(s=>!(s.kind==='screen'&&s.file));
