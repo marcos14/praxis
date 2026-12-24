@@ -3789,7 +3789,7 @@ quadro do time dos Bugs, não o geral), leu no Azure DevOps de verdade o quadro,
 e o card, e registrou na demanda que o card já estava na coluna pedida, com o estado que a coluna
 dá ao tipo; nada foi escrito, porque não havia o que mudar. Ficam vistos com um card real a
 escolha por tipo e toda a leitura que antecede a escrita. O aviso saiu com "já estava em a
-coluna"; o texto foi corrigido para "na coluna", com teste, e vai na próxima publicação.
+coluna"; o texto foi corrigido para "na coluna", com teste (publicação registrada adiante).
 
 Primeira escrita real, em 23/12/2026 às 23:18 UTC: a mesma demanda abriu o PR e o card foi
 levado, no quadro do time dos Bugs, da coluna de desenvolvimento para a de espera do QA, logo
@@ -3806,8 +3806,12 @@ falha fora da mudança, `TestArbitrationFailureLeavesTheDemandAsWithoutIt/invali
 real ao mesmo tempo), as gravações em volta do árbitro consumiram esse tempo e a resposta fora
 do formato foi lida como estouro do limite. O caso que responde na hora passou a ter um minuto
 (o caso que nunca responde segue com 300 ms); na rodada seguinte, sobre o commit do teste, a
-suíte passou nos 16 pacotes e os 40 testes com containers passaram. Até a publicação, a correção
-do texto e a do teste ficam só na branch de trabalho.
+suíte passou nos 16 pacotes e os 40 testes com containers passaram.
+
+A correção do texto foi publicada em 24/12/2026 às 00:04 UTC, com o aceite do dono e backup do
+banco antes, num instante sem nenhuma etapa em curso (nada foi cortado); o controlador ficou um
+minuto parado. Depois do reinício: controlador saudável, nenhum erro no log, os dois produtos
+reais com a movimentação gravada e a consulta dos PRs feita de novo sem falha.
 
 Não validado: a escrita que troca o estado do card junto com a coluna, a entrada de um card no
 quadro de outro time (troca de área, coluna na escrita seguinte), uma regra de transição do
