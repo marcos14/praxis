@@ -175,7 +175,7 @@ async function visit(browser, address, seconds) {
   await browser.send('Browser.setDownloadBehavior', {behavior: 'deny'}).catch(() => {});
   await call('Page.enable');
   await call('Network.enable');
-  const page = {call, status: 0, type: '', final: address, loaded: false, flying: new Set(), last: Date.now(), frame: '', why: '', tries: 0};
+  const page = {call, status: 0, type: '', final: address, loaded: false, flying: new Set(), last: Date.now(), frame: '', why: '', tries: 0, stops: []};
   const off = browser.on(m => {
     if (m.sessionId !== sessionId) return;
     const p = m.params || {};
@@ -190,15 +190,18 @@ async function visit(browser, address, seconds) {
   });
   page.end = async () => { off(); await browser.send('Target.closeTarget', {targetId}).catch(() => {}); };
   let nav;
+  const began = Date.now();
   for (;;) {
     page.tries++;
     nav = await call('Page.navigate', {url: address});
     page.frame = nav.frameId;
-    // A navigation that only stopped is often a passing thing, and it is tried again before it is
-    // a failure. Seen in the VMs: the browser, just opened, changes its checker of certificates
-    // and drops what was on its way (net::ERR_ABORTED, net::ERR_CERT_VERIFIER_CHANGED), more
-    // often with the machine busy; the same address opens seconds later.
-    if (!passing.has(nav.errorText) || page.type.includes('pdf') || page.tries >= 3) break;
+    // A navigation that only stopped is sometimes a passing thing, and it is tried again before
+    // it is a failure, while the time given for the page lasts. Seen in the VMs with
+    // net::ERR_ABORTED and net::ERR_CERT_VERIFIER_CHANGED: an address that opened seconds later.
+    // When the machine is replacing its browser (the VM stops that, winvm.go) each try takes a
+    // minute and the next one does no better: the time given is what ends them.
+    if (!passing.has(nav.errorText) || page.type.includes('pdf') || page.tries >= 3 || Date.now() - began > seconds * 1000) break;
+    page.stops.push([nav.errorText, page.why && page.why !== nav.errorText ? page.why : ''].filter(Boolean).join('; '));
     await sleep(3000 * page.tries);
     page.status = 0; page.type = ''; page.loaded = false; page.why = '';
   }
@@ -294,7 +297,7 @@ async function readPage(args) {
       fs.writeFileSync(shot, Buffer.from(data, 'base64'));
     }
     await page.end();
-    record({command: 'pagina', url: u.href, final: seen.url, status: page.status, type: page.type, chars: text.length, file, ...(page.tries > 1 ? {tries: page.tries} : {})});
+    record({command: 'pagina', url: u.href, final: seen.url, status: page.status, type: page.type, chars: text.length, file, ...(page.tries > 1 ? {tries: page.tries, stops: page.stops} : {})});
     console.log(`Página lida${page.timedOut ? ' (não terminou de carregar no tempo dado: o texto pode estar incompleto)' : ''}.`);
     console.log(`Resposta: ${page.status || 'sem código'}${page.status >= 400 ? ' (o site recusou ou não achou a página: confira o texto antes de citar)' : ''}`);
     console.log(`Endereço final: ${seen.url}`);

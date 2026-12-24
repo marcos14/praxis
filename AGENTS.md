@@ -5127,12 +5127,25 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       página pública e não envia nada. (2) O PDF de um site cuja página inicial não abre, ou manda o
       navegador para outro site, não era baixado; agora o próprio navegador carrega o endereço, com
       os cookies que tem. (3) Quando a conexão segura é recusada, a mensagem sugere pedir o mesmo
-      endereço por http. (4) A navegação que só parou é tentada de novo, até três vezes, e o erro diz
-      o motivo que o navegador deu para o documento. Nas VMs, 25 de 41 chamadas do leitor pararam
-      assim (`net::ERR_ABORTED` e uma `net::ERR_CERT_VERIFIER_CHANGED`), em sites que abriram
-      minutos antes ou depois e que abrem sempre fora da VM: o navegador recém-aberto troca o
-      verificador de certificados e derruba o que estava a caminho, mais vezes com a máquina
-      ocupada. O download do PDF tem o mesmo remédio pelo carregamento do próprio navegador.
+      endereço por http. (4) A navegação que só parou (`net::ERR_ABORTED`,
+      `net::ERR_CERT_VERIFIER_CHANGED`) é tentada de novo, até três vezes e só enquanto dura o
+      tempo dado à página; o erro diz o motivo que o navegador deu para o documento, e o registro
+      da visita guarda as tentativas (`tries`, `stops`). (5) A VM Windows para a atualização
+      automática do navegador antes de qualquer trabalho, uma vez na vida da VM (`quietBrowser`,
+      em `guestScript`: etapa, correção e verificações): desliga as tarefas agendadas e os serviços
+      do atualizador e encerra o processo dele. O instalador que já estiver rodando termina
+      sozinho, porque interrompido deixaria a máquina sem navegador. Nada disso reprova o
+      trabalho. O `prepare-runner.cmd` faz o mesmo nas imagens novas.
+    - Por que o item 5: no primeiro lote, 30 de 41 chamadas do leitor falharam, 25 delas com a
+      navegação parada, em sites que abriram minutos antes e que abrem sempre fora da VM, a partir
+      do mesmo minuto em todas as VMs. Em VM de teste o erro foi reproduzido: a imagem atualiza o
+      navegador sozinha minutos depois de ligar (e tem a tarefa de hora em hora); durante a troca
+      de versão e por uns dez minutos depois, a navegação aborta ou o navegador não responde, e
+      antes e depois abre tudo. Com o atualizador parado no começo do trabalho, a versão não muda e
+      todas as chamadas abrem. Não provado: que foi essa a causa de cada falha do lote (as VMs dele
+      não existem mais, e o horário das falhas não fecha por inteiro com o que a VM de teste
+      mostrou). O próximo lote mede: o registro das visitas diz quantas tentativas cada página
+      pediu.
     - Entrega do leitor: na pasta de entrada da etapa (`input/leitor`), só na triagem funda com a
       internet ligada. Nenhuma imagem muda e nenhuma outra etapa o recebe. O prompt o apresenta como
       segundo caminho: primeiro WebFetch.

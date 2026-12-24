@@ -516,3 +516,38 @@ func TestUnconfiguredWindowsExecutionFailsExplicitly(t *testing.T) {
 		t.Fatal(res, err)
 	}
 }
+
+// The browser of the VM stops updating itself before any job works: every kind of job, once in
+// the life of the VM, before the work, and without ending an installer that already runs.
+func TestGuestScriptStopsTheBrowserUpdate(t *testing.T) {
+	for name, script := range map[string]string{"stage": string(executeScript), "repair": string(repairScript), "gate": string(checkScript), "gates": string(gatesScript)} {
+		lines := strings.Split(script, "\r\n")
+		at := func(part string) int {
+			for i, line := range lines {
+				if strings.Contains(line, part) {
+					return i
+				}
+			}
+			return -1
+		}
+		quiet, mark, work := at("Disable-ScheduledTask"), at("copy /y nul "+browserQuiet), at(`cd /d C:\w\workspace`)
+		if quiet < 0 || mark != quiet+1 || work < mark {
+			t.Fatalf("%s: quiet=%d mark=%d work=%d\n%s", name, quiet, mark, work, script)
+		}
+		for _, i := range []int{quiet, mark} {
+			if !strings.HasPrefix(lines[i], "if not exist "+browserQuiet+" ") {
+				t.Fatalf("%s: not once in the life of the VM: %s", name, lines[i])
+			}
+		}
+		line := lines[quiet]
+		for _, want := range []string{"'MicrosoftEdgeUpdate*'", "Stop-Service", "-StartupType Disabled", "Get-Process MicrosoftEdgeUpdate | Stop-Process", ">nul 2>&1"} {
+			if !strings.Contains(line, want) {
+				t.Fatalf("%s: missing %q in %s", name, want, line)
+			}
+		}
+		// The installer is not ended, the line is one command for cmd, and it never decides the job.
+		if strings.Contains(strings.ToLower(line), "setup") || strings.ContainsAny(line, "%()") || strings.Contains(line, "exit /b") {
+			t.Fatalf("%s: %s", name, line)
+		}
+	}
+}

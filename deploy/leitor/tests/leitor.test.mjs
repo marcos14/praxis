@@ -141,7 +141,10 @@ test('tries again the address whose navigation only stopped', {skip: !browser &&
   assert.ok(stuck.text.includes('net::ERR_ABORTED') && stuck.text.includes('em 3 tentativas'), stuck.text);
   assert.equal(hits.filter(h => h === '/parado').length, 3);
   // The visit that needed another try says so in the record.
-  assert.equal(visits().find(v => v.url === base + '/oscila').tries, 2);
+  const again = visits().find(v => v.url === base + '/oscila');
+  assert.equal(again.tries, 2);
+  assert.equal(again.stops.length, 1);
+  assert.ok(again.stops[0].startsWith('net::ERR_ABORTED'), again.stops[0]);
 });
 
 test('says to try plain http when the secure connection is refused', {skip: !browser && 'no browser in this machine'}, async () => {

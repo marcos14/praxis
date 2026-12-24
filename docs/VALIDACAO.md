@@ -4059,17 +4059,40 @@ recebe 200 e o navegador sem tela recusa; por https a conexão é recusada. Com 
 | `leitor pdf` no mesmo endereço por https | Recusa clara (`net::ERR_CONNECTION_REFUSED`) com a dica de pedir por http |
 | `leitor pagina` no portal que exige cookie, de antes | Continua abrindo, resposta 200 |
 | Testes do leitor com site local (`TestReaderScripts`, 10 casos) | Passam: PDF de site cuja página inicial sai do site e de site cuja página inicial não abre; resposta 404 no lugar do documento; a dica do http; a navegação que para na primeira visita é lida na segunda (e o registro diz que precisou de duas), e a que para sempre diz "em 3 tentativas" |
+| `TestGuestScriptStopsTheBrowserUpdate` | O script da VM (etapa, correção, verificação e verificações em sessão) para a atualização do navegador antes do trabalho, uma vez por VM, sem encerrar instalador e sem decidir o resultado do trabalho |
 
-Somando onze triagens do primeiro lote, o leitor abriu 11 de 41 chamadas: 3 falharam pelo bloqueio
-do http, 24 com `net::ERR_ABORTED`, 1 com `net::ERR_CERT_VERIFIER_CHANGED` e 2 no download do PDF
-("Failed to fetch"), em sites que tinham aberto em outra VM minutos antes; os mesmos endereços
-abriram todos quando repetidos fora das VMs, com o Chromium. As falhas começam quando oito VMs
-passam a rodar juntas. Leitura minha, não reproduzida: o navegador recém-aberto troca o verificador
-de certificados e derruba a navegação em curso, mais vezes com a máquina ocupada. Por isso as novas
-tentativas e o motivo no erro.
+Somando as doze triagens do primeiro lote, o leitor abriu 11 de 41 chamadas: 3 falharam pelo
+bloqueio do http, 24 com `net::ERR_ABORTED`, 1 com `net::ERR_CERT_VERIFIER_CHANGED` e 2 no download
+do PDF ("Failed to fetch"). Alinhadas no tempo: 6 de 6 abriram até as 14:19 UTC e quase todas
+falharam das 14:20 em diante, em todas as VMs ao mesmo tempo, com as mesmas oito VMs que já rodavam
+antes. Os mesmos endereços abriram todos quando repetidos fora das VMs, com o Chromium.
 
-Não validado: o ajuste no Edge da VM Windows (o erro do http visto lá é o mesmo do Chromium) e a
-causa das navegações paradas na VM; o teste em VM real espera um instante sem triagem em curso.
+### A navegação parada, em VM Windows de verdade — 24/12/2026, 16:09 a 17:52 UTC
+
+Quatro VMs de teste da imagem `win11-leve-v2`, uma por vez, sem nada rodando na instalação. Sonda
+temporária (fora do repositório) que roda como verificação, com o leitor publicado (`c243a28`) e o
+corrigido lado a lado, contra três sites públicos que tinham falhado no lote.
+
+| O que | Resultado |
+|---|---|
+| Imagem recém-ligada | Navegador na versão 158; serviço do atualizador rodando, três processos dele vivos aos 3 min; tarefa de hora em hora e tarefa no logon |
+| Leitor publicado na VM recém-ligada (3 sondas) | 7 de 7 páginas abertas; a página pedida por http recusada (`net::ERR_BLOCKED_BY_CLIENT`), como no lote |
+| Leitor corrigido, página por http e PDF da norma no site só http | Resposta 200; PDF de 1,4 MB baixado (47 páginas), primeira página em imagem |
+| O navegador se atualiza sozinho (2 sondas) | Numa delas o instalador já rodava aos 6 min de VM, sem ninguém pedir; nas duas, com a tarefa de hora em hora disparada pela sonda, a versão 159 ficou instalada em 5 min, e um segundo instalador rodou minutos depois |
+| Nos dez minutos depois da troca, atualizador vivo (2 sondas) | Publicado, 7 chamadas: 3 com `net::ERR_ABORTED` e 2 que não terminaram em 2 a 3 min; corrigido, 6 chamadas: 2 que não terminaram em 2 min (as novas tentativas só alongam). Passada a janela os dois abrem tudo |
+| Com o script da VM parando o atualizador no começo do trabalho (`quietBrowser`) | Marca criada, tarefas desligadas, serviços parados e desativados, nenhum processo do atualizador; a versão segue 158 por 15 min; publicado 13 de 13 e corrigido 3 de 3, na mesma janela em que antes falhava |
+| Carga artificial (3 laços de CPU numa VM de 2 núcleos) | Não reproduz o erro do lote: o navegador demora a abrir ("não abriu em 60 segundos"), sem `net::ERR_ABORTED` |
+
+Leitura: a troca do navegador no meio do trabalho é o que derruba a navegação, não a carga. As
+novas tentativas do leitor não curam essa janela (cada tentativa leva um minuto e a seguinte não
+vai melhor): por isso param no tempo dado à página, e o remédio é a VM não atualizar o navegador.
+
+Não validado: que foi essa a causa de cada falha do lote (as VMs dele não existem mais, e o minuto
+em que as falhas começaram, igual em todas, não fecha por inteiro com o agendamento visto na VM de
+teste); o `prepare-runner.cmd` com a linha nova, que só roda quando uma imagem é gravada (o comando
+é o mesmo do script da VM); o download de PDF pelo segundo caminho em site que recusou o primeiro,
+na VM (visto só com o Chromium, fora dela). O próximo lote mede: `web/visitas.jsonl` de cada triagem
+diz quantas tentativas cada página pediu.
 
 ## O que depende do cadastro real
 

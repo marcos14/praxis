@@ -124,6 +124,20 @@ exec /usr/bin/tini -s /run/entry.sh`
 
 const guestCopy = ` /R:2 /W:2 /NFL /NDL /NJH /NJS /NP >nul`
 
+// quietBrowser stops, once in the life of a VM, the self-update of the browser of the machine.
+// The image updates its browser by itself minutes after it starts and again every hour, in every
+// VM at the same minute: while the new version is installed, and for some ten minutes around it,
+// pages do not open (net::ERR_ABORTED) or the browser hangs, in the middle of the job that needed
+// them. The VM is disposable and works with the browser its image has. The installer that already
+// runs is left to finish: ended halfway, it would leave the machine without a browser. Nothing
+// here fails the job.
+const browserQuiet = `C:\w\navegador.quieto`
+
+var quietBrowser = []string{
+	`if not exist ` + browserQuiet + ` powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'SilentlyContinue'; Get-ScheduledTask -TaskName 'MicrosoftEdgeUpdate*' | Disable-ScheduledTask | Out-Null; 'edgeupdate', 'edgeupdatem' | ForEach-Object { Stop-Service $_ -Force; Set-Service $_ -StartupType Disabled }; Get-Process MicrosoftEdgeUpdate | Stop-Process -Force" >nul 2>&1`,
+	`if not exist ` + browserQuiet + ` copy /y nul ` + browserQuiet + ` >nul`,
+}
+
 // guestScript wraps a job: workspace in and out, and the interface robot (deploy/robo) on
 // the PATH as the robo command. evidence is the folder robo writes to by default (PRAXIS_EVIDENCE).
 func guestScript(evidence, body string) []byte {
@@ -136,6 +150,8 @@ func guestScript(evidence, body string) []byte {
 		// repository file by file through the share takes many minutes, and much longer with
 		// several VMs at once. Without the archive (older controller data) it is mirrored.
 		`if not exist C:\w\workspace mkdir C:\w\workspace`,
+		quietBrowser[0],
+		quietBrowser[1],
 		`if exist %S%\` + workspaceScript + ` (powershell -NoProfile -ExecutionPolicy Bypass -File %S%\` + workspaceScript + ` in || (echo Falha ao extrair o workspace na VM. & exit /b 90)) else (robocopy %S%\workspace C:\w\workspace /MIR` + guestCopy + ` & if errorlevel 8 (echo Falha ao copiar o workspace para a VM. & exit /b 90))`,
 		`copy /y nul %S%\` + workspaceMark + ` >nul`,
 		// The sources of consultation, outside the workspace (vmsources.go); only a job that has

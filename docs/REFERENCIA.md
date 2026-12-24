@@ -3930,10 +3930,15 @@ workspace e não deve alterar arquivo versionado. Não existe em produto Linux.
 
 prepare-runner.cmd instala servidor SSH, Node, Git, Claude Code, Codex e Python 3.12
 com Robot Framework e Pillow, desliga a conversão de fim de linha do Git, a atualização
-automática, a suspensão e a proteção de tela, e instala o **agente de sessão**
+automática do Windows e do navegador, a suspensão e a proteção de tela, e instala o **agente de sessão**
 (session-agent.cmd, que precisa estar na mesma pasta; start.ps1 copia os dois para o
 compartilhamento). Pode ser executado de novo numa imagem já preparada. A pasta das
 imagens é IMAGES_DIR em deploy/windows/config.env.
+
+A atualização automática do navegador também é parada pelo controlador em toda VM, antes do
+primeiro trabalho dela (uma vez por VM, marca em `C:\w\navegador.quieto`): assim vale para as
+imagens já gravadas. Enquanto o navegador troca de versão, páginas deixam de abrir por minutos
+(`net::ERR_ABORTED`) no meio da etapa que precisava delas.
 
 **Canal de execução** (PRAXIS_VM_CHANNEL). Com `session`, etapas e verificações rodam na
 área de trabalho do usuário que o Windows loga automaticamente no boot: programas com
