@@ -4040,6 +4040,29 @@ por dia (no cadastro só o campo da triagem mudou); na instalação, o limite de
 10 (nenhuma outra configuração mudou). Nenhuma importação real foi feita na conferência: os cards
 a importar são escolha do dono.
 
+## Leitor: site que só atende por http — 24/12/2026
+
+Visto nas primeiras triagens fundas com agente real usando o leitor por conta própria. Numa delas o
+leitor leu a busca e o texto integral de uma portaria no Diário Oficial (77 mil caracteres) e três
+páginas de documentação de outros sistemas. Em outra, falhou três vezes: página de legislação pedida
+por http recusada com `net::ERR_BLOCKED_BY_CLIENT`; o PDF da mesma norma por https, que o site
+recusa; e uma busca no Diário Oficial abortada, que repetida depois abriu (passageiro). O parecer
+registrou a norma como lacuna.
+
+Reproduzido fora das VMs, com o Chromium da imagem Linux, contra o site real: por http, o `curl`
+recebe 200 e o navegador sem tela recusa; por https a conexão é recusada. Com o ajuste (decisão 115):
+
+| O que | Resultado |
+|---|---|
+| `leitor pagina` no endereço http da norma | Resposta 200, texto gravado |
+| `leitor pdf` no endereço http do PDF da norma (a página inicial do site sai dele) | 1.084.589 bytes baixados, PDF válido |
+| `leitor pdf` no mesmo endereço por https | Recusa clara (`net::ERR_CONNECTION_REFUSED`) com a dica de pedir por http |
+| `leitor pagina` no portal que exige cookie, de antes | Continua abrindo, resposta 200 |
+| Testes do leitor com site local (`TestReaderScripts`, 9 casos) | Passam: PDF de site cuja página inicial sai do site e de site cuja página inicial não abre; resposta 404 no lugar do documento; a dica do http |
+
+Não validado: o ajuste no Edge da VM Windows (o erro visto lá é o mesmo do Chromium, mas o teste em
+VM real espera um instante sem triagem em curso).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

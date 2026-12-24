@@ -89,7 +89,14 @@ async function openBrowser() {
   const exe = findBrowser();
   if (!exe) fail('esta máquina não tem navegador instalado (Edge, Chrome ou Chromium)');
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'leitor-'));
+  // The browser asks a person before it opens a public site by plain http, and without a screen
+  // that question is a refusal (net::ERR_BLOCKED_BY_CLIENT). Official sites still answer only by
+  // http: the reader reads public pages and sends nothing, so it opens them.
+  const features = ['HttpsFirstBalancedModeAutoEnable', 'HttpsFirstBalancedMode'];
+  // The tool's own tests use local servers, which the browser does not let its network load.
+  if (process.env.PRAXIS_LEITOR_TESTE === '1') features.push('LocalNetworkAccessChecks');
   const args = ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
+    '--disable-features=' + features.join(','),
     '--disable-extensions', '--disable-sync', '--disable-gpu', '--mute-audio', '--hide-scrollbars', '--window-size=1280,1600', 'about:blank'];
   // A container has no user namespace for the sandbox of the browser; the stage is the isolation.
   if (!win) args.unshift('--no-sandbox', '--disable-dev-shm-usage');
@@ -150,6 +157,11 @@ function connect(url) {
   });
 }
 
+// onlyHTTP is the hint for the site that refuses the secure connection: some official sites still
+// answer only by plain http.
+const onlyHTTP = (address, error) => String(address).startsWith('https:') && /ERR_(CONNECTION_(REFUSED|CLOSED|RESET|TIMED_OUT)|SSL_|CERT_|TIMED_OUT)/.test(String(error))
+  ? '. Se o site só atende por http, peça o mesmo endereço começando com http://' : '';
+
 // visit opens one address in a new tab and waits for the page to settle: the load event and then
 // a moment without requests, for the page that builds itself with scripts.
 async function visit(browser, address, seconds) {
@@ -177,7 +189,7 @@ async function visit(browser, address, seconds) {
   // A PDF asked as a page is refused as a download (the browser would save it): it is not an error.
   if (nav.errorText && !(nav.errorText === 'net::ERR_ABORTED' && page.type.includes('pdf'))) {
     await page.end();
-    fail(`o navegador não abriu o endereço (${nav.errorText})`);
+    fail(`o navegador não abriu o endereço (${nav.errorText})` + onlyHTTP(address, nav.errorText));
   }
   const limit = Date.now() + seconds * 1000;
   while (!page.loaded && Date.now() < limit && !page.type.includes('pdf')) await sleep(200);
@@ -286,28 +298,63 @@ export function givenName(disposition) {
 }
 // The file comes through a page of the same site, so it travels as the browser would fetch it:
 // with the certificates the system trusts and the cookies the site sets on the way.
+// download brings the document with the browser. The first page of its site is opened before, so
+// the browser has the cookies a portal asks for, and the document is fetched from that page. A site
+// whose first page does not open, or sends the browser to another site (from where the page may
+// not fetch it), still has the document: the browser itself loads the address, with its cookies.
 async function download(u, seconds) {
   const browser = await openBrowser();
   try {
-    let page;
+    let page, got = null;
     try { page = await visit(browser, u.origin + '/', Math.min(seconds, 60)); } catch (e) {
       if (!(e instanceof Refusal)) throw e;
-      fail(e.message.replace('o endereço', 'o site do documento'));
     }
-    const got = await evaluate(page, `(async () => {
-      const r = await fetch(${JSON.stringify(u.href)}, {credentials: 'include'});
-      const head = {status: r.status, type: r.headers.get('content-type') || '', url: r.url, name: r.headers.get('content-disposition') || ''};
-      if (Number(r.headers.get('content-length') || 0) > ${maxPDF}) return {...head, big: true, data: ''};
-      const bytes = new Uint8Array(await r.arrayBuffer());
-      if (bytes.length > ${maxPDF}) return {...head, big: true, data: ''};
-      let s = '';
-      for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
-      return {...head, data: btoa(s)};
-    })()`, Math.max(seconds, 120)).catch(e => fail('o navegador não conseguiu baixar o documento: ' + String(e.message).split('\n')[0]));
+    if (page) {
+      got = await evaluate(page, `(async () => {
+        const r = await fetch(${JSON.stringify(u.href)}, {credentials: 'include'});
+        const head = {status: r.status, type: r.headers.get('content-type') || '', url: r.url, name: r.headers.get('content-disposition') || ''};
+        if (Number(r.headers.get('content-length') || 0) > ${maxPDF}) return {...head, big: true, data: ''};
+        const bytes = new Uint8Array(await r.arrayBuffer());
+        if (bytes.length > ${maxPDF}) return {...head, big: true, data: ''};
+        let s = '';
+        for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+        return {...head, data: btoa(s)};
+      })()`, Math.max(seconds, 120)).catch(() => null);
+      if (got) got = {...got, bytes: Buffer.from(got.data, 'base64')};
+    } else page = await visit(browser, 'about:blank', 15);
+    if (!got) got = await load(page, u);
     await page.end();
     if (got.big) fail(`o documento passa de ${maxPDF >> 20} MB: não é baixado`);
-    return {...got, bytes: Buffer.from(got.data, 'base64')};
+    return got;
   } finally { await browser.close(); }
+}
+
+// load fetches an address by the network of the browser itself, whatever page is open.
+async function load(page, u) {
+  let r;
+  try {
+    r = (await page.call('Network.loadNetworkResource', {frameId: page.frame, url: u.href, options: {disableCache: false, includeCredentials: true}})).resource;
+  } catch (e) { fail('o navegador não conseguiu baixar o documento: ' + String(e.message).split('\n')[0]); }
+  const head = key => { for (const [name, value] of Object.entries(r.headers || {})) if (name.toLowerCase() === key) return String(value); return ''; };
+  const got = {status: r.httpStatusCode || 0, type: head('content-type'), url: u.href, name: head('content-disposition'), big: false, bytes: Buffer.alloc(0)};
+  if (!r.stream) {
+    if (got.status) return got; // the site answered an error: who asked says it, with the status
+    fail(`o navegador não conseguiu baixar o documento (${r.netErrorName || 'sem resposta do site'})` + onlyHTTP(u.href, r.netErrorName));
+  }
+  const parts = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const part = await page.call('IO.read', {handle: r.stream, size: 1 << 20});
+      const bytes = Buffer.from(part.data || '', part.base64Encoded ? 'base64' : 'utf8');
+      size += bytes.length;
+      if (size > maxPDF) { got.big = true; break; }
+      parts.push(bytes);
+      if (part.eof) break;
+    }
+  } finally { await page.call('IO.close', {handle: r.stream}).catch(() => {}); }
+  got.bytes = Buffer.concat(parts);
+  return got;
 }
 
 function range(text, total) {

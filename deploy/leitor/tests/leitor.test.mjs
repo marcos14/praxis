@@ -40,6 +40,22 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 test.after(() => server.close());
 
+// Two other sites with the same document: the first page of one sends the browser to another site
+// (from where a page may not fetch the document), and the first page of the other never opens.
+const sites = [];
+for (const first of ['leaves', 'closed']) {
+  const site = http.createServer((req, res) => {
+    if (req.url === '/doc.pdf') { res.setHeader('content-type', 'application/pdf'); return res.end(pdf); }
+    if (req.url === '/nada.pdf') { res.statusCode = 404; res.setHeader('content-type', 'text/html'); return res.end('<p>Não encontrado</p>'); }
+    if (first === 'closed') return req.socket.destroy();
+    res.setHeader('content-type', 'text/html');
+    res.end(`<!doctype html><title>Mudou</title><script>location.replace(${JSON.stringify(base + '/')})</script>`);
+  });
+  await new Promise(r => site.listen(0, '127.0.0.1', r));
+  sites.push(`http://127.0.0.1:${site.address().port}`);
+  test.after(() => site.close());
+}
+
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'leitor-teste-'));
 test.after(() => fs.rmSync(out, {recursive: true, force: true}));
 function run(args, env = {}) {
@@ -91,6 +107,34 @@ test('downloads the PDF as the browser would, cookies included', {skip: !browser
   const asPage = await run(['pagina', base + '/norma.pdf']);
   assert.equal(asPage.code, 2, asPage.text);
   assert.ok(asPage.text.includes('use o comando pdf'), asPage.text);
+});
+
+test('downloads the PDF of a site whose first page leaves it or does not open', {skip: !browser && 'no browser in this machine'}, async () => {
+  for (const site of sites) {
+    const r = await run(['pdf', site + '/doc.pdf']);
+    const file = /PDF baixado: (\d+) bytes em (.+)/.exec(r.text);
+    assert.ok(file, site + '\n' + r.text);
+    assert.deepEqual(fs.readFileSync(file[2].trim()), pdf);
+    const last = visits().at(-1);
+    assert.deepEqual([last.command, last.url, last.status, last.bytes], ['pdf', site + '/doc.pdf', 200, pdf.length]);
+    // What the site answers in place of the document is said with its status, as before.
+    const missing = await run(['pdf', site + '/nada.pdf']);
+    assert.equal(missing.code, 2, missing.text);
+    assert.ok(missing.text.includes('não devolveu um PDF (resposta 404'), missing.text);
+  }
+});
+
+test('says to try plain http when the secure connection is refused', {skip: !browser && 'no browser in this machine'}, async () => {
+  // The local sites speak only http: asked by https, the connection fails.
+  const secure = sites[0].replace('http:', 'https:');
+  for (const args of [['pagina', secure + '/'], ['pdf', secure + '/doc.pdf']]) {
+    const r = await run(args);
+    assert.equal(r.code, 2, r.text);
+    assert.ok(r.text.includes('peça o mesmo endereço começando com http://'), r.text);
+  }
+  // An address by http that fails gets no such hint.
+  const plain = await run(['pagina', sites[1] + '/']);
+  assert.ok(plain.code === 2 && !plain.text.includes('começando com http://'), plain.text);
 });
 
 test('refuses what is not the public internet, before opening the browser', async () => {

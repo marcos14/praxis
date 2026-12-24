@@ -5120,6 +5120,14 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       Windows e, havendo reconhecedor de texto, sai também o texto aproximado, só para localizar um
       trecho. Na imagem Linux a conversão depende do poppler, que a imagem do executor não tem: o
       leitor baixa o arquivo e diz que não há leitor de PDF.
+    - Ajuste de 2026-12-24, depois das primeiras triagens com agente real usando o leitor: (1) o
+      navegador, sem tela, recusava todo site público pedido por http puro
+      (`net::ERR_BLOCKED_BY_CLIENT`: é a pergunta "abrir sem conexão segura?", que ninguém responde),
+      e há site oficial de norma que só atende por http; o leitor passou a abri-los, porque só lê
+      página pública e não envia nada. (2) O PDF de um site cuja página inicial não abre, ou manda o
+      navegador para outro site, não era baixado; agora o próprio navegador carrega o endereço, com
+      os cookies que tem. (3) Quando a conexão segura é recusada, a mensagem sugere pedir o mesmo
+      endereço por http.
     - Entrega do leitor: na pasta de entrada da etapa (`input/leitor`), só na triagem funda com a
       internet ligada. Nenhuma imagem muda e nenhuma outra etapa o recebe. O prompt o apresenta como
       segundo caminho: primeiro WebFetch.
