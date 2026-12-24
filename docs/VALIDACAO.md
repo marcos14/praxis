@@ -4087,6 +4087,9 @@ Leitura: a troca do navegador no meio do trabalho é o que derruba a navegação
 novas tentativas do leitor não curam essa janela (cada tentativa leva um minuto e a seguinte não
 vai melhor): por isso param no tempo dado à página, e o remédio é a VM não atualizar o navegador.
 
+Suíte completa sobre o commit da correção (`49c5ae4`), em 24/12/2026 às 18:30 UTC: 17 pacotes,
+nenhuma falha (motor 1232 s, API 289 s, executor 271 s); formatação sem nome novo.
+
 Não validado: que foi essa a causa de cada falha do lote (as VMs dele não existem mais, e o minuto
 em que as falhas começaram, igual em todas, não fecha por inteiro com o agendamento visto na VM de
 teste); o `prepare-runner.cmd` com a linha nova, que só roda quando uma imagem é gravada (o comando
