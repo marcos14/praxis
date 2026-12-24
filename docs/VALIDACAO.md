@@ -3849,7 +3849,8 @@ imagem de teste reconstruída. O orquestrador repetiu as duas numa cópia própr
 UTC: a suíte com `rc=0` e sem `FAIL`, e os 47 `TestDocker` do motor e do executor passando, nenhum
 pulado. Depois disso mudaram só um texto do painel, a regra de exclusão do workspace da triagem
 (a mesma das etapas) e o teste abaixo; os testes de unidade e de container da triagem funda, do
-painel e do núcleo foram repetidos e passaram.
+painel e do núcleo foram repetidos e passaram. A suíte inteira foi repetida sobre o commit `66668bb`,
+com esses ajustes: `rc=0`, sem `FAIL`, os 16 pacotes passando.
 
 VM Windows de verdade, em 24/12/2026 às 03:32 UTC (`TestWindowsVMDeepTriage`, imagem `win11-leve-v2`,
 canal de sessão, harness falso dentro da VM, nenhuma conta usada), com a execução montada como o
