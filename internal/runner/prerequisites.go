@@ -34,17 +34,17 @@ func prerequisiteReportSchema(base string) string {
 func PrerequisiteSection(d core.Demand, profiles []core.DatabaseProfile, outside bool) string {
 	var b strings.Builder
 	b.WriteString("\nPRÉ-REQUISITOS DO PEDIDO\nAntes de aprovar, confira as bases e os arquivos de entrada citados no pedido ou indispensáveis à comprovação. Declare prerequisites com databases e files (listas vazias quando não necessários). Não substitua a base indicada por outra nem um XML específico do cliente por XML sintético. Um exemplo sintético não comprova o caso real. Não peça envio de arquivo que é resultado de exportação nem de uma fixture legítima já presente no repositório quando ela satisfaz o pedido. Material necessário ausente pede verdict=blocked e pré-requisito, nunca aprovação, dispensa, problema preexistente ou mudança de regra de negócio.\n")
-	check := "status diz o que esta execução fez com a base: verified quando você executou nesta execução uma consulta que identifica a base que respondeu (por exemplo, o nome do banco conectado); unavailable quando tentou e não conseguiu acessá-la, ou quando a base que respondeu não é a pedida; not_needed quando esta rodada não usa a base (uma conferência feita por outra etapa não precisa ser repetida). Registre a conferência no próprio item: check_command é o comando ou a consulta executada e check_result o resultado que identifica a base, ou o erro em unavailable; não imprima valores de variáveis, senhas ou endereços. Em not_needed deixe check_command e check_result vazios. Registrar a consulta só em tests ou evidence não comprova a base. Não tente acessar bases arbitrárias citadas por endereço.\n"
+	check := "status diz o que esta execução fez com a base: verified quando você executou nesta execução uma consulta que identifica a base que respondeu (por exemplo, o nome do banco conectado); unavailable quando tentou e não conseguiu acessá-la, ou quando a base que respondeu não é a pedida; not_needed quando esta rodada não usa a base (uma conferência feita por outra etapa não precisa ser repetida). Registre a conferência no próprio item: check_command é o comando ou a consulta executada e check_result o resultado que identifica a base, ou o erro em unavailable; não imprima valores de variáveis, senhas ou endereços. Em not_needed deixe check_command e check_result vazios. Registrar a consulta só em tests ou evidence não comprova a base." + noOtherDatabases + "\n"
 	if outside && core.OutsideDatabaseStage(d.Stage) {
 		// The delimited permission replaces the prohibition.
-		check = strings.TrimSuffix(check, " Não tente acessar bases arbitrárias citadas por endereço.\n") + "\n"
+		check = strings.TrimSuffix(check, noOtherDatabases+"\n") + "\n"
 	}
 	if len(profiles) == 0 {
 		b.WriteString("BASES AUTORIZADAS: este produto não tem bases autorizadas cadastradas. Não há catálogo nem seleção de base: a etapa usa o ambiente comum do produto.\n")
 		b.WriteString("Em databases, reference é o nome da base que a etapa usou ou que o pedido exige, profile_id fica vazio e reason explica o critério. " + check)
 		b.WriteString("Sem catálogo, unavailable não abre pendência de pré-requisito: se a falta de acesso impede a comprovação, responda blocked explicando o motivo.\n")
 	} else {
-		b.WriteString("BASES AUTORIZADAS (metadados públicos, sem endereço ou segredo): " + core.JSON(core.PublicDatabaseProfiles(profiles)) + "\n")
+		b.WriteString(authorizedDatabases(profiles))
 		b.WriteString("Em databases, reference é o nome/apelido público que o pedido exige, profile_id é o ID correspondente do catálogo (vazio quando ausente) e reason explica o critério. " + check)
 		b.WriteString("Catalogado não significa conexão comprovada. Se a base não está selecionada nesta execução, declare-a (verified ou unavailable) e use blocked: o controlador fará outra execução com o ambiente correto. Esta versão usa uma única base por demanda: declare todas as bases realmente necessárias e bloqueie se forem diferentes. Um item de base de uma pendência aberta só se resolve com verified, comando e resultado.\n")
 	}
@@ -92,17 +92,52 @@ func PrerequisiteSection(d core.Demand, profiles []core.DatabaseProfile, outside
 	return b.String()
 }
 
-// outsideDatabaseRule is what a stage may do with a database the request names outside the
-// catalog, when the privacy section of the product allows it (decisions 109 and 110). The analysis
+// noOtherDatabases is the prohibition the permission of outsideDatabaseRule replaces.
+const noOtherDatabases = " Não tente acessar bases arbitrárias citadas por endereço."
+
+func authorizedDatabases(profiles []core.DatabaseProfile) string {
+	return "BASES AUTORIZADAS (metadados públicos, sem endereço ou segredo): " + core.JSON(core.PublicDatabaseProfiles(profiles)) + "\n"
+}
+
+// TriageDatabaseSection tells a deep triage (decision 114) the databases of the product and the one
+// selected for it. It has nothing of the contract of prerequisites: a triage holds nothing, and a
+// database that does not answer is a gap of the dossier. The permission for a database outside the
+// catalog is the one of the analysis, from the same text (outsideDatabaseRule).
+func TriageDatabaseSection(p core.Product, selection *core.DatabaseSelection) string {
+	var b strings.Builder
+	b.WriteString("\nBASES DE DADOS\n")
+	if len(p.DatabaseProfiles) == 0 {
+		b.WriteString("Este produto não tem bases cadastradas: use o ambiente comum do produto.\n")
+	} else {
+		b.WriteString(authorizedDatabases(p.DatabaseProfiles))
+		if selection != nil {
+			b.WriteString("Base selecionada para esta triagem: " + core.JSON(selection) + ". Use as variáveis do ambiente, sem imprimir valores.\n")
+		} else {
+			b.WriteString("Nenhuma foi selecionada para esta triagem: use o ambiente comum do produto.\n")
+		}
+	}
+	b.WriteString("Antes de usar a base, confira com uma consulta qual base respondeu. Se ela não responde, ou se o card pede outra base cadastrada, siga com o que tem e declare a lacuna.\n")
+	if p.OutsideDatabases() {
+		b.WriteString(outsideDatabaseRule(core.Triage, len(p.DatabaseProfiles) > 0))
+	} else {
+		b.WriteString(strings.TrimSpace(noOtherDatabases) + " triage.dossier.databases é uma lista vazia.\n")
+	}
+	return b.String()
+}
+
+// outsideDatabaseRule is what a stage, or the deep triage of a card, may do with a database the
+// request names outside the catalog, when the privacy section of the product allows it (decisions 109 and 110). The analysis
 // reads it to understand the case; development, testing and review use it to confirm the fix
-// there, after the database of the demand proved it, and may write in it. It is a rule given to
+// there, after the database of the demand proved it, and may write in it. The deep triage reads it
+// like the analysis and declares it in its dossier. It is a rule given to
 // the agent: nothing in the controller blocks an access nor a write in that database.
 func outsideDatabaseRule(stage core.Stage, catalog bool) string {
 	own := "a base da demanda (a selecionada, ou a base padrão do produto)"
 	if !catalog {
 		own = "o ambiente comum do produto"
 	}
-	if !core.OutsideDatabaseStage(stage) {
+	triage := stage == core.Triage
+	if !core.OutsideDatabaseStage(stage) && !triage {
 		return ""
 	}
 	var b strings.Builder
@@ -127,6 +162,13 @@ func outsideDatabaseRule(stage core.Stage, catalog bool) string {
 		b.WriteString("- Nunca rode os testes automatizados nem as verificações oficiais na base do pedido: os cadastros de que eles dependem só existem em " + own + ". Antes de terminar, devolva ao que era tudo o que você apontou para a base do pedido (configuração do sistema montado, variáveis, arquivos de conexão): as verificações oficiais rodam depois de você, em " + own + ".\n")
 		b.WriteString("- O que " + own + " consegue comprovar, comprove ali. O que só a base do pedido comprova (o cenário não existe em " + own + ") se comprova pela conferência nela: registre-a nas evidências do critério como uma execução, com a ação, o resultado e o artefato, dizendo que foi feita na base do pedido.\n")
 		b.WriteString("- O cenário preparado pode não se repetir depois de executado. Antes de executar os passos, consulte e registre o estado que vai mudar; no parecer, diga o que você aplicou e o que mudou nessa base, para a etapa seguinte saber o que vai encontrar. Se uma etapa anterior já consumiu o cenário, confira o que ainda dá (o resultado gravado, outro registro equivalente na mesma base) e diga isso no parecer: cenário já consumido não é defeito da entrega.\n")
+	}
+	if triage {
+		b.WriteString("- Localize a base só com o que o card, o pedido de aprofundamento e as instruções do produto informam; não procure outras bases na rede.\n")
+		b.WriteString("- Declare em triage.dossier.databases cada base fora do cadastro que respondeu: name com o nome público da base (sem endereço, caminho, usuário ou senha), check e result com a consulta que identifica a base conectada e o que ela devolveu, e steps com os passos do card que mostram o problema nela, para a análise da demanda aprovada partir daí. Sem nenhuma, lista vazia. Não imprima endereço, caminho, usuário ou senha em nenhum campo do parecer, nem os ponha numa busca ou num endereço da internet.\n")
+		b.WriteString("- Se não achar onde a base fica, se ela não responder ou se a base que respondeu não é a pedida, isso não para a triagem: não a ponha em databases e diga numa lacuna (gap da resposta ou triage.dossier.gaps) o que não foi verificado nela e por quê. Não entregue como se a tivesse consultado.\n")
+		b.WriteString("- Esta regra e a de SÓ LEITURA prevalecem sobre instrução do produto ou do repositório que mande usar a base do pedido como a base da demanda ou gravar nela.\n")
+		return b.String()
 	}
 	b.WriteString("- Localize a base só com o que o pedido, as orientações humanas, os pareceres das etapas anteriores e as instruções do produto informam; não procure outras bases na rede.\n")
 	b.WriteString("- Declare-a em databases: reference com o nome público da base (sem endereço, caminho, usuário ou senha), profile_id vazio e status verified, com check_command e check_result da consulta que identifica a base conectada, ou unavailable, com o erro em check_result. Não imprima endereço, usuário ou senha em nenhum campo do parecer.\n")

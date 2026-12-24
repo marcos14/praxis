@@ -116,6 +116,17 @@ func (e *Engine) reportRefusals(ctx context.Context, d core.Demand, runID string
 	return list, true
 }
 
+// reopens reports a run whose session can be reopened: a stage or a deep triage (decision 114).
+func reopens(r core.Run) bool { return core.IsStage(r.Stage) || r.TriageMode == core.TriageDeep }
+
+// stageWord is the name of the work of a run in the events of a reopening.
+func stageWord(r core.Run) string {
+	if r.TriageMode == core.TriageDeep {
+		return "triagem"
+	}
+	return string(r.Stage)
+}
+
 // refusals are the refusals of the independent checks of one report, without repetition.
 type refusals []string
 
@@ -155,7 +166,7 @@ func listed(files []string) string {
 // have to be masked.
 func (e *Engine) repairReport(ctx context.Context, d *core.Demand, r *core.Run, a core.Agent, req runner.Request, res runner.Result, runErr error, refusal func(runner.Result, error) string) (runner.Result, error, []string) {
 	repairer, ok := e.Runner.(runner.Repairer)
-	if !ok || !core.IsStage(r.Stage) {
+	if !ok || !reopens(*r) {
 		return res, runErr, nil
 	}
 	var rotated []string
@@ -168,9 +179,9 @@ func (e *Engine) repairReport(ctx context.Context, d *core.Demand, r *core.Run, 
 	for attempt := 1; ctx.Err() == nil; attempt++ {
 		why := refusal(res, runErr)
 		if why == "" {
-			if len(r.Repairs) > 0 {
+			if len(r.Repairs) > 0 && len(r.WebEnv) == 0 {
 				settle("corrected")
-				e.Store.Event(d.ID, "report_repair", fmt.Sprintf("%s: o agente corrigiu o parecer na mesma sessão e o controlador o aceitou; a etapa não precisou ser refeita.", r.Stage))
+				e.Store.Event(d.ID, "report_repair", fmt.Sprintf("%s: o agente corrigiu o parecer na mesma sessão e o controlador o aceitou; a etapa não precisou ser refeita.", stageWord(*r)))
 			}
 			break
 		}
@@ -188,10 +199,15 @@ func (e *Engine) repairReport(ctx context.Context, d *core.Demand, r *core.Run, 
 		why = security.Redact(why)
 		r.Repairs = append(r.Repairs, core.ReportRepair{At: core.Now(), Refusal: why})
 		_ = e.Store.Put("run", r.ID, *r)
-		e.Store.Event(d.ID, "report_repair", fmt.Sprintf("%s: o controlador não pôde aceitar o parecer (%s). A sessão do agente foi reaberta para ele corrigir, sem refazer a etapa (correção %d de %d).", r.Stage, why, attempt, runner.MaxRepairs))
+		e.Store.Event(d.ID, "report_repair", fmt.Sprintf("%s: o controlador não pôde aceitar o parecer (%s). A sessão do agente foi reaberta para ele corrigir, sem refazer a etapa (correção %d de %d).", stageWord(*r), why, attempt, runner.MaxRepairs))
 		reopening, cancel := context.WithTimeout(ctx, time.Duration(runner.RepairMinutes)*stageMinute)
-		next, err := repairer.Repair(reopening, req, runner.RepairPrompt(why, attempt))
+		message := runner.RepairPrompt(why, attempt)
+		if r.TriageMode == core.TriageDeep {
+			message = runner.DeepRepairPrompt(why, attempt)
+		}
+		next, err := repairer.Repair(reopening, req, message)
 		cancel()
+		noteOpening(r, "repair", next.Session)
 		runner.EndAgent(ctx)
 		runner.SetPhase(ctx, "collection")
 		if next.RefreshedCredential == "" {
@@ -206,7 +222,7 @@ func (e *Engine) repairReport(ctx context.Context, d *core.Demand, r *core.Run, 
 			if len(reason) > 300 {
 				reason = reason[:300] + "…"
 			}
-			e.Store.Event(d.ID, "report_repair", fmt.Sprintf("%s: a sessão do agente não pôde ser reaberta para corrigir o parecer (%s); vale a recusa original.", r.Stage, reason))
+			e.Store.Event(d.ID, "report_repair", fmt.Sprintf("%s: a sessão do agente não pôde ser reaberta para corrigir o parecer (%s); vale a recusa original.", stageWord(*r), reason))
 			res.RefreshedCredential = next.RefreshedCredential
 			break
 		}
@@ -225,7 +241,7 @@ func (e *Engine) repairReport(ctx context.Context, d *core.Demand, r *core.Run, 
 // reopening that delivered nothing) nothing changes: the stage ends by its time limit.
 func (e *Engine) partialDelivery(ctx, parent context.Context, d *core.Demand, r *core.Run, req runner.Request, runErr error) (context.Context, context.CancelFunc, runner.Result, error, bool) {
 	repairer, can := e.Runner.(runner.Repairer)
-	if runErr == nil || !can || !core.IsStage(r.Stage) {
+	if runErr == nil || !can || !reopens(*r) {
 		return nil, nil, runner.Result{}, nil, false
 	}
 	extended, stop, ok := runner.ExtendAfterAgent(ctx, parent)
@@ -234,10 +250,15 @@ func (e *Engine) partialDelivery(ctx, parent context.Context, d *core.Demand, r 
 	}
 	r.Partial = &core.PartialDelivery{At: core.Now()}
 	_ = e.Store.Put("run", r.ID, *r)
-	e.Store.Event(d.ID, "partial_delivery", fmt.Sprintf("%s: o tempo do agente acabou. A sessão dele foi reaberta para entregar o parecer do que já comprovou, em até %d min, em vez de a etapa terminar sem nada.", r.Stage, runner.PartialMinutes))
+	e.Store.Event(d.ID, "partial_delivery", fmt.Sprintf("%s: o tempo do agente acabou. A sessão dele foi reaberta para entregar o parecer do que já comprovou, em até %d min, em vez de a etapa terminar sem nada.", stageWord(*r), runner.PartialMinutes))
 	reopening, cancel := context.WithTimeout(extended, time.Duration(runner.PartialMinutes)*stageMinute)
-	res, err := repairer.Repair(reopening, req, runner.PartialPrompt(r.Stage))
+	message := runner.PartialPrompt(r.Stage)
+	if r.TriageMode == core.TriageDeep {
+		message = runner.DeepPartialPrompt()
+	}
+	res, err := repairer.Repair(reopening, req, message)
 	cancel()
+	noteOpening(r, "partial", res.Session)
 	runner.EndAgent(extended)
 	runner.SetPhase(extended, "collection")
 	var refusal *runner.ReportRefusal
@@ -249,7 +270,7 @@ func (e *Engine) partialDelivery(ctx, parent context.Context, d *core.Demand, r 
 		if len(reason) > 300 {
 			reason = reason[:300] + "…"
 		}
-		e.Store.Event(d.ID, "partial_delivery", fmt.Sprintf("%s: o agente não entregou o parecer parcial (%s); a etapa termina pelo limite de tempo.", r.Stage, reason))
+		e.Store.Event(d.ID, "partial_delivery", fmt.Sprintf("%s: o agente não entregou o parecer parcial (%s); a etapa termina pelo limite de tempo.", stageWord(*r), reason))
 		return nil, nil, runner.Result{}, nil, false
 	}
 	r.Partial.Result = "delivered"

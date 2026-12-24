@@ -42,6 +42,8 @@ func TestFlowPageDrawsAnyPeriod(t *testing.T) {
 		},
 		Events: []core.Event{{ID: 1, DemandID: "d", Kind: "error", CreatedAt: "2026-12-03T10:00:00Z"}},
 	}
+	// A deep triage (decision 114) of a card, without the cost: a dash, not zero.
+	triaged := engine.FlowInput{Intakes: []core.Intake{{ID: "c"}}, Runs: []core.Run{{ID: "3", DemandID: "c", Stage: core.Triage, TriageMode: core.TriageDeep, Status: "passed", StartedAt: "2026-12-02T10:00:00Z", FinishedAt: "2026-12-02T10:50:00Z"}}}
 	check := `
 const assert=require('assert');
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -54,6 +56,10 @@ for(const [a,b] of [[empty,empty],[empty,full]]){
   for(const phrase of ['Período A · 01/12/2026 a 07/12/2026','sem contar etapas que não começaram por ambiente fora','Ambiente de teste fora','(fora da taxa)','Passagens por etapa','Homologação'])assert.ok(html.includes(phrase),phrase);
 }
 assert.ok(flowTables(empty,empty).includes('Nenhuma parada'));
+assert.ok(!flowTables(empty,empty).includes('Triagem funda'));
+const triages=flowTables(empty,` + answer(triaged, "2026-12-01") + `);
+for(const phrase of ['Triagem funda','da preparação da máquina ao parecer','50 min','— · 0 de 1'])assert.ok(triages.includes(phrase),phrase);
+assert.ok(!/undefined|NaN/.test(triages));
 const both=flowTables(empty,full);
 assert.ok(both.includes('1 de 1 (100%)'),'the round of the environment stays out of the rate');
 assert.ok(both.includes('>Erro<')&&both.includes('Sem registro da causa'));

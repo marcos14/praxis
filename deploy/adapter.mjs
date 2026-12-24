@@ -66,6 +66,35 @@ if (resume) {
 // mode it ended in, why it fell back, the short id of the conversation, the context of its first
 // call and the compactions seen. Never the conversation.
 const sessionInfo = {mode: mode === 'new' ? 'new' : 'resumed'};
+function saveSessionInfo() {
+  if (!session) return;
+  try { fs.writeFileSync(path.join(dir.out, 'praxis-session.json'), JSON.stringify(sessionInfo)); } catch {}
+}
+// request.watch_env (deep triage, decision 114): the variables of the test environment whose value
+// must never go out in a search or in an address. The controller only sees the output already
+// masked, so it is looked for here, and only the name of the variable is recorded, at once: a
+// harness ended by its time limit already said it. It detects, it does not prevent, and it does not
+// see what a command of the shell sends. Short values are left out: they match by chance.
+const watched = String(req.watch_env || '').split(',').filter(n => (process.env[n] || '').length >= 8)
+  .map(n => ({name: n, value: process.env[n].toLowerCase()}));
+function strings(v) {
+  if (typeof v === 'string') return [v];
+  return v && typeof v === 'object' ? Object.values(v).flatMap(strings) : [];
+}
+// Each coded part apart: a stray % does not hide the rest of an address.
+const decoded = s => s.replace(/(%[0-9a-f]{2})+/gi, part => { try { return decodeURIComponent(part); } catch { return part; } });
+function watchWeb(input) {
+  if (!watched.length) return;
+  const seen = [];
+  for (const s of strings(input)) {
+    for (const text of [s, s.replace(/\+/g, ' ')]) seen.push(text, decoded(text));
+  }
+  for (const {name, value} of watched) {
+    if (sessionInfo.web_env?.includes(name) || !seen.some(s => s.toLowerCase().includes(value))) continue;
+    (sessionInfo.web_env ??= []).push(name);
+    saveSessionInfo();
+  }
+}
 let skillTool = '', webTools = '';
 if (req.harness === 'claude') {
   // PRAXIS_CLAUDE_CONFIG_DIR exists only for the adapter tests.
@@ -322,6 +351,7 @@ function fromClaude(e) {
     if (u && !parent && sessionInfo.context_tokens === undefined) sessionInfo.context_tokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
     for (const block of e.message?.content || []) {
       if (block.type === 'tool_use') attempt.worked = true;
+      if (block.type === 'tool_use' && (block.name === 'WebSearch' || block.name === 'WebFetch')) watchWeb(block.input);
       if (block.type === 'text' && block.text?.trim()) emit({kind: 'text', title: block.text, detail: block.text.length > 120 ? block.text : '', ...scope});
       if (block.type !== 'tool_use') continue;
       const ev = claudeTool(block);
@@ -356,6 +386,8 @@ function fromClaude(e) {
     claudeResult = e;
     if (!e.is_error) attempt.worked = true;
     running.clear();
+    if (Number.isInteger(e.num_turns)) sessionInfo.turns = e.num_turns;
+    if (typeof e.total_cost_usd === 'number') sessionInfo.cost_usd = e.total_cost_usd;
     const r = e.structured_output;
     const stats = [e.duration_ms ? `duração ${Math.round(e.duration_ms / 1000)} s` : '', e.num_turns ? `${e.num_turns} turnos` : '', typeof e.total_cost_usd === 'number' ? `custo estimado US$ ${e.total_cost_usd.toFixed(2)}` : ''].filter(Boolean).join(' · ');
     if (!e.is_error && r) emit({kind: 'result', op: r.verdict, title: r.summary, detail: stats});
@@ -612,9 +644,7 @@ if (stopWatch) clearInterval(stopWatch);
 // Whether the agent did any work in the conversation: a resumption that failed before it is not an
 // entry of the conversation.
 sessionInfo.worked = attempt.worked;
-if (session) {
-  try { fs.writeFileSync(path.join(dir.out, 'praxis-session.json'), JSON.stringify(sessionInfo)); } catch {}
-}
+saveSessionInfo();
 if (stopped) {
   process.exitCode = 124;
 } else if (outcome.code !== 0) {

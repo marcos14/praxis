@@ -116,6 +116,77 @@ if(process.env.PRAXIS_SESSION){
     ...(process.env.FIXTURE_SEGREDO?{eco:'segredo '+process.env.FIXTURE_SEGREDO}:{})})+'\n');
 }
 const conversation=()=>turns.map((t,i)=>`${i+1}. ${t.stage} (${t.mode})`).join('\n')||'(vazia)';
+// The triage of a card. The deep one (decision 114) works in the code of the product, takes a capture,
+// uses the test environment and the skills, searches the internet when it has it and delivers the
+// dossier; its session is reopened to correct the report or to deliver what there is. The other one
+// (decision 36) only reads its sources.
+if(req.stage==='triage'){
+  const deep=JSON.stringify(args).includes('user_story');
+  const answer={verdict:'passed',summary:'Pede um filtro que o produto não tem.',findings:[],triage:{alternative:{exists:'no',what:'',where:'',how:'',gaps:''},
+    grades:[...prompt.matchAll(/^- ([a-z][a-z0-9_]*) \(/gm)].map(m=>({criterion:m[1],grade:4,reason:'Nota da fixture.'})),impacted:[]}};
+  const finish=report=>{
+    if(process.env.PRAXIS_SESSION)fs.writeFileSync(sessionStore,JSON.stringify(report));
+    if(req.harness==='codex'){fs.writeFileSync('/out/report.json',JSON.stringify(report));emit({type:'turn.completed',usage:{input_tokens:0,output_tokens:0}});}
+    else emit({type:'result',subtype:'success',is_error:false,num_turns:step+1,total_cost_usd:0.25,structured_output:report});
+    process.exit(0);
+  };
+  if(!deep){
+    if(process.env.PRAXIS_SESSION||Object.keys(process.env).some(k=>k.startsWith('FIXTURE_'))||fs.readdirSync('/workspace').length)throw new Error('the triage of decision 36 received what only the deep one has');
+    action('ls /fontes',fs.readdirSync('/fontes').join('\n'));
+    finish(answer);
+  }
+  if(req.resume==='1'){
+    const kept=JSON.parse(fs.readFileSync(sessionStore,'utf8')),dossier=kept.triage.dossier;
+    if(prompt.startsWith('O TEMPO DESTA TRIAGEM ACABOU')){
+      action('ls /out/telas',fs.readdirSync('/out/telas').join('\n'));
+      dossier.answers.find(a=>a.topic==='benchmark').gap='O tempo acabou antes da comparação.';
+    }else{
+      if(!prompt.startsWith('CORREÇÃO DO PARECER DA TRIAGEM')||!prompt.includes('requirements está vazio')||!prompt.includes('captura de tela número 1'))throw new Error('reopening without the refusals of the controller');
+      dossier.requirements=['Filtrar por período.'];
+      dossier.answers.find(a=>a.topic==='current').sources[0].file='telas/lista.png';
+    }
+    finish(kept);
+  }
+  if(!fs.existsSync('/workspace/README.md'))throw new Error('the deep triage has no code');
+  fs.appendFileSync('/workspace/README.md','rascunho da triagem\n');
+  const given=['/input/configuracao',(process.env.CLAUDE_CONFIG_DIR||'/nonexistent')+'/skills'].filter(p=>fs.existsSync(p));
+  if(given.length)action('ls -R '+given.join(' '),execFileSync('ls',['-R',...given]).toString());
+  for(const name of Object.keys(process.env).filter(k=>k.startsWith('FIXTURE_')).sort())action('echo $'+name,process.env[name]);
+  fs.mkdirSync('/out/telas',{recursive:true});
+  const today=new Date().toISOString().slice(0,10),sources=[{kind:'code',ref:'README.md',url:'',effective_date:'',consulted_at:'',file:''}];
+  const screen=file=>({kind:'screen',ref:'Lista de pedidos',url:'',effective_date:'',consulted_at:'',file});
+  let capture='telas/lista.png',seen='';
+  if(prompt.includes('RODADA DE APROFUNDAMENTO')){
+    // The round before: its report and its captures, cited by the names it gives them.
+    const before=JSON.parse(fs.readFileSync('/input/dossie/parecer-anterior.json','utf8'));
+    capture=before.triage.dossier.answers.find(a=>a.topic==='current').sources.find(s=>s.kind==='screen').file;
+    if(!fs.readFileSync('/input/dossie/capturas/'+capture).subarray(1,4).equals(Buffer.from('PNG')))throw new Error('the capture of the round before is not an image');
+    if(fs.existsSync('/out/'+capture))throw new Error('the output is of the round before');
+    seen=' Parecer anterior lido: '+before.summary;
+  }else fs.writeFileSync('/out/'+capture,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64'));
+  if(req.web_search==='1'){
+    const query='norma de exemplo'+(has('funda-vaza')?' '+process.env.FIXTURE_BASE:'');
+    emit({type:'assistant',message:{role:'assistant',content:[{type:'tool_use',id:'web',name:'WebSearch',input:{query}}]},parent_tool_use_id:null,session_id:sessionId});
+    emit({type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:'web',content:'Resultado de exemplo.',is_error:false}]},parent_tool_use_id:null,session_id:sessionId});
+  }
+  const web=n=>({kind:'web',ref:'Sistema '+n,url:'https://sistema-'+n+'.example/doc',effective_date:'',consulted_at:today,file:''});
+  answer.triage.dossier={
+    answers:['request','history','current','impact','journey','product','dependencies','benchmark','client'].map(topic=>({topic,text:'Resposta da fixture.'+(topic==='request'?seen+(process.env.FIXTURE_BASE?' Base '+process.env.FIXTURE_BASE+'.':''):''),
+      gap:topic==='benchmark'&&req.web_search!=='1'?'A internet está desligada na triagem deste produto.':'',
+      sources:topic==='current'?[screen(has('funda-recusada')?'telas/nao-existe.png':capture)]:topic==='benchmark'?(req.web_search==='1'?[web('a'),web('b')]:[]):sources})),
+    impact:{clients:'12 clientes',share:'4% da base',period:'últimos 12 meses'},
+    proposal:{text:'Acrescentar o filtro.',discarded:[{option:'Relatório novo',reason:'Repete o que existe.'}]},
+    user_story:{who:'vendedor',what:'filtrar por período',why:'achar o pedido'},
+    requirements:has('funda-recusada')?[]:['Filtrar por período.'],acceptance_criteria:['A lista mostra só o período.'],routines:['Lista de pedidos'],risks:['Consulta mais lenta.'],
+    classification:{action:'backlog',reason:'Vários pediram.'},nature:{kind:'improvement',reason:'Não há norma.'},effort:{text:'Sem pedido parecido.',references:[]},
+    questions:[{question:'Qual período é o padrão?',known:'Hoje não há filtro.',changes:'O valor inicial do filtro.'}],gaps:[],databases:[]};
+  // [funda-sem-fim]: only the time limit ends it; what it had stays in the conversation.
+  if(has('funda-sem-fim')){
+    if(process.env.PRAXIS_SESSION)fs.writeFileSync(sessionStore,JSON.stringify(answer));
+    await new Promise(()=>setInterval(()=>{},1000));
+  }
+  finish(answer);
+}
 if(resuming&&req.resume!=='1'){
   // The next stage of the role in the same conversation (decision 89): the prompt of return only.
   if(req.session_mode!=='continue')throw new Error('resumption without the request of the controller');

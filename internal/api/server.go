@@ -120,6 +120,9 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/intakes/{id}/reject", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.rejectIntake)))
 	m.Handle("POST /api/v1/intakes/{id}/grades", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.gradeIntake)))
 	m.Handle("POST /api/v1/intakes/{id}/retriage", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retriage)))
+	m.Handle("POST /api/v1/intakes/{id}/deepen", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.deepenIntake)))
+	m.Handle("POST /api/v1/intakes/{id}/conclude", s.auth(core.PermDemandsDecide, http.HandlerFunc(s.concludeIntake)))
+	m.Handle("POST /api/v1/intakes/{id}/stop", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.stopIntake)))
 	m.Handle("POST /api/v1/intakes/{id}/write", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retryCardWrite)))
 	m.Handle("POST /api/v1/demands/{id}/card-link", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retryCardLink)))
 	m.Handle("POST /api/v1/demands/{id}/card-refinement", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.retryCardRefinement)))
@@ -484,6 +487,8 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 			p.Privacy = old.Privacy
 		}
 		core.CleanPrivacy(&p)
+		// The deep triage (decision 114): omitted, the saved one is kept.
+		core.KeepDeepTriage(&p, old)
 		// The move of the card in the boards (decision 112): omitted, the saved one is kept; a section
 		// without a place is no section. Checked below with the rest (validateProduct). A product
 		// that leaves Azure DevOps has no boards: the section it did not send goes away with them.

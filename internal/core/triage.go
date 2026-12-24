@@ -73,6 +73,9 @@ type TriageConfig struct {
 	// OrderField is the reference name of the field of the order of the backlog; empty: the one
 	// the process of the team of the board declares.
 	OrderField string `json:"order_field,omitempty"`
+	// Deep is the deep triage of the product (dossier.go, decision 114); nil or off: the triage of
+	// decision 36, unchanged.
+	Deep *DeepTriage `json:"deep,omitempty"`
 }
 
 // Writing reports whether the decisions and the order of the cards of p go to the board.
@@ -132,6 +135,9 @@ func validateTriage(p *Product) error {
 	}
 	if len(t.Filter) > 2000 || strings.ContainsAny(t.Filter, "\r\n") {
 		return errors.New("triagem: o endereço do quadro é uma linha só, de até 2.000 caracteres")
+	}
+	if err := validateDeepTriage(t.Deep); err != nil {
+		return err
 	}
 	if t.DailyLimit == 0 {
 		t.DailyLimit = DefaultTriageDaily
@@ -325,35 +331,47 @@ type TriageReport struct {
 	Alternative Alternative  `json:"alternative"`
 	Grades      []AgentGrade `json:"grades"`
 	Impacted    []Impacted   `json:"impacted"`
+	// Dossier is the research of a deep triage (dossier.go); nil in the triage of decision 36.
+	Dossier *Dossier `json:"dossier,omitempty"`
 }
 
 // validateTriageReport checks the form of the report of an approved triage; that every criterion
 // of the product was graded is checked with the registration (ScoreTriage).
 func validateTriageReport(t *TriageReport) error {
-	if t == nil {
-		return errors.New("triagem sem o parecer estruturado (alternativa e notas)")
+	if problems := triageReportProblems(t); len(problems) > 0 {
+		return errors.New(problems[0])
 	}
+	return nil
+}
+
+// triageReportProblems is every reason validateTriageReport refuses the report for.
+func triageReportProblems(t *TriageReport) []string {
+	if t == nil {
+		return []string{"triagem sem o parecer estruturado (alternativa e notas)"}
+	}
+	out := []string{}
 	a := t.Alternative
 	if !Contains([]string{AlternativeNo, AlternativePartial, AlternativeYes}, a.Exists) {
-		return errors.New("triagem: alternative.exists é no, partial ou yes")
-	}
-	if a.Exists != AlternativeNo && (strings.TrimSpace(a.What) == "" || strings.TrimSpace(a.Where) == "" || strings.TrimSpace(a.How) == "") {
-		return errors.New("triagem: uma alternativa existente precisa dizer o que é, onde fica e como usar")
+		out = append(out, "triagem: alternative.exists é no, partial ou yes")
+	} else if a.Exists != AlternativeNo && (strings.TrimSpace(a.What) == "" || strings.TrimSpace(a.Where) == "" || strings.TrimSpace(a.How) == "") {
+		out = append(out, "triagem: uma alternativa existente precisa dizer o que é, onde fica e como usar")
 	}
 	if a.Exists == AlternativePartial && strings.TrimSpace(a.Gaps) == "" {
-		return errors.New("triagem: uma alternativa parcial precisa dizer o que ela não atende")
+		out = append(out, "triagem: uma alternativa parcial precisa dizer o que ela não atende")
 	}
 	for _, g := range t.Grades {
 		if strings.TrimSpace(g.Criterion) == "" || g.Grade < 1 || g.Grade > 5 || strings.TrimSpace(g.Reason) == "" {
-			return errors.New("triagem: cada nota tem o critério, um valor de 1 a 5 e o motivo")
+			out = append(out, "triagem: cada nota tem o critério, um valor de 1 a 5 e o motivo")
+			break
 		}
 	}
 	for _, i := range t.Impacted {
 		if strings.TrimSpace(i.Product) == "" || strings.TrimSpace(i.Reason) == "" {
-			return errors.New("triagem: cada produto impactado tem o identificador e o motivo")
+			out = append(out, "triagem: cada produto impactado tem o identificador e o motivo")
+			break
 		}
 	}
-	return nil
+	return out
 }
 
 // Grade is the grade of one criterion of a triaged card, as it entered the score.
@@ -500,6 +518,9 @@ const (
 	IntakeFailed   = "failed"   // the triage failed; a human asks for another or decides without it
 	IntakeApproved = "approved" // became a demand
 	IntakeRejected = "rejected"
+	// IntakeConcluded: a person closed the deep triage without releasing the development (decision
+	// 114). It made no demand; it may still be approved, or triaged again.
+	IntakeConcluded = "concluded"
 )
 
 // IntakeCard is the card as captured: the request an approved Intake hands to its demand.
@@ -560,6 +581,15 @@ type TriageResult struct {
 	Score       float64     `json:"score"`
 	Impacted    []Impacted  `json:"impacted,omitempty"`
 	Findings    []string    `json:"findings,omitempty"`
+	// What the lists show of a deep triage (decision 114). The dossier itself stays only in the
+	// report of the run RunID: the cards and the demands are read whole at every round of the queue
+	// and of the panel. Gaps counts what the triage could not verify; Partial: its time ended and the
+	// agent delivered what it had found.
+	Deep           bool   `json:"deep,omitempty"`
+	Classification string `json:"classification,omitempty"`
+	Nature         string `json:"nature,omitempty"`
+	Gaps           int    `json:"gaps,omitempty"`
+	Partial        bool   `json:"partial,omitempty"`
 }
 
 // IntakeDecision is what a human decided about a card.
@@ -568,7 +598,23 @@ type IntakeDecision struct {
 	By       string `json:"by"`
 	At       string `json:"at"`
 	Text     string `json:"text,omitempty"`
+	// Concluded: neither approved nor rejected (IntakeConcluded).
+	Concluded bool `json:"concluded,omitempty"`
 }
+
+// IntakeDeepen is what the next round of a deep triage starts from instead of starting over: the
+// opinion of the run RunID and what a person asked to deepen (By, Text), the change of the text of
+// the card after it (CardChanged), or both.
+type IntakeDeepen struct {
+	RunID       string `json:"run_id"`
+	By          string `json:"by,omitempty"`
+	At          string `json:"at"`
+	Text        string `json:"text,omitempty"`
+	CardChanged bool   `json:"card_changed,omitempty"`
+}
+
+// MaxRounds bounds Intake.Rounds, keeping the latest.
+const MaxRounds = 50
 
 // Intake is a card of the board of a product in triage: captured by the controller, triaged by
 // an agent and decided by a human. Approved, it becomes the demand DemandID.
@@ -594,6 +640,10 @@ type Intake struct {
 	// Returned is the approval undone because its demand was cancelled: the card went back to the
 	// decision of a human with the opinion it had (decision 39).
 	Returned *IntakeReturn `json:"returned,omitempty"`
+	// Deepen is what the next deep triage starts from (decision 114); nil: from scratch. It stays
+	// while the round fails. Rounds are the requests of people to deepen, in order.
+	Deepen *IntakeDeepen  `json:"deepen,omitempty"`
+	Rounds []IntakeDeepen `json:"rounds,omitempty"`
 	// Notice is the notice of the end of the latest triage still to send, grouped by product.
 	Notice *IntakeNotice `json:"notice,omitempty"`
 	// QueuedAt is when the card last entered the queue of the triage.
@@ -648,13 +698,15 @@ func TriageOriginOf(in Intake) *TriageOrigin {
 	return o
 }
 
-// Decided reports whether a human already approved or rejected the card.
-func (i Intake) Decided() bool { return i.Status == IntakeApproved || i.Status == IntakeRejected }
+// Decided reports whether a human already approved, rejected or concluded the card.
+func (i Intake) Decided() bool {
+	return i.Status == IntakeApproved || i.Status == IntakeRejected || i.Status == IntakeConcluded
+}
 
 // IntakeBefore orders the cards for whoever decides: the ones waiting for a decision first, by
 // score (the highest first); then the ones in triage, the queue, the failures and the decided.
 func IntakeBefore(a, b Intake) bool {
-	rank := map[string]int{IntakeTriaged: 0, IntakeRunning: 1, IntakeNew: 2, IntakeFailed: 3, IntakeApproved: 4, IntakeRejected: 4}
+	rank := map[string]int{IntakeTriaged: 0, IntakeRunning: 1, IntakeNew: 2, IntakeFailed: 3, IntakeApproved: 4, IntakeRejected: 4, IntakeConcluded: 4}
 	if rank[a.Status] != rank[b.Status] {
 		return rank[a.Status] < rank[b.Status]
 	}
@@ -663,7 +715,7 @@ func IntakeBefore(a, b Intake) bool {
 		if as, bs := intakeScore(a), intakeScore(b); as != bs {
 			return as > bs
 		}
-	case IntakeApproved, IntakeRejected:
+	case IntakeApproved, IntakeRejected, IntakeConcluded:
 		if a.UpdatedAt != b.UpdatedAt {
 			return a.UpdatedAt > b.UpdatedAt
 		}

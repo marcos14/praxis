@@ -70,10 +70,11 @@ type Repairer interface {
 	Repair(ctx context.Context, r Request, message string) (Result, error)
 }
 
-// keepsSession: only a stage has a report worth a reopening. A triage, a coordination, a turn
-// of the chat and the check of an account run without a session, as before.
+// keepsSession: only a stage and a deep triage (decision 114) have a report worth a reopening. The
+// triage of decision 36, a coordination, a turn of the chat and the check of an account run without
+// a session, as before.
 func keepsSession(r Request) bool {
-	return core.IsStage(r.Run.Stage) && !r.Probe && !r.CodeQuestion
+	return (core.IsStage(r.Run.Stage) || r.DeepTriage) && !r.Probe && !r.CodeQuestion
 }
 
 type repairKey struct{}

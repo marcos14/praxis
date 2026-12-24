@@ -29,6 +29,13 @@ type active struct {
 	windows        bool
 	// triage: the work is the triage of a card (triage.go), keyed by its intake, not a demand.
 	triage bool
+	// deep: the triage is a deep one (deeptriage.go), of the product triageOf. It is not in product: a
+	// triage takes no place of the demands of its product. sources are the copies it reads, kept while
+	// it runs; stopped is who stopped it.
+	deep     bool
+	triageOf string
+	sources  []core.DemandSource
+	stopped  string
 	// coordination: the work is the coordination of a stop (coordinator.go), keyed by the id of
 	// its document, not a demand: the demand stays free for a person to decide.
 	coordination bool
@@ -97,6 +104,7 @@ type Engine struct {
 	triageStarts map[string][]time.Time         // triages started in the last 24 hours, by product
 	triageLoaded bool                           // triageStarts holds the triages the store recorded before this run
 	triageKept   map[string][]core.DemandSource // sources of the latest triage of each product: their copies stay
+	triageWaits  map[string]string              // why the cards of each product with the deep triage wait (deeptriage.go)
 	noticeLooked time.Time                      // latest look at the notices of the triage (triagenotice.go)
 
 	// Write back to the boards: decisions, order of the backlog and links of PRs (writeback.go).
@@ -2400,6 +2408,10 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		}
 		state := e.refreshBook(ctx, *d, bookChecks)
 		d.Book = &state
+	}
+	d.TriageDossier = nil
+	if d.Stage == core.Analysis {
+		d.TriageDossier = e.triageDossier(*d)
 	}
 	sections := []runner.Section{{Name: runner.BaseSection, Text: runner.Prompt(*d, d.Stage, analysis)}, {Name: "preexisting", Text: runner.PreexistingSection(*d, d.Stage)}, {Name: "decisions", Text: runner.PreexistingDecisionsSection(*d, decisions)}, {Name: "unverifiable", Text: runner.UnverifiableSection(*d, d.Stage)}, {Name: "history", Text: runner.HistorySection(*d, d.Stage, history)}, {Name: "progress", Text: progressText}, {Name: "guidance", Text: runner.GuidanceSection(*d, d.Stage, guidance, env.Names())}, {Name: "sources", Text: runner.SourcesSection(*d, d.Stage, sources, e.optionalSources(*d))}}
 	if captured, ok := ctx.Value(reservedEnvironmentKey{}).(reservedEnvironment); ok {

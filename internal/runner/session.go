@@ -38,6 +38,12 @@ type SessionInfo struct {
 	// Worked: the agent did some work in the conversation (a resumption that failed before any is
 	// not an entry of it).
 	Worked bool `json:"worked"`
+	// Turns and CostUSD are what the harness informed at the end (Claude Code); zero and nil: nothing.
+	Turns   int      `json:"turns,omitempty"`
+	CostUSD *float64 `json:"cost_usd,omitempty"`
+	// WebEnv are the names of the variables of the test environment whose value the agent put in a
+	// search or in an address (Request.watched); never the values.
+	WebEnv []string `json:"web_env,omitempty"`
 }
 
 // readSessionInfo reads and removes the file of the adapter; nil when there is none or it is not

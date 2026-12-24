@@ -57,7 +57,17 @@ func (e *Engine) RescoreIntakes(before, after core.Product, by string) (int, err
 		}
 		if in.Triage != nil {
 			next, missing := core.Rescore(*in.Triage, after.Triage.Criteria, in.Card.Fields)
+			if len(missing) == 0 && in.Status == core.IntakeTriaged && len(in.Ungraded) > 0 {
+				in.Ungraded, touched = nil, true // a deep one that waited for nobody
+			}
 			switch {
+			case len(missing) > 0 && in.Status == core.IntakeTriaged && in.Triage.Deep:
+				// Another deep triage costs hours: the card says what it has no grade for and a person asks
+				// for another one if it matters (decision 114).
+				if !reflect.DeepEqual(in.Ungraded, missing) {
+					in.Ungraded, touched = missing, true
+					e.Store.Event(in.ID, "intake_ungraded", fmt.Sprintf("%s, e o parecer não tem nota para %s. O score continua o dos critérios anteriores; a triagem funda não é refeita sozinha.", why, strings.Join(missing, ", ")))
+				}
 			case len(missing) > 0 && in.Status == core.IntakeTriaged:
 				e.requeueUngraded(&in, missing, fmt.Sprintf("%s, e o parecer não tem nota para %s", why, strings.Join(missing, ", ")))
 				touched = true

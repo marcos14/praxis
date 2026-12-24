@@ -54,7 +54,11 @@ func ReadFlow(st *store.Store) (FlowInput, error) {
 	if err != nil {
 		return FlowInput{}, err
 	}
-	return FlowInput{Demands: demands, Runs: runs, Events: events, Unclassified: unclassified, EnvWaits: envWaits, Envs: envs}, nil
+	intakes, err := store.List[core.Intake](st, "intake")
+	if err != nil {
+		return FlowInput{}, err
+	}
+	return FlowInput{Demands: demands, Runs: runs, Events: events, Unclassified: unclassified, EnvWaits: envWaits, Envs: envs, Intakes: intakes}, nil
 }
 
 // FlowInput is what Flow measures: the period [From, To) and, when Product is not empty, only the
@@ -69,7 +73,9 @@ type FlowInput struct {
 	// EnvWaits are the waits for the disk of the environments of the demands (decision 101).
 	EnvWaits []core.Event
 	// Envs are the records of the environments of the demands, with their operations (decision 102).
-	Envs     []core.DemandEnv
+	Envs []core.DemandEnv
+	// Intakes are the cards in triage: the runs of a deep triage are of a card (decision 114).
+	Intakes  []core.Intake
 	From, To time.Time
 	Product  string
 }
@@ -107,6 +113,8 @@ type FlowReport struct {
 	// Environments measures the environments of the demands: creations, starts, copies and the waits
 	// for disk (decision 101).
 	Environments FlowEnvironments `json:"environments"`
+	// Triage measures the deep triages of the cards (decision 114).
+	Triage FlowTriage `json:"triage"`
 }
 
 // FlowSessions are the stage runs finished in the period by how they used the session of their
@@ -254,6 +262,7 @@ func Flow(in FlowInput) FlowReport {
 		out.Stages[s] = newFigures()
 	}
 	within := func(t time.Time) bool { return !t.Before(in.From) && t.Before(in.To) }
+	out.Triage = flowTriage(in, within)
 	demands := map[string]core.Demand{}
 	for _, d := range in.Demands {
 		if in.Product == "" || d.ProductID == in.Product {

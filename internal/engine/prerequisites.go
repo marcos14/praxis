@@ -861,7 +861,12 @@ const (
 )
 
 // outsideStagePrefix starts every message a stage writes about a database outside the catalog.
-func outsideStagePrefix(stage core.Stage) string { return "A etapa de " + stageLabels[stage] + " " }
+func outsideStagePrefix(stage core.Stage) string {
+	if stage == core.Triage {
+		return "A triagem do card " // the deep one (decision 114)
+	}
+	return "A etapa de " + stageLabels[stage] + " "
+}
 
 // outsideConsultedMessage is the text of the event of the analysis; name is the public name, "" for
 // none.

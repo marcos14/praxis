@@ -93,6 +93,13 @@ func (e *Engine) writeBack(parent context.Context) {
 			return
 		}
 		p := writer(in.ProductID)
+		if p == nil && explicitWork(in) {
+			// A person asked for this comment by a button of its own (ConcludeIntake).
+			var loaded core.Product
+			if e.Store.Get("product", in.ProductID, &loaded) == nil && loaded.Provider == "azure" {
+				p = &loaded
+			}
+		}
 		// Off, nothing is written; what is pending waits for the write back to be on again.
 		if p == nil || !cardWork(in) || (in.Write != nil && !in.Write.Due(now)) {
 			continue
@@ -164,6 +171,12 @@ func cardWork(in core.Intake) bool {
 	return order || in.Write.DecisionPending()
 }
 
+// explicitWork reports whether a person asked for a write of a decision still pending, whatever the
+// write back of the product says.
+func explicitWork(in core.Intake) bool {
+	return in.Write != nil && in.Write.Explicit && in.Write.DecisionPending()
+}
+
 // knownOrderField is the field of the order of the backlog of p without asking the provider: the
 // one of the registration, or the one found before. The caller holds mu.
 func (e *Engine) knownOrderField(p core.Product) string {
@@ -233,7 +246,7 @@ func (e *Engine) writeCard(ctx context.Context, id string, p core.Product) {
 	var in core.Intake
 	err := e.Store.Get("intake", id, &in)
 	e.mu.Unlock()
-	if err != nil || !cardWork(in) {
+	if err != nil || !cardWork(in) || !p.Writing() && !explicitWork(in) {
 		return
 	}
 	token, secrets := "", []string(nil)
@@ -246,7 +259,7 @@ func (e *Engine) writeCard(ctx context.Context, id string, p core.Product) {
 	if err == nil {
 		err = e.writeDecision(ctx, in, p, token)
 	}
-	if err == nil {
+	if err == nil && p.Writing() {
 		err = e.writeOrder(ctx, in, p, token)
 	}
 	if err != nil && ctx.Err() != nil && !errors.Is(err, forge.ErrNoWritePermission) {
@@ -371,12 +384,17 @@ func decisionMark(in core.Intake) string {
 // decisionWrite records, in a card decided while the write back of p is on, the comment and the
 // tags to write. A decision taken with it off is never written later. The caller holds mu.
 func (e *Engine) decisionWrite(in *core.Intake, p core.Product, comment string, tags ...string) {
-	if !p.Writing() {
-		return
+	if p.Writing() {
+		e.writeLater(in, comment, tags...)
 	}
+}
+
+// writeLater is decisionWrite without asking whether the write back of the product is on.
+func (e *Engine) writeLater(in *core.Intake, comment string, tags ...string) {
 	if in.Write == nil {
 		in.Write = &core.CardWrite{}
 	}
+	in.Write.Explicit = false
 	in.Write.Comment = &core.CardComment{Text: comment, Mark: decisionMark(*in)}
 	in.Write.Tags = nil
 	for _, t := range tags {
@@ -471,7 +489,7 @@ func (e *Engine) RetryCardWrite(id, by string) (core.Intake, error) {
 		return in, ErrIntakeMissing
 	}
 	var p core.Product
-	if e.Store.Get("product", in.ProductID, &p) != nil || !p.Writing() {
+	if e.Store.Get("product", in.ProductID, &p) != nil || !p.Writing() && !explicitWork(in) {
 		return in, ErrWriteOff
 	}
 	if !cardWork(in) {

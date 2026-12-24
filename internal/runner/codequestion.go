@@ -31,6 +31,9 @@ func (r Request) schema() string {
 	if r.Probe {
 		return ProbeSchema
 	}
+	if r.DeepTriage {
+		return DeepTriageSchema
+	}
 	s := r.stageSchema()
 	if separatePrompt(r.Demand, r.Run.Stage) {
 		// The criteria and the reproduction of a problem older than the demand (decision 95).

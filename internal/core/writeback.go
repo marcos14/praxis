@@ -18,6 +18,10 @@ const TagRejected = "Rejeitado_Praxis"
 // refinement is written to it (decision 38). The state of the card does not change.
 const TagRefined = "Refinado_Praxis"
 
+// TagTriaged is the tag a card receives when a person concludes its deep triage without releasing
+// the development (decision 114). The state of the card does not change.
+const TagTriaged = "Triado_Praxis"
+
 // Retry is the state of a write the engine tries again until it works.
 type Retry struct {
 	Attempts int    `json:"attempts,omitempty"`
@@ -100,6 +104,9 @@ type CardWrite struct {
 	Comment *CardComment `json:"comment,omitempty"`
 	Tags    []CardTag    `json:"tags,omitempty"`
 	Order   *CardOrder   `json:"order,omitempty"`
+	// Explicit: a person asked for this write by a button of its own (IntakeConcluded), so the
+	// comment and the tag go to the card also with the write back of the product off.
+	Explicit bool `json:"explicit,omitempty"`
 	Retry
 }
 

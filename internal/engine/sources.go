@@ -180,6 +180,13 @@ func (e *Engine) cleanSources() {
 				keep[gitops.SourceKey(s)] = true
 			}
 		}
+		// And so do the ones of every triage that runs: with several at once, the latest of a product is
+		// not the only one.
+		for _, a := range e.active {
+			for _, s := range a.sources {
+				keep[gitops.SourceKey(s)] = true
+			}
+		}
 		return keep, nil
 	})
 	if err != nil {

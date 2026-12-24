@@ -46,6 +46,14 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 		// one of before.
 		request["web_search"] = "1"
 	}
+	if r.WebSearch && r.DeepTriage {
+		// The deep triage has the internet by its own section of the registration (decision 114); the
+		// adapter watches the values of the test environment in what goes out through the web tools.
+		request["web_search"] = "1"
+		if names := r.testEnv.Names(); len(names) > 0 {
+			request["watch_env"] = strings.Join(names, ",")
+		}
+	}
 	files := map[string][]byte{
 		filepath.Join(in, "prompt.txt"):   []byte(r.Prompt),
 		filepath.Join(in, "schema.json"):  []byte(r.schema()),
@@ -55,7 +63,7 @@ func stage(root string, r Request) (in, out, auth string, err error) {
 	// A stage that does not receive the diff gets no file: an empty change.patch read as "the
 	// diff is missing" and became a file prerequisite nobody could send. Whoever receives it
 	// (and every run that is not a stage) keeps the file, also when the change is empty.
-	if !core.IsStage(r.Run.Stage) || DiffDelivered(r.Demand, r.Run.Stage) {
+	if (!core.IsStage(r.Run.Stage) && !r.DeepTriage) || DiffDelivered(r.Demand, r.Run.Stage) {
 		files[filepath.Join(in, "change.patch")] = r.Patch
 	}
 	// The whole prompt a resumption falls back to, and the diff since the commit the role saw last
@@ -253,6 +261,11 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	// Nor is the answer of the chat: only a turn of a conversation gives one.
 	if r.Run.Stage != core.Chat {
 		result.Report.Chat = nil
+	}
+	if r.DeepTriage {
+		// The rest of the report is checked by the engine, which says all its refusals at once.
+		result.Report.Unverifiable = nil
+		return result, Refused(core.ValidateDeepReport(result.Report))
 	}
 	// Only development, testing and review declare criteria the platform cannot verify; the analysis
 	// too under the contract (decision 99), for the person to decide with its questions.

@@ -440,6 +440,9 @@ type Demand struct {
 	// never stored nor served with the demand (the book is its own record).
 	EvidenceBook bool       `json:"-"`
 	Book         *BookState `json:"-"`
+	// TriageDossier is the dossier of the deep triage of the card (decision 114), read from its run for
+	// the prompt of the analysis: never stored nor served with the demand.
+	TriageDossier *Dossier `json:"-"`
 	// Autonomy is the record of the decisions taken without a person after the analysis (decision 95;
 	// autonomy.go): the problems older than the demand treated separately and the reservations of its
 	// criteria; nil in the demands before it. FollowUp marks a demand the Praxis opened, on hold, for
@@ -873,6 +876,14 @@ type Run struct {
 	// Environment is what the stage did with the environment of its demand (decision 101); nil when the
 	// demand has none, and in the runs before it.
 	Environment *RunEnvironment `json:"environment,omitempty"`
+	// TriageMode is TriageDeep in the run of a deep triage (decision 114); empty in any other.
+	TriageMode string `json:"triage_mode,omitempty"`
+	// Usage is what the harness informed of each opening of the agent of a deep triage: the
+	// execution, the corrections and the partial delivery; nil when it informed nothing.
+	Usage []RunUsage `json:"usage,omitempty"`
+	// WebEnv are the names of the variables of the test environment whose value the agent of a deep
+	// triage put in a search or in an address: the triage was refused for it.
+	WebEnv []string `json:"web_env,omitempty"`
 }
 
 // EnvironmentWait is a demand whose stage waits for the test environment of its product.

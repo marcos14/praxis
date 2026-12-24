@@ -378,3 +378,75 @@ func TestCancelledDemandReturnsTheCardToTheTriage(t *testing.T) {
 		t.Fatal(second, d)
 	}
 }
+
+// The routes of the deep triage (decision 114): the page brings the dossier, the estimated cost and the
+// comment a conclusion would write; who only reads the panel decides nothing; and a registration
+// saved without the section keeps it.
+func TestDeepTriageRoutes(t *testing.T) {
+	ts, s := triageAPI(t)
+	code, out := req(t, ts, "POST", "/products", "admin", productWith(t, map[string]any{"name": "Loja", "provider": "azure", "forge_url": "https://dev.azure.com/acme", "repository": "Loja/api", "credential": "pat-segredo-do-produto",
+		"triage": map[string]any{"enabled": true, "filter": "https://dev.azure.com/acme/Loja", "deep": map[string]any{"enabled": true}}}), nil)
+	var p core.Product
+	if json.Unmarshal([]byte(out), &p); code != 200 || !p.DeepTriaging() || !p.Triage.Deep.Web() || p.Triage.Deep.TimeoutMinutes != 90 {
+		t.Fatal(code, out)
+	}
+	put := func(deep any) (int, string) {
+		triage := map[string]any{"enabled": true, "filter": "https://dev.azure.com/acme/Loja"}
+		if deep != nil {
+			triage["deep"] = deep
+		}
+		return req(t, ts, "PUT", "/products/"+p.ID, "admin", productWith(t, map[string]any{"name": "Loja", "provider": "azure", "forge_url": "https://dev.azure.com/acme", "repository": "Loja/api", "triage": triage}), nil)
+	}
+	if code, out = put(nil); code != 200 || !strings.Contains(out, `"deep":{"enabled":true`) {
+		t.Fatal("a save without the section lost it:", code, out)
+	}
+	if code, out = put(map[string]any{"enabled": true, "timeout_minutes": 500}); code != 400 || !strings.Contains(out, "teto de tempo") {
+		t.Fatal(code, out)
+	}
+
+	cost := 1.25
+	run := core.Run{ID: "run1", DemandID: "card1", Stage: core.Triage, TriageMode: core.TriageDeep, Status: "passed", Usage: []core.RunUsage{{Phase: "execution", Turns: 40, CostUSD: &cost}},
+		Report: &core.Report{Verdict: "passed", Triage: &core.TriageReport{Dossier: &core.Dossier{Answers: []core.DossierAnswer{{Topic: "request", Text: "Pede um filtro."}}}}}}
+	s.Put("run", run.ID, run)
+	in := core.Intake{ID: "card1", ProductID: p.ID, ProductName: p.Name, Status: core.IntakeTriaged, Card: core.IntakeCard{Provider: "azure", ID: 7, Title: "Filtro"},
+		Triage: &core.TriageResult{RunID: run.ID, Deep: true, Summary: "Pede um filtro.", Classification: core.ClassQuote, Nature: core.NatureLegal, Gaps: 2, Score: 60}}
+	s.Put("intake", in.ID, in)
+	code, out = req(t, ts, "GET", "/intakes/card1", "viewer", "", nil)
+	var got struct {
+		Dossier    *core.Dossier `json:"dossier"`
+		Conclusion string        `json:"conclusion"`
+		Deep       bool          `json:"deep"`
+		Runs       []intakeRun   `json:"runs"`
+	}
+	json.Unmarshal([]byte(out), &got)
+	if code != 200 || !got.Deep || got.Dossier == nil || got.Dossier.Answers[0].Text != "Pede um filtro." || !strings.Contains(got.Conclusion, "orçar para o cliente (atendimento legal)") || got.Runs[0].Turns != 40 || *got.Runs[0].CostUSD != cost {
+		t.Fatal(code, out)
+	}
+	if _, out = req(t, ts, "GET", "/intakes", "viewer", "", nil); strings.Contains(out, "answers") || !strings.Contains(out, `"gaps":2`) || !strings.Contains(out, `"deep":true`) {
+		t.Fatal(out)
+	}
+	for _, action := range []string{"deepen", "conclude", "stop"} {
+		if code, out = req(t, ts, "POST", "/intakes/card1/"+action, "viewer", `{"text":"x"}`, nil); code != 403 {
+			t.Fatal(action, code, out)
+		}
+	}
+	if code, out = req(t, ts, "POST", "/intakes/card1/stop", "admin", "", nil); code != 409 {
+		t.Fatal(code, out)
+	}
+	if code, out = req(t, ts, "POST", "/intakes/card1/deepen", "admin", `{"text":""}`, nil); code != 400 {
+		t.Fatal(code, out)
+	}
+	if code, out = req(t, ts, "POST", "/intakes/card1/deepen", "admin", `{"text":"Falta a filial."}`, nil); code != 200 || !strings.Contains(out, `"deepen":{"run_id":"run1"`) {
+		t.Fatal(code, out)
+	}
+	if code, out = req(t, ts, "POST", "/intakes/card1/conclude", "admin", `{"text":""}`, nil); code != 409 {
+		t.Fatal("concluded a card in the queue:", code, out)
+	}
+	s.Put("intake", in.ID, in)
+	if code, out = req(t, ts, "POST", "/intakes/card1/conclude", "admin", `{"text":""}`, nil); code != 200 || !strings.Contains(out, `"status":"concluded"`) || !strings.Contains(out, core.TagTriaged) {
+		t.Fatal(code, out)
+	}
+	if code, out = req(t, ts, "GET", "/intakes/missing", "viewer", "", nil); code != 404 {
+		t.Fatal(code, out)
+	}
+}

@@ -41,6 +41,9 @@ type triageProduct struct {
 	Capture    *engine.CaptureState `json:"capture,omitempty"`
 	// Write: the decisions and the order of the cards go to the board (decision 37).
 	Write bool `json:"write"`
+	// Deep: the cards get the deep triage (decision 114); Wait is why the next one did not start.
+	Deep bool   `json:"deep,omitempty"`
+	Wait string `json:"wait,omitempty"`
 }
 
 // intakes lists the cards in triage, the ones waiting for a decision first, by score. The long
@@ -66,13 +69,13 @@ func (s *Server) intakes(w http.ResponseWriter, r *http.Request) {
 		problem(w, 500, err)
 		return
 	}
-	captures := s.Engine.Captures()
+	captures, waits := s.Engine.Captures(), s.Engine.TriageWaits()
 	on := []triageProduct{}
 	for _, p := range products {
 		if !p.Triaging() {
 			continue
 		}
-		t := triageProduct{ID: p.ID, Name: p.Name, DailyLimit: p.Triage.DailyLimit, Write: p.Writing()}
+		t := triageProduct{ID: p.ID, Name: p.Name, DailyLimit: p.Triage.DailyLimit, Write: p.Writing(), Deep: p.DeepTriaging(), Wait: waits[p.ID]}
 		if c, ok := captures[p.ID]; ok {
 			t.Capture = &c
 		}
@@ -90,6 +93,14 @@ type intakeRun struct {
 	StartedAt  string `json:"started_at"`
 	FinishedAt string `json:"finished_at,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// Of a deep triage (decision 114): the time ended and the agent delivered what it had, the
+	// corrections of the report, and what the harness informed of every opening of the agent.
+	// CostUSD is an estimate, at the prices of the API; absent when it informed none.
+	Deep    bool     `json:"deep,omitempty"`
+	Partial bool     `json:"partial,omitempty"`
+	Repairs int      `json:"repairs,omitempty"`
+	Turns   int      `json:"turns,omitempty"`
+	CostUSD *float64 `json:"cost_usd,omitempty"`
 }
 
 // intake answers one card in triage, whole, with its history and its triages.
@@ -113,11 +124,28 @@ func (s *Server) intake(w http.ResponseWriter, r *http.Request) {
 	for _, run := range all {
 		var agent core.Agent
 		s.Store.Get("agent", run.AgentID, &agent)
-		runs = append(runs, intakeRun{ID: run.ID, Status: run.Status, Agent: agent.Name, Harness: run.Harness, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Error: run.Error})
+		item := intakeRun{ID: run.ID, Status: run.Status, Agent: agent.Name, Harness: run.Harness, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Error: run.Error}
+		if run.TriageMode == core.TriageDeep {
+			item.Deep, item.Partial, item.Repairs = true, run.Partial != nil, len(run.Repairs)
+			item.Turns, item.CostUSD = core.UsageTotal(run.Usage)
+		}
+		runs = append(runs, item)
 	}
 	var p core.Product
-	writing := s.Store.Get("product", in.ProductID, &p) == nil && p.Writing()
-	respond(w, 200, map[string]any{"intake": in, "events": events, "runs": runs, "writing": writing})
+	known := s.Store.Get("product", in.ProductID, &p) == nil
+	writing := known && p.Writing() || in.Write != nil && in.Write.Explicit
+	answer := map[string]any{"intake": in, "events": events, "runs": runs, "writing": writing, "deep": known && p.DeepTriaging()}
+	if in.Triage != nil && in.Triage.Deep {
+		// The dossier stays in the run of the opinion; the captures it cites, in the artifacts of the runs.
+		var run core.Run
+		if s.Store.Get("run", in.Triage.RunID, &run) == nil && run.Report != nil && run.Report.Triage != nil {
+			answer["dossier"] = run.Report.Triage.Dossier
+		}
+		if in.Status == core.IntakeTriaged {
+			answer["conclusion"] = engine.ConclusionComment(in, who(r).Name, "")
+		}
+	}
+	respond(w, 200, answer)
 }
 
 // intakeProblem answers a refused action on a card in triage.
@@ -127,7 +155,8 @@ func intakeProblem(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, engine.ErrIntakeMissing):
 		problem(w, 404, err)
-	case errors.Is(err, engine.ErrIntakeRunning), errors.Is(err, engine.ErrIntakeDecided), errors.As(err, &ref), errors.Is(err, errCardTaken), errors.Is(err, engine.ErrWriteOff), errors.Is(err, engine.ErrNothingToWrite):
+	case errors.Is(err, engine.ErrIntakeRunning), errors.Is(err, engine.ErrIntakeDecided), errors.As(err, &ref), errors.Is(err, errCardTaken), errors.Is(err, engine.ErrWriteOff), errors.Is(err, engine.ErrNothingToWrite),
+		errors.Is(err, engine.ErrNotDeep), errors.Is(err, engine.ErrDeepOff), errors.Is(err, engine.ErrNotTriaging), errors.Is(err, engine.ErrStopShallow):
 		problem(w, 409, err)
 	case errors.As(err, &mention):
 		problem(w, 400, err)
@@ -257,6 +286,41 @@ func (s *Server) gradeIntake(w http.ResponseWriter, r *http.Request) {
 // retriage sends a card back to the queue of the triage.
 func (s *Server) retriage(w http.ResponseWriter, r *http.Request) {
 	intake, err := s.Engine.Retriage(r.PathValue("id"), who(r).Name)
+	if err != nil {
+		intakeProblem(w, err)
+		return
+	}
+	respond(w, 200, map[string]any{"intake": intake})
+}
+
+// deepenIntake sends a card back to the deep triage with what is missing (decision 114).
+func (s *Server) deepenIntake(w http.ResponseWriter, r *http.Request) {
+	s.intakeText(w, r, s.Engine.DeepenIntake)
+}
+
+// concludeIntake closes the deep triage of a card without making a demand.
+func (s *Server) concludeIntake(w http.ResponseWriter, r *http.Request) {
+	s.intakeText(w, r, s.Engine.ConcludeIntake)
+}
+
+func (s *Server) intakeText(w http.ResponseWriter, r *http.Request, act func(id, text, by string) (core.Intake, error)) {
+	var in struct {
+		Text string `json:"text"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	intake, err := act(r.PathValue("id"), in.Text, who(r).Name)
+	if err != nil {
+		intakeProblem(w, err)
+		return
+	}
+	respond(w, 200, map[string]any{"intake": intake})
+}
+
+// stopIntake stops the deep triage of a card that runs now.
+func (s *Server) stopIntake(w http.ResponseWriter, r *http.Request) {
+	intake, err := s.Engine.StopIntake(r.PathValue("id"), who(r).Name)
 	if err != nil {
 		intakeProblem(w, err)
 		return

@@ -29,7 +29,8 @@ import (
 // product is on (writeback.go).
 //
 // A triage never takes the place of a demand: it runs one at a time, in a place of the limit of
-// simultaneous demands that no demand in the queue took, with an account that analyzes.
+// simultaneous demands that no demand in the queue took, with an account that analyzes. The
+// products with the deep triage (decision 114, deeptriage.go) run several at once, in such places too.
 
 // CardSource reads the cards of the board of a product (forge.Client).
 type CardSource interface {
@@ -159,7 +160,7 @@ func (e *Engine) capture(ctx context.Context, productID string, state *CaptureSt
 		if taken[key] {
 			continue
 		}
-		if in, ok := known[key]; ok && (in.ProductID != p.ID || in.Decided() || (c.Rev != 0 && c.Rev == in.Card.Rev)) {
+		if in, ok := known[key]; ok && (in.ProductID != p.ID || in.Decided() && in.Status != core.IntakeConcluded || (c.Rev != 0 && c.Rev == in.Card.Rev)) {
 			continue
 		}
 		want = append(want, c.ID)
@@ -226,10 +227,25 @@ func (e *Engine) capture(ctx context.Context, productID string, state *CaptureSt
 		}
 		// The triage in progress answers for the card it read: the change is taken at the next
 		// capture. A reading older than the revision the Praxis wrote changes nothing.
-		if in.ProductID != p.ID || in.Decided() || in.Status == core.IntakeRunning || (card.Rev != 0 && card.Rev < in.Card.Rev) {
+		if in.ProductID != p.ID || in.Decided() && in.Status != core.IntakeConcluded || in.Status == core.IntakeRunning || (card.Rev != 0 && card.Rev < in.Card.Rev) {
 			continue
 		}
 		old := in.Card
+		if in.Status == core.IntakeConcluded {
+			// Closed without a demand (decision 114): the text of now is what an approval would use, and the
+			// card says it changed. Nothing goes back to the queue nor to the board by itself.
+			card.Order = old.Order
+			in.Card, in.UpdatedAt = card, now
+			if old.Request() != card.Request() && !in.Stale {
+				in.Stale = true
+				state.Updated++
+				e.Store.Event(in.ID, "intake_changed", fmt.Sprintf("O texto do card %d mudou no quadro depois da conclusão da triagem. O card continua concluído; “Triar de novo” refaz a triagem.", card.ID))
+			}
+			if err = e.Store.Put("intake", in.ID, in); err != nil {
+				return secrets, err
+			}
+			continue
+		}
 		in.Card, in.ProductName, in.UpdatedAt = card, p.Name, now
 		if orderField != "" {
 			e.orderSeen(&in, orderField)
@@ -240,6 +256,13 @@ func (e *Engine) capture(ctx context.Context, productID string, state *CaptureSt
 		case old.Request() != card.Request():
 			// Another request: what the triage answered no longer serves.
 			in.Stale = in.Triage != nil
+			if p.DeepTriaging() && in.Triage != nil && in.Triage.Deep {
+				// The next round starts from the opinion there is and checks what changed (decision 114).
+				if in.Deepen == nil {
+					in.Deepen = &core.IntakeDeepen{RunID: in.Triage.RunID, At: now}
+				}
+				in.Deepen.CardChanged = true
+			}
 			if in.Status != core.IntakeNew {
 				in.Status, in.Error, in.QueuedAt = core.IntakeNew, "", now
 			}
@@ -413,15 +436,22 @@ func (e *Engine) triageTick(ctx context.Context, agents []core.Agent) {
 	}
 	e.queueChecked = time.Now()
 	busy := map[string]bool{}
+	// The triage of decision 36 runs one at a time in the installation; the deep ones, up to the limit
+	// of each product.
+	shallow, deep, vms := false, map[string]int{}, 0
 	for _, a := range e.active {
-		if a.triage {
-			return
+		if a.deep {
+			deep[a.triageOf]++
+		} else if a.triage {
+			shallow = true
+		}
+		if a.windows {
+			vms++
 		}
 		busy[a.agent] = true
 	}
-	if len(e.active) >= e.MaxConcurrent {
-		return
-	}
+	waits := map[string]string{}
+	defer func() { e.triageWaits = waits }()
 	intakes, err := store.List[core.Intake](e.Store, "intake")
 	if err != nil {
 		slog.Error("fila da triagem", "erro", err)
@@ -452,6 +482,39 @@ func (e *Engine) triageTick(ctx context.Context, agents []core.Agent) {
 		if p == nil {
 			continue
 		}
+		if p.DeepTriaging() {
+			if waits[p.ID] != "" {
+				continue
+			}
+			if len(e.active) >= e.MaxConcurrent {
+				waits[p.ID] = "aguarda uma vaga que nenhuma demanda ocupe"
+				continue
+			}
+			if why := e.deepRoom(in, *p, deep[p.ID], vms); why != "" {
+				waits[p.ID] = why
+				continue
+			}
+			agent, ok := deepAgent(agents, *p, busy)
+			if !ok {
+				waits[p.ID] = "aguarda uma conta de análise livre"
+				if p.Triage.Deep.Web() {
+					waits[p.ID] = "aguarda uma conta Claude Code de análise livre (a internet da triagem só existe nela)"
+				}
+				continue
+			}
+			if !e.startDeep(ctx, in, *p, agent) {
+				return
+			}
+			busy[agent.ID] = true
+			deep[p.ID]++
+			if p.Windows() {
+				vms++
+			}
+			continue
+		}
+		if shallow || len(e.active) >= e.MaxConcurrent {
+			continue
+		}
 		// The accounts that analyze triage, with the harness the product gives the analysis.
 		agent, ok := Choose(agents, core.Demand{Stage: core.Analysis, StageHarness: p.StageHarness}, busy)
 		if !ok {
@@ -478,8 +541,41 @@ func (e *Engine) triageTick(ctx context.Context, agents []core.Agent) {
 				e.cleanSources()
 			}
 		}(in, *p, agent)
-		return
+		shallow = true
 	}
+}
+
+// startDeep starts the deep triage of a card; false: it could not be recorded. The caller holds mu.
+func (e *Engine) startDeep(ctx context.Context, in core.Intake, p core.Product, a core.Agent) bool {
+	d := deepDemand(in, p)
+	selected := e.preselectDatabase(p, &d)
+	runCtx, cancel := context.WithCancel(e.captureDemandEnvironment(ctx, p, d))
+	in.Status, in.Error, in.UpdatedAt = core.IntakeRunning, "", core.Now()
+	if err := e.Store.Put("intake", in.ID, in); err != nil {
+		cancel()
+		return false
+	}
+	e.active[in.ID] = active{agent: a.ID, triage: true, deep: true, triageOf: p.ID, windows: p.Windows(), cancel: cancel}
+	e.triageStarts[p.ID] = append(e.triageStarts[p.ID], time.Now())
+	message := "Triagem funda iniciada · " + a.Name
+	if in.Deepen != nil {
+		message += ", a partir do parecer anterior"
+	}
+	e.Store.Event(in.ID, "triage_started", message)
+	if selected != "" {
+		e.Store.Event(in.ID, "database_selected", databaseSelected(selected))
+	}
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer cancel()
+		result, moved, err := e.deepTriage(runCtx, in, p, a, d)
+		e.finishTriage(runCtx, in.ID, a, result, err)
+		if moved {
+			e.cleanSources()
+		}
+	}()
+	return true
 }
 
 // finishTriage records the end of the triage of a card: triaged, failed or back to the queue.
@@ -491,6 +587,15 @@ func (e *Engine) finishTriage(ctx context.Context, id string, a core.Agent, resu
 	e.queueChecked = time.Time{}
 	var in core.Intake
 	if e.Store.Get("intake", id, &in) != nil || in.Status != core.IntakeRunning {
+		return
+	}
+	if by := e.active[id].stopped; by != "" && err != nil {
+		// A person stopped it (StopIntake): it does not start again by itself, and nobody has to be told.
+		in.Status, in.Error, in.UpdatedAt = core.IntakeFailed, stoppedText(by), core.Now()
+		e.Store.Event(id, "triage_failed", "A triagem foi interrompida: "+in.Error)
+		if err := e.Store.Put("intake", id, in); err != nil {
+			slog.Error("persistência de card em triagem", "id", id, "erro", err)
+		}
 		return
 	}
 	switch {
@@ -505,7 +610,14 @@ func (e *Engine) finishTriage(ctx context.Context, id string, a core.Agent, resu
 				result = &now
 			}
 		}
-		in.Triage, in.Status, in.Stale, in.Error, in.Ungraded = result, core.IntakeTriaged, false, "", nil
+		in.Triage, in.Status, in.Stale, in.Error, in.Ungraded, in.Deepen = result, core.IntakeTriaged, false, "", nil, nil
+		if result.Deep {
+			// Without the summary: the text of the agent stays where the people of the triage read it.
+			e.Store.Event(id, "triaged", deepDone(*result))
+			in.Ungraded = missing
+			in.Notice = &core.IntakeNotice{Kind: core.NoticeTriageReady, At: core.Now()}
+			break
+		}
 		e.Store.Event(id, "triaged", fmt.Sprintf("Triagem concluída: score %s. Alternativa já existente: %s. %s", scoreText(result.Score), alternativeNames[result.Alternative.Exists], result.Summary))
 		if len(missing) > 0 {
 			e.requeueUngraded(&in, missing, fmt.Sprintf("Os critérios da triagem mudaram no cadastro do produto enquanto o agente trabalhava, e o parecer não tem nota para %s", strings.Join(missing, ", ")))
@@ -515,6 +627,9 @@ func (e *Engine) finishTriage(ctx context.Context, id string, a core.Agent, resu
 	case ctx.Err() != nil:
 		// The controller is stopping: nothing failed. The next start queues the card again (recoverTriage).
 		return
+	case errors.Is(err, runner.ErrNoResources):
+		in.Status = core.IntakeNew
+		e.Store.Event(id, "waiting", "O servidor ficou sem recursos para a VM da triagem; o card voltou à fila.")
 	case credentialRefused(err):
 		// The account leaves the draw until a person renews it (accounts.go); the card is not to blame.
 		reason, _ := credentialInvalid(security.Redact(err.Error()))
@@ -538,6 +653,24 @@ func (e *Engine) finishTriage(ctx context.Context, id string, a core.Agent, resu
 	if err := e.Store.Put("intake", id, in); err != nil {
 		slog.Error("persistência de card em triagem", "id", id, "erro", err)
 	}
+}
+
+// Names of the classification and of the nature of a deep triage.
+var (
+	className  = map[string]string{core.ClassCancel: "cancelar", core.ClassQuote: "orçar para o cliente", core.ClassBacklog: "mandar ao backlog"}
+	natureName = map[string]string{core.NatureLegal: "atendimento legal", core.NatureImprove: "melhoria"}
+)
+
+// deepDone is the event of the end of a deep triage.
+func deepDone(t core.TriageResult) string {
+	text := fmt.Sprintf("Triagem funda concluída: score %s; sugestão: %s (%s)", scoreText(t.Score), className[t.Classification], natureName[t.Nature])
+	if t.Gaps > 0 {
+		text += fmt.Sprintf("; %d lacuna(s) declarada(s)", t.Gaps)
+	}
+	if t.Partial {
+		text += "; entrega parcial, porque o tempo acabou"
+	}
+	return text + "."
 }
 
 var alternativeNames = map[string]string{core.AlternativeNo: "não", core.AlternativePartial: "em parte", core.AlternativeYes: "sim"}
@@ -601,27 +734,14 @@ func (e *Engine) triage(parent context.Context, in core.Intake, p core.Product, 
 	if err != nil {
 		return nil, false, err
 	}
-	e.mu.Lock()
-	before, had := e.triageKept[p.ID]
-	e.triageKept[p.ID] = frozen
-	e.mu.Unlock()
-	moved = had && !sameSources(before, frozen)
+	moved = e.keepTriageSources(in.ID, p.ID, frozen)
 	copies := []runner.SourceCopy{}
 	for _, s := range frozen {
-		token := ""
-		var source core.Product
-		if e.Store.Get("product", s.ProductID, &source) == nil {
-			token, _ = e.Vault.Get(source.CredentialID)
-		}
-		dir, err := e.Git.SourceCopy(ctx, s, token)
+		c, err := e.triageSource(ctx, s)
 		if err != nil {
-			return nil, moved, fmt.Errorf("código de %s: %s", s.Slug, security.Redact(err.Error(), token))
+			return nil, moved, err
 		}
-		guide, _, err := repoconfig.ReadGuide(ctx, e.Git.SourceRepo(s), s.Commit)
-		if err != nil {
-			return nil, moved, fmt.Errorf("código de %s: %w", s.Slug, err)
-		}
-		copies = append(copies, runner.SourceCopy{DemandSource: s, Dir: dir, Guide: guide})
+		copies = append(copies, c)
 	}
 	// What weighs in this product, in words, comes from its repository, at the commit read.
 	guide, warning, err := repoconfig.ReadText(ctx, e.Git.SourceRepo(frozen[0]), frozen[0].Commit, core.TriageGuideFile)
@@ -681,10 +801,48 @@ func (e *Engine) triage(parent context.Context, in core.Intake, p core.Product, 
 	if err != nil {
 		return nil, moved, errors.New("parecer inválido: " + err.Error())
 	}
-	// Only the other products the agent received count as impacted; anything else is a finding.
-	findings := append([]string{}, res.Report.Findings...)
+	impacted, findings := triageImpacted(res.Report, frozen)
+	return &core.TriageResult{RunID: r.ID, AgentID: a.ID, At: core.Now(), Commit: frozen[0].Commit, Summary: strings.TrimSpace(res.Report.Summary), Alternative: res.Report.Triage.Alternative, Grades: grades, Score: score, Impacted: impacted, Findings: findings}, moved, nil
+}
+
+// keepTriageSources records the copies the triage of a card reads, so the cleaning leaves them, and
+// reports whether the product moved to another commit since the triage before it.
+func (e *Engine) keepTriageSources(id, productID string, frozen []core.DemandSource) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	before, had := e.triageKept[productID]
+	e.triageKept[productID] = frozen
+	if a, ok := e.active[id]; ok {
+		a.sources = frozen
+		e.active[id] = a
+	}
+	return had && !sameSources(before, frozen)
+}
+
+// triageSource is the read-only copy of a source of a triage, with its guide.
+func (e *Engine) triageSource(ctx context.Context, s core.DemandSource) (runner.SourceCopy, error) {
+	token := ""
+	var source core.Product
+	if e.Store.Get("product", s.ProductID, &source) == nil {
+		token, _ = e.Vault.Get(source.CredentialID)
+	}
+	dir, err := e.Git.SourceCopy(ctx, s, token)
+	if err != nil {
+		return runner.SourceCopy{}, fmt.Errorf("código de %s: %s", s.Slug, security.Redact(err.Error(), token))
+	}
+	guide, _, err := repoconfig.ReadGuide(ctx, e.Git.SourceRepo(s), s.Commit)
+	if err != nil {
+		return runner.SourceCopy{}, fmt.Errorf("código de %s: %w", s.Slug, err)
+	}
+	return runner.SourceCopy{DemandSource: s, Dir: dir, Guide: guide}, nil
+}
+
+// triageImpacted splits what a triage says of other products: only the ones the agent received count
+// as impacted; anything else is a finding.
+func triageImpacted(report core.Report, frozen []core.DemandSource) ([]core.Impacted, []string) {
+	findings := append([]string{}, report.Findings...)
 	impacted := []core.Impacted{}
-	for _, i := range res.Report.Triage.Impacted {
+	for _, i := range report.Triage.Impacted {
 		slug := strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(i.Product), runner.SourcesMount+"/"), "@"))
 		listed := false
 		for _, s := range frozen[1:] {
@@ -696,7 +854,7 @@ func (e *Engine) triage(parent context.Context, in core.Intake, p core.Product, 
 			findings = append(findings, fmt.Sprintf("Produto impactado fora das fontes do produto (%s): %s", i.Product, i.Reason))
 		}
 	}
-	return &core.TriageResult{RunID: r.ID, AgentID: a.ID, At: core.Now(), Commit: frozen[0].Commit, Summary: strings.TrimSpace(res.Report.Summary), Alternative: res.Report.Triage.Alternative, Grades: grades, Score: score, Impacted: impacted, Findings: findings}, moved, nil
+	return impacted, findings
 }
 
 // intake reads a card in triage for a human action; the caller holds mu.
@@ -733,7 +891,8 @@ func (e *Engine) ApproveIntake(id, text, by string, create func(core.Intake) (co
 	if err != nil {
 		return in, core.Demand{}, err
 	}
-	if in.Decided() {
+	// A deep triage concluded without a demand may still be released (decision 114).
+	if in.Decided() && in.Status != core.IntakeConcluded {
 		return in, core.Demand{}, ErrIntakeDecided
 	}
 	d, err := create(in)
@@ -745,6 +904,7 @@ func (e *Engine) ApproveIntake(id, text, by string, create func(core.Intake) (co
 	in.Decision = &core.IntakeDecision{Approved: true, By: by, At: now, Text: text}
 	// Decided: nothing to announce, and what brought it back here is in the history.
 	in.Notice, in.Ungraded, in.Returned = nil, nil, nil
+	dropDecisionWrite(&in) // of the conclusion, when there was one
 	// The demand keeps what the triage said: its analysis starts from it (decision 38).
 	var stored core.Demand
 	if e.Store.Get("demand", d.ID, &stored) == nil && stored.Triage == nil {
@@ -813,7 +973,7 @@ func (e *Engine) Retriage(id, by string) (core.Intake, error) {
 		return in, errors.New("este card já está na fila da triagem")
 	}
 	message := "Nova triagem pedida por " + by + "."
-	if in.Status == core.IntakeRejected {
+	if in.Status == core.IntakeRejected || in.Status == core.IntakeConcluded {
 		message = "Card reaberto por " + by + "; volta à triagem."
 	}
 	if dropDecisionWrite(&in) {
@@ -822,7 +982,8 @@ func (e *Engine) Retriage(id, by string) (core.Intake, error) {
 	now := core.Now()
 	in.Status, in.Error, in.Decision, in.QueuedAt, in.UpdatedAt = core.IntakeNew, "", nil, now, now
 	in.Stale = in.Triage != nil
-	in.Notice, in.Ungraded = nil, nil
+	// From scratch: what was asked to deepen goes with the opinion it was about.
+	in.Notice, in.Ungraded, in.Deepen = nil, nil, nil
 	if err = e.Store.Put("intake", id, in); err != nil {
 		return in, err
 	}

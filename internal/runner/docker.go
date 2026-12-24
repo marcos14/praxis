@@ -66,6 +66,8 @@ type Request struct {
 	// WebSearch gives a stage of Claude Code the web tools, by the privacy section of the product
 	// (decision 109); the adapter adds them to the tools it allows.
 	WebSearch bool
+	// DeepTriage: the run of the stage triage is a deep one (deeptriage.go, decision 114).
+	DeepTriage bool
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv           TestEnv
 	workspaceReturned *bool // VM host observation, never a guest declaration
@@ -291,7 +293,7 @@ func (d *Docker) Execute(ctx context.Context, r Request) (Result, error) {
 func (d *Docker) execute(ctx context.Context, r Request) (Result, error) {
 	SetPhase(ctx, "preparation")
 	r.testEnv = TestEnvFrom(ctx)
-	if r.Run.Stage != core.Triage && r.Run.Stage != core.Coordination && r.Run.Stage != core.Chat && !r.Probe && !r.resume && !r.continues() {
+	if (r.Run.Stage != core.Triage || r.DeepTriage) && r.Run.Stage != core.Coordination && r.Run.Stage != core.Chat && !r.Probe && !r.resume && !r.continues() {
 		// A triage, a coordination and a turn of the chat only read: they test no screen. Nor does
 		// the check of the franchise of an account. A reopening already has the note.
 		r.Prompt += navegadorNote
