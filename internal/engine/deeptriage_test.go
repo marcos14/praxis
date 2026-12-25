@@ -539,6 +539,62 @@ func TestDeepTriageAfterTheCardChanged(t *testing.T) {
 	}
 }
 
+// The agent keeps its captures in a folder of the output it calls "capturas", the name of the folder
+// the captures of the round before come in: they are of this run and the report is accepted, and the
+// next round cites them by the same name.
+func TestDeepTriageAcceptsCapturesInAFolderCalledCapturas(t *testing.T) {
+	e, _, _, run := deepFixture(t, func(p *core.Product) { p.Triage.Deep.MaxParallel = 3 })
+	cited := func(file string) func(context.Context, runner.Request, int) (runner.Result, error) {
+		return func(_ context.Context, req runner.Request, _ int) (runner.Result, error) {
+			res := runner.Result{Report: deepAnswer(), Session: harnessUsage(10, 1.5)}
+			res.Report.Triage.Dossier.Answers[2].Sources[1].File = file
+			return res, nil
+		}
+	}
+	first := cited(`C:\w\out\capturas\lista.png`)
+	run.answer = func(ctx context.Context, req runner.Request, n int) (runner.Result, error) {
+		out := filepath.Join(filepath.Dir(req.Workspace), "output", runner.PreviousCaptures)
+		os.MkdirAll(out, 0700)
+		os.WriteFile(filepath.Join(out, "lista.png"), pngHead, 0600)
+		return first(ctx, req, n)
+	}
+	tick(e)
+	in := intakes(t, e)[101]
+	if in.Status != core.IntakeTriaged || len(run.messages) != 0 {
+		t.Fatalf("%+v\n%v", in, run.messages)
+	}
+	r := triageRunOf(t, e, in.ID)
+	r.Report.Triage.Dossier.Screens(func(_ string, s *core.DossierSource) {
+		if s.File != "capturas/lista.png" || s.RunID != "" {
+			t.Errorf("%+v", s)
+		}
+	})
+
+	// The next round takes no capture and cites that one by the name the opinion gives it.
+	run.answer = cited("capturas/lista.png")
+	if _, err := e.DeepenIntake(in.ID, "Veja também a impressão.", "Ana"); err != nil {
+		t.Fatal(err)
+	}
+	tick(e)
+	req := run.requests[len(run.requests)-1]
+	if string(req.Dossier[runner.PreviousCaptures+"/capturas/lista.png"]) != string(pngHead) {
+		t.Fatal(len(req.Dossier))
+	}
+	again := intakes(t, e)[101]
+	if again.Status != core.IntakeTriaged || len(run.messages) != 0 {
+		t.Fatalf("%+v\n%v", again, run.messages)
+	}
+	var got core.Run
+	if err := e.Store.Get("run", again.Triage.RunID, &got); err != nil {
+		t.Fatal(err)
+	}
+	got.Report.Triage.Dossier.Screens(func(_ string, s *core.DossierSource) {
+		if s.File != "capturas/lista.png" || s.RunID != in.Triage.RunID {
+			t.Errorf("%+v", s)
+		}
+	})
+}
+
 // A criterion that enters the product marks the card; hours of agent are asked by a person.
 func TestDeepTriageIsNotRedoneByANewCriterion(t *testing.T) {
 	e, p, _, run := deepFixture(t, func(p *core.Product) { p.Triage.Deep.MaxParallel = 3 })

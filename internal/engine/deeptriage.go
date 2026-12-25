@@ -186,10 +186,18 @@ func (e *Engine) deepRefusals(p core.Product, runID string, round *deepRound, re
 	dossier.Screens(func(topic string, s *core.DossierSource) {
 		n++
 		s.RunID = ""
-		name := core.EvidenceName(strings.TrimPrefix(core.EvidenceName(s.File), runner.PreviousCaptures+"/"))
+		// The folder the captures of the round before come in is a name the agent also gives to a
+		// folder of its own in the output: the name as cited comes first, in this run and in the
+		// round before, and only then the one without that folder.
+		cited := core.EvidenceName(s.File)
+		name := core.EvidenceName(strings.TrimPrefix(cited, runner.PreviousCaptures+"/"))
 		switch {
+		case cited != "" && isCapture(out, cited):
+			s.File = cited
 		case name != "" && isCapture(out, name):
 			s.File = name
+		case cited != "" && round != nil && round.captures[cited] != "":
+			s.File, s.RunID = cited, round.captures[cited]
 		case name != "" && round != nil && round.captures[name] != "":
 			s.File, s.RunID = name, round.captures[name]
 		default:
