@@ -250,6 +250,57 @@ func TestAdapterPassesModelAndEffort(t *testing.T) {
 	}
 }
 
+// A turn after the report (the agent scheduled its own return, or a command it left in the
+// background ended) closes with a result of its own, without a report. The report already delivered
+// is the one of the stage; only a newer report replaces it.
+func TestAdapterKeepsTheReportDeliveredBeforeALaterTurn(t *testing.T) {
+	fixture := strings.TrimRight(mustRead(t, filepath.Join("testdata", "claude-stream.jsonl")), "\r\n")
+	late := `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.5,"result":"O parecer já foi entregue."}`
+	dir := t.TempDir()
+	file := filepath.Join(dir, "late.jsonl")
+	os.WriteFile(file, []byte(fixture+"\n"+late+"\n"), 0600)
+	run := runAdapter(t, "claude", "claude-stream.jsonl", "PRAXIS_FAKE_FIXTURE="+file, "PRAXIS_SESSION="+filepath.Join(dir, "session"))
+	if run.code != 0 {
+		t.Fatalf("exit %d\n%s", run.code, run.stderr)
+	}
+	if report := mustRead(t, filepath.Join(run.out, "report.json")); !strings.Contains(report, `"summary":"Testes independentes passaram."`) {
+		t.Fatal(report)
+	}
+	events, _ := run.activity(t)
+	if n := len(events); n < 2 || events[n-2] != "result//passed/ Testes independentes passaram." || events[n-1] != "info/// Turno depois do parecer: vale o parecer já entregue" {
+		t.Fatal(events)
+	}
+	// The turns add up; the cost of the last result is already the one of the whole process.
+	if info := mustRead(t, filepath.Join(run.out, "praxis-session.json")); !strings.Contains(info, `"turns":10`) || !strings.Contains(info, `"cost_usd":0.5`) {
+		t.Fatal(info)
+	}
+	// The stage is one turn: the agent cannot schedule its own return.
+	if args := strings.Join(run.args, " "); !strings.Contains(args, "--disallowedTools ScheduleWakeup,CronCreate") {
+		t.Fatal(args)
+	}
+
+	// A later turn that fails does not undo the report either.
+	failed := `{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"result":"falha"}`
+	os.WriteFile(file, []byte(fixture+"\n"+failed+"\n"), 0600)
+	if run = runAdapter(t, "claude", "claude-stream.jsonl", "PRAXIS_FAKE_FIXTURE="+file); run.code != 0 {
+		t.Fatalf("exit %d\n%s", run.code, run.stderr)
+	}
+
+	// A newer report replaces the first one.
+	newer := `{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"{}","structured_output":{"verdict":"passed","summary":"Parecer refeito."}}`
+	os.WriteFile(file, []byte(fixture+"\n"+newer+"\n"), 0600)
+	run = runAdapter(t, "claude", "claude-stream.jsonl", "PRAXIS_FAKE_FIXTURE="+file)
+	if report := mustRead(t, filepath.Join(run.out, "report.json")); run.code != 0 || !strings.Contains(report, `"summary":"Parecer refeito."`) {
+		t.Fatal(run.code, report)
+	}
+
+	// Without a report before it, a result without one is still a failure of the stage.
+	os.WriteFile(file, []byte(late+"\n"), 0600)
+	if run = runAdapter(t, "claude", "claude-stream.jsonl", "PRAXIS_FAKE_FIXTURE="+file); run.code != 1 {
+		t.Fatal(run.code, run.stderr)
+	}
+}
+
 func TestAdapterReportsHarnessFailures(t *testing.T) {
 	// A Claude result without structured output: no report, one error event, exit 1.
 	dir := t.TempDir()

@@ -149,6 +149,9 @@ function argsFor(again) {
       '--permission-mode', 'dontAsk',
       // On Windows the shell tool of Claude Code is PowerShell; Bash exists only through Git Bash.
       '--allowedTools', 'Read,Edit,Write,Bash,Glob,Grep' + (win ? ',PowerShell' : '') + ',Agent' + skillTool + webTools,
+      // The stage is one turn that ends in the report: an agent that schedules its own return
+      // delivers the report before the work it meant to come back to.
+      '--disallowedTools', 'ScheduleWakeup,CronCreate',
       '--setting-sources', 'user', '--strict-mcp-config', '--mcp-config', path.join(dir.input, 'mcp.json')];
   } else {
     // The id of a new conversation comes in its first event (fromCodex); "exec resume" takes the
@@ -386,11 +389,18 @@ function fromClaude(e) {
     return;
   }
   if (e.type === 'result') {
-    claudeResult = e;
+    // A turn that comes after the report (a wake-up the agent scheduled for itself, a command it
+    // left in the background and that ended) closes with a result event of its own, without a
+    // report: the report already delivered stands, and only a newer report replaces it.
+    const delivered = claudeResult && !claudeResult.is_error && claudeResult.structured_output;
+    const late = Boolean(delivered) && (e.is_error || !e.structured_output);
+    if (!late) claudeResult = e;
     if (!e.is_error) attempt.worked = true;
     running.clear();
-    if (Number.isInteger(e.num_turns)) sessionInfo.turns = e.num_turns;
+    // num_turns counts the turns of each result; total_cost_usd, the whole process.
+    if (Number.isInteger(e.num_turns)) sessionInfo.turns = late ? (sessionInfo.turns || 0) + e.num_turns : e.num_turns;
     if (typeof e.total_cost_usd === 'number') sessionInfo.cost_usd = e.total_cost_usd;
+    if (late) return emit({kind: 'info', title: 'Turno depois do parecer: vale o parecer já entregue', detail: tailText(blockText(e.result), DETAIL)});
     const r = e.structured_output;
     const stats = [e.duration_ms ? `duração ${Math.round(e.duration_ms / 1000)} s` : '', e.num_turns ? `${e.num_turns} turnos` : '', typeof e.total_cost_usd === 'number' ? `custo estimado US$ ${e.total_cost_usd.toFixed(2)}` : ''].filter(Boolean).join(' · ');
     if (!e.is_error && r) emit({kind: 'result', op: r.verdict, title: r.summary, detail: stats});
