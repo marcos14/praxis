@@ -4102,6 +4102,35 @@ teste); o `prepare-runner.cmd` com a linha nova, que só roda quando uma imagem 
 na VM (visto só com o Chromium, fora dela). O próximo lote mede: `web/visitas.jsonl` de cada triagem
 diz quantas tentativas cada página pediu.
 
+## Parecer entregue que se perdia — 25/12/2026
+
+Num lote real de triagens fundas, em 25/12/2026, três pareceres entregues pelo agente se perderam,
+por duas causas.
+
+| Causa | O que se viu | Correção |
+|---|---|---|
+| Turno depois do parecer (uma vez) | O agente agendou o próprio retorno (`ScheduleWakeup`); o despertador abriu um turno um segundo depois do parecer, esse turno terminou com um `result` sem parecer e o adaptador ficava só com o último `result`: "Claude encerrou sem parecer estruturado" | `8458ec3`: vale o parecer já entregue quando um turno posterior termina sem parecer (só um parecer mais novo o substitui), e a etapa roda com `--disallowedTools ScheduleWakeup,CronCreate` |
+| Captura numa pasta `capturas` (duas vezes) | O agente gravou as capturas em `capturas/`, na pasta de saída, e citou esses caminhos; a conferência tirava de todo nome citado o prefixo `capturas/` (a pasta em que as capturas da rodada anterior são entregues) e recusou as quatro, que estavam na saída como imagens válidas | `25860fe`: o nome vale como foi citado, primeiro na saída desta rodada e depois na rodada anterior |
+
+Testes novos: `TestAdapterKeepsTheReportDeliveredBeforeALaterTurn` (Claude simulado) e
+`TestDeepTriageAcceptsCapturesInAFolderCalledCapturas` (falha no código anterior, passa com a
+correção). O Claude Code 2.1.330 da imagem do executor aceita `--disallowedTools` nessa forma; um
+nome de ferramenta que ele não conhece gera só um aviso.
+
+Suíte completa sobre `25860fe`, em 26/12/2026, com triagens reais em curso e o container limitado
+a 8 núcleos: 16 pacotes sem falha e, no motor, uma falha por rodada em teste que mede tempo
+(`TestAutoRetryHarnessWaitsThenResolves`, espera de 400 ms, na primeira;
+`TestDrainEndsTheLoopWhenTheWaitPasses`, espera de 100 ms, na segunda). Nenhum dos dois toca o
+código alterado, e cada um passou 10 vezes seguidas sozinho. Terceira rodada do motor, com
+`-parallel 4`: nenhuma falha (1813 s). Formatação sem nome novo.
+
+Não validado: o turno do despertador com um Claude de verdade; a versão do Claude Code da imagem
+da VM Windows (instalada como a mais nova quando a imagem foi gravada) aceitar o bloqueio das duas
+ferramentas; qualquer teste em VM real (havia triagens reais em curso); por que, nas duas recusas
+de captura, a sessão reaberta para a correção não produziu nenhuma ação em 20 minutos (o registro
+dessas execuções não foi lido). Um parecer recusado por outro motivo segue exposto a essa
+reabertura que não anda.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
