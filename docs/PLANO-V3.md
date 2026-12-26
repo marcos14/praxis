@@ -69,7 +69,7 @@ quando a fase é implementada (a fase 1 são as decisões 83 a 86; a fase 0, as 
 | Decisão | O que mudou | Perda que ataca |
 |---|---|---|
 | 83 | O controlador guarda o critério registrado de um achado conhecido em vez de recusar o parecer que o reescreveu | Rodada inteira recusada por uma palavra trocada |
-| 84 | Parecer recusado por forma volta para a mesma sessão do agente corrigir, com a máquina ainda viva (até 2 correções de 20 minutos) | Trabalho feito e jogado fora no fechamento |
+| 84 | Parecer recusado por forma volta para a mesma sessão do agente corrigir, com a máquina ainda viva (até 2 correções de 60 minutos, máquina e agente) | Trabalho feito e jogado fora no fechamento |
 | 85 | Quando o tempo do agente acaba, a sessão é reaberta e o agente entrega um parecer do que já comprovou | Horas de trabalho sem nenhum resultado |
 | 86 | O produto cadastra um comando curto de conferência do ambiente de teste. Se falhar, nenhum agente começa: a demanda espera e confere de novo sozinha depois de 2, 5, 10, 20 e 30 minutos, e só então chama uma pessoa | Agente gastando horas num ambiente quebrado |
 

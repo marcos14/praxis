@@ -30,12 +30,17 @@ const (
 	sessionMark  = "session-id" // written by the adapter (deploy/adapter.mjs)
 )
 
-// The time of the reopenings of one run. Each one is short: the work is done, only the report
-// (or a file it cites) is corrected. The budget of the run (budget.go) holds all of them apart
-// from the time of the agent, so a stage that used its whole time can still correct a report.
+// The time of the reopenings of one run. The correction is short: the work is done, only the
+// report (or a file it cites) is corrected. The reopening is not always: it is one more job in
+// the machine of the stage, and a Windows VM under load took from 20 seconds to more than 10
+// minutes to place it before the agent started. With 20 minutes for both, one reopening in four
+// of a lot of deep triages ended at its limit before the agent could correct, and the report it
+// was to correct was lost. RepairMinutes holds the machine and the agent. The budget of the run
+// (budget.go) holds all the reopenings apart from the time of the agent, so a stage that used
+// its whole time can still correct a report.
 const (
 	MaxRepairs    = 2
-	RepairMinutes = 20
+	RepairMinutes = 60
 	// PartialMinutes is the time of the reopening that asks for the partial report of a stage
 	// whose agent ran out of time (decision 85): the transfers and the agent, which is told
 	// it has partialAgentMinutes.

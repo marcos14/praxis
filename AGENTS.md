@@ -2905,9 +2905,13 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       com as mesmas funções que o passo usa para recusar; havendo recusa de forma,
       `repairReport` reabre a sessão com o motivo (`runner.RepairPrompt`) e valida de novo o
       que voltar. No máximo `runner.MaxRepairs` (2) reaberturas por rodada, cada uma com até
-      `runner.RepairMinutes` (20) minutos, numa fase própria do orçamento ("correção do
-      parecer"), fora do tempo do agente. As regras de validação não mudam: o que continuar
-      recusado falha a etapa com a última recusa, como antes.
+      `runner.RepairMinutes` (60) minutos para a máquina e o agente juntos, numa fase própria
+      do orçamento ("correção do parecer"), fora do tempo do agente. Eram 20 minutos: em VM
+      Windows sob carga, colocar o trabalho da reabertura na máquina levou de 20 segundos a
+      mais de 10 minutos, e uma em cada quatro reaberturas de um lote de triagens fundas
+      acabou no limite antes de o agente corrigir, com o parecer perdido. As regras de
+      validação não mudam: o que continuar recusado falha a etapa com a última recusa, como
+      antes.
     - É recusa de forma: o que `runner.collect` recusa depois de o harness entregar
       (`runner.ReportRefusal`), as decisões e os achados do parecer, os problemas
       preexistentes declarados, credencial ou valor do ambiente de teste na entrega, código
@@ -5025,8 +5029,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       sem link, vigência ou data de consulta, resposta sem fonte e captura que não existe são
       recusadas juntas (como na decisão 95) e o agente corrige na mesma conversa (decisão 84). Lacuna
       declarada é resposta válida: fonte ou ambiente fora do ar não bloqueia.
-    - Tempo: o teto é do agente. No pior caso somam-se duas correções de 20 minutos e uma entrega
-      parcial de 15 (decisão 85): com 90, até 145 minutos, mais a preparação. A entrega parcial conta
+    - Tempo: o teto é do agente. No pior caso somam-se duas correções de 60 minutos e uma entrega
+      parcial de 15 (decisão 85): com 90, até 225 minutos, mais a preparação. A entrega parcial conta
       como card triado, com a marca "Parcial" na lista e no card. O teto de fábrica e o que o agente
       ouve sobre o tempo mudaram na decisão 115.
     - Só leitura: não altera código, não grava na base nem nas fontes de atendimento. Prevalece sobre
@@ -5107,7 +5111,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       telas citadas são abertas e cada norma é lida na fonte, e que falta de tempo só é lacuna quando o
       teto está de fato acabando. Diz também que comando, busca ou página que falha não encerra a
       fonte: tenta-se de outro jeito antes de declarar a lacuna. O pior caso continua sendo o teto
-      mais 55 minutos (com 360, 415). Uma triagem de horas segura por todo esse tempo uma conta, uma
+      mais 135 minutos (com 360, 495). Uma triagem de horas segura por todo esse tempo uma conta, uma
       vaga de `MaxConcurrent` e, em produto Windows, uma VM; a atualização do Praxis espera por ela.
     - Leitor (`deploy/leitor`, embutido no controlador): o segundo caminho para a internet, só para
       quando o acesso direto falha numa página pública (certificado, recusa, página que só se monta

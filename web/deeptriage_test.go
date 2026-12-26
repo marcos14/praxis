@@ -76,7 +76,7 @@ const off=deepFields({}),on=deepFields({deep:{enabled:true,web_search:false,time
 assert.equal((off.match(/checked/g)||[]).length,1);
 assert.equal((on.match(/checked/g)||[]).length,1);
 assert.ok(/name="triage_deep" checked/.test(on)&&/name="triage_deep_web" checked/.test(off)&&off.includes('value="360"')&&on.includes('value="60"'));
-for(const s of ['não uma meta','passa do teto em 55 minutos','são até 415','um leitor que abre o endereço no navegador da máquina','não impede a busca, não vigia o terminal do agente e não reconhece dado de cliente','capturas de tela podem mostrar dado de cliente','usuário que só lê','uma VM fica sempre reservada'])assert.ok(off.includes(s),s);
+for(const s of ['não uma meta','passa do teto em 135 minutos','são até 495','um leitor que abre o endereço no navegador da máquina','não impede a busca, não vigia o terminal do agente e não reconhece dado de cliente','capturas de tela podem mostrar dado de cliente','usuário que só lê','uma VM fica sempre reservada'])assert.ok(off.includes(s),s);
 const fd=new Map([['triage_deep','on'],['triage_deep_minutes','60'],['triage_deep_parallel','3']]);
 assert.deepEqual(deepData(fd),{enabled:true,web_search:false,timeout_minutes:60,max_parallel:3});
 `

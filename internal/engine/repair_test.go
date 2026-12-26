@@ -24,6 +24,8 @@ type repairRunner struct {
 	last     runner.Result
 	// hang: the agent of the stage never finishes; the run ends by its time limit.
 	hang bool
+	// machine: the time the machine takes to place the job of a reopening, before the agent.
+	machine time.Duration
 }
 
 func (r *repairRunner) Execute(ctx context.Context, req runner.Request) (runner.Result, error) {
@@ -40,10 +42,17 @@ func (r *repairRunner) Execute(ctx context.Context, req runner.Request) (runner.
 	return res, err
 }
 
-func (r *repairRunner) Repair(_ context.Context, req runner.Request, message string) (runner.Result, error) {
+func (r *repairRunner) Repair(ctx context.Context, req runner.Request, message string) (runner.Result, error) {
 	r.messages = append(r.messages, message)
 	if len(r.messages) > len(r.reopen) {
 		return runner.Result{}, errors.New("reabertura inesperada")
+	}
+	if r.machine > 0 {
+		select {
+		case <-time.After(r.machine):
+		case <-ctx.Done():
+			return runner.Result{}, ctx.Err()
+		}
 	}
 	res, err := r.reopen[len(r.messages)-1](req, r.last)
 	if err == nil || errors.As(err, new(*runner.ReportRefusal)) {
@@ -220,6 +229,35 @@ func TestFailedReopeningKeepsTheRefusal(t *testing.T) {
 	events := repairEvents(t, e, d)
 	if len(r.messages) != 1 || len(run.Repairs) != 1 || run.Repairs[0].Result != "failed" || len(events) != 2 || !strings.Contains(events[1], "vale a recusa original") {
 		t.Fatalf("%+v %v", run.Repairs, events)
+	}
+}
+
+// The machine may take longer to place the job of a reopening than the agent takes to correct
+// (a Windows VM under load: minutes). The time of the reopening holds both: the report corrected
+// after a wait of 30 "minutes" is accepted. With 20 for both, the reopening ended before the
+// agent and the report was lost.
+func TestReopeningWaitsForASlowMachine(t *testing.T) {
+	e, d, a, f, _ := fixture(t)
+	toStage(t, e, d, a, core.Testing)
+	d.Product.StageTimeoutMinutes = 120
+	stageMinute = 40 * time.Millisecond
+	defer func() { stageMinute = time.Minute }()
+	finding := core.Finding{ID: "TST-01", Title: "Soma de negativos", Criterion: "A soma aceita negativos.", Reproduce: "node --test", Kind: "defect", State: "confirmed", Discovery: "regression", Evidence: "saida/que-nao-existe.log"}
+	r := &repairRunner{fakeRunner: f, stage: core.Testing, machine: 30 * stageMinute}
+	r.first = func(res *runner.Result) error {
+		res.Report.FindingDetails = []core.Finding{finding}
+		return nil
+	}
+	r.reopen = []func(runner.Request, runner.Result) (runner.Result, error){func(_ runner.Request, last runner.Result) (runner.Result, error) {
+		last.Report.FindingDetails[0].Evidence = "node --test"
+		return last, nil
+	}}
+	e.Runner = r
+	if err := e.Step(context.Background(), d, stageAgent(a, core.Testing)); err != nil {
+		t.Fatal(err)
+	}
+	if run := lastRun(t, e, d); d.Stage != core.Review || len(run.Repairs) != 1 || run.Repairs[0].Result != "corrected" {
+		t.Fatalf("%v %+v", d.Stage, run.Repairs)
 	}
 }
 
