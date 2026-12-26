@@ -4132,6 +4132,36 @@ foi lido). No mesmo lote, 6 de 8 correções na mesma sessão funcionaram, em 3 
 que não, o aviso de sessão reaberta nunca veio, ou seja, a parada é na VM, antes do agente. Um
 parecer recusado por outro motivo segue exposto a ela.
 
+## Reabertura que acabava antes do agente — 26/12/2026
+
+O mesmo lote terminou em 26/12/2026 com 30 reaberturas para corrigir o parecer, contadas no log do
+controlador (um segundo trabalho na VM da etapa). 23 terminaram; 7 acabaram no limite de 20 minutos
+da reabertura e o parecer que corrigiriam foi perdido.
+
+| O que se viu | Medida |
+|---|---|
+| Preparo do segundo trabalho na VM, nas 23 que terminaram | de 19 s a 6 min 46 s (mediana 30 s; 4 acima de 2 min) |
+| Reabertura cortada com o agente trabalhando (uma vez) | a sessão reabriu 10 min 53 s depois da recusa e foi cortada aos 20 |
+| Reabertura sem nenhum evento do agente (seis vezes) | o limite acabou antes de a sessão reabrir |
+
+Causa: `runner.RepairMinutes` (20) valia para a máquina e o agente juntos, e o preparo do trabalho
+numa VM Windows sob carga (oito triagens ao mesmo tempo) passou muito dos poucos segundos que a
+decisão 84 supunha. Correção: `RepairMinutes` passa a 60. O pior caso de uma triagem funda passa
+do teto mais 55 minutos para o teto mais 135; a dica do cadastro e as decisões 84, 114 e 115
+dizem o número novo.
+
+Teste novo: `TestReopeningWaitsForASlowMachine` (a máquina leva 30 "minutos" para colocar o
+trabalho e o parecer corrigido depois disso é aceito); falha com o limite de 20 e passa com o de
+60. Suíte completa sobre `23d7a39`, em 26/12/2026, com triagens reais em curso e o container
+limitado a 8 núcleos: 17 pacotes sem falha (motor em 1491 s). Formatação sem nome novo.
+
+Não validado: qualquer teste em VM real. Que as seis reaberturas sem evento foram preparo lento, e
+não um trabalho preso, é inferência pelos tempos do log (em cinco delas a VM também levou de
+5 min 43 s a 6 min 16 s para devolver o workspace do primeiro trabalho, contra 20 s no caso
+comum); o registro
+dessas execuções, que tem a lista de processos da VM, não foi lido. O que deixa a VM lenta não foi
+apurado. Um preparo acima de 60 minutos, ou um trabalho de fato preso, continua perdendo o parecer.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
