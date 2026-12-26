@@ -4127,9 +4127,10 @@ código alterado, e cada um passou 10 vezes seguidas sozinho. Terceira rodada do
 Não validado: o turno do despertador com um Claude de verdade; a versão do Claude Code da imagem
 da VM Windows (instalada como a mais nova quando a imagem foi gravada) aceitar o bloqueio das duas
 ferramentas; qualquer teste em VM real (havia triagens reais em curso); por que, nas duas recusas
-de captura, a sessão reaberta para a correção não produziu nenhuma ação em 20 minutos (o registro
-dessas execuções não foi lido). Um parecer recusado por outro motivo segue exposto a essa
-reabertura que não anda.
+de captura, a correção na mesma sessão não andou em 20 minutos (o registro dessas execuções não
+foi lido). No mesmo lote, 6 de 8 correções na mesma sessão funcionaram, em 3 a 10 minutos; nas duas
+que não, o aviso de sessão reaberta nunca veio, ou seja, a parada é na VM, antes do agente. Um
+parecer recusado por outro motivo segue exposto a ela.
 
 ## O que depende do cadastro real
 
