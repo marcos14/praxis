@@ -4165,8 +4165,22 @@ perdendo o parecer.
 Publicação das três correções (parecer do primeiro resultado, pasta `capturas` e reabertura de 60
 minutos): 27/12/2026 às 01:59 UTC, a pedido do dono, sem nenhuma execução em curso e com cópia do
 banco antes; o controlador ficou 25 segundos parado e voltou saudável, sem aviso nem erro no log. O
-binário no ar traz o texto novo do adaptador e a dica nova do cadastro. Nenhuma triagem real rodou
-ainda na versão publicada.
+binário no ar traz o texto novo do adaptador e a dica nova do cadastro.
+
+Primeiras triagens reais na versão publicada, em 27/12/2026, a pedido do dono: os nove cards que
+tinham falhado no lote (oito pareceres perdidos e o alarme da conferência da internet) foram
+refeitos do zero, oito ao mesmo tempo. Os nove pareceres foram aceitos, em 41 a 124 minutos
+(mediana 65).
+
+| Correção | O que se viu com agente real |
+|---|---|
+| Pasta `capturas` | Em duas triagens o agente gravou de novo capturas em `capturas/` (4 e 2 imagens) e o parecer foi aceito. Numa, sem nenhuma correção. Na outra, depois de uma recusa por uma terceira captura citada que o controlador não achou; não foi apurado se esse arquivo faltava de fato |
+| Reabertura de 60 minutos | Duas reaberturas, as duas com o parecer corrigido e aceito: uma em 4 min 27 s e outra em 19 min 40 s (3 min de preparo na VM e 16 do agente), que no limite antigo teria ficado a segundos do corte |
+| Parecer do primeiro resultado | Não exercitada: nenhuma das nove execuções teve turno depois do parecer |
+
+Não medido nessas nove: uma reabertura com preparo acima de 20 minutos (o caso que perdia o
+parecer). O alarme da conferência da internet não se repetiu, mas a causa dele (a senha da base de
+teste igual a um nome que aparece em endereço público) continua no cadastro.
 
 ## O que depende do cadastro real
 
