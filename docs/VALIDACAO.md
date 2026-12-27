@@ -4158,9 +4158,15 @@ limitado a 8 núcleos: 17 pacotes sem falha (motor em 1491 s). Formatação sem 
 Não validado: qualquer teste em VM real. Que as seis reaberturas sem evento foram preparo lento, e
 não um trabalho preso, é inferência pelos tempos do log (em cinco delas a VM também levou de
 5 min 43 s a 6 min 16 s para devolver o workspace do primeiro trabalho, contra 20 s no caso
-comum); o registro
-dessas execuções, que tem a lista de processos da VM, não foi lido. O que deixa a VM lenta não foi
-apurado. Um preparo acima de 60 minutos, ou um trabalho de fato preso, continua perdendo o parecer.
+comum); o registro dessas execuções, que tem a lista de processos da VM, não foi lido. O que deixa
+a VM lenta não foi apurado. Um preparo acima de 60 minutos, ou um trabalho de fato preso, continua
+perdendo o parecer.
+
+Publicação das três correções (parecer do primeiro resultado, pasta `capturas` e reabertura de 60
+minutos): 27/12/2026 às 01:59 UTC, a pedido do dono, sem nenhuma execução em curso e com cópia do
+banco antes; o controlador ficou 25 segundos parado e voltou saudável, sem aviso nem erro no log. O
+binário no ar traz o texto novo do adaptador e a dica nova do cadastro. Nenhuma triagem real rodou
+ainda na versão publicada.
 
 ## O que depende do cadastro real
 
