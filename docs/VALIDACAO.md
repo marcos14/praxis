@@ -4219,6 +4219,23 @@ deve, e só o que deve, com o `.praxis/alcance.md` de um produto de verdade); a 
 tag, do comentário e da volta do card para a coluna New; o painel num navegador (as telas foram
 conferidas por `node --check` e pelos testes das funções, não abertas).
 
+**Publicação e primeira leitura real — 28/12/2026.** Publicada pelo dono (commit `e575ba0`). O
+cadastro do produto real A (Windows) foi gravado pela API a pedido dele, com o cadastro lido
+como base: importação automática ligada (quadro do time de suporte, estado New e o campo do
+produto no endereço, 40 por dia), recusa na análise ligada, o momento "Recusada pelo Praxis" do
+tipo Bug e a busca na internet. A releitura mostrou só essas quatro diferenças; os outros três
+produtos ficaram iguais. A orientação `.praxis/alcance.md` do produto entrou na branch de origem
+antes.
+
+| Conferido no Azure DevOps e no controlador reais | Resultado |
+|---|---|
+| Filtro pelo campo do produto no endereço do quadro, lido com o código do cliente (só leitura, antes da publicação) | 8 cards do produto, de 20 no estado New; outro valor do campo lista outros 5 |
+| Colunas do quadro | A coluna do estado New não se chama "New": o momento da recusa aponta para a coluna de entrada do quadro, pelo nome dela |
+| Primeira leitura automática, 2 minutos depois de gravar o cadastro | 8 cards lidos, 5 demandas criadas (correção, já em análise); os 3 que já eram demanda não entraram de novo |
+
+Ainda não visto: uma análise real recusando, a escrita da tag e do comentário da recusa e a
+volta do card para a coluna de entrada; o painel num navegador.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
