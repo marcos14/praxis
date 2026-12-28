@@ -107,6 +107,13 @@ type Engine struct {
 	triageWaits  map[string]string              // why the cards of each product with the deep triage wait (deeptriage.go)
 	noticeLooked time.Time                      // latest look at the notices of the triage (triagenotice.go)
 
+	// The automatic import of the cards of the boards as demands (decision 117, autoimport.go).
+	ImportCard      CardDemander  // creates the demand of a card; nil: nothing is imported
+	AutoImportEvery time.Duration // between two readings of the boards; zero: autoImportEvery
+	autoImporting   bool
+	autoImported    time.Time
+	autoImports     map[string]AutoImportState // latest reading of each product
+
 	// Write back to the boards: decisions, order of the backlog and links of PRs (writeback.go).
 	Writer       CardWriter // writes in the cards; nil: nothing is written
 	writing      bool
@@ -252,7 +259,7 @@ type LiveGate struct {
 }
 
 func New(s *store.Store, v *security.Vault, g *gitops.Git, r runner.Executor, p forge.Publisher, root string) *Engine {
-	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: core.DefaultSettings.MaxConcurrent, MaxVMs: core.DefaultSettings.MaxVMs, active: map[string]active{}, gates: map[string]*gate{}, held: map[string]string{}, following: map[string]bool{}, waits: map[string]string{}, waitingFor: map[string]string{}, captures: map[string]CaptureState{}, triageStarts: map[string][]time.Time{}, triageKept: map[string][]core.DemandSource{}, orderFields: map[string]string{}}
+	e := &Engine{Store: s, Vault: v, Git: g, Runner: r, Publisher: p, Root: root, MaxConcurrent: core.DefaultSettings.MaxConcurrent, MaxVMs: core.DefaultSettings.MaxVMs, active: map[string]active{}, gates: map[string]*gate{}, held: map[string]string{}, following: map[string]bool{}, waits: map[string]string{}, waitingFor: map[string]string{}, captures: map[string]CaptureState{}, autoImports: map[string]AutoImportState{}, triageStarts: map[string][]time.Time{}, triageKept: map[string][]core.DemandSource{}, orderFields: map[string]string{}}
 	e.noticeCtx, e.noticeCancel = context.WithCancel(context.Background())
 	e.answerLocks, e.decidingNow = map[string]*sync.Mutex{}, map[string]int{}
 	e.modelRuns = map[string]context.CancelFunc{}
@@ -966,6 +973,8 @@ func (e *Engine) Tick(ctx context.Context) {
 			err := e.Step(runCtx, &d, a)
 			e.mu.Lock()
 			defer e.mu.Unlock()
+			// The refusal of the analysis is the one report of a give-up a stage writes (refusal.go).
+			refusal := stageRefusal(d)
 			var current core.Demand
 			found := e.Store.Get("demand", d.ID, &current) == nil
 			if found {
@@ -976,9 +985,10 @@ func (e *Engine) Tick(ctx context.Context) {
 				d.Error = ""
 				// The card goes to the place of the open PR/MR (decision 112, cardmove.go).
 				e.wantCardMove(&d, core.CardAtPROpen)
-			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked && d.Status != core.LinkPending && d.Status != core.PreexistingPending && d.Status != core.UnverifiablePending && d.Status != core.PrerequisitesPending)) {
+			} else if found && (current.Status == "cancelled" || (current.Status == "paused" && d.Status != core.AwaitingApproval && d.Status != core.RuleBlocked && d.Status != core.LinkPending && d.Status != core.PreexistingPending && d.Status != core.UnverifiablePending && d.Status != core.PrerequisitesPending && refusal == nil)) {
 				// A proposal, a business rule block, a linked demand, a preexisting problem or a criterion the platform cannot verify that reached a human keeps
 				// waiting for one: that already holds the demand, and pausing it would only repeat the stage.
+				// So does a refusal of the analysis: the demand ended, and a pause would only ask for it again.
 				d.Status = current.Status
 				d.Error = current.Error
 			} else if err != nil && runCtx.Err() != nil {
@@ -1015,6 +1025,10 @@ func (e *Engine) Tick(ctx context.Context) {
 				d.Error = security.Redact(err.Error())
 				e.waitHuman(d, "error", d.Error)
 			}
+			if refusal != nil && err == nil {
+				// The note of the card, its move, the event and the notice of the refusal (refusal.go).
+				e.settleRefusal(&d, *refusal)
+			}
 			e.settleRecovery(&d, err, pending, probed)
 			d.UpdatedAt = core.Now()
 			if err := e.Store.Put("demand", d.ID, d); err != nil {
@@ -1050,6 +1064,8 @@ func (e *Engine) Tick(ctx context.Context) {
 	// The cards of the boards: capture and, in a place no demand took, one triage (triage.go).
 	if !draining {
 		e.triageTick(ctx, agents)
+		// The cards of the boards that become demands by themselves (decision 117, autoimport.go).
+		e.autoImportTick(ctx)
 	}
 	// The derived events: an authorization, the level of trust or the registration of a product changed,
 	// or an account came back (reevaluate.go). Before the reconciler: an account back makes it look now.
@@ -2422,6 +2438,13 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 			sections = append(sections, runner.Section{Name: "web", Text: runner.WebSearchSection})
 		}
 	}
+	// The analysis of a product that turned the refusal on may say the request is out of the reach of
+	// the platform (decision 117, refusal.go): the option is the one registered now, and the guidance
+	// in words is the file of the repository at the commit of the stage.
+	refusing := d.Stage == core.Analysis && e.currentProduct(*d).Refusing()
+	if refusing {
+		sections = append(sections, runner.Section{Name: "reach", Text: runner.ReachSection(d.Stage, guidance.Reach)})
+	}
 	if text := runner.CommitChecksSection(*d, d.Stage, checksIn); text != "" {
 		sections = append(sections, runner.Section{Name: "commitchecks", Text: text})
 	}
@@ -2466,6 +2489,7 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 	}
 	req := runner.Request{Demand: *d, Run: r, Agent: runAgent, Credential: credential, Workspace: workspace, Prompt: prompt, Patch: diff, Attachment: core.AttachmentPath(e.Root, *d), Config: guidance, Progress: progress, Sources: sources}
 	req.RequirePrerequisites = true
+	req.Refusal = refusing
 	req.CommitChecks = runner.CommitChecksFile(*d, d.Stage, checksIn)
 	req.Book = runner.BookFile(*d, d.Stage)
 	req.FollowUps = openFollowUpsFile(followUps)
@@ -2745,6 +2769,14 @@ func (e *Engine) Step(parent context.Context, d *core.Demand, a core.Agent) (ste
 		if len(files) > 0 {
 			return errors.New("etapa de leitura alterou o código; parecer recusado")
 		}
+	}
+	if refusing && res.Report.OutOfReach != nil {
+		// The analysis refused the request as out of the reach of the platform (decision 117,
+		// refusal.go): the demand ends here, and nothing else of the report holds it.
+		r.Status = "blocked"
+		e.Store.Event(d.ID, "stage_completed", string(r.Stage)+": "+res.Report.Summary)
+		e.refuse(d, r, a, *res.Report.OutOfReach)
+		return nil
 	}
 	if d.Stage == core.Testing {
 		for _, f := range files {

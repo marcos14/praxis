@@ -79,11 +79,12 @@ let allowed=true;
 const can=()=>allowed;
 ` + form + pr + move + `
 const board='https://dev.azure.com/acme/Loja/_boards/board/t/Fabrica/Backlog%20items',other='https://dev.azure.com/acme/Loja/_boards/board/t/Suporte/Backlog%20items';
-// The form: six moments, empty for a product without the section, the check only for a saved product.
+// The form: seven moments (the last is the refusal of the analysis, decision 117), empty for a product without the section, the check only for a saved product.
 const empty=cardFlowFields({}),saved=cardFlowFields({id:'p1',card_flow:{steps:{analysis:{board,column:'Em análise'},merged:{board:other,column:'Concluído "final"'}}}});
 assert.ok(empty.includes('<h3>Movimentação do card no Azure DevOps</h3>'));
-assert.equal((empty.match(/name="flow_board_/g)||[]).length,6);
-assert.equal((empty.match(/name="flow_column_/g)||[]).length,6);
+assert.equal((empty.match(/name="flow_board_/g)||[]).length,7);
+assert.equal((empty.match(/name="flow_column_/g)||[]).length,7);
+assert.ok(empty.includes('Recusada pelo Praxis: quadro (quando a análise recusa o pedido por estar fora do alcance do Praxis'));
 assert.ok(!empty.includes('flow-columns-load')&&empty.includes('Depois de salvar o produto'));
 for(const s of ['Análise: quadro (quando a análise começa)','Desenvolvimento: quadro','Testes: quadro','Homologação: quadro','PR aberto: quadro (quando o pull request é aberto)','PR concluído: quadro (quando o pull request é concluído no provedor)','Momento sem coluna não move o card','vale o quadro do momento de cima','demandas criadas à mão não têm card para mover','não para a demanda','se alguém o arrastar, ele fica onde a pessoa pôs','Work Items (leitura e escrita)'])assert.ok(empty.includes(s),s);
 assert.ok(saved.includes('value="'+board+'"')&&saved.includes('value="Em análise"')&&saved.includes('value="Concluído &quot;final&quot;"')&&saved.includes('id="flow-columns-load"')&&saved.includes('Nada é escrito'));
@@ -103,7 +104,7 @@ assert.deepEqual(cardFlowReport(groups,{[board]:{board:'Fabrica / Backlog items'
 // moments; the form sends the ones with a type or a column, each with its own board above.
 const typed=cardFlowFields({id:'p1',card_flow:{steps:{analysis:{board,column:'Desenv'}},types:[{types:['Bug','Impediment'],steps:{analysis:{board:other,column:'Desenvolvimento'},pr_open:{board:other,column:'Ag. "QA"'}}}]}});
 assert.ok(empty.includes('<strong>Por tipo de card.</strong>')&&empty.includes('O card de um tipo informado segue só a movimentação do tipo')&&empty.includes('Os cards dos outros tipos seguem a movimentação acima'));
-assert.equal((empty.match(/name="flow_t0_(board|column)_/g)||[]).length,12);
+assert.equal((empty.match(/name="flow_t0_(board|column)_/g)||[]).length,14);
 assert.ok(empty.includes('Outro tipo de card (opcional)')&&empty.includes('name="flow_t0_types" value=""')&&!empty.includes('flow_t1_'));
 assert.ok(typed.includes('Tipos de card desta movimentação')&&typed.includes('name="flow_t0_types" value="Bug, Impediment"')&&typed.includes('name="flow_t0_column_analysis" value="Desenvolvimento"')&&typed.includes('name="flow_t0_column_pr_open" value="Ag. &quot;QA&quot;"')&&typed.includes('list="flow-columns-t0_analysis"')&&typed.includes('<datalist id="flow-columns-t0_analysis">'));
 assert.ok(typed.includes('name="flow_t1_types" value=""')&&typed.includes('name="flow_t1_board_merged"')&&!typed.includes('flow_t2_'));

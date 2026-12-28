@@ -65,6 +65,9 @@ type GiveUpReport struct {
 	Branch      string `json:"branch,omitempty"`
 	Commit      string `json:"commit,omitempty"`
 	BranchError string `json:"branch_error,omitempty"`
+	// Refusal makes the give-up a refusal of the analysis (decision 117; refusal.go): the request is
+	// out of the reach of the platform. nil in any other give-up.
+	Refusal *Refusal `json:"refusal,omitempty"`
 	// Reopened is the reopening of this give-up by a person (nil while it holds).
 	Reopened *Reopening `json:"reopened,omitempty"`
 }
@@ -195,6 +198,9 @@ func CleanAskText(text string) (string, error) {
 // title, the cause in words, how many stops it caused, each attempt, the reason, the branch and what
 // a person must do.
 func GiveUpText(title string, r GiveUpReport) string {
+	if r.Refusal != nil {
+		return RefusalText(title, r)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s: %s.\n", GivenUpName, strings.TrimSuffix(strings.Join(strings.Fields(title), " "), "."))
 	if r.Cause != "" {
@@ -232,8 +238,8 @@ func GiveUpText(title string, r GiveUpReport) string {
 	return b.String()
 }
 
-// ReopenText is the comment of a reopening on the card of a demand given up: the tag stays, as a
-// record that the Praxis did not conclude it once.
-func ReopenText(name string, r Reopening) string {
-	return fmt.Sprintf("%s foi reaberta por %s, com a orientação: %s\nA tag “%s” fica no card como registro do encerramento anterior.", name, r.By, r.Text, GivenUpTag)
+// ReopenText is the comment of a reopening on the card of a demand given up: the tag (the one of
+// its end, GiveUpReport.Tag) stays, as a record that the Praxis did not conclude it once.
+func ReopenText(name string, r Reopening, tag string) string {
+	return fmt.Sprintf("%s foi reaberta por %s, com a orientação: %s\nA tag “%s” fica no card como registro do encerramento anterior.", name, r.By, r.Text, tag)
 }

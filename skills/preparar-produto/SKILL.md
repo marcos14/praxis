@@ -13,7 +13,7 @@ Arquivos de apoio:
 - `<skill>/referencia-plataforma.md`: o contrato da plataforma (campos do cadastro,
   verificações, padrões de teste, tempos, `.praxis`, imagens). Leia inteiro antes do
   passo 2. Não afirme nada sobre a plataforma que não esteja lá.
-- `<skill>/modelos/`: modelos de `instrucoes.md`, `ambiente-teste.env`, `triagem.md`, skill do produto,
+- `<skill>/modelos/`: modelos de `instrucoes.md`, `ambiente-teste.env`, `triagem.md`, `alcance.md`, skill do produto,
   `cadastro-praxis.md`, JSON de exemplo Linux e Windows e relatório.
 - `<skill>/scripts/levantar.mjs` e `<skill>/scripts/conferir.mjs`: levantamento e
   conferência (Node 18 ou mais novo e git; só leem). Sem Node, faça as mesmas conferências
@@ -258,6 +258,13 @@ Use as seções 3, 8 e 9 da referência.
    de negócio fica marcado como RASCUNHO para o time de produto revisar. Curto: o prompt
    leva até 16 KB. Não repita critérios nem pesos do cadastro: o arquivo orienta a nota,
    não muda a conta. Só a triagem o lê, da branch de destino (seção 6 da referência).
+9. `alcance.md` a partir de `<skill>/modelos/alcance.md`, só quando o produto vai ligar a
+   recusa na análise (seção 14 da referência): o que a plataforma não consegue desenvolver
+   ou testar neste produto, com o motivo, e o que parece ficar fora e não fica. Só entra o
+   que o levantamento mostrou que o ambiente de teste não exercita (rotina que exige
+   certificado do cliente, serviço externo sem homologação alcançável, equipamento sem
+   emulador); o que é de negócio fica marcado como RASCUNHO. Os caminhos das rotinas saem do
+   código e são conferidos (`git ls-files`). Só a análise o lê.
 
 ## Passo 8. Escrever a proposta de cadastro
 

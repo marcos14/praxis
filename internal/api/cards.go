@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/marcos14/praxis/internal/core"
+	"github.com/marcos14/praxis/internal/engine"
 	"github.com/marcos14/praxis/internal/forge"
 	"github.com/marcos14/praxis/internal/security"
 	"github.com/marcos14/praxis/internal/store"
@@ -163,6 +164,97 @@ func (s *Server) listCards(w http.ResponseWriter, r *http.Request) {
 		cards = append(cards, v)
 	}
 	respond(w, 200, map[string]any{"cards": cards, "truncated": list.Truncated, "limit": forge.CardLimit})
+}
+
+// autoImportFilter says whether the filter of the automatic import of p is one its cards can be
+// listed with, without calling the provider.
+func autoImportFilter(p core.Product) error {
+	if p.AutoImport == nil || p.AutoImport.Filter == "" {
+		return nil
+	}
+	if err := forge.CheckCardFilter(p, p.AutoImport.Filter); err != nil {
+		return errors.New("importação automática: " + err.Error())
+	}
+	return nil
+}
+
+// autoCardDemand creates the demand of a card the automatic import of p read (engine.CardDemander,
+// decision 117): the request of the card as in the import of a person, already in the queue, with
+// the number of the card as its ID. A card that is or was a demand, also a cancelled one, is left
+// alone (created false): only a person imports it again.
+func (s *Server) autoCardDemand(p core.Product, card forge.Card, kind string) (core.Demand, bool, error) {
+	if err := core.ValidateRequestKind(kind, false, ""); err != nil {
+		return core.Demand{}, false, err
+	}
+	// The check that the card is not a demand yet and its creation are one step, as in the import.
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
+	ds, err := store.List[core.Demand](s.Store, "demand")
+	if err != nil {
+		return core.Demand{}, false, err
+	}
+	key := core.CardKey("azure", p.ForgeURL, card.ID)
+	for _, d := range ds {
+		if d.External != nil && d.External.Key() == key {
+			return d, false, nil
+		}
+	}
+	title, description, acceptance := cardRequest(card)
+	mentions, err := s.mentions(p, nil, nil, title, description, acceptance)
+	if err != nil {
+		return core.Demand{}, false, err
+	}
+	d := newDemand(p, title, description, acceptance, kind, false, routing(p, nil), mentions, core.AutoImportBy, false, false)
+	d.External = &core.ExternalCard{Provider: "azure", Base: strings.TrimRight(p.ForgeURL, "/"), Project: card.Project, ID: card.ID, Type: card.Type, URL: card.URL, Auto: true}
+	// The card number is the ref of the demand and names its branch (core.BranchName).
+	d.Ref = strconv.Itoa(card.ID)
+	d.SetTestBranch("")
+	if other, err := s.refInUse(p.ID, d.Ref, "", kind); err != nil || other != nil {
+		if err == nil {
+			err = refConflict(d.Ref, *other)
+		}
+		return core.Demand{}, false, err
+	}
+	if d, _, err = s.Store.CreateDemand(d, "", ""); err != nil {
+		return core.Demand{}, false, err
+	}
+	message := fmt.Sprintf("Demanda importada do Azure DevOps pela importação automática do produto (card %d, %s), %s", card.ID, card.Type, kindNames[kind])
+	if len(d.Mentions) > 0 {
+		message += ", mencionando as fontes de consulta " + core.MentionList(d.Mentions)
+	}
+	s.Store.Event(d.ID, "created", message+".")
+	return d, true, nil
+}
+
+// autoImportState answers the latest automatic reading of the board of a product.
+func (s *Server) autoImportState(w http.ResponseWriter, r *http.Request) {
+	var p core.Product
+	if err := s.Store.Get("product", r.PathValue("id"), &p); err != nil {
+		problem(w, 404, errors.New("produto não encontrado"))
+		return
+	}
+	out := map[string]any{"enabled": p.AutoImporting()}
+	if state, ok := s.Engine.AutoImports()[p.ID]; ok {
+		out["state"] = state
+	}
+	respond(w, 200, out)
+}
+
+// autoImportRun reads the board of the automatic import of a product now.
+func (s *Server) autoImportRun(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), cardTime)
+	defer cancel()
+	state, err := s.Engine.AutoImportCards(ctx, r.PathValue("id"))
+	switch {
+	case errors.Is(err, engine.ErrAutoImportOff):
+		problem(w, 409, err)
+	case err != nil && state.Error == "produto não encontrado":
+		problem(w, 404, err)
+	case err != nil:
+		respond(w, http.StatusBadGateway, map[string]string{"error": state.Error})
+	default:
+		respond(w, 200, state)
+	}
 }
 
 // cutBytes shortens text to at most max bytes, on a character boundary, ending with mark.

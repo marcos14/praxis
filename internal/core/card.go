@@ -16,6 +16,8 @@ type ExternalCard struct {
 	ID      int    `json:"id"`
 	Type    string `json:"type,omitempty"` // work item type, as the provider names it
 	URL     string `json:"url,omitempty"`
+	// Auto: the automatic import of the product created the demand (decision 117), not a person.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // CardKey identifies one card in the installation: the same card is never imported twice while

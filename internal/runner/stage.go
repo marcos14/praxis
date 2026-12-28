@@ -240,6 +240,11 @@ func collect(root, out, auth string, stream *Stream, runErr error, r Request) (R
 	if r.Run.Stage != core.Analysis {
 		result.Report.LinkedDemand = nil
 	}
+	// Nor is a refusal: only the analysis of a product that turned it on refuses a request (decision
+	// 117). Elsewhere a blocked report is the stop it always was.
+	if r.Run.Stage != core.Analysis || !r.Refusal {
+		result.Report.OutOfReach = nil
+	}
 	// Nor is the answer of a triage: only the triage of a card gives one.
 	if r.Run.Stage != core.Triage {
 		result.Report.Triage = nil

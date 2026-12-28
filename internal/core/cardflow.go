@@ -16,7 +16,8 @@ import (
 // a flow of their own (decision 113).
 
 // Moments of a demand a card may be moved at: the start of each stage an agent runs, the opening
-// of the PR/MR and its merge (decision 111).
+// of the PR/MR and its merge (decision 111), and the refusal of the demand by its analysis
+// (CardAtRefused, decision 117: the card goes back to where people take it from).
 const (
 	CardAtAnalysis    = string(Analysis)
 	CardAtDevelopment = string(Development)
@@ -27,13 +28,13 @@ const (
 )
 
 // CardMoments lists the moments in the order of the flow.
-var CardMoments = []string{CardAtAnalysis, CardAtDevelopment, CardAtTesting, CardAtReview, CardAtPROpen, CardAtMerged}
+var CardMoments = []string{CardAtAnalysis, CardAtDevelopment, CardAtTesting, CardAtReview, CardAtPROpen, CardAtMerged, CardAtRefused}
 
 // CardMomentNames are the moments as the registration and the events say them.
-var CardMomentNames = map[string]string{CardAtAnalysis: "Análise", CardAtDevelopment: "Desenvolvimento", CardAtTesting: "Testes", CardAtReview: "Homologação", CardAtPROpen: "PR aberto", CardAtMerged: "PR concluído"}
+var CardMomentNames = map[string]string{CardAtAnalysis: "Análise", CardAtDevelopment: "Desenvolvimento", CardAtTesting: "Testes", CardAtReview: "Homologação", CardAtPROpen: "PR aberto", CardAtMerged: "PR concluído", CardAtRefused: "Recusada pelo Praxis"}
 
 // CardMomentHints say when each moment happens, in the registration of the product.
-var CardMomentHints = map[string]string{CardAtAnalysis: "quando a análise começa", CardAtDevelopment: "quando o desenvolvimento começa", CardAtTesting: "quando os testes começam", CardAtReview: "quando a homologação começa", CardAtPROpen: "quando o PR é aberto", CardAtMerged: "quando o PR é concluído (merge) no Azure DevOps"}
+var CardMomentHints = map[string]string{CardAtAnalysis: "quando a análise começa", CardAtDevelopment: "quando o desenvolvimento começa", CardAtTesting: "quando os testes começam", CardAtReview: "quando a homologação começa", CardAtPROpen: "quando o PR é aberto", CardAtMerged: "quando o PR é concluído (merge) no Azure DevOps", CardAtRefused: "quando a análise recusa o pedido por estar fora do alcance do Praxis"}
 
 // CardPlace is where a card goes: the address of a board of a team (the one the browser shows,
 // .../_boards/board/t/Time/Backlog items) and the name of one of its columns.

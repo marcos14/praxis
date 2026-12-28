@@ -5220,3 +5220,68 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
     - Não validado: oito triagens fundas de verdade ao mesmo tempo (oito VMs ligando juntas, limite
       de uso das contas no meio da rodada, que devolve o card à fila e recomeça a triagem do zero).
     Validação em docs/VALIDACAO.md.
+117. 2026-12-28: a importação automática de cards e a recusa na análise, pedidas pelo proprietário
+    para os cards que são para fazer na hora (o quadro do suporte de terceiro nível), sem depender
+    da máquina dele ligada e sem levar adiante o que o Praxis não consegue implementar (ele citou
+    certificado digital, nota de serviço e comunicação com a Sefaz).
+    - Decidido pelo proprietário: o próprio Praxis importa os cards, no servidor; todos os cards do
+      quadro entram, e é a análise que diz se o Praxis tem condição de desenvolver e testar; quando
+      não tem, a demanda é recusada com os motivos, aparece no quadro do Praxis depois das
+      concluídas, e o card volta para a coluna New com a tag de rejeitado; o produto de cada card
+      vem de um campo do work item; Bug é correção; pedido que depende de consultar legislação não
+      é recusa, porque a análise pesquisa.
+    - Importação automática (`auto_import` no cadastro do produto: `enabled`, `filter`,
+      `daily_limit`; só Azure DevOps): a cada 5 minutos o controlador lê, com a credencial do
+      produto, os cards que o endereço seleciona e cria uma demanda para cada card que ainda não é
+      demanda, já na fila, pelo caminho da importação de uma pessoa (decisão 32): texto lido do
+      provedor, número do card como ID, card de origem guardado. O tipo vem do work item: Bug é
+      correção, os outros são melhoria. O endereço é o do quadro, com os filtros de campo que a
+      decisão 32 já aceitava: num quadro que mistura produtos, o campo do produto vai no endereço de
+      cada cadastro (`...Backlog%20items?System.State=New&Custom.produto=nome`). Card com o campo
+      vazio não é importado por ninguém. Nada é escrito no provedor pela importação.
+    - Decidido pelo agente, na importação: um card que já foi demanda não volta sozinho, nem depois
+      de cancelada (uma pessoa cancelou, e o card pode continuar no quadro); a pessoa o importa à
+      mão. Um card que está na triagem, de qualquer produto, fica com a triagem. Limite de demandas
+      criadas por dia por produto (padrão 20, de 1 a 200; contam as das últimas 24 horas); o que
+      passa espera no quadro. A demanda nasce na fila, não em espera, e quem pediu é "Importação
+      automática". A leitura e a captura da triagem não rodam ao mesmo tempo. A última leitura de
+      cada produto fica na memória do controlador (`GET /api/v1/products/{id}/auto-import`) e
+      pode ser pedida na hora (`POST .../auto-import/run`, `demands.operate`).
+    - Recusa na análise (`reach.refuse` no cadastro; desligada por padrão): com a opção, o prompt
+      da análise ganha a seção "FORA DO ALCANCE DESTA PLATAFORMA" e o parecer pode trazer
+      `out_of_reach` (motivo e de 1 a 10 itens: o que impede, o que do pedido depende disso e por
+      quê), só com `verdict=blocked`. O que impede vem de lista fechada: a do critério não
+      verificável (periférico, aparelho, certificado ou credencial, sistema externo, dado de
+      produção) mais `product_rule`, a restrição que o produto declara em `.praxis/alcance.md`.
+      Esse arquivo é a orientação em texto do produto (por exemplo: nota de serviço e Sefaz ficam
+      fora), lido do commit da etapa e citado só na análise; a decisão de encerrar é do
+      controlador (regra da decisão 19).
+    - Efeito da recusa: a demanda termina com o status `given_up` e o relatório marcado como
+      recusa (`given_up.refusal`), com a marca "Fora do alcance do Praxis" e o nome "Recusada pelo
+      Praxis"; no quadro do Praxis fica nas encerradas, num grupo próprio. O card de origem recebe
+      a tag `Rejeitado_Praxis` e um comentário com os motivos, e vai para o lugar do sétimo
+      momento da movimentação do card (decisões 112 e 113), "Recusada pelo Praxis", que o
+      proprietário aponta para a coluna New. Evento `refused`; aviso do Google Chat no estado
+      `given_up`, só com os nomes da lista fechada, sem texto do agente. Uma pessoa com
+      `demands.decide` reabre com orientação, como na demanda encerrada sem conclusão, e a análise
+      roda de novo.
+    - Decidido pelo agente, na recusa: reaproveitar o status `given_up` em vez de criar outro
+      estado final (reabertura, fim da bancada, custo e telas já tratam esse fim; muda a marca e o
+      grupo). A tag é `Rejeitado_Praxis`, a mesma do card rejeitado na triagem, e não uma nova:
+      para quem lê o quadro, o Praxis não pegou o card. A escrita da recusa no card não depende da
+      opção "Escrever no Azure DevOps" da triagem: quem liga a recusa quer o card marcado. Só o
+      núcleo do pedido recusa; critério isolado que não dá para provar segue pelo caminho do
+      critério não verificável (decisão de uma pessoa, entrega com ressalva). Demanda sem card de
+      origem também pode ser recusada, sem escrita. A regra da busca na internet das etapas passou
+      a nomear legislação e norma de órgão oficial, além de documentação técnica.
+    - Não faz: não escolhe o produto de um card (é o endereço de cada cadastro que separa); não
+      importa card sem título; não reimporta card cuja demanda foi cancelada; não tira a tag do
+      card numa reabertura (um comentário registra); não recusa fora da análise; não confere se a
+      coluna do momento "Recusada pelo Praxis" existe ao salvar (a conferência de quadros do
+      cadastro confere).
+    - Não validado: nenhuma leitura automática contra o Azure DevOps real, nenhuma análise com
+      modelo real julgando o alcance (se recusa o que deve e só o que deve) e nenhuma escrita real
+      da recusa no card. O filtro pelo campo do produto no endereço foi conferido só no código da
+      decisão 32, não contra o quadro real. Um endereço sem o estado importaria cards de todas as
+      colunas, até o limite diário: o formulário avisa, o controlador não impede.
+    Validação em docs/VALIDACAO.md.

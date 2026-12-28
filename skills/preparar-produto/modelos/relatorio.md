@@ -38,6 +38,7 @@ Modo {{novo ou atualizar}}. Escopo {{módulos e rotinas}}. Cadastro {{fonte e da
 | `.praxis/instrucoes.md` | {{resumo}} |
 | `.praxis/ambiente-teste.env` | {{N variáveis, só nomes}} |
 | `.praxis/triagem.md` | {{Orientação da triagem de cards; a parte de negócio é rascunho}} |
+| `.praxis/alcance.md` | {{O que fica fora do alcance do Praxis neste produto; só quando a recusa na análise vai ser ligada}} |
 | `.praxis/skills/{{nome}}/` | {{origem: nova, ou cópia de .claude/skills/x}} |
 | `cadastro-praxis.md` | Textos do cadastro, campo a campo (fora do Git) |
 | `cadastro-praxis.json` | JSON para POST /api/v1/products, sem segredos (fora do Git) |

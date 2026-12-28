@@ -187,8 +187,13 @@ func (e *Engine) Reopen(id, text, by string) (core.Demand, error) {
 	// does not carry a stale hold into a queue that cannot run, nor grant acceptance.
 	d.ScopeHold = false
 	d.HumanNotes = append(d.HumanNotes, core.HumanNote{By: by, At: now, Text: text})
-	if c := e.cardTarget(&d, core.CardNoteReopened); c != nil {
-		c.Comment = core.CardComment{Text: core.ReopenText(demandName(d), *r.Reopened), Mark: "Praxis 2 · reabertura " + d.ID + " " + now}
+	// The card of a refused demand hears of its reopening as it heard of the refusal (refusal.go).
+	c := e.cardTarget(&d, core.CardNoteReopened)
+	if r.Refusal != nil {
+		c = e.refusalCard(&d, core.CardNoteReopened)
+	}
+	if c != nil {
+		c.Comment = core.CardComment{Text: core.ReopenText(demandName(d), *r.Reopened, r.Tag()), Mark: "Praxis 2 · reabertura " + d.ID + " " + now}
 		d.CardNotes = append(d.CardNotes, *c)
 	}
 	d.UpdatedAt = now
@@ -197,6 +202,9 @@ func (e *Engine) Reopen(id, text, by string) (core.Demand, error) {
 	}
 	if d.Status == core.PrerequisitesPending {
 		e.waitHuman(d, core.PrerequisitesPending, core.PrerequisiteMessage(d))
+	}
+	if r.Refusal != nil {
+		return d, e.Store.Event(id, "reopened", refusedReopenEvent(by, d, text))
 	}
 	return d, e.Store.Event(id, "reopened", fmt.Sprintf("%s reabriu a demanda encerrada sem conclusão, na etapa de %s, ciclo %d. Orientação: %s", by, stageName(d.Stage), d.Iteration, text))
 }

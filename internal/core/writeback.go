@@ -232,10 +232,14 @@ type CardCheck struct {
 	Tag     CardTag     `json:"tag"`
 	// Found says how the card was found when the demand had no link to it ("ref").
 	Found string `json:"found,omitempty"`
+	// Explicit: the write does not depend on the write back of the triage of the product. It is the
+	// note of a refusal of the analysis and of the reopening of a refused demand (decision 117):
+	// turning the refusal on in the product is what asks for them.
+	Explicit bool `json:"explicit,omitempty"`
 	Retry
 }
 
-// Kinds of the writes of CardCheck besides the human check.
+// Kinds of the writes of CardCheck besides the human check (CardNoteRefused is in refusal.go).
 const (
 	CardNoteGivenUp  = "given_up"
 	CardNoteReopened = "reopened"

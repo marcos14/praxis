@@ -141,7 +141,16 @@ func (e *Engine) writeBack(parent context.Context) {
 		// The same write carries the give-up of the demand and its reopening (giveup.go), in order.
 		for _, c := range d.CardNotes {
 			if c.Pending() && c.Due(now) && d.Status != "cancelled" {
-				if p := writer(d.ProductID); p != nil {
+				p := writer(d.ProductID)
+				if p == nil && c.Explicit {
+					// The note of a refusal of the analysis (decision 117, refusal.go): the option of the
+					// product asked for it, whatever the write back of its triage.
+					var loaded core.Product
+					if e.Store.Get("product", d.ProductID, &loaded) == nil && loaded.Provider == "azure" {
+						p = &loaded
+					}
+				}
+				if p != nil {
 					e.checkCard(ctx, d.ID, c.ID, *p)
 				}
 			}

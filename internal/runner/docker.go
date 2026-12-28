@@ -68,6 +68,9 @@ type Request struct {
 	WebSearch bool
 	// DeepTriage: the run of the stage triage is a deep one (deeptriage.go, decision 114).
 	DeepTriage bool
+	// Refusal: the analysis may refuse a request out of reach (decision 117; core/refusal.go), by
+	// the registration of its product. Without it the field of the report is dropped.
+	Refusal bool
 	// testEnv is the product's test environment, taken from the context by Execute.
 	testEnv           TestEnv
 	workspaceReturned *bool // VM host observation, never a guest declaration

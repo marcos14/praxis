@@ -140,6 +140,13 @@ type Product struct {
 	Sources []Source `json:"sources,omitempty"`
 	// Triage is the triage of the cards of the board of the product (triage.go); nil: none.
 	Triage *TriageConfig `json:"triage,omitempty"`
+	// AutoImport is the automatic import of the cards of a board as demands (decision 117;
+	// refusal.go); nil: cards only come by a person. A save without it keeps the saved one.
+	AutoImport *AutoImport `json:"auto_import,omitempty"`
+	// Reach says whether the analysis may refuse a request the platform cannot develop and test
+	// (decision 117; refusal.go); nil: it never refuses, as before. A save without it keeps the
+	// saved one.
+	Reach *Reach `json:"reach,omitempty"`
 	// SharedResources are the resources outside the platform that the stages of development,
 	// testing and review (with their gates) use, such as a database shared by every test
 	// environment (resource.go). Empty: no limit besides MaxConcurrent.
@@ -746,6 +753,9 @@ type Report struct {
 	// Unverifiable, only in development, testing and review, are the acceptance criteria the
 	// platform cannot verify (unverifiable.go); empty elsewhere and when there is none.
 	Unverifiable []Unverifiable `json:"unverifiable,omitempty"`
+	// OutOfReach, only in a blocked analysis of a product that turned the refusal on (decision 117;
+	// refusal.go), says the platform cannot develop and test the request, and why; null elsewhere.
+	OutOfReach *OutOfReach `json:"out_of_reach,omitempty"`
 	// Triage, only in the run of a triage of a card (triage.go), is its answer; null elsewhere.
 	Triage *TriageReport `json:"triage,omitempty"`
 	// Coordination, only in the run of a coordination (coordination.go), is its answer; null
@@ -1020,6 +1030,9 @@ func ValidateProduct(p *Product) error {
 	if err := validateSources(p); err != nil {
 		return err
 	}
+	if err := validateAutoImport(p); err != nil {
+		return err
+	}
 	if err := validateTriage(p); err != nil {
 		return err
 	}
@@ -1247,6 +1260,16 @@ func ValidateReport(kind string, s Stage, r Report) error {
 	// The other stages never declare them: the executor drops the field (runner/stage.go).
 	if DeclaresUnverifiable(s) {
 		if err := ValidateUnverifiable(r.Unverifiable); err != nil {
+			return errors.New("parecer inválido: " + err.Error())
+		}
+	}
+	// The refusal of a request out of reach (refusal.go): only the analysis declares it, and only
+	// instead of going on. The executor drops the field where nobody asked for it (runner/stage.go).
+	if r.OutOfReach != nil {
+		if s != Analysis || r.Verdict != "blocked" {
+			return errors.New("parecer inválido: out_of_reach só acompanha verdict=blocked na análise; se o pedido segue, out_of_reach é null")
+		}
+		if err := ValidateOutOfReach(r.OutOfReach); err != nil {
 			return errors.New("parecer inválido: " + err.Error())
 		}
 	}

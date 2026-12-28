@@ -150,7 +150,8 @@ func TestCardFlowByType(t *testing.T) {
 // Every moment has a name and a hint, in the order of the flow; the save of a product records the
 // moments whose place changed.
 func TestCardMomentsAndChanges(t *testing.T) {
-	if len(CardMoments) != 6 || CardMoments[0] != "analysis" || CardMoments[4] != "pr_open" || CardMoments[5] != "merged" {
+	// The seventh is the refusal of the analysis (decision 117): the card goes back to where people take it from.
+	if len(CardMoments) != 7 || CardMoments[0] != "analysis" || CardMoments[4] != "pr_open" || CardMoments[5] != "merged" || CardMoments[6] != CardAtRefused {
 		t.Fatal(CardMoments)
 	}
 	for _, moment := range CardMoments {

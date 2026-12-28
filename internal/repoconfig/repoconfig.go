@@ -65,10 +65,13 @@ type Config struct {
 	Target       bool // read from the target branch (testing and review)
 	Found        bool
 	Instructions string
-	Skills       []Skill
-	Env          []EnvVar
-	Files        []File
-	Warnings     []string
+	// Reach is the guidance of the product about what the platform cannot develop or test in it
+	// (core.ReachFile; decision 117), quoted only to the analysis of a product that refuses.
+	Reach    string
+	Skills   []Skill
+	Env      []EnvVar
+	Files    []File
+	Warnings []string
 }
 
 // Guidance summarizes where the guidance of a run came from, for the run record.
@@ -237,6 +240,10 @@ func (c *Config) parse() {
 		case f.Path == InstructionsFile:
 			if s, ok := c.text(f); ok {
 				c.Instructions = strings.TrimSpace(s)
+			}
+		case f.Path == core.ReachFile:
+			if s, ok := c.text(f); ok {
+				c.Reach = strings.TrimSpace(s)
 			}
 		case f.Path == EnvFile:
 			if s, ok := c.text(f); ok {

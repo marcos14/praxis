@@ -371,6 +371,8 @@ Arquivos que a plataforma interpreta, relativos a `.praxis/`:
 | `fonte.md` | Guia do produto quando **outro** produto o consulta como fonte: onde ficam regras, contratos e telas neste repositório. Lido do commit congelado na demanda do outro produto e posto no prompt dela como descrição (até 8 KB), nunca como instrução. As demais orientações desta pasta não valem para quem consulta |
 | `triagem.md` | Orientação da triagem de cards deste produto (seção 13), em palavras: o que é impacto alto ou baixo aqui, o que conta como alternativa satisfatória, onde fica cada módulo. Vai só ao prompt da triagem (até 16 KB; acima disso, o começo), nunca às etapas de uma demanda. Não muda critérios, pesos nem o formato da resposta |
 
+| `alcance.md` | O que a plataforma não consegue desenvolver ou testar neste produto (seção 14), em palavras. Vai só ao prompt da análise de um produto com a recusa na análise ligada (até 16 KB; acima disso, o começo). Orienta a decisão de recusar; não encerra nada sozinho |
+
 Qualquer outro arquivo da pasta é entregue como está, para consulta.
 
 `PRAXIS_PROMPT_INSTRUCTIONS_KIB` ajusta o trecho de `instrucoes.md` incluído no prompt.
@@ -647,3 +649,35 @@ opcional, por produto, e não muda o caminho de uma demanda (seção 1).
   critério novo de nota do agente, ou com `key` trocada, devolve esses cards à fila.
 - Não validado pela plataforma contra um Azure DevOps real até o commit conferido: o
   primeiro uso deve começar com a escrita desligada.
+
+## 14. Importação automática de cards e recusa na análise (só Azure DevOps)
+
+(internal/core/refusal.go; internal/engine/autoimport.go e refusal.go; internal/api/cards.go;
+internal/runner/prompts.go)
+
+Para os quadros cujos cards são para fazer na hora, sem triagem. São duas opções do cadastro,
+independentes, desligadas por padrão.
+
+- **Importação automática** (`auto_import`: `enabled`, `filter`, `daily_limit`). A cada 5
+  minutos o controlador lê o endereço com a credencial do produto e cria uma demanda, já na
+  fila, para cada card que ainda não é demanda: Bug vira correção, os outros tipos, melhoria.
+  O endereço aceita as formas da importação de cards; num quadro que mistura produtos, leva o
+  campo que diz o produto e o estado de onde os cards saem
+  (`.../Backlog%20items?System.State=New&Custom.campo=valor`). Sem o estado, cards de todas as
+  colunas viram demanda. Não entra: card que já foi demanda (mesmo cancelada), card que está
+  na triagem, card sem título. Limite de demandas por dia (padrão 20, de 1 a 200). Não
+  escreve nada no provedor.
+- **Recusa na análise** (`reach.refuse`). A análise diz primeiro se a plataforma consegue
+  desenvolver e testar o pedido. Recusa quando o centro do pedido depende de periférico
+  físico, aparelho, certificado ou credencial que o ambiente de teste não tem, sistema
+  externo que ele não alcança, dado de produção, ou de uma restrição que o produto declara
+  em `.praxis/alcance.md`. Critério isolado que não dá para provar não recusa: segue como
+  critério não verificável. Pedido que exige consultar legislação não é recusa.
+- **Efeito da recusa.** A demanda termina como "Recusada pelo Praxis", com os motivos; o card
+  de origem recebe a tag `Rejeitado_Praxis` e um comentário, e vai para o lugar do momento
+  "Recusada pelo Praxis" da movimentação do card (`card_flow.steps.refused`, em geral a
+  coluna de onde as pessoas pegam os cards). Uma pessoa reabre com orientação.
+- O token do produto precisa de Work Items com leitura para importar e com escrita para a
+  tag, o comentário e a movimentação.
+- Não validado pela plataforma contra um Azure DevOps real nem com modelo real julgando o
+  alcance até o commit conferido: o primeiro uso deve ser acompanhado, com limite diário baixo.

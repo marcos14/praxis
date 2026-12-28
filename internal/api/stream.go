@@ -91,7 +91,12 @@ func (s *Server) demandView(id string, after int64) (map[string]any, error) {
 	// The report of a demand ended without conclusion (engine/giveup.go), in the words of its event,
 	// and its mark, until a person reopens it.
 	if d.Status == core.GivenUp && d.GivenUp != nil {
-		view["given_up"] = map[string]string{"mark": core.GivenUpMark, "report": core.GiveUpText(d.Title, *d.GivenUp)}
+		given := map[string]string{"mark": d.GivenUp.Mark(), "report": core.GiveUpText(d.Title, *d.GivenUp)}
+		if core.Refused(d) {
+			// Refused by its analysis (decision 117): the page names the end as a refusal.
+			given["refused"] = core.RefusedName
+		}
+		view["given_up"] = given
 	}
 	// Who answers for the demand (questions.go): its own responsible person or, without one, the
 	// owner of the product; nothing in a product without an owner.

@@ -571,6 +571,23 @@ flowchart LR
   análise o recebe por Demand.TriageDossier, lido na hora e nunca gravado. O adaptador recebe em
   `watch_env` só os nomes das variáveis a procurar nas buscas e devolve só nomes. A medida é
   engine/flowtriage.go, em FlowReport.Triage.
+- **Importação automática e recusa na análise (decisão 117):** `Product.AutoImport` e
+  `Product.Reach` (core/refusal.go). A importação é do motor (engine/autoimport.go,
+  autoImportTick no Tick, a cada 5 minutos, sob o mesmo captureMu da captura da triagem): lê
+  os cards por `Engine.Cards` e cria cada demanda por `Engine.ImportCard`, que o servidor da
+  API preenche com `Server.autoCardDemand` (api/cards.go), para a demanda nascer pelo caminho
+  da importação de uma pessoa, sob importMu. A ordem das travas é captureMu, depois importMu,
+  depois mu. `ExternalCard.Auto` marca a demanda, e o limite diário é contado das demandas
+  gravadas, sem estado próprio. A última leitura de cada produto fica só na memória
+  (`Engine.autoImports`). A recusa: Step põe a seção `reach` no prompt da análise
+  (runner.ReachSection, com `.praxis/alcance.md` de repoconfig.Config.Reach) e
+  `Request.Refusal`; o executor descarta `Report.OutOfReach` onde ninguém perguntou
+  (runner/stage.go). Um parecer com o campo encerra a demanda dentro de Step
+  (engine/refusal.go, refuse: status GivenUp e GiveUpReport.Refusal). O que é gravado depois
+  da etapa, sob mu e sobre a demanda como está salva, é de settleRefusal (a nota do card com
+  CardCheck.Explicit, que a escrita faz mesmo com a escrita da triagem desligada; o pedido de
+  movimentação para core.CardAtRefused; o evento e o aviso), porque keepHuman repõe o que uma
+  etapa nunca muda. A reabertura é a de uma demanda encerrada sem conclusão (engine/giveup.go).
 - **Ambiente de teste:** cadastrado em Product.TestEnv (nomes) e um segredo JSON no cofre
   (TestEnvID). O motor lê o segredo do cadastro atual (não do snapshot), como a rotação da
   credencial Git, e o passa pelo contexto (runner.WithTestEnv) para Execute e Check, sem

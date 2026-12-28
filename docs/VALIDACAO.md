@@ -4182,6 +4182,43 @@ Não medido nessas nove: uma reabertura com preparo acima de 20 minutos (o caso 
 parecer). O alarme da conferência da internet não se repetiu, mas a causa dele (a senha da base de
 teste igual a um nome que aparece em endereço público) continua no cadastro.
 
+## Importação automática de cards e recusa na análise — 28/12/2026
+
+Decisão 117. Tudo abaixo é teste automatizado, com provedor e agente de mentira; nada rodou
+contra o Azure DevOps real nem com modelo real.
+
+| O que | Onde | O que o teste mostra |
+|---|---|---|
+| Cadastro | core (`refusal_test.go`), api (`autoimport_test.go`) | As duas seções são gravadas normalizadas, mantidas por um cliente que não as envia e removidas quando desligadas; ligada sem endereço, em produto de outro provedor ou só de referência, com endereço de outra organização ou limite fora de 1 a 200, o salvamento responde 400; o evento do salvamento diz o que mudou; o momento `refused` é aceito na movimentação do card |
+| Importação | engine (`autoimport_test.go`) | Cada card vira demanda uma vez (Bug correção, os outros melhoria); card sem título fica de fora com o motivo; card que já foi demanda, mesmo cancelada e de outro produto, e card na triagem não entram; o limite diário segura o excedente e conta só as demandas da importação nas últimas 24 horas; erro do provedor e erro ao criar aparecem sem o token; produto com a importação desligada não é lido; a rodada da fila lê sozinha quando vence o intervalo, e não antes |
+| Importação pela API | api (`autoimport_test.go`) | Com um Azure DevOps de mentira por HTTP: a leitura pedida cria as demandas na fila, com o texto do card, o número como ID e "Importação automática" como quem pediu; visualizador não lê (403); segunda leitura não cria nada, nem depois de cancelar uma das demandas; a pessoa reimporta à mão o card da cancelada; sem credencial responde 502 sem o token |
+| Recusa | engine (`refusal_test.go`) | A análise que declara `out_of_reach` encerra a demanda como recusada, sem outra etapa; o prompt leva a seção e o `.praxis/alcance.md` commitado; o card recebe o comentário e a tag `Rejeitado_Praxis` com a escrita da triagem desligada e vai para a coluna do momento da recusa; evento `refused`; o aviso do Google Chat cita só os nomes da lista fechada; a reabertura devolve à análise com a orientação e comenta no card. Com a opção desligada, o mesmo parecer não recusa nada e o prompt não fala do alcance. Demanda sem card é recusada sem escrita |
+| Parecer | core, runner (`reach_test.go`) | `out_of_reach` só com `verdict=blocked` na análise, com motivo, de 1 a 10 itens e `need` da lista fechada; o esquema do parecer exige o campo (nulo ou objeto); o executor descarta o campo fora da análise e sem a opção |
+| Orientação do produto | repoconfig (`reach_test.go`) | `alcance.md` é lido do commit, nunca do disco |
+| Telas | web (`autoimport_test.go`, `cardflow_test.go`), api | As duas seções do formulário, a linha da última leitura, o sétimo momento da movimentação, o grupo "Recusadas pelo Praxis" e a marca da demanda recusada no quadro e na página |
+
+Suíte completa em 28/12/2026, em Linux (imagem `praxis-runner:local`, com a cópia de trabalho
+montada): `go vet ./...` sem aviso; `go test ./...` com 17 pacotes sem falha (motor em 334 s,
+API em 51 s) e uma falha no pacote do executor, `TestGuestScriptsHandleTheSources`. Essa falha
+é da cópia de trabalho, não da mudança: o teste procura duas linhas seguidas de
+`workspace.ps1` separadas por `\n`, e nesta máquina o arquivo está em CRLF (`core.autocrlf`);
+o arquivo e o teste são iguais aos do commit, e o trecho existe quando se tira o `\r`. Depois
+dessa rodada houve dois ajustes sem efeito no comportamento (formatação de dois arquivos e a
+retirada de uma função sem uso); sobre a árvore final rodaram de novo, em Linux, os pacotes
+`core`, `repoconfig` e `web` inteiros e os testes do motor e do executor de recusa,
+importação, encerramento, card, triagem, privacidade, orientação e avisos, sem falha. No
+Windows: `go build ./cmd/praxis`, `node --check web/app.js` e os testes de `core`, `api`,
+`forge` e `repoconfig` sem falha; `go vet` só acusa `docker_demandenv_test.go`, que não
+compila no Windows desde antes; em `web`, `TestFlowPageDrawsAnyPeriod` falha só no Windows
+(o script passado ao node passa do limite da linha de comando; o trecho tem o mesmo tamanho
+no commit anterior) e passa em Linux. Os testes da skill de preparo (`node --test`) passam.
+
+Não validado: a leitura automática contra o Azure DevOps real, incluindo o filtro pelo campo do
+produto no endereço do quadro; uma análise com modelo real julgando o alcance (se recusa o que
+deve, e só o que deve, com o `.praxis/alcance.md` de um produto de verdade); a escrita real da
+tag, do comentário e da volta do card para a coluna New; o painel num navegador (as telas foram
+conferidas por `node --check` e pelos testes das funções, não abertas).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

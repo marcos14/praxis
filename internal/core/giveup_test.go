@@ -183,7 +183,7 @@ func TestGiveUpText(t *testing.T) {
 	if text := GiveUpText("Exportar vendas", r); !strings.Contains(text, "acesso negado") {
 		t.Fatal(text)
 	}
-	if text := ReopenText("#42 Exportar vendas", Reopening{By: "Bia", At: "2026-12-12T10:00:00Z", Text: "Rode só a suíte de vendas."}); !strings.Contains(text, "Bia") || !strings.Contains(text, "Rode só a suíte de vendas.") || !strings.Contains(text, GivenUpTag) {
+	if text := ReopenText("#42 Exportar vendas", Reopening{By: "Bia", At: "2026-12-12T10:00:00Z", Text: "Rode só a suíte de vendas."}, GivenUpTag); !strings.Contains(text, "Bia") || !strings.Contains(text, "Rode só a suíte de vendas.") || !strings.Contains(text, GivenUpTag) {
 		t.Fatal(text)
 	}
 }

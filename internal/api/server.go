@@ -91,6 +91,11 @@ func who(r *http.Request) store.Actor { return r.Context().Value(authKey{}).(sto
 func (s *Server) Handler() http.Handler {
 	s.attempts = map[string][]time.Time{}
 	s.closing = make(chan struct{})
+	// The automatic import of cards creates its demands by the path of the import of a person
+	// (cards.go, decision 117).
+	if s.Engine != nil && s.Engine.ImportCard == nil {
+		s.Engine.ImportCard = s.autoCardDemand
+	}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "ok"}) })
 	m.HandleFunc("POST /api/v1/session", s.login)
@@ -113,6 +118,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("POST /api/v1/products/{id}/notify/test", s.auth(core.PermProducts, http.HandlerFunc(s.testNotice)))
 	m.Handle("GET /api/v1/products/{id}/cards", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.listCards)))
 	m.Handle("POST /api/v1/products/{id}/cards/import", s.auth(core.PermDemandsCreate, http.HandlerFunc(s.importCards)))
+	m.Handle("GET /api/v1/products/{id}/auto-import", s.auth("", http.HandlerFunc(s.autoImportState)))
+	m.Handle("POST /api/v1/products/{id}/auto-import/run", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.autoImportRun)))
 	m.Handle("POST /api/v1/products/{id}/triage/capture", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.captureCards)))
 	m.Handle("GET /api/v1/products/{id}/triage/cards", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.triageCards)))
 	m.Handle("POST /api/v1/products/{id}/triage/import", s.auth(core.PermDemandsOperate, http.HandlerFunc(s.importTriageCards)))
@@ -489,6 +496,15 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 			p.Privacy = old.Privacy
 		}
 		core.CleanPrivacy(&p)
+		// The automatic import of cards and the refusal of the analysis (decision 117): omitted, the
+		// saved ones are kept; the refusal turned off is no section.
+		if p.AutoImport == nil {
+			p.AutoImport = old.AutoImport
+		}
+		if p.Reach == nil {
+			p.Reach = old.Reach
+		}
+		core.CleanReach(&p)
 		// The deep triage (decision 114): omitted, the saved one is kept.
 		core.KeepDeepTriage(&p, old)
 		// The move of the card in the boards (decision 112): omitted, the saved one is kept; a section
@@ -583,6 +599,9 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	if changes := core.CardFlowChanges(old, p); len(changes) > 0 {
 		saved += " · movimentação do card: " + strings.Join(changes, ", ")
 	}
+	if changes := core.IntakeChanges(old, p); len(changes) > 0 {
+		saved += " · entrada de cards: " + strings.Join(changes, ", ")
+	}
 	s.Store.Event("", "product_saved", saved)
 	// A limit raised or a shared resource changed by hand: the proposals it does are applied, the
 	// recurring causes it answers resolved, and the stops it affects answered by rule
@@ -600,7 +619,7 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 // validateProduct runs the validations of the form of the product on p (normalizing it), against the
 // other products: the ones of a save, and of a proposal of a change of the registration applied.
 func (s *Server) validateProduct(p *core.Product, products []core.Product) error {
-	for _, err := range []error{core.ValidateProduct(p), gitops.ValidateRepo(p.RepoURL), gitops.ValidateBranch(p.BaseBranch), gitops.ValidateBranch(p.TargetBranch), forge.Validate(*p), core.CheckSources(*p, products), sourceBranches(*p), triageFilter(*p), s.checkOwners(*p)} {
+	for _, err := range []error{core.ValidateProduct(p), gitops.ValidateRepo(p.RepoURL), gitops.ValidateBranch(p.BaseBranch), gitops.ValidateBranch(p.TargetBranch), forge.Validate(*p), core.CheckSources(*p, products), sourceBranches(*p), triageFilter(*p), autoImportFilter(*p), s.checkOwners(*p)} {
 		if err != nil {
 			return err
 		}

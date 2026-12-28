@@ -95,8 +95,10 @@ type boardCard struct {
 	// the platform (core/unverifiable.go): "Finalizado, precisa de conferência e testes humanos".
 	HumanCheck string `json:"human_check,omitempty"`
 	// GivenUp is the mark of a demand ended without conclusion (engine/giveup.go): "Praxis não
-	// concluiu", until a person reopens it.
+	// concluiu", until a person reopens it. Refused: its analysis refused it as out of the reach of
+	// the platform (decision 117), and the mark says so.
 	GivenUp string `json:"given_up,omitempty"`
+	Refused bool   `json:"refused,omitempty"`
 	// CanGiveUp: the demand is at a stop and may be ended without conclusion (engine.GiveUp), a
 	// secondary choice of the stop, apart from Actions.
 	CanGiveUp bool `json:"can_give_up,omitempty"`
@@ -264,7 +266,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			c.FollowUp = core.FollowUpMark
 		}
 		if d.Status == core.GivenUp {
-			c.GivenUp = core.GivenUpMark
+			c.GivenUp, c.Refused = d.GivenUp.Mark(), core.Refused(d)
 			if d.GivenUp != nil {
 				c.Note = d.GivenUp.Reason
 			}

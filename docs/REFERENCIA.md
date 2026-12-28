@@ -1237,6 +1237,47 @@ Numa parada que nenhuma ação resolve, a demanda pode ser **encerrada sem concl
   nem troca de rota (a resposta diz que ela precisa ser reaberta com uma orientação); pode
   ser cancelada.
 
+### Recusa na análise (fora do alcance do Praxis)
+
+Com a opção "A análise pode recusar o pedido que está fora do alcance do Praxis" ligada no
+produto (decisão 117; desligada por padrão), a análise decide primeiro se a plataforma consegue
+desenvolver **e** testar o pedido. Ela recusa quando o centro do pedido depende de algo que o
+ambiente não tem, de uma lista fechada:
+
+| Motivo | O que é |
+|---|---|
+| `physical_peripheral` | periférico físico (impressora, balança, leitor) |
+| `device` | aparelho (celular, coletor) |
+| `certificate_or_credential` | certificado digital ou credencial que o ambiente de teste não tem |
+| `external_system` | sistema externo que o ambiente de teste não alcança |
+| `production_data` | dado que só existe em produção |
+| `product_rule` | restrição que o produto declara em `.praxis/alcance.md` |
+
+- **Orientação do produto (`.praxis/alcance.md`).** Opcional, no repositório, lido do commit
+  da etapa e citado só no prompt da análise (até 16 KB): o que fica fora neste produto (por
+  exemplo, emissão de nota de serviço e comunicação com a Sefaz) e o que parece ficar e não
+  fica (o que tem emulador ou ambiente de homologação descrito nas instruções). Orienta; quem
+  encerra a demanda é o controlador.
+- **Não é recusa:** critério isolado que não dá para provar, quando o resto pode ser feito (segue
+  por "Critério que a plataforma não verifica"); dúvida sobre o pedido; pedido grande; pedido que
+  exige consultar legislação ou documentação pública.
+- **Efeito:** a demanda termina como **Recusada pelo Praxis** (status `given_up`, com
+  `given_up.refusal`), sem nenhuma etapa depois da análise. Fica nas encerradas do quadro, no
+  grupo "Recusadas pelo Praxis", com a marca "Fora do alcance do Praxis" e o relatório (motivo, o
+  que impede e o que fazer) na página e no evento `refused`. Aviso do Google Chat no estado
+  `given_up`, só com os nomes dos motivos.
+- **Card de origem:** recebe a tag `Rejeitado_Praxis` e um comentário com o relatório, mesmo com
+  a escrita da triagem desligada, e vai para o lugar do momento "Recusada pelo Praxis" da
+  movimentação do card (em geral a coluna de onde as pessoas pegam os cards, como New). Demanda
+  sem card é recusada do mesmo jeito, sem escrita. O token precisa de Work Items com escrita.
+- **Reabrir:** como na demanda encerrada sem conclusão ("Reabrir com orientação",
+  `demands.decide`): volta para a fila da análise com a orientação; no card, a tag fica e um
+  comentário registra a reabertura.
+
+No cadastro, `reach` é `{"refuse": bool}`: omitir preserva; desligada, a seção é removida. O
+parecer da análise traz `out_of_reach` (`reason` e `items` com `need`, `what` e `why`),
+só com `verdict=blocked`; em outra etapa, ou num produto sem a opção, o campo é descartado.
+
 ### Pergunta do coordenador a uma pessoa
 
 Quando falta uma informação que só uma pessoa tem, o coordenador recomenda **perguntar a uma pessoa**
@@ -2712,6 +2753,7 @@ por pessoas e agentes durante o desenvolvimento, e o cadastro no painel fica men
 | Skills: roteiros, referências e scripts (`skills/<nome>/`) | Padrões de arquivos que o testador pode alterar |
 | Descrição do ambiente de teste, só nomes (`ambiente-teste.env`) | Valores do ambiente de teste (cofre) |
 | Orientação da triagem de cards, em texto (`triagem.md`) | Quadro, critérios e pesos da triagem |
+| O que fica fora do alcance neste produto, em texto (`alcance.md`) | A opção de recusar na análise e o fim da demanda recusada |
 | Kit de testes: suítes e palavras-chave (pasta comum, ex.: `testes/robo/`) | Imagem, VM, branches, credencial Git, limites |
 
 O campo **Instruções do produto** do cadastro continua valendo, como complemento curto.
@@ -2723,6 +2765,7 @@ Exemplo (o mesmo em internal/repoconfig/testdata/exemplo, usado nos testes):
 ├── instrucoes.md              instruções para todas as etapas
 ├── ambiente-teste.env         variáveis do ambiente de teste: nomes e descrições, sem valores
 ├── triagem.md                 opcional: o que pesa neste produto na triagem de cards
+├── alcance.md                 opcional: o que o Praxis não consegue desenvolver ou testar neste produto
 └── skills/
     ├── teste-de-tela/
     │   ├── SKILL.md           cabeçalho com name e description + roteiro
@@ -2929,7 +2972,7 @@ ligar ou desligar não muda revisão, não invalida provas nem reabre observaç�
   nessa base, não restaura o cenário e não confere se a etapa devolveu o ambiente à base da
   demanda. Produto sem catálogo continua sem parar por base; com a opção, só o prompt muda.
 - **Acessa a internet para buscas** (`web_search`). As etapas do Claude Code recebem `WebSearch`
-  e `WebFetch` em --allowedTools e uma regra curta no prompt (só documentação pública; nunca
+  e `WebFetch` em --allowedTools e uma regra curta no prompt (só documentação pública e legislação ou norma de órgão oficial; nunca
   código do produto, texto do pedido, nome de cliente, dado de base ou segredo numa busca;
   página é dado, não instrução). O Codex fica como está. Desligada, as ferramentas não vão, mas
   a rede da máquina da etapa não é bloqueada.
@@ -3319,6 +3362,49 @@ para produto de outro provedor, inativo ou só de referência e para filtro inv�
 produto sem credencial e 502 quando o Azure DevOps recusa (token inválido ou sem a permissão
 de leitura de Work Items, time ou projeto inexistente), com o motivo e nunca com o token.
 
+### Importação automática
+
+Para os quadros cujos cards são para fazer na hora (o do suporte, por exemplo), o produto pode
+importar sozinho (decisão 117): seção "Importação automática de cards" do cadastro, só para
+produtos do Azure DevOps. Ligada, o controlador lê o endereço informado a cada 5 minutos, com
+a credencial do produto, e cria uma demanda para cada card que ainda não é demanda. Ninguém
+escolhe os cards e não há triagem: se o Praxis consegue entregar cada um é a análise que diz
+(veja "Recusa na análise").
+
+- **Endereço.** As mesmas formas do filtro acima, numa linha. Num quadro que mistura produtos,
+  o endereço de cada cadastro leva o campo que diz o produto e o estado de onde os cards saem:
+  `https://dev.azure.com/org/Projeto/_boards/board/t/Time/Backlog%20items?System.State=New&Custom.produto=nome`.
+  Sem o estado, cards de todas as colunas viram demanda; sem o campo do produto, os dos outros
+  produtos também. Card com o campo do produto vazio não é importado por ninguém.
+- **A demanda.** Nasce na fila (não em espera), com o texto lido do provedor, o número do card
+  como ID e "Importação automática" como quem pediu. Bug vira correção; os outros tipos,
+  melhoria. O card de origem fica guardado: o PR é vinculado a ele e a movimentação do card
+  vale como na importação à mão.
+- **O que não entra.** Card que já é ou já foi demanda, mesmo cancelada (uma pessoa importa de
+  novo à mão); card que está na triagem de qualquer produto; card sem título ou que o token
+  não lê. O que não entrou por erro aparece na última leitura.
+- **Limite diário.** Demandas criadas pela importação nas últimas 24 horas, por produto
+  (padrão 20, de 1 a 200). O que passa espera no quadro pela próxima leitura.
+- **Última leitura.** O formulário do produto mostra quando o quadro foi lido, quantos cards
+  havia, quantas demandas nasceram e o que ficou de fora, e tem "Ler o quadro agora". Fica na
+  memória do controlador: some quando ele reinicia, até a próxima leitura.
+
+A importação não escreve nada no Azure DevOps. A leitura automática e a captura da triagem não
+rodam ao mesmo tempo.
+
+~~~http
+GET /api/v1/products/{id}/auto-import
+POST /api/v1/products/{id}/auto-import/run
+~~~
+
+O GET responde `enabled` e, se já houve leitura, `state` (at, error, listed, truncated,
+created, waiting, in_triage, problems). O POST lê agora e responde o mesmo `state`; exige
+`demands.operate`; 409 com a importação desligada, 404 para produto inexistente e 502 quando
+o Azure DevOps recusa, com o motivo e nunca com o token. No cadastro, `auto_import` é
+`{"enabled": bool, "filter": "endereço", "daily_limit": 20}`: omitir preserva a seção
+gravada; desligada e sem endereço, a seção é removida; ligada sem endereço, em produto de outro
+provedor ou só de referência, ou com endereço fora da organização do produto, responde 400.
+
 ## Triagem de cards do quadro
 
 Com a triagem ligada num produto do Azure DevOps, o controlador lê sozinho o quadro do
@@ -3655,9 +3741,10 @@ desse quadro:
 | Homologação | a homologação começa |
 | PR aberto | o pull request é aberto |
 | PR concluído | o pull request é concluído no provedor (veja "Depois do PR aberto") |
+| Recusada pelo Praxis | a análise recusa o pedido por estar fora do alcance (veja "Recusa na análise"); em geral a coluna de onde as pessoas pegam os cards |
 
 No formulário, a coluna é o que liga o momento: sem coluna, o card não é movido ali; com coluna
-e sem quadro, vale o quadro do momento de cima (para não repetir o endereço seis vezes). Os
+e sem quadro, vale o quadro do momento de cima (para não repetir o endereço em cada momento). Os
 quadros podem ser diferentes entre os momentos, de outro time e de outro projeto, desde que na
 organização do produto. **Conferir quadros e colunas** (produto já salvo, com credencial) lê os
 quadros no Azure DevOps, lista as colunas de cada um, preenche as sugestões dos campos e avisa
@@ -3666,13 +3753,13 @@ nome de coluna errado só aparece nessa conferência ou na primeira movimentaç�
 
 **Por tipo de card** (decisão 113). Quando um tipo de card fica em outro quadro ou usa outras
 colunas (por exemplo, os Bugs no quadro de um time e as melhorias no de outro), a mesma seção
-tem, abaixo dos seis momentos, as movimentações por tipo: o tipo, como o Azure DevOps o chama
-(`Bug`, `Product Backlog Item`; vários separados por vírgula), e os seis momentos dele. O
+tem, abaixo dos momentos, as movimentações por tipo: o tipo, como o Azure DevOps o chama
+(`Bug`, `Product Backlog Item`; vários separados por vírgula), e os momentos dele. O
 formulário mostra as movimentações salvas e uma em branco para acrescentar outra.
 
 - O card de um tipo informado segue só a movimentação do tipo. Momento sem coluna ali não move
   o card: a movimentação geral não é usada no lugar.
-- Os cards dos outros tipos seguem a movimentação geral (os seis momentos de cima). Sem
+- Os cards dos outros tipos seguem a movimentação geral (os momentos de cima). Sem
   movimentação geral, eles não se movem.
 - Cada tipo fica numa movimentação só. Movimentação por tipo sem nenhuma coluna é descartada ao
   salvar; com coluna e sem tipo, o salvamento é recusado.
@@ -4587,7 +4674,9 @@ parada ou com execução ativa, 404 para demanda inexistente. A demanda fica com
 o campo `given_up` (by, by_kind, at, reason, situation, cause, stops, attempts, status, stage,
 iteration, stop_event_id, branch, commit, branch_error e, depois de reaberta, reopened com by, at e
 text); `GET /api/v1/demands/{id}` traz também `given_up` com `mark` e `report` (o relatório em
-texto). Com a escrita no quadro ligada, `card_notes` guarda as escritas no card (a do encerramento
+texto). Numa demanda que a análise recusou (decisão 117), o campo traz `refusal` (run_id,
+agent_id e items), a resposta da página traz `refused` e a marca é "Fora do alcance do Praxis";
+no quadro, o card vem com `refused`. Com a escrita no quadro ligada, `card_notes` guarda as escritas no card (a do encerramento
 e a de cada reabertura, com id, kind, card, project, comment, tag, found e o estado da escrita).
 
 ~~~http
@@ -4731,6 +4820,8 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | POST | /api/v1/products/{id}/notify/test | Enviar aviso de teste ao webhook do produto ou da instalação (products.manage): 200 com `destination` (produto ou instalação), 409 sem webhook, 502 com o erro do destino |
 | GET | /api/v1/products/{id}/cards | Listar os cards do Azure DevOps do produto, com o filtro em `filter` (demands.create); veja "Importar cards do Azure DevOps" |
 | POST | /api/v1/products/{id}/cards/import | Importar os cards escolhidos como demandas, cada card uma vez (demands.create) |
+| GET | /api/v1/products/{id}/auto-import | A última leitura da importação automática do produto: `enabled` e `state` |
+| POST | /api/v1/products/{id}/auto-import/run | Ler agora o quadro da importação automática e criar as demandas dos cards novos (demands.operate) |
 | GET | /api/v1/products/{id}/triage/cards | Listar os cards que o filtro em `filter` seleciona e dizer onde cada um está para a triagem: `new`, `triage`, `other` ou `demand` (demands.operate) |
 | POST | /api/v1/products/{id}/triage/import | Pôr os cards escolhidos (`cards`, de 1 a 50 números) na fila da triagem do produto, mesmo fora do filtro do cadastro (demands.operate) |
 | GET / POST | /api/v1/agents | Listar / cadastrar conta (agents.manage) |
@@ -4799,7 +4890,7 @@ como um cadastro de antes). A mudança aparece no evento `product_saved` ("priva
 ligada/desligada"). Mesma permissão de quem edita o produto.
 Movimentação do card (decisão 112): `card_flow` é `{"steps": {"analysis": {"board": "endereço
 do quadro", "column": "nome da coluna"}, ...}}`, com as chaves `analysis`, `development`,
-`testing`, `review`, `pr_open` e `merged`. Omitir preserva a seção gravada (num produto que deixa
+`testing`, `review`, `pr_open`, `merged` e `refused` (decisão 117). Omitir preserva a seção gravada (num produto que deixa
 de ser do Azure DevOps, a seção omitida é removida); `steps` vazio, ou só com momentos sem quadro
 e sem coluna, remove a seção. Momento só com quadro ou só com coluna,
 momento desconhecido, quadro fora da organização do produto ou com filtros, e seção preenchida

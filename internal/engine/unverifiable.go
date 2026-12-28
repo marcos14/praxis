@@ -136,6 +136,7 @@ var cardNoteWords = map[string]struct{ what, notWritten, comment, failure, still
 	"":                    {"A marca de conferência humana", "não foi escrita", "Comentário de conferência humana", "da conferência humana", "A demanda segue marcada no Praxis e no PR/MR."},
 	core.CardNoteGivenUp:  {"A marca de encerramento sem conclusão", "não foi escrita", "Comentário de encerramento sem conclusão", "do encerramento sem conclusão", "A demanda segue marcada no Praxis."},
 	core.CardNoteReopened: {"O comentário de reabertura", "não foi escrito", "Comentário de reabertura", "da reabertura", "A reabertura segue registrada no Praxis."},
+	core.CardNoteRefused:  {"A marca de recusa da análise", "não foi escrita", "Comentário de recusa da análise", "da recusa da análise", "A demanda segue marcada como recusada no Praxis."},
 }
 
 // cardTarget is the card a write of kind (core.CardCheck.Kind) of d goes to, when the write back of
