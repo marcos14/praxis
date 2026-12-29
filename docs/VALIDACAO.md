@@ -4304,6 +4304,28 @@ Não coberto por teste: dois pedidos de importação do mesmo card por produtos 
 mesmo tempo (a trava da captura serializa as importações no controlador, e o segundo acha o
 card já no primeiro produto, na fila, e é recusado).
 
+**Publicação e primeiro uso real — 29/12/2026.** A suíte completa passou sobre a árvore do
+commit (`go build ./...`, `go vet ./...`, `go test -timeout 40m ./...`: 17 pacotes com
+teste, todos ok; o motor levou 1804 s). Publicada à 01:43 UTC pelo roteiro de publicação,
+com o aceite que o dono deu antes, ao aprovar a mudança ("fazer e publicar sem perguntar",
+sabendo que uma etapa em curso podia ser cortada): o controlador ficou 25 segundos parado e
+o backup está em `/srv/praxis/backups/2026-12-29-antes-da-decisao-119`. Havia quatro
+execuções em curso: duas etapas de demandas, recuperadas na subida, e duas triagens fundas
+com cerca de meia hora, que voltaram para a fila e recomeçaram do zero (a triagem
+interrompida não retoma a conversa). O registro do controlador não trouxe erro nem aviso
+depois da subida.
+
+Primeiro uso real, logo depois: 23 cards do produto real B estavam na triagem do produto
+real A, onde tinham entrado por importação de uma pessoa. Dez já estavam rejeitados lá e
+passaram na primeira importação; os outros treze, triados, foram rejeitados lá como
+"Produto errado" (o produto A não escreve no card, então nada foi ao Azure DevOps) e
+passaram em seguida. Os 23 responderam `created` com `moved_from`. Conferido num deles: o
+registro é do produto B, na fila, sem parecer nem decisão, com a rejeição anterior e o
+evento da passagem no histórico e a execução da triagem anterior ainda listada no card. A
+lista da triagem ficou com os 23 no produto B e nenhum deles no produto A. Ainda não visto:
+o parecer de um card que passou (as triagens estão na fila) e a passagem de um card cujo
+produto de origem escreve no card.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
