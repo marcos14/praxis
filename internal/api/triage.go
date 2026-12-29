@@ -46,24 +46,20 @@ type triageProduct struct {
 	Wait string `json:"wait,omitempty"`
 }
 
-// intakes lists the cards in triage, the ones waiting for a decision first, by score. The long
-// texts of the cards stay in the detail.
+// intakes lists the cards in triage, the ones waiting for a decision first, by score, filtered and
+// in pages as the address asks (triagelist.go). The long texts of the cards stay in the detail.
 func (s *Server) intakes(w http.ResponseWriter, r *http.Request) {
+	q, err := parseIntakeQuery(r.URL.Query())
+	if err != nil {
+		problem(w, 400, err)
+		return
+	}
 	list, err := store.List[core.Intake](s.Store, "intake")
 	if err != nil {
 		problem(w, 500, err)
 		return
 	}
-	product := r.URL.Query().Get("product")
-	out := []core.Intake{}
-	for _, in := range list {
-		if product != "" && in.ProductID != product {
-			continue
-		}
-		in.Card.Description, in.Card.Acceptance = "", ""
-		out = append(out, in)
-	}
-	core.SortIntakes(out)
+	out := listIntakes(list, q)
 	products, err := store.List[core.Product](s.Store, "product")
 	if err != nil {
 		problem(w, 500, err)
@@ -81,7 +77,10 @@ func (s *Server) intakes(w http.ResponseWriter, r *http.Request) {
 		}
 		on = append(on, t)
 	}
-	respond(w, 200, map[string]any{"intakes": out, "products": on})
+	respond(w, 200, struct {
+		intakeListing
+		Products []triageProduct `json:"products"`
+	}{out, on})
 }
 
 // intakeRun is a triage of the card as its page lists it.
@@ -135,6 +134,14 @@ func (s *Server) intake(w http.ResponseWriter, r *http.Request) {
 	known := s.Store.Get("product", in.ProductID, &p) == nil
 	writing := known && p.Writing() || in.Write != nil && in.Write.Explicit
 	answer := map[string]any{"intake": in, "events": events, "runs": runs, "writing": writing, "deep": known && p.DeepTriaging()}
+	if in.Triage != nil {
+		// The quartile is of the card among the others of its product: the page of the card has no list.
+		if all, err := store.List[core.Intake](s.Store, "intake"); err == nil {
+			if n := intakeQuartiles(all)[in.ID]; n > 0 {
+				answer["quartile"] = n
+			}
+		}
+	}
 	if in.Triage != nil && in.Triage.Deep {
 		// The dossier stays in the run of the opinion; the captures it cites, in the artifacts of the runs.
 		var run core.Run

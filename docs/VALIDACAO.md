@@ -4326,6 +4326,51 @@ lista da triagem ficou com os 23 no produto B e nenhum deles no produto A. Ainda
 o parecer de um card que passou (as triagens estão na fila) e a passagem de um card cujo
 produto de origem escreve no card.
 
+## Filtros e páginas na lista da triagem — 29/12/2026
+
+Decisão 120. O que foi conferido, com o que cada teste mostra:
+
+- `internal/api`: `TestIntakeListingFiltersAndPages`. Oito cards de dois produtos postos no
+  banco. Sem parâmetro, a resposta traz os oito numa página, na ordem de sempre, sem os textos
+  longos, com as contagens por situação, as opções dos filtros (duas grafias de uma tag viram
+  um valor) e o quartil (o empate divide o quartil; produto com um parecer não tem). Com
+  produto, situação e página, as contagens são as das outras situações sob os mesmos filtros e
+  as opções são as do produto. A página que não existe devolve a última. Vinte e três
+  consultas conferem o texto livre (no texto longo do card, no número, no parecer, na decisão
+  e no erro, sem acento), a tag (todas as pedidas), o tipo, a sugestão e o período nas três
+  datas, com dia inteiro e com instante exato. Doze valores desconhecidos respondem 400, a
+  listagem sem acesso responde 401, e a página do card diz o quartil.
+- `internal/engine`: `TestCardTagsFollowTheBoard`. As tags entram com o card na captura. Com a
+  mesma revisão, nenhum card é lido por inteiro e as tags da listagem chegam ao registro sem
+  evento, sem mudar a situação, a data de atualização nem a entrada na fila. A mudança de tags
+  com revisão nova conta como card atualizado e o parecer continua valendo. O card importado
+  de fora do filtro recebe as tags na leitura da captura, e as perde quando o card fica sem.
+- `internal/forge`: `TestCardTags`. Num Azure DevOps simulado, a listagem pede `System.Tags`
+  e a leitura completa a traz; o texto separado por ponto e vírgula vira a lista, sem vazios.
+- `web`: `TestTriageListInThePanel`, com o código da página executado no Node. O endereço é
+  lido com padrões para o que não conhece, o período ao contrário é posto na ordem, a busca
+  é cortada no tamanho do campo, o pedido ao servidor leva a situação da aba, os filtros e os
+  instantes do dia de quem olha (fuso de São Paulo no teste), cada aba soma as situações
+  dela, cada linha tem as colunas da aba com os textos do card escapados, a tag é um link
+  para a lista filtrada e as opções dos filtros mantêm na tela o valor em uso.
+- Navegador de verdade (Chromium pelo Playwright da imagem do executor), contra o servidor
+  real com 74 cards fictícios de dois produtos, por um roteiro que não fica no repositório.
+  Conferido: as contagens das seis abas; 25 linhas e "1–25 de 64"; próxima, última e voltar
+  no histórico; a busca digitada pede uma vez ao servidor depois da pausa e o texto e o foco
+  ficam depois de uma atualização automática; "Limpar filtros" esvazia o campo; tag, sugestão,
+  produto e tipo estreitam a lista e as contagens; a tag de um card filtra por ela; as abas
+  pelo clique e pelas setas do teclado, com as colunas de cada uma; o período pela decisão e o
+  período ao contrário; um endereço colado com a página 9 abre a última página e corrige o
+  endereço; o card aberto mostra o quartil; a tela estreita empilha os filtros. O único erro
+  no console foi o 401 de antes da entrada. O roteiro achou um defeito, corrigido: "Limpar
+  filtros" deixava o texto no campo da busca.
+- Suíte completa do repositório (`go build`, `go vet` e `go test` de todos os pacotes): passou,
+  17 pacotes, o do motor em 1375 s e o da API em 310 s. Os testes do painel que executam o
+  código da página precisam do Node e rodaram à parte, na imagem do executor: passaram.
+
+Não conferido: a listagem com as tags de um card real do Azure DevOps (as tags só chegam
+depois da publicação e de uma leitura do quadro) e a página com o volume real de cards.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

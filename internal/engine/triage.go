@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -154,14 +155,16 @@ func (e *Engine) capture(ctx context.Context, productID string, state *CaptureSt
 	if err != nil {
 		return secrets, err
 	}
-	want, listed := []int{}, map[int]bool{}
+	want, listed, retag := []int{}, map[int]bool{}, map[string][]string{}
 	for _, c := range list.Cards {
 		listed[c.ID] = true
 		key := core.CardKey("azure", p.ForgeURL, c.ID)
-		if taken[key] {
-			continue
-		}
-		if in, ok := known[key]; ok && (in.ProductID != p.ID || in.Decided() && in.Status != core.IntakeConcluded || (c.Rev != 0 && c.Rev == in.Card.Rev)) {
+		in, ok := known[key]
+		if taken[key] || ok && (in.ProductID != p.ID || in.Decided() && in.Status != core.IntakeConcluded || (c.Rev != 0 && c.Rev == in.Card.Rev)) {
+			// The listing brings the tags: a card that is not read again keeps them as the board has them.
+			if ok && in.ProductID == p.ID && !slices.Equal(in.Card.Tags, c.Tags) {
+				retag[key] = c.Tags
+			}
 			continue
 		}
 		want = append(want, c.ID)
@@ -200,6 +203,17 @@ func (e *Engine) capture(ctx context.Context, productID string, state *CaptureSt
 	if e.Store.Get("product", p.ID, &current) == nil && current.Triage != nil {
 		criteria = current.Triage.Criteria
 	}
+	// The tags of the cards that were not read again (decision 120). They are not part of the request:
+	// nothing is triaged again, no event is written and the order of the lists stays.
+	for key, tags := range retag {
+		if in, ok := known[key]; ok && in.ProductID == p.ID && !slices.Equal(in.Card.Tags, tags) {
+			in.Card.Tags = tags
+			if err = e.Store.Put("intake", in.ID, in); err != nil {
+				return secrets, err
+			}
+			known[key] = in
+		}
+	}
 	for _, id := range want {
 		c, found := details[id]
 		if !found || strings.TrimSpace(c.Title) == "" {
@@ -212,7 +226,13 @@ func (e *Engine) capture(ctx context.Context, productID string, state *CaptureSt
 		now := core.Now()
 		in, exists := known[card.Key()]
 		if exists && !listed[id] && card.Rev != 0 && card.Rev == in.Card.Rev {
-			// An imported card read again that did not change.
+			// An imported card read again that did not change. A record of before decision 120 gets its tags.
+			if in.ProductID == p.ID && !slices.Equal(in.Card.Tags, card.Tags) {
+				in.Card.Tags = card.Tags
+				if err = e.Store.Put("intake", in.ID, in); err != nil {
+					return secrets, err
+				}
+			}
 			continue
 		}
 		if !exists {
@@ -299,7 +319,7 @@ func (e *Engine) cardFields(p core.Product) (fields []string, orderField string)
 func intakeCard(p core.Product, c forge.Card, orderField string) core.IntakeCard {
 	const mark = "\n[…] (texto cortado na captura; o card tem o restante)"
 	card := core.IntakeCard{Provider: "azure", Base: strings.TrimRight(p.ForgeURL, "/"), Project: c.Project, ID: c.ID, Type: c.Type, State: c.State, URL: c.URL, Rev: c.Rev,
-		Title: c.Title, Description: core.CutText(c.Description, core.MaxCardText, mark), Acceptance: core.CutText(c.Acceptance, core.MaxCardText, mark), Fields: c.Fields}
+		Title: c.Title, Description: core.CutText(c.Description, core.MaxCardText, mark), Acceptance: core.CutText(c.Acceptance, core.MaxCardText, mark), Fields: c.Fields, Tags: c.Tags}
 	if orderField != "" {
 		card.Order, card.Fields = splitOrder(c.Fields, orderField, core.TriageFields(p))
 	}

@@ -540,6 +540,10 @@ type IntakeCard struct {
 	Acceptance  string `json:"acceptance,omitempty"`
 	// Fields are the fields the criteria read, by reference name, as the card held them.
 	Fields map[string]string `json:"fields,omitempty"`
+	// Tags are the tags of the card as last read (decision 120): the listing filters by them. They
+	// are not part of the request: a change of them is no change of the card for the triage. A card
+	// read before the decision has none until it is read again.
+	Tags []string `json:"tags,omitempty"`
 	// Order is the value of the field of the order of the backlog as last read, when the write
 	// back of the product is on (decision 37); nil: not read or empty.
 	Order *float64 `json:"order,omitempty"`

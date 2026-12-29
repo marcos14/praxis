@@ -307,9 +307,11 @@ async function refresh(){
   try{
     const parts=route(),onBoard=state.page==='board',onList=state.page==='demands'&&!parts[1],onYou=state.page==='sua-vez',onOverview=state.page==='overview',onUsers=state.page==='users',onKeys=state.page==='integrations',onTriage=state.page==='triage';
     const reviewInbox=onYou?sharedRoomReviewInboxLoad():null;
+    // The list of the triage is the one of the address (triPath): filtered and in pages by the server.
+    const triAt=onTriage?(state.tri=triState(location.hash)):null,triAsked=triAt&&triPath(triAt);
     // The board is the one source of whose move it is (cardOf) on every page. Off the board page a
     // board that does not load leaves the statuses without a family instead of failing the page.
-    const paths=['/products','/demands','/board',can('agents.manage')?'/agents':null,onUsers?'/users':null,onUsers||onKeys?'/roles':null,onKeys?'/tokens':null,onKeys?'/integrations/mcp':null,onTriage?'/intakes':null,state.page==='coordenador'&&can('coordinator.manage')?'/coordinator':null,state.page==='coordenador'&&can('coordinator.manage')&&can('users.manage')?'/chat/audit':null,state.page==='coordenador'?'/policies':null,state.page==='coordenador'?'/coordinator/trust':null,
+    const paths=['/products','/demands','/board',can('agents.manage')?'/agents':null,onUsers?'/users':null,onUsers||onKeys?'/roles':null,onKeys?'/tokens':null,onKeys?'/integrations/mcp':null,triAsked,state.page==='coordenador'&&can('coordinator.manage')?'/coordinator':null,state.page==='coordenador'&&can('coordinator.manage')&&can('users.manage')?'/chat/audit':null,state.page==='coordenador'?'/policies':null,state.page==='coordenador'?'/coordinator/trust':null,
       // The bells of the person and who answers for each product: on the products and on a demand.
       state.user.kind==='user'&&(state.page==='products'||(parts[0]==='demands'&&parts[1]))?'/me/subscriptions':null,state.page==='products'&&can('products.manage')?'/products/owners':null,state.page==='products'&&can('products.manage')?'/registry/proposals':null,
       // The drain of a deployment, said on every page (drawDrain).
@@ -320,7 +322,7 @@ async function refresh(){
     if(values['/me/subscriptions'])state.subs=values['/me/subscriptions'];
     if(values['/products/owners'])state.owners=values['/products/owners'];
     state.proposals=values['/registry/proposals']||null;
-    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];if(values['/agents'])quotaResults(state.agents);state.board=values['/board'];if(onTriage)state.triage=values['/intakes'];state.coordinator=values['/coordinator']||null;state.chatAudit=values['/chat/audit']||null;state.policies=values['/policies']||null;state.trust=values['/coordinator/trust']||null;
+    state.products=values['/products'];state.demands=values['/demands'];state.agents=values['/agents']||[];if(values['/agents'])quotaResults(state.agents);state.board=values['/board'];if(onTriage&&state.tri===triAt){triSeq++;state.triage=values[triAsked];triFor=triAt;}state.coordinator=values['/coordinator']||null;state.chatAudit=values['/chat/audit']||null;state.policies=values['/policies']||null;state.trust=values['/coordinator/trust']||null;
     state.users=values['/users']||[];state.roles=values['/roles']||null;state.tokens=values['/tokens']||[];state.mcp=values['/integrations/mcp']||null;
     // A demand that does not load says so on its page, with a new attempt; the same page already on
     // screen stays as it was (the toast says what failed).
@@ -338,6 +340,7 @@ async function refresh(){
     else if(onList&&$('#list-panel'))drawDemands();
     else if(onYou&&$('#you-main'))drawYou();
     else if(onOverview&&$('#overview-stats'))drawOverview();
+    else if(onTriage&&$('#triage-panel'))drawTriage();
     // Fluxo is measured when it opens and when the periods change (the address), not every few
     // seconds: the dates being edited stay.
     else if(!state.detail&&!state.detailError&&state.page==='fluxo'&&$('#flow-board')&&flowShown===location.hash){}
@@ -5936,21 +5939,11 @@ const scoreText=n=>Number(n||0).toLocaleString('pt-BR',{minimumFractionDigits:1,
 const gradePoints=g=>g.weight*((g.inverse?6-g.grade:g.grade)-1)/4;
 const intakeBadge=i=>`<span class="badge intake-${esc(i.status)}">${esc(intakeStatus[i.status]||i.status)}</span>`;
 const altTag=t=>`<span class="tag alt-${esc(t.alternative.exists)}">${esc(altNames[t.alternative.exists]||t.alternative.exists)}</span>`;
-// Quartile of each triaged card among the triaged cards of its product: information for whoever
-// decides, never a cut. With fewer than four cards there is no quartile.
-function quartiles(list){
-  const by={},out={};
-  for(const i of list)if(i.triage)(by[i.product_id]??=[]).push(i);
-  for(const g of Object.values(by)){
-    if(g.length<4)continue;
-    g.sort((a,b)=>b.triage.score-a.triage.score);
-    // Cards with the same score share the quartile of the first of them.
-    g.forEach((i,n)=>{out[i.id]=n&&g[n-1].triage.score===i.triage.score?out[g[n-1].id]:Math.floor(n*4/g.length)+1});
-  }
-  return out;
-}
-function intakeCardCell(i){
-  return `<td><a class="demand-title" href="#/triage" data-intake="${esc(i.id)}">${esc(i.card.title)}</a><div class="demand-meta">Card ${i.card.id}${i.card.type?' · '+esc(i.card.type):''}${i.card.state?' · '+esc(i.card.state):''}${i.stale?` · <span class="tag approval">${i.status==='concluded'?'O card mudou depois da conclusão':i.ungraded?.length?'Critério novo: nova triagem na fila':'Nova triagem na fila'}</span>`:''}${deepTags(i)}${i.returned?' · <span class="tag attention">Voltou: demanda cancelada</span>':''}${i.write?.error?' · <span class="tag attention">Erro ao escrever no card</span>':''}</div></td>`;
+// The cell of a card in a list of the triage. Its tags (the ones of the board, decision 120) are
+// links when tagHref gives the address of each.
+function intakeCardCell(i,tagHref){
+  const tags=i.card.tags?.length?`<div class="chips card-tags">${i.card.tags.map(x=>tagHref?`<a class="chip" href="${esc(tagHref(x))}" title="Filtrar pela tag ${esc(x)}">${esc(x)}</a>`:`<span class="chip">${esc(x)}</span>`).join('')}</div>`:'';
+  return `<td><a class="demand-title" href="#/triage" data-intake="${esc(i.id)}">${esc(i.card.title)}</a><div class="demand-meta">Card ${i.card.id}${i.card.type?' · '+esc(i.card.type):''}${i.card.state?' · '+esc(i.card.state):''}${i.stale?` · <span class="tag approval">${i.status==='concluded'?'O card mudou depois da conclusão':i.ungraded?.length?'Critério novo: nova triagem na fila':'Nova triagem na fila'}</span>`:''}${deepTags(i)}${i.returned?' · <span class="tag attention">Voltou: demanda cancelada</span>':''}${i.write?.error?' · <span class="tag attention">Erro ao escrever no card</span>':''}</div>${tags}</td>`;
 }
 // Deep triage of the cards (decision 114): what a list and the page of a card show of it. The dossier
 // comes only with the page of the card, and may name clients.
@@ -6050,30 +6043,161 @@ function deepFields(t){
 }
 const deepData=fd=>({enabled:fd.has('triage_deep'),web_search:fd.has('triage_deep_web'),timeout_minutes:Number(fd.get('triage_deep_minutes'))||0,max_parallel:Number(fd.get('triage_deep_parallel'))||0});
 // End of the deep triage.
+// List of the triage (decision 120; Praxis 2 DS, Tabela and Abas, as the list of demands): one tab
+// per situation with its count, the filters and 25 cards a page, all asked of the server (GET
+// /intakes, triPath), so only the page on screen travels and the free text reads the whole request
+// of each card. Tab, filters and page live in the address (triState, triHref): F5, back and forward
+// and a pasted link give the same screen; a tab or a page is a step in the history, typing in the
+// search is not. The page is drawn once (triageView) and patched in place at every refresh
+// (drawTriage): what is typed, the scroll and the focus stay.
+const triTabs=[['decisao','triaged','Aguardando decisão'],['fila','running,new','Na fila'],['falhas','failed','Falhou'],['concluidos','concluded','Concluídos sem liberar'],['decididos','approved,rejected','Decididos'],['todos','','Todos']];
+const triSize=25;
+const triDates=[['entered','Entrada na triagem'],['triaged','Triagem'],['decided','Decisão']];
+const triDayOK=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'')&&!isNaN(new Date(v+'T00:00:00'));
+// A period given backwards is read forwards; the search is cut to what the field takes.
+const triNorm=s=>s.from&&s.to&&s.from>s.to?{...s,from:s.to,to:s.from}:s;
+const triState=hash=>{const p=new URLSearchParams(String(hash).split('?')[1]||''),t=p.get('aba'),d=p.get('data'),day=v=>triDayOK(v)?v:'';
+  return triNorm({tab:triTabs.some(x=>x[0]===t)?t:'decisao',q:(p.get('busca')||'').slice(0,100),product:p.get('produto')||'',type:p.get('tipo')||'',tag:p.get('tag')||'',cls:deepClasses[p.get('sugestao')]?p.get('sugestao'):'',date:triDates.some(x=>x[0]===d)?d:'entered',from:day(p.get('de')),to:day(p.get('ate')),page:Math.max(1,parseInt(p.get('pagina'),10)||1)});};
+const triHref=s=>{const p=new URLSearchParams();if(s.tab!=='decisao')p.set('aba',s.tab);if(s.q)p.set('busca',s.q);if(s.product)p.set('produto',s.product);if(s.type)p.set('tipo',s.type);if(s.tag)p.set('tag',s.tag);if(s.cls)p.set('sugestao',s.cls);if(s.date!=='entered')p.set('data',s.date);if(s.from)p.set('de',s.from);if(s.to)p.set('ate',s.to);if(s.page>1)p.set('pagina',s.page);const q=p.toString();return '#/triage'+(q?'?'+q:'');};
+// The day of a period is the one of who looks: its ends go to the server as instants, both included.
+const triInstant=(v,end)=>{const [y,m,d]=v.split('-').map(Number);return (end?new Date(y,m-1,d,23,59,59,999):new Date(y,m-1,d)).toISOString();};
+const triPath=s=>{const p=new URLSearchParams({size:triSize,page:s.page}),status=triTabs.find(t=>t[0]===s.tab)[1];
+  if(status)p.set('status',status);if(s.q.trim())p.set('q',s.q.trim());if(s.product)p.set('product',s.product);if(s.type)p.set('type',s.type);if(s.tag)p.set('tag',s.tag);if(s.cls)p.set('classification',s.cls);
+  if(s.from||s.to)p.set('date',s.date);if(s.from)p.set('from',triInstant(s.from,false));if(s.to)p.set('to',triInstant(s.to,true));
+  return '/intakes?'+p;};
+// The filters in use, the tab and the page aside: what "Limpar filtros" takes away.
+const triFiltered=s=>!!(s.q.trim()||s.product||s.type||s.tag||s.cls||s.from||s.to);
+const triCount=(counts,k)=>{const st=triTabs.find(t=>t[0]===k)[1],c=counts||{};return st?st.split(',').reduce((n,x)=>n+(c[x]||0),0):Object.values(c).reduce((n,x)=>n+x,0);};
+const triCols={decisao:['Score','Card','Produto','Alternativa','Notas (1 a 5)','Triado em'],fila:['Card','Produto','Situação','Na fila desde'],falhas:['Card','Produto','Erro'],concluidos:['Card','Produto','Por'],decididos:['Card','Produto','Situação','Score','Por'],todos:['Card','Produto','Situação','Score','Entrou na triagem']};
+const triNotes={decisao:'Do maior para o menor score. Os pesos são os do cadastro de cada produto, então o score só se compara dentro do mesmo produto. O asterisco marca nota calculada com o valor padrão, porque o campo está vazio no card.',
+  fila:'Em vagas que nenhuma demanda ocupou: a triagem funda roda várias ao mesmo tempo, até o limite de cada produto; a rápida, um card por vez.',falhas:'Peça outra triagem ou decida sem ela.',
+  concluidos:'A triagem terminou e o desenvolvimento não foi liberado. Ainda podem ser aprovados ou triados de novo.',decididos:'Aprovados viraram demanda; rejeitados guardam a justificativa. Os decididos por último vêm primeiro.',
+  todos:'Primeiro os que aguardam decisão, por score; depois os que estão em triagem, a fila, as falhas e os decididos.'};
+const triEmpty={decisao:'Nenhum card esperando decisão.',fila:'Nenhum card na fila da triagem.',falhas:'Nenhuma triagem falhou.',concluidos:'Nenhum card concluído sem liberar.',decididos:'Nenhum card decidido.',todos:'Nenhum card na triagem.'};
+// One card of the list, with the columns of its tab. A tag of the card is a link to the list
+// filtered by it.
+function triRow(i,tab,s){
+  const t=i.triage,cell=intakeCardCell(i,x=>triHref({...s,tag:x,page:1})),product=`<td>${esc(i.product_name)}</td>`;
+  const score=t?`<strong class="score">${scoreText(t.score)}</strong>${i.quartile?`<div class="demand-meta">${i.quartile}º quartil</div>`:''}`:'—';
+  const status=`<td>${intakeBadge(i)}${i.demand_id?` <a class="small" href="#/demands/${esc(i.demand_id)}">abrir demanda</a>`:''}</td>`,by=`<td class="small">${esc(i.decision?.by||'')}<div class="demand-meta">${date(i.decision?.at)}</div></td>`;
+  if(tab==='decisao')return `<tr><td class="nowrap">${score}</td>${cell}${product}<td>${t?altTag(t):''}</td><td><div class="chips triage-grades">${(t?.grades||[]).map(g=>`<span class="chip" title="${esc(g.name)}: peso ${g.weight}%${g.inverse?', invertido':''}${g.defaulted?', valor padrão (campo vazio no card)':''}">${esc(g.name)} ${g.grade}${g.defaulted?'*':''}</span>`).join('')}</div></td><td class="muted small nowrap">${date(t?.at)}</td></tr>`;
+  if(tab==='fila')return `<tr>${cell}${product}<td>${intakeBadge(i)}</td><td class="muted small nowrap">${date(i.queued_at)}</td></tr>`;
+  if(tab==='falhas')return `<tr>${cell}${product}<td class="small">${esc(i.error||'')}</td></tr>`;
+  if(tab==='concluidos')return `<tr>${cell}${product}${by}</tr>`;
+  if(tab==='decididos')return `<tr>${cell}${product}${status}<td class="nowrap">${t?scoreText(t.score):'—'}</td>${by}</tr>`;
+  return `<tr>${cell}${product}${status}<td class="nowrap">${score}</td><td class="muted small nowrap">${date(i.created_at)}</td></tr>`;
+}
+const triTable=(list,tab,s)=>`<div class="table-wrap"><table><thead><tr>${triCols[tab].map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${list.map(i=>triRow(i,tab,s)).join('')}</tbody></table></div>`;
+// The options of a filter: the values the server offers and, when the one in the address is not
+// among them (a tag no card has any more), that one too, so the filter in use is always on screen.
+function triOptions(all,list,value,name=v=>v){
+  const items=(list||[]).map(f=>({value:f.value,text:`${name(f.value)} (${f.count})`}));
+  if(value&&!items.some(f=>f.value.toLowerCase()===value.toLowerCase()))items.unshift({value,text:name(value)});
+  return `<option value="">${esc(all)}</option>`+items.map(f=>`<option value="${esc(f.value)}"${f.value.toLowerCase()===value.toLowerCase()?' selected':''}>${esc(f.text)}</option>`).join('');
+}
+// What was drawn last of each part that is patched in place, and the order of the requests of the
+// list. triFor is the state the list on screen answers: while a newer one is on its way, the rows
+// keep the columns of their own tab and the page of the address is not corrected by an old answer.
+const triCache={boards:'',rows:'',selects:''};
+let triSeq=0,triTimer=0,triFor=null;
 function triageView(){
-  const t=state.triage||{intakes:[],products:[]},q=quartiles(t.intakes);
-  const list=t.intakes.filter(i=>!state.triageProduct||i.product_id===state.triageProduct);
-  const of=(...s)=>list.filter(i=>s.includes(i.status));
-  const waiting=of('triaged'),queue=of('running','new'),failed=of('failed'),decided=of('approved','rejected'),concluded=of('concluded'),deep=t.products.some(p=>p.deep);
+  // The state a refresh has just read from this address is kept: the list on screen answers it (triFor).
+  const at=triState(location.hash),s=state.tri=state.tri&&triHref(state.tri)===triHref(at)?state.tri:at;
+  const tabs=triTabs.map(([k,,n])=>`<a class="px-tab" role="tab" id="ttab-${k}" data-tab="${k}" href="${esc(triHref({...s,tab:k,page:1}))}" aria-controls="triage-panel" aria-selected="${k===s.tab}" tabindex="${k===s.tab?0:-1}">${esc(n)} <span class="px-tab__count" data-count></span></a>`).join('');
+  $('#content').innerHTML=head('Triagem','Cards do quadro de produto, analisados contra o código. O score ordena; aprovar ou rejeitar é decisão sua.')+
+    '<div id="triage-boards"></div>'+
+    '<section class="panel triage-list" aria-label="Cards da triagem">'+
+    `<div class="px triage-bar triage-filters"><label class="search board-search triage-search">${icon('search')}<input id="triage-search" type="search" maxlength="100" placeholder="Buscar por texto ou número" aria-label="Buscar cards da triagem por texto ou número" value="${esc(s.q)}"></label>`+
+    '<select class="px-select board-product" id="triage-product" aria-label="Filtrar produto"></select><select class="px-select board-product" id="triage-type" aria-label="Filtrar tipo de card"></select><select class="px-select board-product" id="triage-tag" aria-label="Filtrar tag do card"></select><select class="px-select board-product" id="triage-class" aria-label="Filtrar sugestão da triagem funda"></select>'+
+    `<span class="triage-period"><select class="px-select" id="triage-date" aria-label="Data do período">${triDates.map(([k,n])=>`<option value="${k}"${k===s.date?' selected':''}>${esc(n)}</option>`).join('')}</select><label class="triage-day">de <input class="px-input" type="date" id="triage-from" value="${esc(s.from)}"></label><label class="triage-day">até <input class="px-input" type="date" id="triage-to" value="${esc(s.to)}"></label></span>`+
+    '<button type="button" class="px-btn px-btn--sm px-btn--quiet" id="triage-clear" hidden>Limpar filtros</button></div>'+
+    `<div class="px triage-bar"><div class="px-tabs list-tabs" id="triage-tabs" role="tablist" aria-label="Situação dos cards">${tabs}</div></div>`+
+    '<p class="small muted triage-note" id="triage-note"></p><div id="triage-panel" role="tabpanel"></div>'+
+    `<div class="px triage-bar">${pagerHTML('triage-pager','Páginas da lista da triagem')}</div></section>`;
+  triCache.boards=triCache.rows=triCache.selects='';
+  // What is typed is asked after a pause; the address follows every key, without a step in the history.
+  $('#triage-search').oninput=e=>{state.tri={...state.tri,q:e.target.value,page:1};history.replaceState(null,'',triHref(state.tri));clearTimeout(triTimer);triTimer=setTimeout(loadTriage,300)};
+  const pick=(id,key)=>{$(id).onchange=e=>triGo({[key]:e.target.value,page:1})};
+  pick('#triage-product','product');pick('#triage-type','type');pick('#triage-tag','tag');pick('#triage-class','cls');pick('#triage-date','date');pick('#triage-from','from');pick('#triage-to','to');
+  $('#triage-clear').onclick=()=>{triGo({q:'',product:'',type:'',tag:'',cls:'',from:'',to:'',date:'entered',page:1});$('#triage-search').focus()};
+  bindTabs($('#triage-tabs'),(k,focus)=>{triageRoute();if(focus)$('#ttab-'+k)?.focus()});
+  bindPager($('#triage-pager'),to=>{triGo({page:to});
+    // A page read from its foot starts again at its top, under the filters.
+    const top=$('#triage-tabs').getBoundingClientRect().top;if(top<0)scrollBy(0,top-8)});
+  // The parts drawn again keep these: the click is taken where it does not change.
+  $('#triage-panel').onclick=e=>{const a=e.target.closest('[data-intake]');if(a){e.preventDefault();openIntake(a.dataset.intake)}};
+  $('#triage-boards').onclick=async e=>{
+    const b=e.target.closest('[data-triage-import],[data-capture]');if(!b)return;
+    if(b.dataset.triageImport)return triageImportForm(b.dataset.triageImport);
+    b.disabled=true;b.textContent='Lendo…';
+    try{const r=await send('/products/'+encodeURIComponent(b.dataset.capture)+'/triage/capture',{});toast(`Quadro lido: ${r.listed} card(s), ${r.created} novo(s), ${r.updated} atualizado(s).`)}catch(err){toast(err.message)}
+    b.disabled=false;triCache.boards='';await refresh()};
+  drawTriage();
+}
+// A filter, a tab or a page chosen on the page: a step in the history, and the list is asked again.
+function triGo(change){
+  const s=state.tri=triNorm({...state.tri,...change});history.pushState(null,'',triHref(s));
+  triSync(s);clearTimeout(triTimer);loadTriage();
+}
+// The fields that are not drawn again show the state: after "Limpar filtros", a period given
+// backwards, or an address that came from the history. The lists of options follow in drawTriage.
+function triSync(s){
+  for(const [id,v] of [['#triage-search',s.q],['#triage-date',s.date],['#triage-from',s.from],['#triage-to',s.to]]){const el=$(id);if(el.value!==v)el.value=v;}
+}
+// A new list in the address (a tab, a tag of a card, back and forward, a link) on the page already drawn.
+function triageRoute(){
+  if(hashParts()[0]!=='triage'||!$('#triage-panel'))return false;
+  triSync(state.tri=triState(location.hash));
+  clearTimeout(triTimer);loadTriage();return true;
+}
+// Asks the list of the address alone, without the rest of a refresh. An answer that arrives after
+// a newer request was made is dropped.
+async function loadTriage(){
+  const seq=++triSeq,s=state.tri;
+  let data;try{data=await request(triPath(s))}catch(err){if(seq===triSeq)toast(err.message);return}
+  if(seq!==triSeq||state.page!=='triage')return;
+  state.triage=data;triFor=s;drawTriage();
+}
+function drawTriage(){
+  const root=$('#triage-panel'),t=state.triage;if(!root||!t)return;
+  let s=state.tri;const fresh=triFor===s,tab=(triFor||s).tab;
+  // A page that no longer exists (the list got shorter): the server answered the last one.
+  if(fresh&&t.page&&t.page!==s.page){s=state.tri=triFor={...s,page:t.page};history.replaceState(null,'',triHref(s));}
   const boards=t.products.map(p=>{const c=p.capture;
     return `<div class="triage-board"><div><strong>${esc(p.name)}</strong><span class="small muted">${c?(c.error?`<span class="triage-error">A última leitura do quadro falhou: ${esc(c.error)}</span>`:`Quadro lido <span data-ago="${esc(c.at)}"></span> · ${c.listed} card(s) no filtro${c.truncated?' (o filtro devolve mais cards do que o limite de uma leitura)':''}`):'Quadro ainda não lido nesta execução do controlador'} · até ${p.daily_limit} triagens por dia${p.deep?' · triagem funda'+(p.wait?`; a próxima ${esc(p.wait)}`:''):''} · ${p.write?'escreve as decisões e a ordem no Azure DevOps':'modo sombra: nada é escrito no Azure DevOps'}</span></div>${can('demands.operate')?`<div class="triage-board-actions"><button class="btn small" data-triage-import="${esc(p.id)}">Importar cards</button><button class="btn small" data-capture="${esc(p.id)}">Ler quadro agora</button></div>`:''}</div>`}).join('');
-  const waitingRows=waiting.map(i=>`<tr><td class="nowrap"><strong class="score">${scoreText(i.triage.score)}</strong>${q[i.id]?`<div class="demand-meta">${q[i.id]}º quartil</div>`:''}</td>${intakeCardCell(i)}<td>${esc(i.product_name)}</td><td>${altTag(i.triage)}</td><td><div class="chips triage-grades">${i.triage.grades.map(g=>`<span class="chip" title="${esc(g.name)}: peso ${g.weight}%${g.inverse?', invertido':''}${g.defaulted?', valor padrão (campo vazio no card)':''}">${esc(g.name)} ${g.grade}${g.defaulted?'*':''}</span>`).join('')}</div></td><td class="muted small nowrap">${date(i.triage.at)}</td></tr>`).join('');
-  const section=(title,note,body,count)=>`<section class="panel"><div class="panel-head"><div><h2>${title}</h2><p class="small muted">${note}</p></div><span class="chip">${count}</span></div>${body}</section>`;
-  const plain=(rows,cols)=>`<div class="table-wrap"><table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
-  $('#content').innerHTML=head('Triagem','Cards do quadro de produto, analisados contra o código. O score ordena; aprovar ou rejeitar é decisão sua.',t.products.length>1?`<select id="triage-product" aria-label="Filtrar produto"><option value="">Todos os produtos</option>${t.products.map(p=>`<option value="${esc(p.id)}" ${state.triageProduct===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`:'')+
-    (t.products.length?`<section class="panel triage-boards">${boards}</section>`:`<div class="banner">Nenhum produto com a triagem ligada. ${can('products.manage')?'Ligue em Produtos, no cadastro do produto, seção “Triagem de cards”.':'Peça a quem administra os produtos para ligar a triagem no cadastro.'}</div>`)+
-    section('Aguardando decisão','Do maior para o menor score. Os pesos são os do cadastro de cada produto, então o score só se compara dentro do mesmo produto. O asterisco marca nota calculada com o valor padrão, porque o campo está vazio no card.',waiting.length?plain(waitingRows,['Score','Card','Produto','Alternativa','Notas (1 a 5)','Triado em']):'<div class="empty"><p>Nenhum card esperando decisão.</p></div>',waiting.length)+
-    (queue.length?section('Na fila da triagem',deep?'Em vagas que nenhuma demanda ocupou: a triagem funda roda várias ao mesmo tempo, até o limite de cada produto; a rápida, um card por vez.':'Um card por vez, em uma vaga que nenhuma demanda ocupou.',plain(queue.map(i=>`<tr>${intakeCardCell(i)}<td>${esc(i.product_name)}</td><td>${intakeBadge(i)}</td><td class="muted small nowrap">${date(i.queued_at)}</td></tr>`).join(''),['Card','Produto','Situação','Na fila desde']),queue.length):'')+
-    (failed.length?section('Triagem falhou','Peça outra triagem ou decida sem ela.',plain(failed.map(i=>`<tr>${intakeCardCell(i)}<td>${esc(i.product_name)}</td><td class="small">${esc(i.error||'')}</td></tr>`).join(''),['Card','Produto','Erro']),failed.length):'')+
-    (concluded.length?section('Concluídos sem liberar','A triagem terminou e o desenvolvimento não foi liberado. Ainda podem ser aprovados ou triados de novo.',plain(concluded.map(i=>`<tr>${intakeCardCell(i)}<td>${esc(i.product_name)}</td><td class="small">${esc(i.decision?.by||'')}<div class="demand-meta">${date(i.decision?.at)}</div></td></tr>`).join(''),['Card','Produto','Por']),concluded.length):'')+
-    (decided.length?`<section class="panel"><div class="panel-head"><div><h2>Decididos</h2><p class="small muted">Aprovados viraram demanda; rejeitados guardam a justificativa.</p></div><button class="btn small" id="triage-decided">${state.triageDecided?'Ocultar':'Mostrar'} (${decided.length})</button></div>${state.triageDecided?plain(decided.map(i=>`<tr>${intakeCardCell(i)}<td>${esc(i.product_name)}</td><td>${intakeBadge(i)}${i.demand_id?` <a class="small" href="#/demands/${esc(i.demand_id)}">abrir demanda</a>`:''}</td><td class="nowrap">${i.triage?scoreText(i.triage.score):'—'}</td><td class="small">${esc(i.decision?.by||'')}<div class="demand-meta">${date(i.decision?.at)}</div></td></tr>`).join(''),['Card','Produto','Decisão','Score','Por']):''}</section>`:'');
-  if($('#triage-product'))$('#triage-product').onchange=e=>{state.triageProduct=e.target.value;triageView()};
-  if($('#triage-decided'))$('#triage-decided').onclick=()=>{state.triageDecided=!state.triageDecided;triageView()};
-  $$('[data-intake]').forEach(a=>a.onclick=e=>{e.preventDefault();openIntake(a.dataset.intake)});
-  $$('[data-triage-import]').forEach(b=>b.onclick=()=>triageImportForm(b.dataset.triageImport));
-  $$('[data-capture]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Lendo…';
-    try{const r=await send('/products/'+encodeURIComponent(b.dataset.capture)+'/triage/capture',{});toast(`Quadro lido: ${r.listed} card(s), ${r.created} novo(s), ${r.updated} atualizado(s).`)}catch(err){toast(err.message)}
-    await refresh()});
+  const top=t.products.length?`<section class="panel triage-boards">${boards}</section>`:`<div class="banner">Nenhum produto com a triagem ligada. ${can('products.manage')?'Ligue em Produtos, no cadastro do produto, seção “Triagem de cards”.':'Peça a quem administra os produtos para ligar a triagem no cadastro.'}</div>`;
+  // A button being used (Lendo…) is not drawn over.
+  if(triCache.boards!==top&&!$('#triage-boards [data-capture]:disabled')){$('#triage-boards').innerHTML=top;triCache.boards=top;}
+  // The filters: the product among the ones that triage (and the one of a card left in the list), the
+  // values the cards have. Drawn again only when they change, so an open list of options stays.
+  const f=t.facets||{},known=t.products.map(p=>({value:p.id,name:p.name}));
+  const selects=JSON.stringify([known,f,s.product,s.type,s.tag,s.cls]);
+  if(triCache.selects!==selects){
+    triCache.selects=selects;
+    $('#triage-product').innerHTML='<option value="">Todos os produtos</option>'+(s.product&&!known.some(p=>p.value===s.product)?[{value:s.product,name:'Produto fora da triagem'}]:[]).concat(known).map(p=>`<option value="${esc(p.value)}"${p.value===s.product?' selected':''}>${esc(p.name)}</option>`).join('');
+    $('#triage-type').innerHTML=triOptions('Todos os tipos',f.types,s.type);
+    $('#triage-tag').innerHTML=triOptions('Todas as tags',f.tags,s.tag);
+    $('#triage-class').innerHTML=triOptions('Todas as sugestões',f.classifications,s.cls,v=>deepClasses[v]||v);
+    // A filter with nothing to choose is not offered: one product, no tag read yet, no deep triage.
+    $('#triage-product').hidden=known.length<2&&!s.product;$('#triage-tag').hidden=!f.tags?.length&&!s.tag;$('#triage-class').hidden=!f.classifications?.length&&!s.cls;
+  }
+  $('#triage-clear').hidden=!triFiltered(s);
+  $$('#triage-tabs [role=tab]').forEach(a=>{
+    const k=a.dataset.tab,on=k===s.tab;
+    a.setAttribute('aria-selected',String(on));a.tabIndex=on?0:-1;a.setAttribute('href',triHref({...s,tab:k,page:1}));
+    $('[data-count]',a).textContent=triCount(t.counts,k);
+  });
+  root.setAttribute('aria-labelledby','ttab-'+tab);
+  setText($('#triage-note'),triNotes[tab]);
+  const list=t.intakes||[],others=triCount(t.counts,'todos');
+  const html=list.length?triTable(list,tab,s):`<div class="empty"><p>${triFiltered(s)?'Nenhum card com estes filtros'+(tab==='todos'?'.':' nesta aba.'):triEmpty[tab]}</p>${triFiltered(s)&&others&&tab!=='todos'?`<p><a class="btn small" href="${esc(triHref({...s,tab:'todos',page:1}))}">Ver nas outras abas (${others})</a></p>`:''}</div>`;
+  if(triCache.rows!==html){
+    const had=root.contains(document.activeElement),id=had&&document.activeElement.closest('[data-intake]')?.dataset.intake;
+    root.innerHTML=html;triCache.rows=html;
+    // The card that had the focus keeps it; when it left the page, the tab takes it.
+    if(had)(id&&$(`[data-intake="${CSS.escape(id)}"]`,root)||$('#ttab-'+tab))?.focus({preventScroll:true});
+  }
+  setPager($('#triage-pager'),t.page||1,t.pages||1,t.total??list.length,triSize);
   tick();
 }
 // Import of chosen cards to the triage of a product (decision 116): the cards a person names, by
@@ -6132,7 +6256,7 @@ function triageImportForm(productID){
 async function openIntake(id){
   let data;try{data=await request('/intakes/'+encodeURIComponent(id))}catch(err){toast(err.message);return}
   const {intake:i,events,runs,writing}=data,t=i.triage,c=i.card,a=t?.alternative,decided=['approved','rejected'].includes(i.status),idle=i.status!=='running',deepReady=t?.deep&&i.status==='triaged';
-  const q=t?quartiles(state.triage?.intakes||[])[i.id]:0;
+  const q=t?data.quartile||0:0;
   const block=(title,body)=>body?`<div class="rule-title">${title}</div>${body}`:'';
   const gradeRows=(t?.grades||[]).map(g=>`<tr><td><strong>${esc(g.name)}</strong><div class="demand-meta">${g.source==='field'?'campo do card':'agente'}${g.inverse?' · invertido':''}</div></td><td class="nowrap">${g.weight}%</td><td class="nowrap">${g.grade}</td><td class="nowrap">${scoreText(gradePoints(g))}</td><td class="small">${g.source==='field'?`${esc(g.field)} = ${esc(g.value)}${g.defaulted?' (valor padrão: campo vazio no card)':''}`:esc(g.reason||'')}${g.changed_by?`<div class="demand-meta">Nota alterada por ${esc(g.changed_by)}</div>`:''}</td></tr>`).join('');
   const actions=[
@@ -6805,7 +6929,7 @@ setInterval(tick,1000);
 // Another tab of the demand on screen only shows it (tabRoute), another tab, page or search of the
 // list on screen only redraws it (listRoute); any other address loads its page.
 // Leaving the page (back, a link) gives up a confirmation still open: it asked about what was there.
-window.addEventListener('hashchange',()=>{if(ask.open)ask.close();if(sharedRooms.active&&modal.open)modal.close();if(!tabRoute()&&!listRoute())refresh();});
+window.addEventListener('hashchange',()=>{if(ask.open)ask.close();if(sharedRooms.active&&modal.open)modal.close();if(!tabRoute()&&!listRoute()&&!triageRoute())refresh();});
 // The page of a demand is not refreshed on a timer (see watch): it would redraw under the reader.
 // Neither is a page under a dialog: the board and the list would move the control it goes back to.
 // The page refreshes by itself, except while something is open, typed in or changed and not saved.

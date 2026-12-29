@@ -42,6 +42,8 @@ type Card struct {
 	// Fields are the other fields asked of CardDetails, by reference name, as text; a field the
 	// card does not have is absent.
 	Fields map[string]string `json:"fields,omitempty"`
+	// Tags are the tags of the card (System.Tags), in the order the provider gives them.
+	Tags []string `json:"tags,omitempty"`
 	// Images are the images placed in the texts of the card that are attachments of its
 	// organization, in the order of the marks "[imagem N]" of Description and Acceptance
 	// (cardfiles.go). They come only from CardDetails and never leave in an answer.
@@ -487,7 +489,19 @@ func (c *Client) teamConditions(ctx context.Context, base, token string, q cardQ
 }
 
 // cardListFields are what a listing shows: fields every process has.
-var cardListFields = []string{"System.Id", "System.Title", "System.WorkItemType", "System.State", "System.TeamProject"}
+var cardListFields = []string{"System.Id", "System.Title", "System.WorkItemType", "System.State", "System.TeamProject", "System.Tags"}
+
+// cardTags are the tags of a card as System.Tags holds them: one text, the tags separated by
+// semicolons. A card without tags gives none.
+func cardTags(raw string) []string {
+	var out []string
+	for _, t := range strings.Split(raw, ";") {
+		if t = strings.TrimSpace(t); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
 
 // readCards reads work items by ID. With full, every field comes (the texts are in fields that
 // depend on the process of the project) and the cards are read a few at a time; extra names the
@@ -522,7 +536,7 @@ func (c *Client) readCards(ctx context.Context, base, token string, ids []int, f
 			// The texts of the request are the ones people wrote: the block the Praxis writes when it
 			// refines the card (refine.go) is not part of it.
 			request := func(name string) string { return StripRefinement(text(name)) }
-			card := Card{ID: w.ID, Title: strings.TrimSpace(text("System.Title")), Type: text("System.WorkItemType"), State: text("System.State"), Project: text("System.TeamProject"), Rev: w.Rev}
+			card := Card{ID: w.ID, Title: strings.TrimSpace(text("System.Title")), Type: text("System.WorkItemType"), State: text("System.State"), Project: text("System.TeamProject"), Rev: w.Rev, Tags: cardTags(text("System.Tags"))}
 			card.URL = azurePath(base, card.Project, "_workitems", "edit", strconv.Itoa(card.ID))
 			if full {
 				// The images of the texts that the import can bring are numbered across the fields.

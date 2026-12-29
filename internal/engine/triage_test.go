@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func (b *fakeBoard) Cards(_ context.Context, _ core.Product, token, filter strin
 	}
 	list := forge.CardList{}
 	for _, c := range b.cards {
-		list.Cards = append(list.Cards, forge.Card{ID: c.ID, Title: c.Title, Type: c.Type, State: c.State, Project: c.Project, Rev: c.Rev})
+		list.Cards = append(list.Cards, forge.Card{ID: c.ID, Title: c.Title, Type: c.Type, State: c.State, Project: c.Project, Rev: c.Rev, Tags: c.Tags})
 	}
 	return list, nil
 }
@@ -220,6 +221,76 @@ func TestCapturedCardFollowsTheBoard(t *testing.T) {
 	e.Store.Put("product", p.ID, off)
 	if _, err = e.CaptureCards(ctx, p.ID); !errors.Is(err, ErrTriageOff) {
 		t.Fatal(err)
+	}
+}
+
+// The tags of a card come with it and follow the board (decision 120): they are what the listing
+// filters by, not part of the request. A change of them triages nothing again, and a card that is
+// not read again (the same revision, as a record of before the decision) gets them from the listing,
+// or from its own reading when a person imported it from outside the filter.
+func TestCardTagsFollowTheBoard(t *testing.T) {
+	e, p, board, run := triageFixture(t)
+	ctx := context.Background()
+	board.cards[0].Tags = []string{"Fiscal", "Cliente VIP"}
+	if _, err := e.CaptureCards(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if all := intakes(t, e); !slices.Equal(all[101].Card.Tags, []string{"Fiscal", "Cliente VIP"}) || all[102].Card.Tags != nil {
+		t.Fatal(all[101].Card.Tags, all[102].Card.Tags)
+	}
+	tick(e)
+	before := intakes(t, e)
+	if before[101].Status != core.IntakeTriaged || len(run.requests) != 1 {
+		t.Fatal(before[101].Status, len(run.requests))
+	}
+	// The same revision: no card is read in full, and the tags of the listing reach the record.
+	board.cards[1].Tags = []string{"Legado"}
+	written := func() int {
+		list, err := e.Store.Events(before[102].ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+	details, events := board.details, written()
+	if events == 0 {
+		t.Fatal("the capture of the card left no event")
+	}
+	state, err := e.CaptureCards(ctx, p.ID)
+	after := intakes(t, e)
+	if err != nil || state.Updated != 0 || state.Created != 0 || board.details != details || !slices.Equal(after[102].Card.Tags, []string{"Legado"}) || after[102].Status != before[102].Status ||
+		after[102].UpdatedAt != before[102].UpdatedAt || after[102].QueuedAt != before[102].QueuedAt || written() != events || !slices.Equal(after[101].Card.Tags, before[101].Card.Tags) {
+		t.Fatal(state, err, board.details, details, after[102])
+	}
+	// A change of the tags is a new revision of the card and no change of the request: the opinion stays.
+	board.cards[0].Rev, board.cards[0].Tags = 2, []string{"Fiscal"}
+	if state, err = e.CaptureCards(ctx, p.ID); err != nil || state.Updated != 1 {
+		t.Fatal(state, err)
+	}
+	if in := intakes(t, e)[101]; !slices.Equal(in.Card.Tags, []string{"Fiscal"}) || in.Status != core.IntakeTriaged || in.Stale || in.Triage == nil || in.Card.Rev != 2 {
+		t.Fatal(in.Card.Tags, in.Status, in.Stale)
+	}
+	tick(e)
+	// A card imported from outside the filter is read at every capture: its tags come with the reading,
+	// with the revision it had.
+	board.outside = []forge.Card{{ID: 201, Rev: 1, Title: "Erro ao salvar", Type: "Bug", State: "Active", Project: "Suporte", Description: "Salvar falha.", Tags: []string{"Suporte"}}}
+	if results, err := e.ImportCards(ctx, p.ID, []int{201}, "Ana"); err != nil || len(results) != 1 || results[0].Status != ImportCreated {
+		t.Fatal(results, err)
+	}
+	if in := intakes(t, e)[201]; !slices.Equal(in.Card.Tags, []string{"Suporte"}) {
+		t.Fatal(in.Card.Tags)
+	}
+	board.outside[0].Tags = []string{"Suporte", "N3"}
+	if state, err = e.CaptureCards(ctx, p.ID); err != nil || state.Updated != 0 {
+		t.Fatal(state, err)
+	}
+	if in := intakes(t, e)[201]; !slices.Equal(in.Card.Tags, []string{"Suporte", "N3"}) || in.Status == core.IntakeTriaged && in.Stale {
+		t.Fatal(in.Card.Tags, in.Status)
+	}
+	// A card without tags loses the ones it had.
+	board.outside[0].Tags = nil
+	if _, err = e.CaptureCards(ctx, p.ID); err != nil || intakes(t, e)[201].Card.Tags != nil {
+		t.Fatal(err, intakes(t, e)[201].Card.Tags)
 	}
 }
 

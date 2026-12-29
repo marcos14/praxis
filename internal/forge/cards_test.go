@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -137,6 +138,10 @@ func (f *fakeAzure) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			fields := map[string]any{"System.Id": id, "System.Title": " Card " + string(rune('A'+id%26)) + " ", "System.WorkItemType": "Bug", "System.State": "New", "System.TeamProject": "Tecnologia Um"}
+			// The tags are one text; the listing asks for them by name, the full reading brings every field.
+			if id == 1695 && (len(in.Fields) == 0 || core.Contains(in.Fields, "System.Tags")) {
+				fields["System.Tags"] = "Fiscal; Cliente VIP;; "
+			}
 			if len(in.Fields) == 0 {
 				fields["System.Description"] = `<div>Total <b>errado</b> no pedido.<br>Veja <a href="https://exemplo.test/doc">a regra</a>.</div><ul><li>um</li><li>dois &amp; tr&ecirc;s</li></ul><img src="x.png">`
 				fields["Microsoft.VSTS.TCM.ReproSteps"] = "<p>Abrir o pedido</p><p>Somar</p>"
@@ -273,6 +278,31 @@ func TestCardDetailsWithFieldsAndRevision(t *testing.T) {
 	list, err := c.Cards(context.Background(), p, "pat-do-produto", "")
 	if err != nil || len(list.Cards) == 0 || list.Cards[0].Rev != 7 {
 		t.Fatal(list, err)
+	}
+}
+
+// The tags of a card come in the listing and in the full reading, one by one, in the order the
+// provider gives them; a card without tags has none.
+func TestCardTags(t *testing.T) {
+	c, _, p := cardFixture(t)
+	want := []string{"Fiscal", "Cliente VIP"}
+	list, err := c.Cards(context.Background(), p, "pat-do-produto", "")
+	if err != nil || len(list.Cards) != 2 {
+		t.Fatal(list, err)
+	}
+	for _, card := range list.Cards {
+		if card.ID == 1695 && !slices.Equal(card.Tags, want) || card.ID != 1695 && card.Tags != nil {
+			t.Fatal(card.ID, card.Tags)
+		}
+	}
+	cards, err := c.CardDetails(context.Background(), p, "pat-do-produto", []int{1695, 1696})
+	if err != nil || !slices.Equal(cards[1695].Tags, want) || cards[1696].Tags != nil {
+		t.Fatal(cards[1695].Tags, cards[1696].Tags, err)
+	}
+	for raw, tags := range map[string][]string{"": nil, " ; ": nil, "Um": {"Um"}, "Um;Dois ; Três e meio": {"Um", "Dois", "Três e meio"}} {
+		if got := cardTags(raw); !slices.Equal(got, tags) || (tags == nil) != (got == nil) {
+			t.Fatalf("%q gave %q", raw, got)
+		}
 	}
 }
 

@@ -204,6 +204,9 @@ var accents = strings.NewReplacer(
 	"ç", "c", "ñ", "n", "ý", "y", "ÿ", "y",
 )
 
+// Fold is s as a search compares it: lowercase and without accents.
+func Fold(s string) string { return accents.Replace(strings.ToLower(s)) }
+
 // Slugify turns a product name into a slug: lowercase, without accents, words joined by
 // hyphens. A name with no letter or digit gives "produto".
 func Slugify(name string) string {

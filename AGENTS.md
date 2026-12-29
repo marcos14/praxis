@@ -5357,3 +5357,47 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       o card rejeitado em outro produto, só a importação feita por uma pessoa; a importação
       automática de demandas (decisão 117) não muda.
     Validação em docs/VALIDACAO.md.
+120. 2026-12-29: a lista da triagem tem filtros e páginas, pedidos pelo proprietário ("filtros
+    como tags, produto, texto livre, data") com 234 cards na triagem de dois produtos.
+    - O caso: `GET /intakes` devolvia todos os cards inteiros (1,3 MB com 234 cards, a cada
+      atualização da página) e a página desenhava todos de uma vez; a lista "Aguardando
+      decisão" tinha 183 linhas e o único filtro era o produto.
+    - Servidor: `GET /intakes` filtra e pagina. Parâmetros, todos opcionais: `product`,
+      `status` (um ou mais, separados por vírgula ou repetidos), `q` (texto livre: todas as
+      palavras, sem diferença de maiúsculas nem de acentos, no número do card, no título, na
+      descrição e nos critérios de aceite, nas tags, no tipo e no estado, no resumo, nas
+      observações e na alternativa do parecer, no erro e na decisão), `tag` (repetível: o
+      card tem todas), `type`, `classification` (a sugestão da triagem funda), `date`
+      (`entered`, padrão; `triaged`; `decided`) com `from` e `to` (um instante RFC 3339 ou
+      um dia AAAA-MM-DD, tomado inteiro em UTC; os dois extremos entram), `size` (1 a 200) e
+      `page`. A resposta ganha `total`, `page`, `pages`, `size`, `counts` (quantos cards cada
+      situação tem com os outros filtros, para as abas), `facets` (as tags, os tipos e as
+      sugestões que os cards do produto têm, com a contagem) e, em cada card, `quartile`.
+      Sem parâmetro, a resposta é a de antes mais as chaves novas: todos os cards, numa
+      página. Valor desconhecido é recusado (400), nunca ignorado. A página pedida que não
+      existe mais devolve a última e diz qual. `GET /intakes/{id}` passa a dizer `quartile`.
+    - Tags: o card da triagem guarda as tags do card do quadro (`card.tags`, de
+      `System.Tags`), lidas na listagem e na leitura completa. Não fazem parte do pedido: a
+      mudança de uma tag não refaz a triagem, não gera evento e não mexe na ordem das listas.
+      O card que não é relido (mesma revisão) recebe as tags da listagem do quadro; o
+      importado por uma pessoa de fora do filtro, da leitura que a captura já faz dele.
+    - Painel: a página Triagem segue a página Demandas. Uma aba por situação com a contagem
+      (Aguardando decisão, Na fila, Falhou, Concluídos sem liberar, Decididos, Todos), os
+      filtros (busca, produto, tipo, tag, sugestão, e período pela entrada na triagem, pela
+      triagem ou pela decisão), 25 cards por página e "Limpar filtros". Aba, filtros e página
+      ficam no endereço (`#/triage?aba=&busca=&produto=&tipo=&tag=&sugestao=&data=&de=&ate=&pagina=`).
+      A tag de um card é um link para a lista filtrada por ela. O dia do período é o de quem
+      olha: o painel manda os instantes. A página é desenhada uma vez e atualizada no lugar:
+      o que se digita, a rolagem e o foco ficam.
+    - Decidido pelo agente: filtrar e paginar no servidor (e não no navegador, como a lista
+      de demandas, que vem do quadro já carregado), pelo tamanho da resposta e porque a busca
+      lê o pedido inteiro do card, que a listagem nunca carregou; abas no lugar das cinco
+      listas empilhadas; o quartil calculado no servidor, porque a página não tem mais todos
+      os cards; as opções dos filtros são as do produto escolhido, quaisquer que sejam os
+      outros filtros, para uma escolha não esconder as demais; período dado ao contrário é
+      lido na ordem certa.
+    - Não faz: os cards já decididos que uma pessoa importou de fora do filtro do quadro não
+      são relidos, então ficam sem tags; a ordem das listas não é escolhida pela pessoa
+      (continua a de sempre: score, fila, decisão mais recente); não há seleção de vários
+      cards nem decisão em lote; a data de criação do card no quadro não é lida.
+    Validação em docs/VALIDACAO.md.

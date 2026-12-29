@@ -3561,6 +3561,19 @@ satisfatória, onde ficam os módulos. Orienta o agente e não muda os pesos nem
 resposta. Arquivo que não é texto comum ou passa do limite dos arquivos de `.praxis` é
 ignorado, com o aviso no histórico do card.
 
+**Lista (página Triagem, decisão 120).** Uma aba por situação, cada uma com a contagem:
+Aguardando decisão (do maior para o menor score), Na fila, Falhou, Concluídos sem liberar,
+Decididos e Todos. Acima das abas ficam os filtros: a busca (todas as palavras, sem diferença
+de maiúsculas nem de acentos, no número do card, no título, na descrição, nos critérios de
+aceite, nas tags, no parecer e na decisão), o produto, o tipo do card, a tag do card, a
+sugestão da triagem funda e o período, pela entrada na triagem, pela triagem ou pela decisão.
+As contagens das abas seguem os filtros. São 25 cards por página. A aba, os filtros e a
+página ficam no endereço, então um link copiado abre a mesma lista. As tags do card (as do
+quadro) aparecem sob o título; clicar numa filtra por ela. "Limpar filtros" tira todos. As
+tags vêm da leitura do quadro: um card lido antes da decisão 120 as recebe na leitura
+seguinte, e um card já decidido que uma pessoa importou de fora do filtro do quadro não é
+relido, então fica sem tags.
+
 **Decisão (página Triagem).** Os cards aguardando decisão vêm primeiro, do maior para o
 menor score. Quem tem a permissão demands.decide pode:
 
@@ -3833,15 +3846,40 @@ deixar de ser do Praxis: ele fica, e o próximo vai depois; esse texto também f
 lido pela captura e pela importação.
 
 ~~~http
-GET /api/v1/intakes?product=ID_DO_PRODUTO
+GET /api/v1/intakes?product=ID_DO_PRODUTO&status=triaged&q=nfc-e&tag=Fiscal&size=25&page=1
 ~~~
 
-Qualquer acesso autenticado. Responde `intakes` (sem a descrição e os critérios de aceite do
+Qualquer acesso autenticado. Filtra e pagina (decisão 120); todo parâmetro é opcional, e sem
+nenhum a resposta traz todos os cards numa página:
+
+| Parâmetro | O que seleciona |
+|---|---|
+| `product` | os cards de um produto |
+| `status` | uma ou mais situações, separadas por vírgula ou repetindo o parâmetro |
+| `q` | texto livre, até 400 bytes: o card tem todas as palavras, sem diferença de maiúsculas nem de acentos. Lê o número (também como `#N`), o título, a descrição, os critérios de aceite, o tipo, o estado e as tags do card; o resumo, as observações e a alternativa do parecer; o erro da triagem; quem decidiu e a justificativa |
+| `tag` | uma tag do card; repetido, o card tem todas |
+| `type` | o tipo do card (`Bug`, `Product Backlog Item`) |
+| `classification` | a sugestão da triagem funda: `cancel`, `quote` ou `backlog` |
+| `date`, `from`, `to` | um período, os dois extremos incluídos. `date` diz de qual data: `entered` (entrada na triagem, o padrão), `triaged` (fim da última triagem) ou `decided` (decisão de uma pessoa). `from` e `to` são um instante RFC 3339 ou um dia `AAAA-MM-DD`, tomado inteiro em UTC. O card sem a data pedida fica de fora |
+| `size`, `page` | o tamanho da página, de 1 a 200, e a página, a partir de 1. Sem `size`, tudo vem numa página |
+
+Um valor desconhecido é recusado com 400. A resposta traz, além de `intakes` e `products`:
+`total` (os cards que os filtros selecionam), `page` (a página respondida: a última, quando a
+pedida não existe mais), `pages`, `size`, `counts` (por situação, quantos cards os outros
+filtros selecionam, qualquer que seja o `status` pedido) e `facets`: `tags`, `types` e
+`classifications`, cada um uma lista de `value` e `count` com os valores que os cards do
+produto pedido têm, quaisquer que sejam os outros filtros. A ordem é a de sempre: os que
+aguardam decisão por score, os que estão em triagem, a fila, as falhas e os decididos, do mais
+recente para o mais antigo.
+
+Responde `intakes` (sem a descrição e os critérios de aceite do
 card, que ficam no detalhe) e `products`, os produtos com a triagem ligada, cada um com
 `daily_limit` e `capture` (a última leitura do quadro: `at`, `listed`, `created`, `updated`,
 `truncated`, `error`) e `write` (a escrita no Azure DevOps está ligada). Cada item tem `status`
-(`new`, `running`, `triaged`, `failed`, `approved`, `rejected`, `concluded`), `card` (id, title, type,
-state, url, rev, fields e `order`, o valor do campo de ordem lido), `triage` (score, summary,
+(`new`, `running`, `triaged`, `failed`, `approved`, `rejected`, `concluded`), `quartile` (o quartil
+do card entre os cards com parecer do produto, 1 o mais alto; ausente com menos de quatro),
+`card` (id, title, type, state, url, rev, fields, `tags`, as tags do card no quadro, e `order`,
+o valor do campo de ordem lido), `triage` (score, summary,
 alternative, grades, impacted, findings, commit, at), `stale` (há um parecer e uma nova
 triagem na fila), `ungraded` (nomes dos critérios do agente sem nota no parecer, quando o card
 voltou para a fila por um critério novo), `returned` (a aprovação desfeita pelo cancelamento da
@@ -3878,8 +3916,8 @@ GET  /api/v1/products/{id}/board-columns?board=ENDEREÇO_DO_QUADRO
 ~~~
 
 O detalhe responde `intake` inteiro, `events` (o histórico), `runs` (as triagens, cujo id
-serve em `/runs/{id}/activity`) e `writing` (o produto escreve no Azure DevOps, ou há uma conclusão
-pedida por uma pessoa). Da triagem funda, traz também `deep`, `dossier` (o dossiê inteiro; as
+serve em `/runs/{id}/activity`), `writing` (o produto escreve no Azure DevOps, ou há uma conclusão
+pedida por uma pessoa) e `quartile` (como na listagem; ausente sem quartil). Da triagem funda, traz também `deep`, `dossier` (o dossiê inteiro; as
 capturas são artefatos da execução `source.run_id`, ou `triage.run_id` quando vazio) e `conclusion`
 (o comentário que a conclusão escreveria), e cada item de `runs` traz `deep`, `partial`, `repairs`,
 `turns` (somados) e `cost_usd` (estimado; o da conversa da rodada, que não é a soma das aberturas:
