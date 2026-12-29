@@ -3522,6 +3522,15 @@ acompanhado (a captura relê os importados ainda abertos, mesmo que o filtro nun
 página do card diz quem importou. Para criar a demanda direto, sem triagem, use "Importar cards"
 em Demandas (veja "Importar cards do Azure DevOps").
 
+**Card da triagem de outro produto (decisão 119).** Um card é de uma triagem por vez. O que
+está na triagem de outro produto só pode ser marcado depois de rejeitado lá: a lista diz
+"Rejeitado na triagem do produto X: pode vir para esta". Ao importar, o registro passa para
+este produto e volta à fila como um card recém-importado, relido do Azure DevOps; o parecer e
+a decisão do outro produto saem (foram feitos contra o código dele) e o histórico do card
+guarda de onde ele veio. É o caminho para o card importado no produto errado: rejeite-o lá
+("Produto errado") e importe-o aqui. Na API, a listagem traz `intake_status` também no card
+de outro produto e a importação responde `moved_from` no card que veio de outra triagem.
+
 **Triagem.** O que segue é a triagem rápida; o produto com a triagem funda ligada usa a de
 "Triagem funda", abaixo. Uma por vez em toda a instalação, e só numa vaga do limite de demandas
 simultâneas que nenhuma demanda ocupou: a triagem nunca atrasa uma demanda. Quem tria é uma
@@ -4835,7 +4844,7 @@ traz `slug`, `reference_only` e `sources` só com `product_id`, `slug`, `name` e
 | GET | /api/v1/products/{id}/auto-import | A última leitura da importação automática do produto: `enabled` e `state` |
 | POST | /api/v1/products/{id}/auto-import/run | Ler agora o quadro da importação automática e criar as demandas dos cards novos (demands.operate) |
 | GET | /api/v1/products/{id}/triage/cards | Listar os cards que o filtro em `filter` seleciona e dizer onde cada um está para a triagem: `new`, `triage`, `other` ou `demand` (demands.operate) |
-| POST | /api/v1/products/{id}/triage/import | Pôr os cards escolhidos (`cards`, de 1 a 50 números) na fila da triagem do produto, mesmo fora do filtro do cadastro (demands.operate) |
+| POST | /api/v1/products/{id}/triage/import | Pôr os cards escolhidos (`cards`, de 1 a 50 números) na fila da triagem do produto, mesmo fora do filtro do cadastro; o card rejeitado na triagem de outro produto passa para a deste (decisão 119) (demands.operate) |
 | GET / POST | /api/v1/agents | Listar / cadastrar conta (agents.manage) |
 | PUT | /api/v1/agents/{id} | Atualizar conta ou rotacionar credencial |
 | GET / POST | /api/v1/demands | Listar / abrir demanda (JSON, ou multipart com anexo; kind obrigatório) |

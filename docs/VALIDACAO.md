@@ -4277,6 +4277,33 @@ em `19c1cfb`, o mesmo código sobre um commit de documentação que só o reposi
 Conferido depois da subida: controlador saudável e o texto novo da importação servido pelo
 painel. Ainda não visto: nenhum card real importado com arquivos.
 
+## Card rejeitado na triagem de outro produto — 29/12/2026
+
+Decisão 119. O que foi conferido, com o que cada teste mostra:
+
+- `internal/engine`: `TestCardRejectedInAnotherTriagePassesToThisOne`. Quatro cards com registro
+  na triagem de outro produto: o triado é recusado com o caminho na mensagem; o rejeitado entra
+  (mesmo id, produto novo, estado "na fila", sem parecer, decisão, rodadas nem erro, texto e
+  revisão relidos do provedor, data de criação mantida, evento com o produto de origem); o
+  rejeitado com a escrita da decisão pendente é recusado; o rejeitado sem título no provedor é
+  recusado. Os recusados ficam como estavam, o número de registros não muda, a segunda
+  importação responde "já está na triagem", o card é triado na vez dele para o produto novo e a
+  captura do produto novo vê a mudança dele no quadro.
+  `TestCardsAreImportedToTheTriage` segue passando com a mensagem nova da recusa.
+- `internal/api`: `TestTriageImport`. A listagem diz "other" com o estado do card na outra
+  triagem; a importação recusa o triado e aceita o rejeitado, com `moved_from`; depois a
+  listagem diz "triage" neste produto e o detalhe do card não traz mais a justificativa da
+  rejeição e traz o evento da passagem.
+- `web`: `triageimport_test.go`. O rejeitado em outro produto tem caixa de marcar e o texto
+  próprio; os outros de outro produto continuam desabilitados; o resumo conta os que vieram
+  de outra triagem.
+- `go build ./...`, `go vet ./...` e `go test -timeout 40m ./...`: resultado na nota de
+  publicação abaixo.
+
+Não coberto por teste: dois pedidos de importação do mesmo card por produtos diferentes ao
+mesmo tempo (a trava da captura serializa as importações no controlador, e o segundo acha o
+card já no primeiro produto, na fila, e é recusado).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

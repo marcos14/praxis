@@ -58,7 +58,8 @@ func (s *Server) triageCards(w http.ResponseWriter, r *http.Request) {
 	type view struct {
 		forge.Card
 		// Situation: new (it can be imported), triage (it already is in the triage of this product),
-		// other (in the triage of another product) or demand (it is a demand not cancelled).
+		// other (in the triage of another product: IntakeStatus says how it is there, and one
+		// rejected there can be imported, decision 119) or demand (it is a demand not cancelled).
 		Situation    string      `json:"situation"`
 		IntakeID     string      `json:"intake_id,omitempty"`
 		IntakeStatus string      `json:"intake_status,omitempty"`
@@ -71,7 +72,7 @@ func (s *Server) triageCards(w http.ResponseWriter, r *http.Request) {
 		if d, ok := demands[key]; ok && d.Status != "cancelled" {
 			v.Situation, v.Demand = "demand", &cardDemand{ID: d.ID, Title: d.Title, Status: d.Status, Product: d.Product.Name}
 		} else if in, ok := known[key]; ok && in.ProductID != p.ID {
-			v.Situation, v.Product = "other", in.ProductName
+			v.Situation, v.Product, v.IntakeStatus = "other", in.ProductName, in.Status
 		} else if ok {
 			v.Situation, v.IntakeID, v.IntakeStatus = "triage", in.ID, in.Status
 		}

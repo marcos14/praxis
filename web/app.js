@@ -6079,20 +6079,23 @@ function triageView(){
 // Import of chosen cards to the triage of a product (decision 116): the cards a person names, by
 // number or by the address of a board, a query or a card, enter the queue whatever the filter of
 // the registration selects. The server reads each card again from the provider at the import.
+// A card can enter when nobody has it, or when the triage of another product rejected it (decision
+// 119): then its record passes to this product.
+const triageImportFree=c=>c.situation==='new'||c.situation==='other'&&c.intake_status==='rejected';
 const triageImportNote=c=>c.situation==='demand'?`Já é a demanda ${esc(c.demand?.id||'')}${c.demand?.status?' ('+esc(statusNames[c.demand.status]||c.demand.status)+')':''}`:
-  c.situation==='other'?`Na triagem do produto ${esc(c.product||'')}`:
+  c.situation==='other'?(c.intake_status==='rejected'?`Rejeitado na triagem do produto ${esc(c.product||'')}: pode vir para esta`:`Na triagem do produto ${esc(c.product||'')}`):
   c.situation==='triage'?`Já está na triagem: ${esc(intakeStatus[c.intake_status]||c.intake_status||'')}`:'Pode entrar na triagem';
 function triageImportRows(cards){
   if(!cards.length)return '<div class="form-hint">Nenhum card encontrado.</div>';
   const link=c=>/^https?:\/\//.test(c.url||'')?`<a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.id)}</a>`:esc(c.id);
   return '<div class="card-tools"><label class="checkbox-label"><input type="checkbox" id="triage-import-all">Selecionar todos os que podem entrar</label></div>'+
-    `<div class="table-wrap card-table"><table><thead><tr><th></th><th>Card</th><th>Título</th><th>Situação no Azure</th><th>Na triagem</th></tr></thead><tbody>${cards.map(c=>`<tr data-card="${esc(c.id)}"><td><input type="checkbox" data-pick aria-label="Enviar o card ${esc(c.id)} à triagem" ${c.situation==='new'?'':'disabled'}></td><td class="mono">${link(c)}<div class="demand-meta">${esc(c.type||'')}</div></td><td>${esc(c.title)}</td><td>${esc(c.state||'')}</td><td class="small">${triageImportNote(c)}</td></tr>`).join('')}</tbody></table></div>`;
+    `<div class="table-wrap card-table"><table><thead><tr><th></th><th>Card</th><th>Título</th><th>Situação no Azure</th><th>Na triagem</th></tr></thead><tbody>${cards.map(c=>`<tr data-card="${esc(c.id)}"><td><input type="checkbox" data-pick aria-label="Enviar o card ${esc(c.id)} à triagem" ${triageImportFree(c)?'':'disabled'}></td><td class="mono">${link(c)}<div class="demand-meta">${esc(c.type||'')}</div></td><td>${esc(c.title)}</td><td>${esc(c.state||'')}</td><td class="small">${triageImportNote(c)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 // What the import answered, in one sentence; bad: the cards that did not enter, with the reason.
 function triageImportSummary(results){
-  const count=s=>results.filter(r=>r.status===s).length,made=count('created'),had=count('exists'),demand=count('demand');
+  const count=s=>results.filter(r=>r.status===s).length,made=count('created'),had=count('exists'),demand=count('demand'),moved=results.filter(r=>r.moved_from).length;
   return {made,bad:results.filter(r=>r.status==='error'),
-    text:`${made} card(s) na fila da triagem`+(had?`, ${had} já estava(m) na triagem`:'')+(demand?`, ${demand} já é(são) demanda`:'')};
+    text:`${made} card(s) na fila da triagem`+(moved?` (${moved} vindo(s) da triagem de outro produto)`:'')+(had?`, ${had} já estava(m) na triagem`:'')+(demand?`, ${demand} já é(são) demanda`:'')};
 }
 function triageImportForm(productID){
   const p=(state.triage?.products||[]).find(x=>x.id===productID);
@@ -6103,7 +6106,7 @@ function triageImportForm(productID){
     const box=$('#triage-import-result',modal),b=$('#triage-import-list',modal);b.disabled=true;$('#form-error').textContent='';box.innerHTML='<div class="form-hint">Consultando o Azure DevOps…</div>';
     try{
       const data=await request(path+'cards?filter='+encodeURIComponent($('[name=filter]',modal).value));
-      const free=data.cards.filter(c=>c.situation==='new').length;
+      const free=data.cards.filter(triageImportFree).length;
       box.innerHTML=`<p class="small muted">${data.cards.length} card(s), ${free} pode(m) entrar na triagem.${data.truncated?` O filtro encontra mais de ${data.limit}: só os ${data.limit} alterados mais recentemente aparecem; restrinja o filtro para ver os outros.`:''}</p>`+triageImportRows(data.cards);
       const all=$('#triage-import-all',box);
       if(all)all.onchange=()=>$$('[data-pick]:not(:disabled)',box).forEach(x=>x.checked=all.checked);

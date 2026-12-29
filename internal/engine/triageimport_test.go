@@ -38,7 +38,7 @@ func TestCardsAreImportedToTheTriage(t *testing.T) {
 		{ID: 101, Status: ImportExists, IntakeID: all[101].ID, IntakeStatus: core.IntakeNew},
 		{ID: 202, Status: ImportError, Error: "card sem título"},
 		{ID: 203, Status: ImportDemand},
-		{ID: 204, Status: ImportError, Error: "o card já está na triagem do produto Outro produto"},
+		{ID: 204, Status: ImportError, Error: "o card já está na triagem do produto Outro produto; para trazê-lo, rejeite-o lá"},
 		{ID: 999, Status: ImportError, Error: "card não encontrado, ou o token do produto não tem acesso a ele"},
 	}
 	for i := range want {
@@ -97,6 +97,89 @@ func TestCardsAreImportedToTheTriage(t *testing.T) {
 	e.Store.Put("product", p.ID, off)
 	if _, err = e.ImportCards(ctx, p.ID, []int{201}, "Ana"); !errors.Is(err, ErrTriageOff) {
 		t.Fatal(err)
+	}
+}
+
+// The card the triage of another product rejected passes to the triage of the product that imports
+// it (decision 119): the same record, without the opinion and the decision made for the other.
+func TestCardRejectedInAnotherTriagePassesToThisOne(t *testing.T) {
+	e, p, board, _ := triageFixture(t)
+	ctx := context.Background()
+	board.outside = []forge.Card{
+		{ID: 204, Rev: 1, Title: "Na fila do outro", Project: "Suporte"},
+		{ID: 205, Rev: 3, Title: "Erro no caixa", Type: "Bug", State: "Active", Project: "Suporte", Description: "O caixa não fecha."},
+		{ID: 206, Rev: 1, Title: "Rejeição a caminho do card", Project: "Suporte"},
+		{ID: 207, Rev: 1, Title: " ", Project: "Suporte"},
+	}
+	card := func(id int, title string) core.IntakeCard {
+		return core.IntakeCard{Provider: "azure", Base: p.ForgeURL, ID: id, Rev: 1, Title: title}
+	}
+	no := &core.IntakeDecision{By: "Bia", At: "2026-01-02T00:00:00Z", Text: "Produto errado"}
+	for _, in := range []core.Intake{
+		{ID: "i204", Status: core.IntakeTriaged, Card: card(204, "Na fila do outro"), Triage: &core.TriageResult{}},
+		{ID: "i205", Status: core.IntakeRejected, Card: card(205, "Texto antigo"), Triage: &core.TriageResult{}, Decision: no, Error: "antigo", Rounds: []core.IntakeDeepen{{}}},
+		{ID: "i206", Status: core.IntakeRejected, Card: card(206, "Rejeição a caminho do card"), Decision: no, Write: &core.CardWrite{Comment: &core.CardComment{Text: "Rejeitado."}}},
+		{ID: "i207", Status: core.IntakeRejected, Card: card(207, "Tinha título"), Decision: no},
+	} {
+		in.ProductID, in.ProductName, in.CreatedAt, in.QueuedAt, in.UpdatedAt = "outro", "Outro produto", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+		if err := e.Store.Put("intake", in.ID, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := len(intakes(t, e))
+	results, err := e.ImportCards(ctx, p.ID, []int{204, 205, 206, 207}, "Ana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CardImport{
+		{ID: 204, Status: ImportError, Error: "o card já está na triagem do produto Outro produto; para trazê-lo, rejeite-o lá"},
+		{ID: 205, Status: ImportCreated, IntakeID: "i205", MovedFrom: "Outro produto"},
+		{ID: 206, Status: ImportError, Error: "a rejeição do card na triagem do produto Outro produto ainda está sendo escrita no card; tente de novo em instantes"},
+		{ID: 207, Status: ImportError, Error: "card sem título"},
+	}
+	for i := range want {
+		if results[i] != want[i] {
+			t.Errorf("card %d: %+v, want %+v", want[i].ID, results[i], want[i])
+		}
+	}
+	all := intakes(t, e)
+	if len(all) != before {
+		t.Fatal("the card has two records", len(all), before)
+	}
+	// The record is the same, now of this product and as a card just imported.
+	in := all[205]
+	if in.ID != "i205" || in.ProductID != p.ID || in.ProductName != p.Name || in.Status != core.IntakeNew || in.Triage != nil || in.Decision != nil || in.Error != "" || len(in.Rounds) != 0 ||
+		in.Imported == nil || in.Imported.By != "Ana" || in.Card.Title != "Erro no caixa" || in.Card.Rev != 3 || in.Card.Description != "O caixa não fecha." ||
+		in.CreatedAt != "2026-01-01T00:00:00Z" || in.QueuedAt == "2026-01-01T00:00:00Z" {
+		t.Fatalf("%+v", in)
+	}
+	if events, _ := e.Store.Events(in.ID, 0); len(events) != 1 || events[0].Kind != "intake_imported" ||
+		!strings.Contains(events[0].Message, "Card 205, rejeitado na triagem do produto Outro produto, passou para a triagem do produto "+p.Name+" por Ana") {
+		t.Fatal(events)
+	}
+	// The ones refused stay as they were.
+	for id, status := range map[int]string{204: core.IntakeTriaged, 206: core.IntakeRejected, 207: core.IntakeRejected} {
+		if got := all[id]; got.ProductID != "outro" || got.Status != status || got.Decision == nil && status == core.IntakeRejected {
+			t.Fatalf("card %d: %+v", id, got)
+		}
+	}
+	// Asked again it already is in this triage, and it is triaged in its turn for this product.
+	if again, err := e.ImportCards(ctx, p.ID, []int{205}, "Bia"); err != nil || again[0].Status != ImportExists || again[0].IntakeID != "i205" || again[0].MovedFrom != "" {
+		t.Fatal(again, err)
+	}
+	for i := 0; i < 8 && intakes(t, e)[205].Status != core.IntakeTriaged; i++ {
+		tick(e)
+	}
+	if in = intakes(t, e)[205]; in.Status != core.IntakeTriaged || in.Triage == nil || in.ProductID != p.ID {
+		t.Fatal(in.Status, in.Error, in.ProductID)
+	}
+	// The capture of this product follows it as any imported card.
+	board.outside[1].Rev, board.outside[1].Description = 4, "O caixa não fecha depois da sangria."
+	if state, err := e.CaptureCards(ctx, p.ID); err != nil || state.Updated != 1 {
+		t.Fatal(state, err)
+	}
+	if in = intakes(t, e)[205]; !in.Stale || in.Card.Rev != 4 {
+		t.Fatal(in.Stale, in.Card.Rev)
 	}
 }
 

@@ -5189,7 +5189,8 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       põe o card na fila da triagem, e a demanda só nasce se uma pessoa aprovar o parecer.
     - Regras: cada card é lido do provedor com o token do produto na hora da importação (o texto
       nunca vem do navegador). Não entra o card que já é demanda não cancelada, o que já está na
-      triagem (a resposta aponta o registro que existe), o que está na triagem de outro produto, o
+      triagem (a resposta aponta o registro que existe), o que está na triagem de outro produto
+      (desde a decisão 119, salvo o que essa triagem rejeitou), o
       que o provedor não devolve e o que não tem título; cada um diz o motivo, e os outros entram.
       De 1 a 50 cards por pedido. A importação não escreve nada no provedor. O registro guarda quem
       importou e quando (`Intake.Imported`), e o histórico do card ganha o evento `intake_imported`.
@@ -5321,4 +5322,38 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       anexado ao card entra como arquivo, sem ser aberto.
     - Não validado: nenhuma leitura contra o Azure DevOps real (relações, download e imagens do
       texto só no Azure simulado dos testes); o limite de 40 s não foi medido com cards reais.
+    Validação em docs/VALIDACAO.md.
+119. 2026-12-29: o card rejeitado na triagem de um produto pode ir para a triagem de outro,
+    pedido pelo proprietário depois de achar na triagem de um produto os cards de outro.
+    - O caso: a triagem de um produto recebeu, por importação de uma pessoa, cards que eram de
+      outro produto do mesmo quadro. Rejeitados lá como "Produto errado", não podiam entrar na
+      triagem do produto certo: o card com registro na triagem de um produto era recusado em
+      qualquer outra, rejeitado ou não (decisão 116).
+    - O que muda: a importação para a triagem (decisão 116) aceita o card que a triagem de outro
+      produto rejeitou. O registro é o mesmo e passa para o produto que importa: fica como um
+      card recém-importado (na fila, com quem importou e quando), relido do provedor com o
+      token do produto novo. O parecer, as notas, a decisão, as rodadas e o erro do outro
+      produto saem do registro, porque foram feitos contra o código daquele; o histórico
+      (eventos) e as execuções da triagem anterior continuam no card, e um evento
+      `intake_imported` diz de qual produto ele veio. A resposta da importação traz
+      `moved_from` (o produto de onde veio) e o painel conta os que vieram de outra triagem.
+    - Só o rejeitado: o card na fila, em triagem, triado, falho, aprovado ou concluído em outro
+      produto continua recusado, agora com o caminho na mensagem ("para trazê-lo, rejeite-o
+      lá"). Rejeitar é a decisão de uma pessoa que tira o card daquela triagem; sem ela, dois
+      produtos disputariam o mesmo card.
+    - Escrita no provedor (decisão 37): enquanto a rejeição ainda está indo para o card (o
+      comentário ou a tag da decisão sem escrever), a importação recusa o card e pede para
+      tentar de novo; a escrita da rejeição não se perde com a passagem.
+    - Listagem: `GET /products/{id}/triage/cards` passa a dizer, no card que está na triagem de
+      outro produto, como ele está lá (`intake_status`), e o painel deixa marcar o rejeitado
+      ("Rejeitado na triagem do produto X: pode vir para esta").
+    - Decidido pelo agente: mover o registro em vez de criar outro, porque o índice dos cards é
+      um registro por card (`cardIndex`) e dois registros do mesmo card deixariam a captura e a
+      importação escolhendo um ao acaso; manter o id e a data de criação; não levar o parecer
+      nem o custo para o produto novo (a lista "Decididos" do produto de origem perde o card,
+      e o histórico dele fica no próprio card).
+    - Não faz: não move o card que não foi rejeitado; não desfaz a passagem (para voltar,
+      rejeita-se no produto novo e importa-se no antigo); a captura do quadro não traz sozinha
+      o card rejeitado em outro produto, só a importação feita por uma pessoa; a importação
+      automática de demandas (decisão 117) não muda.
     Validação em docs/VALIDACAO.md.

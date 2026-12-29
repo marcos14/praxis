@@ -95,6 +95,30 @@ func TestTriageImport(t *testing.T) {
 	if code, out = send("admin", `{"cards":[1697]}`); code != 200 || !strings.Contains(out, `"status":"demand"`) {
 		t.Fatal(code, out)
 	}
+	// A card of the triage of another product: it only comes when that triage rejected it
+	// (decision 119), and then the record passes to this product.
+	theirs := core.Intake{ID: "i1696", ProductID: "outro", ProductName: "Outro produto", Status: core.IntakeTriaged, Card: core.IntakeCard{Provider: "azure", Base: p.ForgeURL, ID: 1696, Title: "De outro"}}
+	s.Put("intake", theirs.ID, theirs)
+	if cards = list("1696"); cards[1696]["situation"] != "other" || cards[1696]["product"] != "Outro produto" || cards[1696]["intake_status"] != "triaged" || cards[1696]["intake_id"] != nil {
+		t.Fatal(cards)
+	}
+	if code, out = send("admin", `{"cards":[1696]}`); code != 200 || !strings.Contains(out, `"status":"error"`) || !strings.Contains(out, "rejeite-o lá") {
+		t.Fatal(code, out)
+	}
+	theirs.Status, theirs.Decision = core.IntakeRejected, &core.IntakeDecision{By: "Bia", At: "2026-01-02T00:00:00Z", Text: "Produto errado"}
+	s.Put("intake", theirs.ID, theirs)
+	if cards = list("1696"); cards[1696]["situation"] != "other" || cards[1696]["intake_status"] != "rejected" {
+		t.Fatal(cards)
+	}
+	if code, out = send("admin", `{"cards":[1696]}`); code != 200 || !strings.Contains(out, `"status":"created"`) || !strings.Contains(out, `"intake_id":"i1696"`) || !strings.Contains(out, `"moved_from":"Outro produto"`) {
+		t.Fatal(code, out)
+	}
+	if cards = list("1696"); cards[1696]["situation"] != "triage" || cards[1696]["intake_id"] != "i1696" || cards[1696]["intake_status"] != "new" {
+		t.Fatal(cards)
+	}
+	if code, out = req(t, ts, "GET", "/intakes/i1696", "viewer", "", nil); code != 200 || !strings.Contains(out, `"product_id":"`+p.ID+`"`) || strings.Contains(out, "Produto errado") || !strings.Contains(out, "passou para a triagem do produto") {
+		t.Fatal(code, out)
+	}
 	// With the triage off there is no queue to import to.
 	p.Triage.Enabled = false
 	s.Put("product", p.ID, p)
