@@ -4267,6 +4267,16 @@ os arquivos chegam. O limite de 40 segundos da importação feita por uma pessoa
 com cards reais, e o painel não foi aberto num navegador (mudou só o texto de ajuda da
 importação).
 
+**Publicação — 29/12/2026.** Publicada às 00:21 UTC com o aceite do dono ("Pode publicar!"),
+pelo roteiro de publicação: as imagens do commit foram construídas antes, o controlador ficou
+26 segundos parado, e o backup está em `/srv/praxis/backups/2026-12-29-antes-da-decisao-118`.
+Havia uma etapa em curso (o desenvolvimento de um card de outro produto, iniciado 4 minutos
+antes): foi interrompida, recuperada na subida e recomeçou em 20 segundos, retomando a
+conversa do papel. O controlador no ar foi construído do commit `7436f88`; a `praxis_v3` ficou
+em `19c1cfb`, o mesmo código sobre um commit de documentação que só o repositório remoto tinha.
+Conferido depois da subida: controlador saudável e o texto novo da importação servido pelo
+painel. Ainda não visto: nenhum card real importado com arquivos.
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.
