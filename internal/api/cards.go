@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -186,18 +188,36 @@ func (s *Server) autoCardDemand(p core.Product, card forge.Card, kind string) (c
 	if err := core.ValidateRequestKind(kind, false, ""); err != nil {
 		return core.Demand{}, false, err
 	}
+	key := core.CardKey("azure", p.ForgeURL, card.ID)
+	known := func() (core.Demand, bool, error) {
+		ds, err := store.List[core.Demand](s.Store, "demand")
+		if err != nil {
+			return core.Demand{}, false, err
+		}
+		for _, d := range ds {
+			if d.External != nil && d.External.Key() == key {
+				return d, true, nil
+			}
+		}
+		return core.Demand{}, false, nil
+	}
+	// The files of the card are read before the lock of the import (decision 118), and only of a
+	// card that is not a demand: the reading takes the time of the provider.
+	if d, found, err := known(); err != nil || found {
+		return d, false, err
+	}
+	var brought cardFiles
+	if token, err := s.Vault.Get(p.CredentialID); p.CredentialID != "" && err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), autoCardFilesTime)
+		brought = s.cardFiles(ctx, p, token, card)
+		cancel()
+	}
+	defer func() { brought.up.discard() }()
 	// The check that the card is not a demand yet and its creation are one step, as in the import.
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
-	ds, err := store.List[core.Demand](s.Store, "demand")
-	if err != nil {
-		return core.Demand{}, false, err
-	}
-	key := core.CardKey("azure", p.ForgeURL, card.ID)
-	for _, d := range ds {
-		if d.External != nil && d.External.Key() == key {
-			return d, false, nil
-		}
+	if d, found, err := known(); err != nil || found {
+		return d, false, err
 	}
 	title, description, acceptance := cardRequest(card)
 	mentions, err := s.mentions(p, nil, nil, title, description, acceptance)
@@ -215,12 +235,25 @@ func (s *Server) autoCardDemand(p core.Product, card forge.Card, kind string) (c
 		}
 		return core.Demand{}, false, err
 	}
+	if brought.up != nil {
+		// The zip is in place before the demand exists: no agent can take it without the file.
+		if err := s.attach(&d, brought.up, core.AutoImportBy); err != nil {
+			return core.Demand{}, false, err
+		}
+	}
+	dir := filepath.Dir(core.AttachmentPath(s.Engine.Root, d))
 	if d, _, err = s.Store.CreateDemand(d, "", ""); err != nil {
+		if brought.up != nil {
+			os.RemoveAll(dir)
+		}
 		return core.Demand{}, false, err
 	}
 	message := fmt.Sprintf("Demanda importada do Azure DevOps pela importação automática do produto (card %d, %s), %s", card.ID, card.Type, kindNames[kind])
 	if len(d.Mentions) > 0 {
 		message += ", mencionando as fontes de consulta " + core.MentionList(d.Mentions)
+	}
+	if brought.note != "" {
+		message += ", " + brought.note
 	}
 	s.Store.Event(d.ID, "created", message+".")
 	return d, true, nil
@@ -334,6 +367,31 @@ func (s *Server) importCards(w http.ResponseWriter, r *http.Request) {
 		Error    string `json:"error,omitempty"`
 	}
 	results := []result{}
+	// The files of the cards that will become demands (decision 118) are read before the lock of
+	// the import, a few cards at a time, in a time of their own: the answer may leave later than
+	// the write deadline of the server.
+	known, err := s.importedCards()
+	if err != nil {
+		problem(w, 500, err)
+		return
+	}
+	withFiles := []forge.Card{}
+	for _, chosen := range in.Cards {
+		card, found := cards[chosen.ID]
+		old, exists := known[core.CardKey("azure", p.ForgeURL, chosen.ID)]
+		if found && card.Title != "" && !(exists && core.Holds(old, chosen.Kind)) {
+			withFiles = append(withFiles, card)
+		}
+	}
+	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(cardFilesTime + 30*time.Second))
+	filesCtx, filesDone := context.WithTimeout(r.Context(), cardFilesTime)
+	brought := s.cardsFiles(filesCtx, p, token, withFiles)
+	filesDone()
+	defer func() {
+		for _, b := range brought {
+			b.up.discard()
+		}
+	}()
 	// One import at a time: the check that the card is not a demand yet and its creation are one step.
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
@@ -381,7 +439,19 @@ func (s *Server) importCards(w http.ResponseWriter, r *http.Request) {
 				res.Error = security.Redact(err.Error())
 				break
 			}
+			files := brought[card.ID]
+			if files.up != nil {
+				// The zip is in place before the demand exists: no agent can take it without the file.
+				if err = s.attach(&d, files.up, who(r).Name); err != nil {
+					res.Error = security.Redact(err.Error())
+					break
+				}
+			}
+			dir := filepath.Dir(core.AttachmentPath(s.Engine.Root, d))
 			if d, _, err = s.Store.CreateDemand(d, "", ""); err != nil {
+				if files.up != nil {
+					os.RemoveAll(dir)
+				}
 				res.Error = security.Redact(err.Error())
 				break
 			}
@@ -402,6 +472,9 @@ func (s *Server) importCards(w http.ResponseWriter, r *http.Request) {
 			}
 			if len(d.Mentions) > 0 {
 				message += ", mencionando as fontes de consulta " + core.MentionList(d.Mentions)
+			}
+			if files.note != "" {
+				message += ", " + files.note
 			}
 			s.Store.Event(d.ID, "created", message+".")
 		}

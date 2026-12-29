@@ -4336,7 +4336,7 @@ function cardImportForm(productID){
     '<button type="button" class="btn" id="cards-list">Listar cards</button><div id="cards-result"></div>'+
     '<label class="checkbox-label"><input type="checkbox" name="paused" checked>Criar em espera: nenhum agente começa até alguém liberar no quadro</label>'+
     '<label class="checkbox-label"><input type="checkbox" name="priority">Prioridade: atender antes das demandas sem prioridade</label>'+
-    '<div class="form-hint">O título, a descrição e os critérios de aceite do card viram o pedido da demanda, em texto simples (imagens e anexos do card não são importados). Enquanto a demanda estiver no Backlog, o pedido pode ser editado. Nada é alterado no Azure DevOps. Com o tipo Teste, informe a branch em que o card foi desenvolvido: a demanda só testa essa branch e publica nela os testes que criar.</div>',
+    '<div class="form-hint">O título, a descrição e os critérios de aceite do card viram o pedido da demanda, em texto simples. Os arquivos anexados ao card e as imagens dos textos vêm como anexo da demanda, até o limite de um anexo. Enquanto a demanda estiver no Backlog, o pedido pode ser editado. Nada é alterado no Azure DevOps. Com o tipo Teste, informe a branch em que o card foi desenvolvido: a demanda só testa essa branch e publica nela os testes que criar.</div>',
     async fd=>{
       const cards=picked().map(tr=>{const kind=$('[data-kind]',tr).value,branch=kind==='test'?$('[data-branch]',tr).value.trim():'';if(kind==='test'&&!branch)throw new Error(`Card ${tr.dataset.card}: informe a branch em que o card foi desenvolvido.`);return {id:Number(tr.dataset.card),kind,visual_proposal:false,test_branch:branch};});
       if(!cards.length)throw new Error('Liste os cards e selecione ao menos um.');

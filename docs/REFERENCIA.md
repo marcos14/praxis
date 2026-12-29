@@ -3326,10 +3326,22 @@ Azure DevOps na hora de importar; o texto do pedido nunca vem do navegador. O t�
 título (cortado em 180 caracteres, com o título completo no começo da descrição), a
 descrição, os passos para reproduzir e as informações do sistema viram a descrição, e os
 critérios de aceite do card viram os critérios de aceite, tudo em texto simples: quebras de
-linha e itens de lista ficam, links levam o endereço entre parênteses, imagens viram
-`[imagem]`. Imagens e anexos do card não são importados (inclua o material como anexo da
-demanda, se precisar). Por padrão o painel cria as demandas em espera, para o pedido ser
-conferido antes de um agente assumir; no Backlog ele pode ser editado como qualquer outro.
+linha e itens de lista ficam, links levam o endereço entre parênteses, imagens viram uma
+marca (`[imagem 1]`, `[imagem 2]`…). Por padrão o painel cria as demandas em espera, para o
+pedido ser conferido antes de um agente assumir; no Backlog ele pode ser editado como qualquer
+outro.
+
+**Arquivos do card (decisão 118).** Os arquivos anexados ao card e as imagens postas nos
+textos dele vêm junto, como o anexo da demanda (`card-<número>-anexos.zip`): as etapas os
+encontram na pasta do anexo, e o painel mostra, baixa e remove como qualquer anexo. A imagem
+do texto vira o arquivo `imagem-N`, com o mesmo número da marca que deixou no pedido; imagem
+hospedada fora do Azure DevOps da organização fica só como `[imagem]`. Valem os limites de um
+anexo (50 MB por padrão e 500 arquivos). O que não vier (arquivo grande demais, recusado pelo
+Azure DevOps, de endereço fora da organização do cadastro, ou que não chegou em 40 segundos)
+não impede a importação: o evento de criação da demanda diz quantos arquivos vieram e quais
+ficaram de fora, com o motivo, e o material que faltar pode ser enviado como anexo enquanto a
+demanda está no Backlog. A importação automática traz os arquivos do mesmo jeito. Os arquivos
+são lidos uma vez, na importação: o anexo não acompanha mudanças feitas no card depois.
 
 **Uma vez só.** A demanda guarda de qual card veio (`external`: organização, projeto, número,
 tipo e endereço), mostrado na página da demanda como "Origem". Um card que já é demanda não é

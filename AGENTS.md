@@ -727,7 +727,7 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       (decidido pelo agente). Sem migração: campo novo opcional.
     - Painel por padrão cria em espera (decidido pelo agente: vários cards de uma vez
       consumiriam contas antes de alguém conferir os pedidos); a API mantém `paused` falso.
-    - Fora desta entrega: imagens e anexos do card, comentários, escrever de volta no card
+    - Fora desta entrega: imagens e anexos do card (vieram na decisão 118), comentários, escrever de volta no card
       (estado, link do PR), sincronizar mudanças do card depois da importação, GitHub e GitLab.
     - Validado com Azure simulado (docs/VALIDACAO.md, test/cards-web.sh); não validado contra
       o Azure DevOps de verdade.
@@ -5284,4 +5284,41 @@ em produção. Não fazer chamadas pagas nem abrir PRs remotos para testar sem n
       da recusa no card. O filtro pelo campo do produto no endereço foi conferido só no código da
       decisão 32, não contra o quadro real. Um endereço sem o estado importaria cards de todas as
       colunas, até o limite diário: o formulário avisa, o controlador não impede.
+    Validação em docs/VALIDACAO.md.
+118. 2026-12-28: os arquivos do card vêm na importação, pedidos pelo proprietário depois que a
+    análise de um card parou por falta das fotos que o card dizia ter anexadas: o pedido só
+    trazia o texto, e o material tinha de ser citado numa pasta de rede ou enviado à mão.
+    - Decidido pelo proprietário: trazer os anexos do Azure DevOps.
+    - O que vem: os arquivos anexados ao work item (relações `AttachedFile`) e as imagens postas
+      nos textos do card (descrição, passos para reproduzir, informações do sistema e critérios
+      de aceite). Viram o anexo da demanda, o mesmo zip de material de apoio que uma pessoa envia
+      (`card-<número>-anexos.zip`): toda etapa os encontra na pasta do anexo, e o painel mostra,
+      baixa e remove como qualquer anexo. Vale para a importação feita por uma pessoa e para a
+      automática (decisão 117); o zip fica no lugar antes de a demanda existir.
+    - No texto do pedido, a imagem que é anexo da organização deixa a marca `[imagem N]` e vira o
+      arquivo `imagem-N` com a extensão do tipo real (primeiros bytes); a mesma imagem repetida
+      tem um número só. Imagem hospedada em outro lugar continua `[imagem]` e não vem.
+    - Limites: os do anexo (`PRAXIS_ATTACHMENT_MAX_MB`, 50 MB por padrão, e 500 arquivos); os
+      arquivos juntos ficam em 90% do limite do zip, porque imagem e PDF não encolhem. Primeiro
+      as imagens do texto, depois os anexados, na ordem do card. Nomes limpos para o Windows
+      (`attachment.CleanFileName`); dois iguais ganham número.
+    - Nunca impede a importação: arquivo que não cabe, que o Azure DevOps recusa, cujo endereço
+      não é anexo da organização do cadastro ou que não chega no tempo fica de fora, e o evento
+      de criação da demanda diz quantos vieram e quais não, com o motivo (até 5 nomeados).
+    - O token do produto só vai a endereços `…/_apis/wit/attachments/<id>` do mesmo esquema, host
+      e organização do cadastro (`forge.cardFileAddress`), sem seguir redirecionamento, como na
+      regra do filtro (decisão 32). Os parâmetros do endereço escrito no card são descartados.
+    - Decidido pelo agente: ler as relações numa chamada própria por card
+      (`GET _apis/wit/workitems/{id}?$expand=relations`), e não no lote que lê os textos, para
+      que uma recusa do provedor custe os arquivos e não a importação nem a leitura da triagem;
+      ler os arquivos antes da trava da importação, 4 cards por vez; 40 s para todos os cards de
+      uma importação feita por uma pessoa (a resposta precisa sair enquanto o navegador e um
+      proxy esperam) e 1 min por card na automática; card que já é demanda não é lido de novo.
+    - Não faz: não traz arquivo de comentário nem de card ligado; não atualiza o anexo quando o
+      card muda depois; não traz arquivos para demanda que já existe (o material entra pelo
+      envio do pré-requisito, ou cancelando a demanda e importando o card de novo); a triagem
+      não recebe os arquivos, só a demanda (as marcas do texto saem numeradas lá também); zip
+      anexado ao card entra como arquivo, sem ser aberto.
+    - Não validado: nenhuma leitura contra o Azure DevOps real (relações, download e imagens do
+      texto só no Azure simulado dos testes); o limite de 40 s não foi medido com cards reais.
     Validação em docs/VALIDACAO.md.

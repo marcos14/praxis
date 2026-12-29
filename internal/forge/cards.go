@@ -42,6 +42,10 @@ type Card struct {
 	// Fields are the other fields asked of CardDetails, by reference name, as text; a field the
 	// card does not have is absent.
 	Fields map[string]string `json:"fields,omitempty"`
+	// Images are the images placed in the texts of the card that are attachments of its
+	// organization, in the order of the marks "[imagem N]" of Description and Acceptance
+	// (cardfiles.go). They come only from CardDetails and never leave in an answer.
+	Images []CardFile `json:"-"`
 }
 
 // CardList is the answer of a listing; Truncated says there were more than CardLimit.
@@ -521,14 +525,17 @@ func (c *Client) readCards(ctx context.Context, base, token string, ids []int, f
 			card := Card{ID: w.ID, Title: strings.TrimSpace(text("System.Title")), Type: text("System.WorkItemType"), State: text("System.State"), Project: text("System.TeamProject"), Rev: w.Rev}
 			card.URL = azurePath(base, card.Project, "_workitems", "edit", strconv.Itoa(card.ID))
 			if full {
+				// The images of the texts that the import can bring are numbered across the fields.
+				images := cardImages{base: base}
 				parts := []string{}
 				for _, part := range [][2]string{{"", "System.Description"}, {"Passos para reproduzir:\n", "Microsoft.VSTS.TCM.ReproSteps"}, {"Informações do sistema:\n", "Microsoft.VSTS.TCM.SystemInfo"}} {
-					if t := plainText(request(part[1])); t != "" {
+					if t := richText(request(part[1]), images.mark); t != "" {
 						parts = append(parts, part[0]+t)
 					}
 				}
 				card.Description = strings.Join(parts, "\n\n")
-				card.Acceptance = plainText(request(FieldAcceptance))
+				card.Acceptance = richText(request(FieldAcceptance), images.mark)
+				card.Images = images.files
 				for _, name := range extra {
 					if v, ok := fieldText(w.Fields[name]); ok {
 						if card.Fields == nil {
@@ -570,9 +577,13 @@ var (
 var htmlBreaks = map[string]bool{"p": true, "div": true, "br": true, "tr": true, "ul": true, "ol": true, "table": true, "blockquote": true, "pre": true, "hr": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true}
 
 // plainText turns the rich text of a card (HTML) into the plain text of a request: line breaks
-// and list items stay, links keep their address, images become a mark (they are not imported).
+// and list items stay, links keep their address, images become the mark "[imagem]".
 // Text that is not HTML (Markdown fields) goes as it is.
-func plainText(s string) string {
+func plainText(s string) string { return richText(s, nil) }
+
+// richText is plainText with the mark of each image chosen by image, which receives the inside
+// of the tag (nil: every image is "[imagem]").
+func richText(s string, image func(tag string) string) string {
 	if !htmlTag.MatchString(s) {
 		return strings.TrimSpace(s)
 	}
@@ -623,7 +634,11 @@ func plainText(s string) string {
 				b.WriteString(" ")
 			}
 		case name == "img":
-			b.WriteString("[imagem]")
+			if image != nil {
+				b.WriteString(image(tag))
+			} else {
+				b.WriteString("[imagem]")
+			}
 		case name == "a" && !closing:
 			href, linkAt = "", b.Len()
 			if m := htmlHref.FindStringSubmatch(tag); m != nil {

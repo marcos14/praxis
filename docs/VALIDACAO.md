@@ -4236,6 +4236,37 @@ antes.
 Ainda não visto: uma análise real recusando, a escrita da tag e do comentário da recusa e a
 volta do card para a coluna de entrada; o painel num navegador.
 
+## Arquivos do card na importação — 28/12/2026
+
+Decisão 118. Tudo abaixo é teste automatizado, com um Azure DevOps de mentira por HTTP; nada
+rodou contra o Azure DevOps real.
+
+| O que | Onde | O que o teste mostra |
+|---|---|---|
+| Endereço do arquivo | forge (`cardfiles_test.go`) | Só `…/_apis/wit/attachments/<id>` do mesmo esquema, host e organização do cadastro é aceito, com ou sem o projeto; outro host, outra organização (também uma de nome parecido), outra API, credencial no endereço, caminho com `..` ou com trecho a mais são recusados; os parâmetros do endereço são trocados por `api-version` |
+| Imagens do texto | forge (`cardfiles_test.go`) | A imagem que é anexo da organização deixa `[imagem N]` na descrição, nos passos e nos critérios, com um número só quando se repete, e é listada nessa ordem; imagem de outro site e imagem embutida na própria tag ficam `[imagem]` e fora da lista; as imagens não saem no JSON do card |
+| Anexados | forge (`cardfiles_test.go`) | As relações `AttachedFile` viram a lista, com nome e tamanho; outras relações e relação sem endereço ficam de fora; card sem relações não tem arquivos |
+| Download | forge (`cardfiles_test.go`) | O arquivo vem com o token do produto até o limite pedido; passar do limite, endereço de fora (sem nenhuma chamada ao servidor), 203, 401, 404, redirecionamento e pedido cancelado são erros, nenhum com o token |
+| Nome do arquivo | attachment (`name_test.go`) | Caminho, caracteres que o Windows recusa, nomes reservados, pontos e espaços nas pontas, UTF-8 inválido e nome longo viram um nome que a conferência do anexo aceita, com a extensão |
+| Importação por uma pessoa | api (`cardfiles_test.go`) | O card com uma imagem no texto e seis anexados vira demanda com o anexo `card-2001-anexos.zip` de 4 arquivos (`imagem-1.png`, dois de mesmo nome com número, um de nome reservado com `_`), baixado pela rota do anexo com o conteúdo certo; a imagem que também está anexada vem uma vez; o arquivo que o Azure não tem mais (404) e o de endereço de fora ficam nomeados no evento, sem o token; card sem arquivos não ganha anexo nem menção; relações recusadas (500) e arquivo maior que o anexo (nem pedido) não impedem a demanda; card que já é demanda não é lido de novo |
+| Importação automática | api (`cardfiles_test.go`) | A leitura do quadro cria a demanda na fila já com o anexo, em nome da importação automática; a segunda leitura não cria nem lê nada |
+
+Suíte Go inteira em Linux sobre a árvore da decisão (`go build ./...`, `go vet ./...`,
+`go test -timeout 40m ./...`): sem falha (motor em 1661 s e API em 399 s, com a máquina
+carregada pela produção). Depois dela houve um ajuste de uma constante (o tempo por card da
+importação automática passou de 2 min para 1 min) e os documentos; sobre a árvore final rodaram
+de novo, com o detector de corrida, os testes novos de `api`, `forge` e `attachment`, sem
+falha. `node --check web/app.js` e os testes de `web` na imagem com Node: sem falha. O `gofmt`
+não acusa nenhum arquivo da mudança (acusa `engine/proposal_test.go` e
+`runner/visual_test.go`, que não foram tocados).
+
+Não validado: nenhuma leitura contra o Azure DevOps real. As relações (`$expand=relations`), o
+download do anexo e o endereço das imagens do texto seguem a documentação da API, e foram
+exercitados só no Azure simulado; o primeiro card real importado depois da publicação mostra se
+os arquivos chegam. O limite de 40 segundos da importação feita por uma pessoa não foi medido
+com cards reais, e o painel não foi aberto num navegador (mudou só o texto de ajuda da
+importação).
+
 ## O que depende do cadastro real
 
 - Autenticação e renovação junto às contas Claude/Codex do proprietário.

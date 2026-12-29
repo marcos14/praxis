@@ -42,6 +42,9 @@ func boardOfCards(t *testing.T) *httptest.Server {
 				}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"value": value})
+		case strings.Contains(r.URL.Path, "/wit/workitems/"):
+			// The files attached to a card (decision 118): these cards have none.
+			w.Write([]byte(`{"relations":[]}`))
 		default:
 			t.Error("unexpected", r.URL.String())
 		}
