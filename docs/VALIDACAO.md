@@ -4368,8 +4368,18 @@ Decisão 120. O que foi conferido, com o que cada teste mostra:
   17 pacotes, o do motor em 1375 s e o da API em 310 s. Os testes do painel que executam o
   código da página precisam do Node e rodaram à parte, na imagem do executor: passaram.
 
-Não conferido: a listagem com as tags de um card real do Azure DevOps (as tags só chegam
-depois da publicação e de uma leitura do quadro) e a página com o volume real de cards.
+**Publicação e primeiro uso real.** Publicada em 29/12/2026 às 12:04 UTC, com o aceite do
+proprietário para cortar o que rodava: duas etapas de desenvolvimento, com 40 minutos, e duas
+triagens fundas. O controlador ficou 25 segundos fora; as duas etapas recomeçaram sozinhas e
+as triagens voltaram para a fila. Sem erro nem aviso no registro do controlador depois.
+Conferido pela API na instalação, com 234 cards de dois produtos: a página de 25 cards
+aguardando decisão respondeu em 56 ms com 170 KB (a listagem inteira tinha 1,3 MB), com
+`total` 188 em 8 páginas, as contagens por situação e o quartil; a busca por texto respondeu
+em 225 ms; uma situação desconhecida respondeu 400. As tags chegaram na primeira leitura do
+quadro depois da subida, sem nenhuma triagem refeita: 172 dos 221 cards em aberto ficaram com
+tags (25 tags distintas) e, dos 13 já decididos, um. Não conferido: a página nova num
+navegador com os dados reais (o agente não entra no painel da instalação); o roteiro no
+navegador foi contra o servidor de teste.
 
 ## O que depende do cadastro real
 
